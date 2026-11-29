@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5335724, sha256: "fe42dc6ef78353b3b796dca8cabc8220aa1a5d8952e0dedffb2ce0b6705847d4" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5336191, sha256: "142aa59cc28714d464fc12054956d56b0b31049c13202b901caec43d6fed8744" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
@@ -417,6 +417,7 @@ function neutraliseListing(entries, env) {
   const vars = {};
   const notApplied = /* @__PURE__ */ new Set();
   const drivers = /* @__PURE__ */ new Set();
+  const filterKeys = [];
   const notRunKeys = /* @__PURE__ */ new Set();
   const extraHeaders = /* @__PURE__ */ new Set();
   let credentials = false;
@@ -454,12 +455,21 @@ function neutraliseListing(entries, env) {
     const value = mine ?? neutralValue(key, env);
     config.push([key, value]);
     const filter = FILTER_KEY.exec(key);
-    if (filter?.[1] !== void 0 && mine === null) {
-      drivers.add(filter[1]);
-      notRunKeys.add(key);
+    if (filter?.[1] !== void 0) {
+      filterKeys.push([key, filter[1]]);
+      if (mine === null) drivers.add(filter[1]);
     }
   }
   for (const driver of drivers) config.push([`filter.${driver}.required`, "false"]);
+  const applied = (driver, name) => {
+    const key = `filter.${driver}.${name}`;
+    return trustedValue(key) ?? (untrusted.some((e) => e.key === key) ? "" : null);
+  };
+  const runs = (driver) => {
+    const process2 = applied(driver, "process");
+    return process2 !== null ? process2 !== "" : (applied(driver, "clean") ?? "") !== "";
+  };
+  for (const [key, driver] of filterKeys) if (!runs(driver)) notRunKeys.add(key);
   const filtersDefined = /* @__PURE__ */ new Set();
   for (const { key } of entries) {
     const driver = FILTER_KEY.exec(key)?.[1];
