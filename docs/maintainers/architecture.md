@@ -173,8 +173,10 @@ where git's diff and the text disagree is judged by itself (lexed from code, no 
 above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
 to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
 untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
-two passes read git's diff (the secrets pass's working-tree listing, `runners/git.ts#trackedChangedFromHead`,
-compares content instead); M4 of the 3.19 round, cut, reopens as `worktreeAgainst(rev)` built on that helper.
+two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,
+which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes); M4 of the 3.19
+round, cut, reopens with a listing of the whole tree by content, which must first answer the four findings that
+reverted 3.19.0's temporary-index design (the helper's comment lists them).
 
 A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
 `fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below

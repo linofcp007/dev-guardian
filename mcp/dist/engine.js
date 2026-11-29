@@ -1330,6 +1330,7 @@ function neutraliseListing(entries3, env) {
   const vars = {};
   const notApplied = /* @__PURE__ */ new Set();
   const drivers = /* @__PURE__ */ new Set();
+  const notRunKeys = /* @__PURE__ */ new Set();
   const extraHeaders = /* @__PURE__ */ new Set();
   let credentials = false;
   const trustedValue = (key) => {
@@ -1366,9 +1367,17 @@ function neutraliseListing(entries3, env) {
     const value = mine ?? neutralValue(key, env);
     config2.push([key, value]);
     const filter = FILTER_KEY.exec(key);
-    if (filter?.[1] !== void 0 && mine === null) drivers.add(filter[1]);
+    if (filter?.[1] !== void 0 && mine === null) {
+      drivers.add(filter[1]);
+      notRunKeys.add(key);
+    }
   }
   for (const driver of drivers) config2.push([`filter.${driver}.required`, "false"]);
+  const filtersDefined = /* @__PURE__ */ new Set();
+  for (const { key } of entries3) {
+    const driver = FILTER_KEY.exec(key)?.[1];
+    if (driver !== void 0) filtersDefined.add(driver);
+  }
   for (const key of extraHeaders) {
     config2.push([key, ""]);
     for (const e of trusted) {
@@ -1381,7 +1390,14 @@ function neutraliseListing(entries3, env) {
       if (CREDENTIAL_HELPER.test(e.key) && e.value !== null) config2.push([e.key, e.value]);
     }
   }
-  return { config: config2, vars, notApplied: [...notApplied].sort(), probeSeen };
+  return {
+    config: config2,
+    vars,
+    notApplied: [...notApplied].sort(),
+    probeSeen,
+    filtersNotRun: [...notRunKeys].sort(),
+    filtersDefined: [...filtersDefined].sort()
+  };
 }
 function probeArgs(dir) {
   return ["-c", "safe.directory=*", "-C", dir, "config", "--includes", "--show-scope", "-z", "--get-regexp", COMMAND_KEYS_REGEX];
@@ -1413,6 +1429,8 @@ function combine(probes, env, platform) {
   const config2 = [...base2.config];
   const vars = { ...base2.vars };
   const notApplied = /* @__PURE__ */ new Set();
+  const filtersNotRun = /* @__PURE__ */ new Set();
+  const filtersRun = /* @__PURE__ */ new Set();
   const refusals = [];
   const seen = /* @__PURE__ */ new Set();
   for (const { dir, probe: probe3, submodule } of probes) {
@@ -1443,11 +1461,17 @@ function combine(probes, env, platform) {
     }
     Object.assign(vars, n.vars);
     for (const k of n.notApplied) notApplied.add(submodule === void 0 ? k : `${k} (submodule ${submodule})`);
+    if (submodule !== void 0) continue;
+    for (const k of n.filtersNotRun) filtersNotRun.add(k);
+    for (const d of n.filtersDefined) filtersRun.add(d);
   }
+  for (const k of filtersNotRun) filtersRun.delete(FILTER_KEY.exec(k)?.[1] ?? "");
   return {
     config: config2,
     vars,
     notApplied: [...notApplied].sort(),
+    ...filtersNotRun.size > 0 ? { filtersNotRun: [...filtersNotRun].sort() } : {},
+    ...filtersRun.size > 0 ? { filtersRun: [...filtersRun].sort() } : {},
     refused: refusals.length > 0 ? [...new Set(refusals)].join("; ") : null
   };
 }
@@ -1696,6 +1720,12 @@ function describeNotApplied(keys) {
   const more = keys.length > 6 ? ` and ${keys.length - 6} more` : "";
   return `the repository's own git configuration was not applied for ${shown}${more} \u2014 dev-guardian never runs a command a scanned repository configures (files were read as stored in git)`;
 }
+function filterFields(safety) {
+  return {
+    ...safety.filtersNotRun !== void 0 ? { filtersNotRun: safety.filtersNotRun } : {},
+    ...safety.filtersRun !== void 0 ? { filtersRun: safety.filtersRun } : {}
+  };
+}
 async function execGit(dir, args, opts = {}) {
   const r = await execGitBuffer(dir, args, opts);
   return { ...r, stdout: r.stdout.toString("utf8") };
@@ -1715,7 +1745,8 @@ async function execGitBuffer(dir, args, opts = {}) {
     stdout: r.stdout,
     stderr: r.stderr.toString("utf8"),
     failure: r.error === void 0 ? null : execFailure(r.error, timeoutMs, maxBuffer),
-    notApplied: safety.notApplied
+    notApplied: safety.notApplied,
+    ...filterFields(safety)
   };
 }
 function execGitSync(dir, args, opts = {}) {
@@ -1743,7 +1774,8 @@ function execGitSync(dir, args, opts = {}) {
     stdout: typeof r.stdout === "string" ? r.stdout : "",
     stderr: typeof r.stderr === "string" ? r.stderr : "",
     failure: r.error === void 0 ? null : execFailure(r.error, timeoutMs, maxBuffer),
-    notApplied: safety.notApplied
+    notApplied: safety.notApplied,
+    ...filterFields(safety)
   };
 }
 function stopSyncTree(pid, startedAt2) {
@@ -15709,6 +15741,42 @@ var init_textLines = __esm({
   }
 });
 
+// src/runners/argBatches.ts
+function argCost(arg) {
+  const quotes = (arg.match(/"/g) ?? []).length;
+  const needsQuoting = arg.length === 0 || /[\s"]/.test(arg);
+  return arg.length + 1 + (needsQuoting ? 2 : 0) + quotes;
+}
+function commandLineLength(command, args) {
+  return args.reduce((n, a) => n + argCost(a), argCost(command));
+}
+function batchArgs(items, options) {
+  const budget = options.maxChars ?? ARG_CHAR_BUDGET;
+  const base2 = commandLineLength(options.command ?? "x".repeat(260), options.fixedArgs);
+  const batches = [];
+  let current = [];
+  let used = base2;
+  for (const item of items) {
+    const cost = argCost(item);
+    if (current.length > 0 && used + cost > budget) {
+      batches.push(current);
+      current = [];
+      used = base2;
+    }
+    current.push(item);
+    used += cost;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+var ARG_CHAR_BUDGET;
+var init_argBatches = __esm({
+  "src/runners/argBatches.ts"() {
+    "use strict";
+    ARG_CHAR_BUDGET = 24e3;
+  }
+});
+
 // node_modules/signal-exit/dist/mjs/signals.js
 var signals;
 var init_signals = __esm({
@@ -16993,7 +17061,11 @@ import { tmpdir as tmpdir2 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join20, parse as parse5 } from "node:path";
 async function git(cwd, args, timeoutMs = GIT_TIMEOUT_MS2, env) {
   const r = await execGit(cwd, args, { timeoutMs, ...env !== void 0 ? { env } : {} });
-  const notApplied = r.notApplied.length > 0 ? { notApplied: r.notApplied } : {};
+  const notApplied = {
+    ...r.notApplied.length > 0 ? { notApplied: r.notApplied } : {},
+    ...r.filtersNotRun !== void 0 ? { filtersNotRun: r.filtersNotRun } : {},
+    ...r.filtersRun !== void 0 ? { filtersRun: r.filtersRun } : {}
+  };
   if (r.failure?.code === "refused") return { exitCode: 126, stdout: "", stderr: r.stderr, ...notApplied };
   if (r.status === null) {
     const exitCode = r.failure?.code === "not-found" ? 127 : 124;
@@ -17149,7 +17221,7 @@ async function countCommits(cwd, range) {
   }
   return n;
 }
-async function uncommittedFiles(cwd, hasCommits, excludeDirs, onNotApplied) {
+async function uncommittedFiles(cwd, hasCommits, excludeDirs, onFiltersNotRun) {
   const excludes = excludeDirs.map((d) => `--exclude=${d}/`);
   const untracked2 = await git(cwd, ["ls-files", "-z", "--others", "--exclude-standard", ...excludes]);
   if (untracked2.exitCode !== 0) {
@@ -17163,44 +17235,52 @@ async function uncommittedFiles(cwd, hasCommits, excludeDirs, onNotApplied) {
     return [.../* @__PURE__ */ new Set([...splitNul(index.stdout), ...splitNul(untracked2.stdout)])];
   }
   const tracked = await trackedChangedFromHead(cwd);
-  onNotApplied?.(tracked.notApplied);
+  onFiltersNotRun?.(tracked.filtersNotRun);
   return [.../* @__PURE__ */ new Set([...tracked.files, ...splitNul(untracked2.stdout)])];
 }
 async function trackedChangedFromHead(cwd) {
-  const staged = await git(cwd, ["diff-index", "--cached", ...AGAINST_HEAD]);
-  if (staged.exitCode !== 0) throw new Error(`git failed listing staged files: ${firstLine2(staged.stderr) || `exit ${staged.exitCode}`}`);
-  const worktree = await worktreeAgainstHead(cwd);
-  const attributes3 = await git(cwd, ["diff-index", "-z", "--cached", "--name-only", "HEAD", "--", ":(top,glob)**/.gitattributes"]);
-  if (attributes3.exitCode !== 0) {
-    throw new Error(`git failed listing staged attributes: ${firstLine2(attributes3.stderr) || `exit ${attributes3.exitCode}`}`);
-  }
-  let throughIndex = [];
-  if (splitNul(attributes3.stdout).length > 0) {
-    const r = await git(cwd, ["diff", ...AGAINST_HEAD]);
-    if (r.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine2(r.stderr) || `exit ${r.exitCode}`}`);
-    throughIndex = splitNul(r.stdout);
-  }
-  return { files: [.../* @__PURE__ */ new Set([...splitNul(staged.stdout), ...worktree.files, ...throughIndex])], notApplied: worktree.notApplied };
+  const r = await git(cwd, ["diff", ...AGAINST_HEAD]);
+  if (r.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine2(r.stderr) || `exit ${r.exitCode}`}`);
+  const files = splitNul(r.stdout);
+  const filtersNotRun = r.filtersNotRun ?? [];
+  if (filtersNotRun.length === 0) return { files, filtersNotRun };
+  return { files: [.../* @__PURE__ */ new Set([...files, ...await filteredUnlikeHead(cwd, r.filtersRun ?? [])])], filtersNotRun };
 }
-async function worktreeAgainstHead(cwd) {
-  const holder = mkdtempSync(join20(tmpdir2(), "guardian-index-"));
-  try {
-    const env = applyGitSafety({ config: [], vars: { GIT_INDEX_FILE: join20(holder, "index") }, notApplied: [], refused: null }, process.env);
-    const read3 = await git(cwd, ["-c", "core.splitIndex=false", "read-tree", "HEAD"], GIT_TIMEOUT_MS2, env);
-    if (read3.exitCode !== 0) throw new Error(`git read-tree HEAD failed: ${firstLine2(read3.stderr) || `exit ${read3.exitCode}`}`);
-    const refresh = await git(cwd, ["-c", "core.splitIndex=false", "update-index", "-q", "--refresh"], CHECKOUT_TIMEOUT_MS, env);
-    if (refresh.exitCode !== 0) {
-      throw new Error(`git could not compare the working tree with HEAD: ${firstLine2(refresh.stderr) || `exit ${refresh.exitCode}`}`);
-    }
-    const changed = await git(cwd, ["diff-index", ...AGAINST_HEAD], CHECKOUT_TIMEOUT_MS, env);
-    if (changed.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine2(changed.stderr) || `exit ${changed.exitCode}`}`);
-    return { files: splitNul(changed.stdout), notApplied: refresh.notApplied ?? [] };
-  } finally {
-    try {
-      rmSync4(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {
-    }
+async function filteredUnlikeHead(cwd, run2) {
+  const listing = await git(cwd, [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--",
+    ".",
+    // `filter` unspecified, unset, or set with no value: no driver.
+    ":(exclude,attr:!filter)",
+    ":(exclude,attr:-filter)",
+    ":(exclude,attr:filter)",
+    ...run2.filter((d) => ATTR_VALUE.test(d)).map((d) => `:(exclude,attr:filter=${d})`)
+  ]);
+  if (listing.exitCode !== 0) throw new Error(`git failed listing filtered files: ${firstLine2(listing.stderr) || `exit ${listing.exitCode}`}`);
+  const candidates2 = [...new Set(splitNul(listing.stdout))].filter((p) => projectEntryKindIn(cwd, p) === "file");
+  if (candidates2.length === 0) return [];
+  const tree = await git(cwd, ["ls-tree", "-r", "-z", "HEAD", "--", "."]);
+  if (tree.exitCode !== 0) return candidates2;
+  const wanted = new Set(candidates2);
+  const inHead = /* @__PURE__ */ new Map();
+  for (const entry of splitNul(tree.stdout)) {
+    const tab = entry.indexOf("	");
+    const path3 = entry.slice(tab + 1);
+    if (tab > 0 && wanted.has(path3)) inHead.set(path3, entry.slice(0, tab).split(" ")[2] ?? "");
   }
+  const out = [];
+  const hashArgs = ["hash-object", "--no-filters", "--"];
+  for (const batch of batchArgs(candidates2, { fixedArgs: ["-C", cwd, ...hashArgs] })) {
+    const hashed = await git(cwd, [...hashArgs, ...batch], CHECKOUT_TIMEOUT_MS);
+    const ids2 = hashed.exitCode === 0 ? hashed.stdout.split(/\r?\n/) : [];
+    batch.forEach((p, i) => {
+      if (hashed.exitCode !== 0 || ids2[i] !== inHead.get(p)) out.push(p);
+    });
+  }
+  return out;
 }
 async function historyState(cwd) {
   const head = await resolveCommit(cwd, "HEAD");
@@ -17257,7 +17337,7 @@ async function materialiseCommit(cwd, sha) {
 function firstLine2(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD;
+var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD, ATTR_VALUE;
 var init_git = __esm({
   "src/runners/git.ts"() {
     "use strict";
@@ -17266,6 +17346,7 @@ var init_git = __esm({
     init_projectFs();
     init_textLines();
     init_gitSafety();
+    init_argBatches();
     init_gitExec();
     GIT_TIMEOUT_MS2 = 6e4;
     CHECKOUT_TIMEOUT_MS = 10 * 6e4;
@@ -17274,6 +17355,7 @@ var init_git = __esm({
     SHALLOW_FILE_MAX_BYTES = 16 * 1024 * 1024;
     UNANSWERED_PREFIX = "(git could not answer: ";
     AGAINST_HEAD = ["-z", "--name-only", "--relative", "--diff-filter=d", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"];
+    ATTR_VALUE = /^[A-Za-z0-9_-]+$/;
   }
 });
 
@@ -24182,42 +24264,6 @@ var init_suppressions = __esm({
       /^\/\/ Code generated .* DO NOT EDIT\.$/
     ];
     BOM2 = String.fromCharCode(65279);
-  }
-});
-
-// src/runners/argBatches.ts
-function argCost(arg) {
-  const quotes = (arg.match(/"/g) ?? []).length;
-  const needsQuoting = arg.length === 0 || /[\s"]/.test(arg);
-  return arg.length + 1 + (needsQuoting ? 2 : 0) + quotes;
-}
-function commandLineLength(command, args) {
-  return args.reduce((n, a) => n + argCost(a), argCost(command));
-}
-function batchArgs(items, options) {
-  const budget = options.maxChars ?? ARG_CHAR_BUDGET;
-  const base2 = commandLineLength(options.command ?? "x".repeat(260), options.fixedArgs);
-  const batches = [];
-  let current = [];
-  let used = base2;
-  for (const item of items) {
-    const cost = argCost(item);
-    if (current.length > 0 && used + cost > budget) {
-      batches.push(current);
-      current = [];
-      used = base2;
-    }
-    current.push(item);
-    used += cost;
-  }
-  if (current.length > 0) batches.push(current);
-  return batches;
-}
-var ARG_CHAR_BUDGET;
-var init_argBatches = __esm({
-  "src/runners/argBatches.ts"() {
-    "use strict";
-    ARG_CHAR_BUDGET = 24e3;
   }
 });
 
@@ -57284,7 +57330,7 @@ async function resolveScope(projectPath, scope, opts) {
   let history = null;
   let contentFiles;
   let notAsStaged = [];
-  let gitNotApplied = [];
+  let filtersNotRun = [];
   let changes = null;
   const meta3 = {};
   if (diff !== void 0 || since !== void 0) {
@@ -57294,7 +57340,7 @@ async function resolveScope(projectPath, scope, opts) {
     files = change.files.filter(inPaths);
     contentFiles = change.contentFiles.filter(inPaths);
     notAsStaged = (change.notAsStaged ?? []).filter(inPaths);
-    gitNotApplied = change.gitNotApplied ?? [];
+    filtersNotRun = change.filtersNotRun ?? [];
     touched = new Set([...change.touched, ...change.files].filter(inPaths));
     history = change.history;
     changes = change.changes;
@@ -57341,7 +57387,7 @@ async function resolveScope(projectPath, scope, opts) {
       })
     ).digest("hex")
   };
-  return { kind, files, member, history, contentFiles, meta: describedMeta, cacheState, excludedByIgnore, notAsStaged, gitNotApplied, changes };
+  return { kind, files, member, history, contentFiles, meta: describedMeta, cacheState, excludedByIgnore, notAsStaged, filtersNotRun, changes };
 }
 function resolvePaths(projectPath, entries3) {
   const root = realOrSelf(projectPath);
@@ -57557,7 +57603,7 @@ async function resolveDiff(projectPath, diff) {
   const headSha = hasCommits ? await resolveCommit(projectPath, "HEAD") : null;
   let tracked;
   let notAsStaged = [];
-  let gitNotApplied = [];
+  let filtersNotRun = [];
   if (diff.staged === true) {
     tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
     const unstaged = new Set(
@@ -57572,7 +57618,7 @@ async function resolveDiff(projectPath, diff) {
       throw new ScopeError(e instanceof Error ? e.message : String(e), "not_a_git_repo");
     }
     tracked = changed.files.map(normaliseRelPath);
-    gitNotApplied = changed.notApplied;
+    filtersNotRun = changed.filtersNotRun;
   } else {
     tracked = await listZ(projectPath, ["ls-files", "-z", "--cached"]);
   }
@@ -57596,7 +57642,7 @@ async function resolveDiff(projectPath, diff) {
     contentFiles: files,
     history: null,
     notAsStaged,
-    gitNotApplied,
+    filtersNotRun,
     changes: hasCommits && headSha !== null ? { base: headSha, target: diff.staged === true ? "index" : "worktree", untracked: includeUntracked } : null,
     meta: { diff: { staged: diff.staged === true, include_untracked: includeUntracked } }
   };
@@ -65080,7 +65126,7 @@ async function scopedScan(opts, result, scope) {
     none: "the scope holds no file",
     scanned: (n) => `scope: ${n} file(s) scanned, read from the working tree`
   });
-  noteFiltersNotRun(result, scope.gitNotApplied ?? []);
+  noteFiltersNotRun(result, scope.filtersNotRun ?? []);
 }
 function noteFiltersNotRun(result, keys) {
   const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
@@ -65088,7 +65134,7 @@ function noteFiltersNotRun(result, keys) {
   const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
   if (entry === void 0) return;
   const shown = drivers.slice(0, 6).map((d) => `\`${d}\``).join(", ") + (drivers.length > 6 ? ` and ${drivers.length - 6} more` : "");
-  const note = drivers.length === 1 ? `the repository's own filter ${shown} was not run: the files it transforms are read as on disk, unless the user's own git configuration names that filter too` : `the repository's own filters ${shown} were not run: the files they transform are read as on disk, unless the user's own git configuration names those filters too`;
+  const note = drivers.length === 1 ? `the repository's own filter ${shown} was not run: the files it transforms are read as on disk` : `the repository's own filters ${shown} were not run: the files they transform are read as on disk`;
   entry.reason = entry.reason !== void 0 && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
 async function countCommitsSince(cwd, logOpts) {
@@ -65248,17 +65294,17 @@ async function withRemergePaths(projectPath, text3, outFile) {
 }
 async function workingTreePass(opts, result, hasCommits) {
   let files;
-  let notApplied = [];
+  let filtersNotRun = [];
   try {
     files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
-      notApplied = keys;
+      filtersNotRun = keys;
     });
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
     return;
   }
   await filesPass(opts, result, files);
-  noteFiltersNotRun(result, notApplied);
+  noteFiltersNotRun(result, filtersNotRun);
 }
 function copyForScan(opts, candidates2, tmp, limits) {
   const { maxFile, maxTotal } = limits;
@@ -66273,7 +66319,7 @@ var init_scanSecrets = __esm({
         if (ctx.scope !== null) {
           const h = ctx.scope.history;
           const history = h === null ? null : "base" in h ? h : { logOpts: await resolveLogOpts(ctx.projectPath, h.logOpts) ?? h.logOpts };
-          scope = { kind: "scoped", history, files: ctx.scope.contentFiles, gitNotApplied: ctx.scope.gitNotApplied };
+          scope = { kind: "scoped", history, files: ctx.scope.contentFiles, filtersNotRun: ctx.scope.filtersNotRun };
         }
         const narrowed = logOpts !== void 0 && ctx.scope === null && logOpts.split(" ").some((t) => t !== "--all");
         const scoped = narrowed ? {

@@ -255,6 +255,36 @@ describe('safetyFromListing: what the repository asked for, and what it gets ins
     expect(dynamic(s)).toEqual(['diff.w.textconv=cat']);
   });
 
+  it("filtersNotRun: a repository filter key the user has no value for; filtersRun: every other driver defined, the user's included", () => {
+    const s = safetyFromListing(
+      '/r',
+      listing([
+        // the repository's alone: not run
+        ['local', 'filter.crypt.clean', 'e'],
+        ['local', 'filter.crypt.smudge', 'e'],
+        // Git LFS's shape — the user's install, and the repository's --local one: run
+        ['global', 'filter.lfs.clean', 'git-lfs clean -- %f'],
+        ['global', 'filter.lfs.process', 'git-lfs filter-process'],
+        ['local', 'filter.lfs.clean', 'git-lfs clean -- %f'],
+        ['local', 'filter.lfs.process', 'git-lfs filter-process'],
+        // the user's own (nbstripout --global): run
+        ['global', 'filter.nbstripout.clean', 'nbstripout'],
+        // the repository names a key the user does not: that driver is not run, the other key's value aside
+        ['global', 'filter.mixed.clean', 'mine'],
+        ['local', 'filter.mixed.process', 'e'],
+        ['local', 'diff.tv.textconv', 'e'],
+      ]),
+      {},
+      'linux',
+    );
+    expect(s.filtersNotRun).toEqual(['filter.crypt.clean', 'filter.crypt.smudge', 'filter.mixed.process']);
+    expect(s.filtersRun).toEqual(['lfs', 'nbstripout']);
+    // Nothing of the repository's: no filtersNotRun at all.
+    const none = safetyFromListing('/r', listing([['global', 'filter.lfs.clean', 'git-lfs clean -- %f']]), {}, 'linux');
+    expect(none.filtersNotRun).toBeUndefined();
+    expect(none.filtersRun).toEqual(['lfs']);
+  });
+
   it('a subsection written in any case is overridden exactly as git spells it', () => {
     const s = safetyFromListing('/r', listing([['local', 'filter.EvIl.clean', 'e']]), {}, 'linux');
     expect(dynamic(s)).toEqual(['filter.EvIl.clean=', 'filter.EvIl.required=false']);
