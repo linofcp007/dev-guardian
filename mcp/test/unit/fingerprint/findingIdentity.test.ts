@@ -531,6 +531,104 @@ describe('assignIdentities — occurrence tie-break', () => {
   });
 });
 
+// 3.19.0: a lone carriage return (a CR not followed by LF). Semgrep numbers lines by LF alone (measured, 1.182: in
+// `a<CR>b<LF>c`, `b` is on line 1), Bandit and Roslyn count the CR. Keyed by the universal split, a Semgrep finding on
+// or below a lone CR was keyed on another line's text. The fixture is the 18-finding baseline the round's critic
+// measured; MAIN holds each one's identity as 3.18.0 computed it (recorded on 4f90c1db), the baseline a project wrote
+// before the upgrade: exactly the 3 keyed on the wrong line move, every other one keeps it.
+describe('assignIdentities — a lone carriage return: a finding keyed on the line its scanner numbers', () => {
+  const CR = String.fromCharCode(13);
+  const FILES: Record<string, string> = {
+    'lf.js': 'var a = 1;\nvar b = eval(x);\nvar c = eval(y);\n',
+    'crlf.js': `var a = 1;${CR}\nvar b = eval(x);${CR}\nvar c = eval(y);${CR}\n`,
+    // One lone CR on (LF) line 3: findings above it, on it, below it.
+    'lonecr.js': `var a = eval(p);\nvar b = eval(q);\nvar c = 1;${CR}var d = eval(x);\nvar e = eval(y);\n`,
+    // CR CR LF line endings (a doubled conversion): every line holds a lone CR.
+    'crcrlf.js': `var a = eval(p);${CR}${CR}\nvar b = eval(q);${CR}${CR}\n`,
+    // A lone CR only as the last byte.
+    'trailcr.js': `var a = eval(p);\nvar b = eval(q);${CR}`,
+    'lonecr.py': `a = 1${CR}b = eval(x)\nc = eval(y)\n`,
+    'lonecr.cs': `class A {${CR}void M() { int x; }\n}\n`,
+  };
+  const hit = (tool: string, path: string, line: number, extra: Partial<Parameters<typeof makeFinding>[0]> = {}): Finding =>
+    makeFinding({ tool, rule_id: `${tool}.eval`, severity: 'high', category: 'security', title: 't', file_path: path, line_start: line, line_end: line, ...extra });
+  // Each with the line its own tool reports (Semgrep's LF count; the others count the CR).
+  const FINDINGS: Array<{ f: Finding; why: string }> = [
+    { f: hit('semgrep', 'lf.js', 2), why: 'an LF file' },
+    { f: hit('semgrep', 'lf.js', 3), why: 'an LF file' },
+    { f: hit('semgrep', 'crlf.js', 2), why: 'a CRLF file' },
+    { f: hit('semgrep', 'crlf.js', 3), why: 'a CRLF file' },
+    { f: hit('semgrep', 'lonecr.js', 1), why: 'above the lone CR' },
+    { f: hit('semgrep', 'lonecr.js', 2), why: 'above the lone CR' },
+    { f: hit('semgrep', 'lonecr.js', 3), why: 'on the lone-CR line: eval(x), after the CR' },
+    { f: hit('semgrep', 'lonecr.js', 4), why: 'below the lone CR: eval(y)' },
+    { f: hit('semgrep', 'crcrlf.js', 1), why: 'CR CR LF, line 1' },
+    { f: hit('semgrep', 'crcrlf.js', 2), why: 'CR CR LF, line 2' },
+    { f: hit('semgrep', 'trailcr.js', 1), why: 'a trailing CR, line 1' },
+    { f: hit('semgrep', 'trailcr.js', 2), why: 'a trailing CR, line 2' },
+    { f: hit('bandit', 'lonecr.py', 2), why: 'Bandit counts the CR' },
+    { f: hit('ruff', 'lonecr.py', 2), why: "ruff (Python's universal newlines)" },
+    { f: hit('eslint', 'lonecr.js', 4), why: "ESLint (ECMAScript's LineTerminator): eval(x) is its line 4" },
+    { f: hit('dotnet-build', 'lonecr.cs', 2), why: "Roslyn (C#'s new-line), measured" },
+    { f: hit('gitleaks', 'lonecr.js', 4, { rule_id: 'generic-api-key', subcategory: 'secret' }), why: 'a credential: no line' },
+    { f: hit('guardian-suppressions', 'lonecr.js', 4, { rule_id: 'suppression-added', subcategory: 'suppression:eslint-disable' }), why: 'the suppressions pass: no line' },
+  ];
+  const MAIN: readonly string[] = [
+    'a8c404cd0ffc05780819967c6e42cdb93f91400e32d6d2560ce66b2d73625a4d',
+    '46ec8ad7895233085006a087faf46215fa7cb6088c90b008c9c414718f3544e2',
+    'bbe4f9a2740b53ea340c0fb57fcce43463efc1f4f23863981bf45c36f81748ae',
+    '97318aa1fa1e77135d81f9d2ef16931b08631620bcb2ec266938cea5fa4a5dc8',
+    '3e8a8748ab72c70380f3c213154566080e0e2cdcf0f01a1b735074024475e0d1',
+    '452cbbc65e237a5a2567c9cb6262c4b3ec6275ec12d33e52810d1f9371a9e548',
+    '56ff9ccf95e16c261725774073bc798472698396adced735408f4ff19f8fc25a',
+    'aecee9fe5a9da2f4e7055f90fb0444d8c11250d40522bb2ef293b3f1e799d06e',
+    'd5c30a8326e28e3de6aa25f65af478e129a4404c8df21ffe548281ec3e2ea9c9',
+    '2301705126acf7724160d1405d9edd6a9ede722c465dbaabc6014cd8ccce216d',
+    '16fa3d2c6d265f245f601f632e92d0be4acb2763fd32daaeb700f6174a63494a',
+    '193544791827c0052cea68270ed98c60a61115c43d93fc4dbdd41fe8a9fd0982',
+    '0101fbe69a691e656e83bd0b69d5118aa7c0e5957e3ea2d3cbfacd30325f2f93',
+    '32f3b6bd713c62fad1b85042efb426ace085b71590c5d27a3cd58bc0eca4c5ad',
+    'b530c0876fa015bd85dce2aab32be7db4defc982022dd3e49698d1485e9179a2',
+    'a0104870400613d8e5b1e018c54d2e152bf0060d39d17bdb7f235b8405394fb0',
+    'b3e88503199b7401c8383f298216e97a0606056c68b3c8202741d95cd333c5ef',
+    'f4d94c6ba69a4c73930cc8a69f5d426c71cd06faa48e55b6559bbe7a86186e21',
+  ];
+  /** 3.18.0's identities of the two findings of the takeover row (`twice.js`, lines 1 and 2). */
+  const MAIN_TWICE: readonly string[] = [
+    'c72750b5902e0e5abe153bbfaae9febef63c18cab358637f4eddccce5f4c621d',
+    'ddd8af6b0946eac450032c574326add96c5d525e320b0d85aa042c2b5b95a6a3',
+  ];
+  const key =(text: string): string => createHash('sha256').update(text).digest('hex');
+  const ids = (): Finding[] => identify(project(FILES), FINDINGS.map((x) => x.f));
+
+  it('the Semgrep findings keyed on another line move to their own, marked text-lf; nothing else moves', () => {
+    const out = ids();
+    expect(MAIN).toHaveLength(FINDINGS.length);
+    const moved = FINDINGS.flatMap((x, i) => (out[i]?.identity !== MAIN[i] ? [`${x.f.file_path ?? ''}:${String(x.f.line_start)} ${x.why}`] : []));
+    expect(moved).toEqual(['lonecr.js:3 on the lone-CR line: eval(x), after the CR', 'lonecr.js:4 below the lone CR: eval(y)', 'crcrlf.js:2 CR CR LF, line 2']);
+    expect(out[6]?.content_key).toBe(key('text-lf\nvar c = 1; var d = eval(x);'));
+    expect(out[7]?.content_key).toBe(key('text-lf\nvar e = eval(y);'));
+    expect(out[9]?.content_key).toBe(key('text-lf\nvar b = eval(q);'));
+    // The ones it keeps: Semgrep above the CR, the CR-counting tools on their own line.
+    expect(out[5]?.content_key).toBe(key('text\nvar b = eval(q);'));
+    expect(out[14]?.content_key).toBe(key('text\nvar d = eval(x);'));
+    expect(out[15]?.content_key).toBe(key('text\nvoid M() { int x; }'));
+  });
+
+  it('no finding takes another one’s baselined identity', () => {
+    const out = ids();
+    const taken = out.flatMap((f, i) => (MAIN.includes(f.identity ?? '') && MAIN[i] !== f.identity ? [`${f.file_path ?? ''}:${String(f.line_start)}`] : []));
+    expect(taken).toEqual([]);
+    // Where the LF text of one finding is the text 3.18.0 keyed another on: 3.18.0 keyed line 1 here on `eval(a);`
+    // (the universal line 1), and line 2's own text is `eval(a);` too — unmarked, line 2 would take line 1's identity.
+    const twice = identify(project({ 'twice.js': `eval(a);${CR}pad;\neval(a);\n` }), [hit('semgrep', 'twice.js', 1), hit('semgrep', 'twice.js', 2)]);
+    expect(twice.map((f) => f.content_key)).toEqual([key('text-lf\neval(a); pad;'), key('text-lf\neval(a);')]);
+    expect(MAIN_TWICE).toHaveLength(2);
+    expect(twice[1]?.identity).not.toBe(MAIN_TWICE[0]);
+    expect(twice[0]?.identity).not.toBe(MAIN_TWICE[1]);
+  });
+});
+
 describe('assignIdentities — paths', () => {
 
   it('normalises the path: Windows separators and an absolute path inside the project agree with the relative one', () => {

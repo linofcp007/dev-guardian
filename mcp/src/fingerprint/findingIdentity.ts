@@ -21,7 +21,8 @@
  *         version (see {@link dependencyCoordinates});
  *       - a finding on source lines: those lines' text, whitespace-collapsed
  *         (so re-indenting or a CRLF checkout changes nothing), read from the
- *         file on disk;
+ *         file on disk, its lines numbered as the reporting scanner numbers
+ *         them where that differs (a lone CR: {@link LF_COUNTED_TOOLS});
  *       - otherwise the scanner's snippet, whitespace-collapsed — which is
  *         also what a finding with no file keys on, together with its target
  *         (`file_path` holds the image or lockfile Trivy names);
@@ -90,6 +91,25 @@ const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 /** Reads a finding's file (a path relative to the project) or returns null. */
 type SourceReader = (filePath: string) => string | null;
 
+/**
+ * The tools whose line numbers count LF alone, never a lone carriage return (a CR not followed by LF). Measured:
+ * Semgrep 1.182 numbers `a<CR>b<LF>c` as two lines, `a<CR>b` and `c`. Every other tool keeps the universal split
+ * (`\r\n`, `\r`, `\n`), which a finding was always keyed by: measured for Bandit (Python's universal newlines) and
+ * Roslyn (C#'s new-line counts a lone CR), and the right default for a language that ends a line at a lone CR
+ * (ECMAScript's LineTerminator, Java). A tool joins the table only once it is measured: a default changed for a
+ * tool nobody measured re-keys its findings onto the wrong line.
+ */
+const LF_COUNTED_TOOLS: ReadonlySet<string> = new Set(['semgrep']);
+
+/** A CR not followed by LF: where the two splits number a file's lines differently. */
+const LONE_CR = /\r(?!\n)/;
+
+/** A file's lines as the universal split numbers them, and — only when it holds a lone CR — as LF alone does. */
+interface FileLines {
+  universal: readonly string[];
+  lfOnly: readonly string[] | null;
+}
+
 /** The fields identity reads — structural, so any finding-shaped value works. */
 export interface IdentitySubject {
   tool: string;
@@ -134,12 +154,12 @@ export function assignIdentities<T extends IdentitySubject & { fingerprint: stri
 
   const contentKeys = new Map<number, string>();
   let currentPath: string | null = null;
-  let currentLines: string[] | null = null;
-  const linesOf = (readable: string): string[] | null => {
+  let currentLines: FileLines | null = null;
+  const linesOf = (readable: string): FileLines | null => {
     if (readable !== currentPath) {
       currentPath = readable;
       const text = opts.readSource === undefined ? null : opts.readSource(readable);
-      currentLines = text === null ? null : text.split(/\r\n|\r|\n/);
+      currentLines = text === null ? null : { universal: text.split(/\r\n|\r|\n/), lfOnly: LONE_CR.test(text) ? text.split(/\r?\n/) : null };
     }
     return currentLines;
   };
@@ -664,7 +684,7 @@ function locate(
 function contentSource(
   f: IdentitySubject,
   readable: string | null,
-  linesOf: (readable: string) => string[] | null,
+  linesOf: (readable: string) => FileLines | null,
 ): string {
   const dependency = dependencyCoordinates(f);
   if (dependency !== null) return `dep\n${dependency.name}@${dependency.version}`;
@@ -682,7 +702,15 @@ function contentSource(
 
   if (readable !== null && f.line_start !== undefined) {
     const fileLines = linesOf(readable);
-    const lines = fileLines === null ? null : sourceLines(fileLines, f.line_start, f.line_end);
+    const lines = fileLines === null ? null : sourceLines(fileLines.universal, f.line_start, f.line_end);
+    // A tool that counts LF alone numbers every line after a lone CR one lower than the universal split does, so
+    // its finding there was keyed on the text of another line: it is keyed on the line it flags — marked `text-lf`,
+    // only where that text differs from the universal split's (every other identity stays as it was), so no key
+    // computed this way equals one computed the old way and no finding takes a baselined one's identity.
+    if (fileLines !== null && fileLines.lfOnly !== null && LF_COUNTED_TOOLS.has(f.tool.toLowerCase())) {
+      const lf = sourceLines(fileLines.lfOnly, f.line_start, f.line_end);
+      if (lf !== null && collapse(lf) !== collapse(lines ?? '')) return `text-lf\n${collapse(lf)}`;
+    }
     if (lines !== null) return `text\n${collapse(lines)}`;
   }
 

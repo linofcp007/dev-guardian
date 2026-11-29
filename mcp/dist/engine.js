@@ -5336,7 +5336,7 @@ function assignIdentities(findings, opts = {}) {
     if (readable2 !== currentPath) {
       currentPath = readable2;
       const text3 = opts.readSource === void 0 ? null : opts.readSource(readable2);
-      currentLines = text3 === null ? null : text3.split(/\r\n|\r|\n/);
+      currentLines = text3 === null ? null : { universal: text3.split(/\r\n|\r|\n/), lfOnly: LONE_CR.test(text3) ? text3.split(/\r?\n/) : null };
     }
     return currentLines;
   };
@@ -5616,7 +5616,12 @@ ${f.rule_id ?? ""}${locator}`;
 ${collapse(f.snippet)}`;
   if (readable2 !== null && f.line_start !== void 0) {
     const fileLines = linesOf2(readable2);
-    const lines = fileLines === null ? null : sourceLines(fileLines, f.line_start, f.line_end);
+    const lines = fileLines === null ? null : sourceLines(fileLines.universal, f.line_start, f.line_end);
+    if (fileLines !== null && fileLines.lfOnly !== null && LF_COUNTED_TOOLS.has(f.tool.toLowerCase())) {
+      const lf = sourceLines(fileLines.lfOnly, f.line_start, f.line_end);
+      if (lf !== null && collapse(lf) !== collapse(lines ?? "")) return `text-lf
+${collapse(lf)}`;
+    }
     if (lines !== null) return `text
 ${collapse(lines)}`;
   }
@@ -5677,7 +5682,7 @@ function compareStrings(a, b) {
 function sha2562(text3) {
   return createHash3("sha256").update(text3).digest("hex");
 }
-var REDACTED_SNIPPET, IDENTITY_VERSION, MAX_SOURCE_BYTES, MATCH_KEY_VERSION, LINE_NUMBER_PREFIX, CREDENTIAL_RULE;
+var REDACTED_SNIPPET, IDENTITY_VERSION, MAX_SOURCE_BYTES, LF_COUNTED_TOOLS, LONE_CR, MATCH_KEY_VERSION, LINE_NUMBER_PREFIX, CREDENTIAL_RULE;
 var init_findingIdentity = __esm({
   "src/fingerprint/findingIdentity.ts"() {
     "use strict";
@@ -5686,6 +5691,8 @@ var init_findingIdentity = __esm({
     REDACTED_SNIPPET = "requires login";
     IDENTITY_VERSION = 1;
     MAX_SOURCE_BYTES = 8 * 1024 * 1024;
+    LF_COUNTED_TOOLS = /* @__PURE__ */ new Set(["semgrep"]);
+    LONE_CR = /\r(?!\n)/;
     MATCH_KEY_VERSION = 1;
     LINE_NUMBER_PREFIX = { bandit: /^\d+ /, gosec: /^\d+: / };
     CREDENTIAL_RULE = /(^|[^a-z])(secrets?|passwords?|passwd|pwd|credentials?|api[-_]?keys?|private[-_]?keys?|access[-_]?keys?|aws[-_]?keys?|hardcoded[-_ ]?(passwords?|secrets?|credentials?|keys?|tokens?))([^a-z]|$)/i;
