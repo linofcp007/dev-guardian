@@ -187,8 +187,8 @@ async function recordGit<T>(fn: () => Promise<T>, fail?: (args: readonly string[
 }
 
 const subcommands = (calls: readonly string[][]): string[] => calls.map((c) => c[0] ?? '');
-/** The paths every `hash-object --no-filters -- …` was handed, in order. */
-const hashed = (calls: readonly string[][]): string[] => calls.filter((c) => c[0] === 'hash-object').flatMap((c) => c.slice(3));
+/** The paths every `hash-object … -- <paths>` was handed, in order. */
+const hashed = (calls: readonly string[][]): string[] => calls.filter((c) => c[0] === 'hash-object').flatMap((c) => c.slice(c.indexOf('--') + 1));
 
 describe("uncommittedFiles: 3.18's listing, plus the files a filter dev-guardian does not run maps, by their bytes", () => {
   it("R1 a filter of the repository's own configuration (git-crypt's shape): listed settled, touched and after a git status, and named", async () => {
