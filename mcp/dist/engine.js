@@ -4476,6 +4476,41 @@ var init_workdir = __esm({
   }
 });
 
+// src/hooks/textEncoding.ts
+function decodeUtf16(bytes, order) {
+  const even = bytes.length - bytes.length % 2;
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, even);
+  const le = order === "le" ? buf : Buffer.from(buf).swap16();
+  return le.toString("utf16le");
+}
+function utf16Order(bytes) {
+  const pairs = Math.floor(Math.min(bytes.length, SAMPLE) / 2);
+  if (pairs < 2) return null;
+  let evenNul = 0;
+  let oddNul = 0;
+  for (let p = 0; p < pairs; p += 1) {
+    if (bytes[2 * p] === 0) evenNul += 1;
+    if (bytes[2 * p + 1] === 0) oddNul += 1;
+  }
+  if (oddNul >= 0.4 * pairs && evenNul <= 0.05 * pairs) return "le";
+  if (evenNul >= 0.4 * pairs && oddNul <= 0.05 * pairs) return "be";
+  return null;
+}
+function decodeText(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 254) return decodeUtf16(bytes.subarray(2), "le");
+  if (bytes[0] === 254 && bytes[1] === 255) return decodeUtf16(bytes.subarray(2), "be");
+  if (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return Buffer.from(bytes.subarray(3)).toString("utf8");
+  const order = utf16Order(bytes);
+  return order === null ? Buffer.from(bytes).toString("utf8") : decodeUtf16(bytes, order);
+}
+var SAMPLE;
+var init_textEncoding = __esm({
+  "src/hooks/textEncoding.ts"() {
+    "use strict";
+    SAMPLE = 4096;
+  }
+});
+
 // src/platform/invisibleChars.ts
 function isLegitimateInvisible(code, prev, next) {
   const prevCh = prev === void 0 ? "" : String.fromCodePoint(prev);
@@ -5336,7 +5371,7 @@ function assignIdentities(findings, opts = {}) {
     if (readable2 !== currentPath) {
       currentPath = readable2;
       const text3 = opts.readSource === void 0 ? null : opts.readSource(readable2);
-      currentLines = text3 === null ? null : text3.split(/\r\n|\r|\n/);
+      currentLines = text3 === null ? null : { universal: text3.split(/\r\n|\r|\n/), lfOnly: LONE_CR.test(text3) ? text3.split(/\r?\n/) : null };
     }
     return currentLines;
   };
@@ -5616,7 +5651,12 @@ ${f.rule_id ?? ""}${locator}`;
 ${collapse(f.snippet)}`;
   if (readable2 !== null && f.line_start !== void 0) {
     const fileLines = linesOf2(readable2);
-    const lines = fileLines === null ? null : sourceLines(fileLines, f.line_start, f.line_end);
+    const lines = fileLines === null ? null : sourceLines(fileLines.universal, f.line_start, f.line_end);
+    if (fileLines !== null && fileLines.lfOnly !== null && LF_COUNTED_TOOLS.has(f.tool.toLowerCase())) {
+      const lf = sourceLines(fileLines.lfOnly, f.line_start, f.line_end);
+      if (lf !== null && collapse(lf) !== collapse(lines ?? "")) return `text-lf
+${collapse(lf)}`;
+    }
     if (lines !== null) return `text
 ${collapse(lines)}`;
   }
@@ -5677,7 +5717,7 @@ function compareStrings(a, b) {
 function sha2562(text3) {
   return createHash3("sha256").update(text3).digest("hex");
 }
-var REDACTED_SNIPPET, IDENTITY_VERSION, MAX_SOURCE_BYTES, MATCH_KEY_VERSION, LINE_NUMBER_PREFIX, CREDENTIAL_RULE;
+var REDACTED_SNIPPET, IDENTITY_VERSION, MAX_SOURCE_BYTES, LF_COUNTED_TOOLS, LONE_CR, MATCH_KEY_VERSION, LINE_NUMBER_PREFIX, CREDENTIAL_RULE;
 var init_findingIdentity = __esm({
   "src/fingerprint/findingIdentity.ts"() {
     "use strict";
@@ -5686,6 +5726,8 @@ var init_findingIdentity = __esm({
     REDACTED_SNIPPET = "requires login";
     IDENTITY_VERSION = 1;
     MAX_SOURCE_BYTES = 8 * 1024 * 1024;
+    LF_COUNTED_TOOLS = /* @__PURE__ */ new Set(["semgrep"]);
+    LONE_CR = /\r(?!\n)/;
     MATCH_KEY_VERSION = 1;
     LINE_NUMBER_PREFIX = { bandit: /^\d+ /, gosec: /^\d+: / };
     CREDENTIAL_RULE = /(^|[^a-z])(secrets?|passwords?|passwd|pwd|credentials?|api[-_]?keys?|private[-_]?keys?|access[-_]?keys?|aws[-_]?keys?|hardcoded[-_ ]?(passwords?|secrets?|credentials?|keys?|tokens?))([^a-z]|$)/i;
@@ -22307,9 +22349,9 @@ function isScannedTarget(rel2, exclusions) {
 }
 async function sizesOver(root, rels, limit) {
   const out = [];
-  const BATCH2 = 64;
-  for (let i = 0; i < rels.length; i += BATCH2) {
-    const batch = rels.slice(i, i + BATCH2);
+  const BATCH3 = 64;
+  for (let i = 0; i < rels.length; i += BATCH3) {
+    const batch = rels.slice(i, i + BATCH3);
     const sizes = await Promise.all(
       batch.map(async (rel2) => {
         try {
@@ -22795,6 +22837,38 @@ function isComment(text3, lang) {
   if ((lang === "py" || lang === "rb" || lang === "php") && t.startsWith("#") && !t.startsWith("#[")) return true;
   return false;
 }
+function codeAfterComments(piece, lang) {
+  let t = piece.trim();
+  for (let turn = 0; turn < piece.length + 1; turn += 1) {
+    if (t === "") return null;
+    if (!isComment(t, lang)) return t;
+    if (t.startsWith("/*") || t.startsWith("*") && !t.startsWith("*/")) {
+      const end = t.indexOf("*/", t.startsWith("/*") ? 2 : 0);
+      if (end < 0) return null;
+      t = t.slice(end + 2).trim();
+      continue;
+    }
+    if (t.startsWith("*/")) {
+      t = t.slice(2).trim();
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+function codeReadings(text3, lang) {
+  const out = isComment(text3, lang) ? [] : [text3];
+  const pieces = OTHER_BREAKS.test(text3) ? text3.split(OTHER_BREAKS) : [text3];
+  for (const piece of pieces) {
+    if (!isComment(piece, lang)) {
+      if (piece !== text3 && piece.trim() !== "") out.push(piece);
+      continue;
+    }
+    const code = codeAfterComments(piece, lang);
+    if (code !== null) out.push(code);
+  }
+  return out;
+}
 function countAssertions(text3, lang) {
   let n = 0;
   for (const line of text3.split(/\r?\n/)) {
@@ -22868,10 +22942,14 @@ function detectTestWeakening(changes) {
     const lang = languageOf(c.path);
     if (lang === null) continue;
     if (!isTest && lang !== "rs") continue;
-    const removedTest = c.removed.some((l) => !isComment(l.text, lang) && JS_TEST_DECL.test(l.text));
+    const removedTest = c.removed.some((l) => codeReadings(l.text, lang).some((code) => JS_TEST_DECL.test(code)));
     for (const added of c.added) {
-      if (isComment(added.text, lang)) continue;
-      const marker = MARKERS[lang].find((m) => m.re.test(added.text));
+      const readings = codeReadings(added.text, lang);
+      let marker;
+      for (const code of readings) {
+        marker = MARKERS[lang].find((m) => m.re.test(code));
+        if (marker !== void 0) break;
+      }
       if (marker === void 0) continue;
       if (lang === "rs" && !isTest && marker.rule !== "test-skipped") continue;
       if (marker.rule === "test-todo-replaced" && !removedTest) continue;
@@ -22960,7 +23038,7 @@ function scriptFindings(c) {
   }
   return out;
 }
-var TEST_INTEGRITY_TOOL, NOT_TESTS, JS_CALLEE, NAMED_DECLARATION, MARKERS, ASSERTIONS, JS_TEST_DECL, TEST_SCRIPT, ALWAYS_PASSES, NO_OP, ASK;
+var TEST_INTEGRITY_TOOL, NOT_TESTS, JS_CALLEE, NAMED_DECLARATION, MARKERS, ASSERTIONS, JS_TEST_DECL, OTHER_BREAKS, TEST_SCRIPT, ALWAYS_PASSES, NO_OP, ASK;
 var init_detect = __esm({
   "src/testintegrity/detect.ts"() {
     "use strict";
@@ -23016,6 +23094,7 @@ var init_detect = __esm({
       rb: /\bexpect\s*[({]|\.should\b|\bassert\w*\b|\brefute\w*\b/g
     };
     JS_TEST_DECL = /\b(?:it|test)\s*\(/;
+    OTHER_BREAKS = new RegExp(`[${String.fromCharCode(13, 8232, 8233, 133)}]`);
     TEST_SCRIPT = /^(?:tests?|ci|check|verify)(?:[:._-].*)?$|^.*[:._-]tests?(?:[:._-].*)?$/i;
     ALWAYS_PASSES = /--pass-?with-?no-?tests\b|\|\|\s*(?:true\b|exit\s+0\b|:|echo\b)|;\s*exit\s+0\b/i;
     NO_OP = /^\s*(?:echo\b[^|&;]*|exit\s+0|true|:)\s*$/;
@@ -23486,6 +23565,14 @@ function packageDocOf(lines, raw, firstCode) {
   if (first === void 0 || first.start !== first.marker.length) return null;
   return { from, to: firstCode };
 }
+function countRemoved(removed, lang, into) {
+  for (const r of removed) {
+    const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
+    const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
+    const lexed = readLine(text3, LEXERS[lang], CODE).read;
+    for (const h of hitsOn(text3, lexed, lang)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
+  }
+}
 function detectSuppressions(files) {
   const counts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings = [];
@@ -23493,13 +23580,7 @@ function detectSuppressions(files) {
   const carried = /* @__PURE__ */ new Map();
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
-    if (lang === null) continue;
-    for (const r of f.removed) {
-      const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
-      const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
-      const lexed = readLine(text3, LEXERS[lang], CODE).read;
-      for (const h of hitsOn(text3, lexed, lang)) carried.set(keyOf(h, text3), (carried.get(keyOf(h, text3)) ?? 0) + 1);
-    }
+    if (lang !== null) countRemoved(f.removed, lang, carried);
   }
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
@@ -23516,25 +23597,35 @@ function detectSuppressions(files) {
     const leadingUntil = firstSubstance(lines, raw);
     const doc = packageDocOf(lines, raw, leadingUntil);
     const testFile = isTestFile(f.path);
+    const own2 = /* @__PURE__ */ new Map();
+    countRemoved(f.removedOwn ?? [], lang, own2);
     for (const a of f.added) {
       const idx = a.line - 1;
       const text3 = raw[idx];
       const lexed = lines[idx];
       const crlf = a.text.endsWith("\r") ? a.text.slice(0, -1) : a.text;
       const addedText = a.line === 1 ? withoutBom(crlf) : crlf;
-      if (text3 === void 0 || lexed === void 0 || text3 !== addedText) continue;
-      const hits = hitsOn(text3, lexed, lang);
+      const agree = text3 !== void 0 && lexed !== void 0 && text3 === addedText;
+      const lineText = agree ? text3 : addedText;
+      const lineLexed = agree ? lexed : readLine(addedText, LEXERS[lang], CODE).read;
+      const hits = hitsOn(lineText, lineLexed, lang);
       for (const h of hits) {
-        const what = readHit(h, text3, { leading: idx < leadingUntil, packageDoc: doc !== null && idx >= doc.from && idx < doc.to }, testFile);
+        const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
-        const key = keyOf(h, text3);
+        const key = keyOf(h, lineText);
+        const mine = own2.get(key) ?? 0;
+        if (mine > 0) {
+          own2.set(key, mine - 1);
+          counts.carried += 1;
+          continue;
+        }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
           counts.carried += 1;
           continue;
         }
-        const reasoned = sameLineReason(text3, lexed, hits, h) || aboveReason(lines, raw, idx, lang);
+        const reasoned = sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang);
         const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
         counts.added += 1;
         if (outcome === "named") counts.named += 1;
@@ -45430,14 +45521,14 @@ function isValidJWT2(jwt2, alg) {
     if (!header)
       return false;
     const base643 = header.replace(/-/g, "+").replace(/_/g, "/").padEnd(header.length + (4 - header.length % 4) % 4, "=");
-    const decoded = JSON.parse(atob(base643));
-    if (typeof decoded !== "object" || decoded === null)
+    const decoded2 = JSON.parse(atob(base643));
+    if (typeof decoded2 !== "object" || decoded2 === null)
       return false;
-    if ("typ" in decoded && decoded?.typ !== "JWT")
+    if ("typ" in decoded2 && decoded2?.typ !== "JWT")
       return false;
-    if (!decoded.alg)
+    if (!decoded2.alg)
       return false;
-    if (alg && decoded.alg !== alg)
+    if (alg && decoded2.alg !== alg)
       return false;
     return true;
   } catch {
@@ -56222,46 +56313,123 @@ async function showAt(cwd, rev, path3, run2 = git) {
   if (r.exitCode !== 0 || r.stdout.length > MAX_TEXT_BYTES) return null;
   return r.stdout;
 }
-async function textAfter(cwd, target, path3, run2 = git) {
-  if (target.kind === "commit") return showAt(cwd, target.sha, path3, run2);
-  if (target.kind === "index") return showAt(cwd, "", path3, run2);
-  const r = readProjectText(cwd, path3, MAX_TEXT_BYTES);
-  return r.status === "ok" ? r.text : null;
+function passGit(opts) {
+  const run2 = opts.git;
+  if (run2 === void 0) return { run: git, bytes: opts.gitBytes ?? gitBytes };
+  const through = async (cwd, args) => {
+    const r = await run2(cwd, args);
+    return { exitCode: r.exitCode, stdout: Buffer.from(r.stdout, "utf8"), stderr: r.stderr };
+  };
+  return { run: run2, bytes: opts.gitBytes ?? through };
 }
-async function readChangeSet(cwd, base2, target, member) {
-  const r = await git(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", ...diffRange(base2, target), "--"]);
+function decoded(bytes) {
+  const text3 = decodeText(bytes);
+  const utf8 = bytes.toString("utf8");
+  return { text: text3, utf16: text3 !== (utf8.charCodeAt(0) === 65279 ? utf8.slice(1) : utf8) };
+}
+async function showDecoded(cwd, rev, path3, bytes) {
+  const r = await bytes(cwd, ["show", "--no-textconv", `${rev}:./${path3}`]);
+  if (r.exitCode !== 0 || r.stdout.length > MAX_TEXT_BYTES) return null;
+  return decoded(r.stdout);
+}
+async function afterDecoded(cwd, target, path3, bytes) {
+  if (target.kind === "commit") return showDecoded(cwd, target.sha, path3, bytes);
+  if (target.kind === "index") return showDecoded(cwd, "", path3, bytes);
+  const r = readProjectBytes(cwd, path3, MAX_TEXT_BYTES);
+  return r.status === "ok" ? decoded(r.bytes) : null;
+}
+function mergeByCount(gitLines, bytesLines) {
+  const shown = /* @__PURE__ */ new Map();
+  for (const l of gitLines) shown.set(l.text.trim(), (shown.get(l.text.trim()) ?? 0) + 1);
+  const out = [...gitLines];
+  for (const l of bytesLines) {
+    const k = l.text.trim();
+    const n = shown.get(k) ?? 0;
+    if (n > 0) shown.set(k, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+function holdsIdentEdit(bytes) {
+  for (const m of bytes.toString("latin1").matchAll(IDENT_SPAN)) if (!SMUDGED.test(m[1] ?? "")) return true;
+  return false;
+}
+async function worktreeBytes(cwd, changed, inPass, run2, cap) {
+  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], notes: [], error: null };
+  const idents = await run2(cwd, ["ls-files", "-z", "--cached", "--", ":(attr:ident)"]);
+  if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
+  const listed2 = new Set(changed);
+  const unchanged = splitNul(idents.stdout).filter((p) => !listed2.has(p) && inPass(p));
+  for (const p of unchanged.slice(0, cap)) {
+    const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
+    if (b.status === "ok" && holdsIdentEdit(b.bytes)) out.unlisted.push(p);
+  }
+  if (unchanged.length > cap) {
+    out.notes.push(`${unchanged.length - cap} more file(s) with the ident attribute past the first ${cap} were not read as their bytes`);
+  }
+  for (const p of out.unlisted) out.read.add(p);
+  for (let i = 0; i < changed.length; i += BATCH2) {
+    const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "--", ...changed.slice(i, i + BATCH2)]);
+    if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
+    const f = r.stdout.split("\0");
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] !== "unspecified" && f[j + 2] !== "unset") out.read.add(f[j] ?? "");
+  }
+  return out;
+}
+async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap = MAX_FILES) {
+  const run2 = pg.run;
+  const r = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", ...diffRange(base2, target), "--"]);
   if (r.exitCode !== 0) {
-    throw new Error(`git diff could not list the changes: ${r.stderr.split(/\r?\n/).find((l) => l.trim() !== "") ?? `exit ${r.exitCode}`}`);
+    throw new Error(`git diff could not list the changes: ${firstLineOf(r)}`);
   }
   const listed2 = parseNameStatus(r.stdout);
   if (target.kind === "worktree" && target.untracked) {
-    const u = await git(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]);
+    const u = await run2(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]);
     if (u.exitCode === 0) for (const path3 of splitNul(u.stdout)) listed2.push({ status: "added", path: path3, untracked: true });
   }
   const notes = [];
   if (target.kind === "worktree" && target.untracked) {
-    const cut = await pairUntrackedMoves(cwd, base2, listed2);
+    const cut = await pairUntrackedMoves(cwd, base2, listed2, run2);
     if (cut !== null) notes.push(cut);
   }
   const relevant = listed2.filter(
     (l) => (isRelevantPath(l.path) || l.oldPath !== void 0 && isRelevantPath(l.oldPath)) && (member === void 0 || member(l.path) || l.oldPath !== void 0 && member(l.oldPath))
   );
+  const unread = [];
+  const gaps = [];
+  let asBytes = /* @__PURE__ */ new Set();
+  if (target.kind === "worktree") {
+    const changed = relevant.filter((l) => l.status !== "deleted" && l.untracked !== true).map((l) => l.path);
+    const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === void 0 || member(p)), run2, cap);
+    if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
+    notes.push(...wb.notes);
+    for (const path3 of wb.unlisted) relevant.push({ status: "modified", path: path3, unlisted: true });
+    asBytes = wb.read;
+  }
   const changes = [];
-  for (const l of relevant.slice(0, MAX_FILES)) {
-    const before = l.status === "added" ? null : await showAt(cwd, base2, l.oldPath ?? l.path);
+  for (const l of relevant.slice(0, cap)) {
+    const b = l.status === "added" ? null : await showDecoded(cwd, base2, l.oldPath ?? l.path, pg.bytes);
+    const before = b?.text ?? null;
     if (l.status === "deleted") {
       changes.push({ status: "deleted", path: l.path, added: [], removed: [], before, after: null });
       continue;
     }
-    const after2 = await textAfter(cwd, target, l.path);
-    let lines;
+    const a = await afterDecoded(cwd, target, l.path, pg.bytes);
+    const after2 = a?.text ?? null;
+    let lines = { added: [], removed: [] };
     if (l.untracked === true && after2 !== null) {
       lines = l.oldPath !== void 0 && before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
-    } else {
+    } else if (l.unlisted !== true) {
       const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
-      const d = await git(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--relative", ...diffRange(base2, target), "--", ...paths]);
+      const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-M", "--relative", ...diffRange(base2, target), "--", ...paths]);
+      if (d.exitCode !== 0) unread.push(`git diff could not read ${l.path}: ${firstLineOf(d)}`);
       lines = d.exitCode === 0 ? parseUnifiedZero(d.stdout) : { added: [], removed: [] };
     }
+    if (l.untracked !== true && after2 !== null && (asBytes.has(l.path) || a?.utf16 === true || b?.utf16 === true)) {
+      const raw = before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
+      lines = { added: mergeByCount(lines.added, raw.added), removed: mergeByCount(lines.removed, raw.removed) };
+    }
+    if (l.unlisted === true && lines.added.length === 0 && lines.removed.length === 0) continue;
     changes.push({
       status: l.status,
       path: l.path,
@@ -56271,7 +56439,7 @@ async function readChangeSet(cwd, base2, target, member) {
       after: after2
     });
   }
-  return { changes, skipped: Math.max(0, relevant.length - MAX_FILES), notes };
+  return { changes, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
 }
 function numbered(text3) {
   return text3.split(/\r?\n/).map((line, i) => ({ line: i + 1, text: line }));
@@ -56358,13 +56526,13 @@ function pairMoves(oldTexts, fresh) {
   for (const f of news) if (!pairs.has(f.path)) search2(f, old, f.name);
   return { pairs, capped: cut.size };
 }
-async function pairUntrackedMoves(cwd, base2, listed2) {
+async function pairUntrackedMoves(cwd, base2, listed2, run2) {
   const deleted = listed2.filter((l) => l.status === "deleted" && isRelevantPath(l.path)).slice(0, MAX_FILES);
   const fresh = listed2.filter((l) => l.untracked === true && isRelevantPath(l.path)).slice(0, MAX_FILES);
   if (deleted.length === 0 || fresh.length === 0) return null;
   const oldTexts = /* @__PURE__ */ new Map();
   for (const d of deleted) {
-    const text3 = await showAt(cwd, base2, d.path);
+    const text3 = await showAt(cwd, base2, d.path, run2);
     if (text3 !== null) oldTexts.set(d.path, text3);
   }
   const freshTexts = [];
@@ -56387,13 +56555,15 @@ async function pairUntrackedMoves(cwd, base2, listed2) {
   return capped > 0 ? `the search for moved test files stopped after ${MAX_PAIR_COMPARISONS} comparisons: ${capped} untracked file(s) were not compared with every deleted one (a file moved unchanged is still paired)` : null;
 }
 async function runTestIntegrityCheck(cwd, opts) {
+  const pg = passGit(opts);
+  const cap = opts.maxFiles ?? MAX_FILES;
   const fail6 = (reason) => ({
     toolRun: { name: TEST_INTEGRITY_TOOL, status: "failed", reason },
     missing: [TEST_INTEGRITY_TOOL],
     findings: []
   });
   const label2 = opts.label ?? opts.base;
-  const from = await mergeBase(cwd, opts.base, opts.head ?? "HEAD");
+  const from = await mergeBase(cwd, opts.base, opts.head ?? "HEAD", pg.run);
   if (from === null) {
     if (await resolveCommit(cwd, opts.base) === null) return fail6(`${label2} names no commit: the change could not be read`);
     return {
@@ -56408,16 +56578,20 @@ async function runTestIntegrityCheck(cwd, opts) {
   }
   let read3;
   try {
-    read3 = await readChangeSet(cwd, from, opts.target, opts.member);
+    read3 = await readChangeSet(cwd, from, opts.target, opts.member, pg, cap);
   } catch (e) {
     return fail6(e instanceof Error ? e.message : String(e));
   }
-  if (read3.changes.length === 0) return null;
+  if (read3.changes.length === 0 && read3.gaps.length === 0) return null;
   const findings = detectTestWeakening(read3.changes);
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
+  const unreadMore = read3.unread.length - UNREAD_NAMED;
   const notes = [
     ...read3.notes,
-    ...read3.skipped > 0 ? [`${read3.skipped} more changed test file(s) past the first ${MAX_FILES} were not read`] : []
+    ...read3.skipped > 0 ? [`${read3.skipped} more changed test file(s) past the first ${cap} were not read`] : [],
+    ...read3.unread.slice(0, UNREAD_NAMED),
+    ...unreadMore > 0 ? [`git diff could not read ${unreadMore} more changed test file(s)`] : [],
+    ...read3.gaps
   ];
   return {
     toolRun: {
@@ -56425,33 +56599,106 @@ async function runTestIntegrityCheck(cwd, opts) {
       status: "ok",
       reason: [`compared ${read3.changes.length} changed test file(s) and manifest(s) from ${from.slice(0, 12)} to ${where}`, ...notes].join("; ")
     },
-    missing: read3.skipped > 0 ? [TEST_INTEGRITY_TOOL] : [],
+    missing: read3.skipped > 0 || read3.unread.length > 0 || read3.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings
   };
 }
 function firstLineOf(r) {
   return r.stderr.split(/\r?\n/).find((l) => l.trim() !== "") ?? `exit ${r.exitCode}`;
 }
-async function readSuppressionChanges(cwd, from, target, member, run2, cap) {
+function parseNumstat(stdout) {
+  const parts = stdout.split("\0");
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(parts[i] ?? "");
+    if (m === null) continue;
+    const binary = m[1] === "-" && m[2] === "-";
+    if (m[3] === "") {
+      out.push({ binary, oldPath: parts[i + 1] ?? "", path: parts[i + 2] ?? "" });
+      i += 2;
+    } else {
+      out.push({ binary, path: m[3] ?? "" });
+    }
+  }
+  return out;
+}
+async function binaryJudged(cwd, range, wanted, run2, notes) {
+  const failed = (r, left) => {
+    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
+  };
+  const numstat = await run2(cwd, ["diff", "-z", "--numstat", "-M", "--relative", "--no-ext-diff", "--no-textconv", ...range, "--"]);
+  if (numstat.exitCode !== 0) {
+    failed(numstat, "none of them was read");
+    return { candidates: [], changed: null };
+  }
+  const entries3 = parseNumstat(numstat.stdout).filter((e) => wanted(e.path));
+  const picked = entries3.filter((e) => e.binary);
+  const out = [];
+  for (let i = 0; i < picked.length; i += BATCH2) {
+    const specs = picked.slice(i, i + BATCH2).flatMap((e) => e.oldPath !== void 0 ? [e.oldPath, e.path] : [e.path]).map((p) => `:(literal)${p}`);
+    const asText = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", "--no-textconv", "--text", "-G", PICKAXE_ERE, ...range, "--", ...specs]);
+    if (asText.exitCode !== 0) {
+      failed(asText, i === 0 ? "none of them was read" : `${picked.length - i} of them were not read`);
+      break;
+    }
+    for (const e of parseNameStatus(asText.stdout)) if (e.status !== "deleted") out.push({ ...e, ownCarry: true });
+  }
+  return { candidates: out, changed: entries3.map((e) => e.path) };
+}
+async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
+  const run2 = pg.run;
   const range = diffRange(from, target);
   const listing = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", "--no-textconv", "-G", PICKAXE_ERE, ...range, "--"]);
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
   const wanted = (p) => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p) && (member === void 0 || member(p));
   const listed2 = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || l.oldPath !== void 0 && wanted(l.oldPath));
-  const files = [];
   const notes = [];
-  let unread = 0;
-  for (const l of listed2.slice(0, cap)) {
-    const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
-    const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--relative", ...range, "--", ...paths]);
-    if (d.exitCode !== 0) {
-      unread += 1;
-      continue;
+  const judgedBinary = await binaryJudged(cwd, range, wanted, run2, notes);
+  listed2.push(...judgedBinary.candidates);
+  let asBytes = /* @__PURE__ */ new Set();
+  if (target.kind === "worktree") {
+    const wb = await worktreeBytes(cwd, judgedBinary.changed ?? [], wanted, run2, cap);
+    if (judgedBinary.changed === null) {
+      notes.push("the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions");
     }
-    const lines = parseUnifiedZero(d.stdout);
+    if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
+    notes.push(...wb.notes);
+    asBytes = wb.read;
+    const inListing = new Set(listed2.map((l) => l.path));
+    for (const path3 of asBytes) if (!inListing.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
+  }
+  const files = [];
+  let unread = 0;
+  let kept = 0;
+  for (const l of listed2.slice(0, cap)) {
+    let lines = { added: [], removed: [] };
+    if (l.unlisted !== true) {
+      const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
+      const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-M", "--relative", ...range, "--", ...paths]);
+      if (d.exitCode !== 0) {
+        unread += 1;
+        continue;
+      }
+      lines = parseUnifiedZero(d.stdout);
+    }
+    const removed = l.ownCarry === true ? [] : lines.removed;
+    let own2 = l.ownCarry === true ? lines.removed : [];
+    let bytesText = null;
+    if (asBytes.has(l.path) && l.status !== "deleted") {
+      const t = readProjectBytes(cwd, l.path, MAX_TEXT_BYTES);
+      if (t.status === "ok") {
+        bytesText = decoded(t.bytes).text;
+        const before = l.status === "added" ? null : await showDecoded(cwd, from, l.oldPath ?? l.path, pg.bytes);
+        const raw = before !== null ? lineChanges(before.text, bytesText) : { added: numbered(bytesText), removed: [] };
+        own2 = [...own2, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
+        lines = { added: mergeByCount(lines.added, raw.added), removed: lines.removed };
+      }
+    }
     const judged = l.status !== "deleted" && lines.added.some((a) => mayHoldSuppression(a.text));
-    const after2 = judged ? await textAfter(cwd, target, l.path, run2) : null;
-    files.push({ path: l.path, added: judged ? lines.added : [], removed: lines.removed, after: after2 });
+    if (l.unlisted === true && !judged) continue;
+    if (l.unlisted === true) kept += 1;
+    const after2 = judged ? bytesText ?? (await afterDecoded(cwd, target, l.path, pg.bytes))?.text ?? null : null;
+    files.push({ path: l.path, added: judged ? lines.added : [], removed, ...own2.length > 0 ? { removedOwn: own2 } : {}, after: after2 });
   }
   if (listed2.length > cap) notes.push(`${listed2.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
   let fresh = 0;
@@ -56474,7 +56721,8 @@ async function readSuppressionChanges(cwd, from, target, member, run2, cap) {
       if (untracked2.length > cap) notes.push(`${untracked2.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
     }
   }
-  return { files, empty: listed2.length === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
+  const listedByGit = listed2.filter((l) => l.unlisted !== true).length;
+  return { files, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
 }
 function suppressionSummary(c, from, where) {
   const head = `read ${c.files} changed file(s) with a suppression token from ${from.slice(0, 12)} to ${where}`;
@@ -56488,7 +56736,8 @@ function suppressionSummary(c, from, where) {
   return `${head}: ${c.added} suppression(s) added \u2014 ${parts.join(", ")}${carried}`;
 }
 async function runSuppressionCheck(cwd, opts) {
-  const run2 = opts.git ?? git;
+  const pg = passGit(opts);
+  const run2 = pg.run;
   const label2 = opts.label ?? opts.base;
   const head = opts.head ?? "HEAD";
   const skipped2 = (reason, notes2) => ({
@@ -56501,7 +56750,7 @@ async function runSuppressionCheck(cwd, opts) {
     const why = await resolveCommit(cwd, opts.base) === null ? `${label2} names no commit` : `no merge base of ${label2} and ${head} in this clone`;
     return skipped2(`${why}: the change was not read for suppressions`, []);
   }
-  const read3 = await readSuppressionChanges(cwd, from, opts.target, opts.member, run2, opts.maxFiles ?? MAX_FILES);
+  const read3 = await readSuppressionChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES);
   if ("error" in read3) {
     const note = `the change could not be listed for suppressions (${read3.error}): no file was read for them`;
     return skipped2(note, [note]);
@@ -56517,18 +56766,31 @@ async function runSuppressionCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, MAX_PAIR_COMPARISONS, baseName;
+var MAX_FILES, MAX_TEXT_BYTES, gitBytes, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
+    init_textEncoding();
+    init_gitSafety();
     init_projectFs();
     init_git();
     init_detect();
     init_suppressions();
     MAX_FILES = 500;
     MAX_TEXT_BYTES = 2 * 1024 * 1024;
+    gitBytes = async (cwd, args) => {
+      const r = await execGitBuffer(cwd, args);
+      if (r.failure?.code === "refused") return { exitCode: 126, stdout: Buffer.alloc(0), stderr: r.stderr };
+      if (r.status === null) return { exitCode: r.failure?.code === "not-found" ? 127 : 124, stdout: Buffer.alloc(0), stderr: r.failure?.message ?? "git could not be run" };
+      return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+    LOSSY_ATTRIBUTES = ["ident", "filter"];
+    IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
+    SMUDGED = /^ [0-9a-f]{40}(?:[0-9a-f]{24})? $/;
+    UNREAD_NAMED = 3;
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
+    BATCH2 = 100;
   }
 });
 
@@ -59500,22 +59762,22 @@ function checkRequirements(projectDir, starts, checkoutRoot = projectDir, opts =
       if (refuseFile(item, "unreadable", describeReadRefusal(got.reason))) break;
       continue;
     }
-    const decoded = decodeRequirements(got.bytes);
-    if (!decoded.ok) {
-      if (refuseFile(item, "encoding", decoded.detail)) break;
+    const decoded2 = decodeRequirements(got.bytes);
+    if (!decoded2.ok) {
+      if (refuseFile(item, "encoding", decoded2.detail)) break;
       continue;
     }
     const file2 = shown(abs);
     read3.push(file2);
-    const unusual = UNUSUAL.exec(decoded.text);
+    const unusual = UNUSUAL.exec(decoded2.text);
     if (unusual !== null) {
-      const line = decoded.text.slice(0, unusual.index).split(/\r\n|\r|\n/).length;
+      const line = decoded2.text.slice(0, unusual.index).split(/\r\n|\r|\n/).length;
       const code = unusual[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, "0");
       if (refuse({ file: file2, line, kind: "unusual character", detail: `U+${code}` })) break;
       continue;
     }
     let stop = false;
-    for (const { line, text: text3, commentAt } of logicalLines(decoded.text)) {
+    for (const { line, text: text3, commentAt } of logicalLines(decoded2.text)) {
       const verdict = judgeLine(text3, commentAt);
       if (!verdict.ok) {
         if (refuse({ file: file2, line, ...verdict.refusal })) {
@@ -89305,9 +89567,9 @@ var require_utils = __commonJS({
           const hex3 = input2.slice(i + 1, i + 3);
           if (isHexPair(hex3)) {
             const normalizedHex = hex3.toUpperCase();
-            const decoded = String.fromCharCode(parseInt(normalizedHex, 16));
-            if (decodeUnreserved && isUnreserved(decoded)) {
-              output2 += decoded;
+            const decoded2 = String.fromCharCode(parseInt(normalizedHex, 16));
+            if (decodeUnreserved && isUnreserved(decoded2)) {
+              output2 += decoded2;
             } else {
               output2 += "%" + normalizedHex;
             }
@@ -89327,9 +89589,9 @@ var require_utils = __commonJS({
           const hex3 = input2.slice(i + 1, i + 3);
           if (isHexPair(hex3)) {
             const normalizedHex = hex3.toUpperCase();
-            const decoded = String.fromCharCode(parseInt(normalizedHex, 16));
-            if (decoded !== "." && isUnreserved(decoded)) {
-              output2 += decoded;
+            const decoded2 = String.fromCharCode(parseInt(normalizedHex, 16));
+            if (decoded2 !== "." && isUnreserved(decoded2)) {
+              output2 += decoded2;
             } else {
               output2 += "%" + normalizedHex;
             }
@@ -89454,9 +89716,9 @@ var require_utils = __commonJS({
           const hex3 = input2.slice(i + 1, i + 3);
           if (isHexPair(hex3)) {
             const normalizedHex = hex3.toUpperCase();
-            const decoded = String.fromCharCode(parseInt(normalizedHex, 16));
-            if (isUnreserved(decoded)) {
-              output2 += decoded;
+            const decoded2 = String.fromCharCode(parseInt(normalizedHex, 16));
+            if (isUnreserved(decoded2)) {
+              output2 += decoded2;
             } else {
               output2 += "%" + normalizedHex;
             }
@@ -96450,9 +96712,9 @@ function relativeInProject(uri, baseId, rc) {
     const native = nativePath(uri);
     return native === void 0 ? void 0 : insideRoot(resolve27(native), root);
   }
-  const decoded = decode4(uri);
-  if (/[\u0000-\u001f\u007f]/.test(decoded)) return void 0;
-  const rel2 = decoded.replace(/\\/g, "/");
+  const decoded2 = decode4(uri);
+  if (/[\u0000-\u001f\u007f]/.test(decoded2)) return void 0;
+  const rel2 = decoded2.replace(/\\/g, "/");
   if (rel2.startsWith("/")) return insideRoot(resolve27(rel2), root);
   return insideRoot(resolve27(baseDirectory(baseId, rc, root), rel2), root);
 }
@@ -101518,14 +101780,14 @@ function encodedBlobs(text3, limit = Number.POSITIVE_INFINITY) {
     if (out.length >= limit) break;
     const run2 = m[0];
     if (!/[A-Z]/.test(run2) || !/[a-z]/.test(run2) || !/[0-9]/.test(run2)) continue;
-    const decoded = Buffer.from(run2.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    const decoded2 = Buffer.from(run2.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
     let printable = 0;
-    for (const ch of decoded) {
+    for (const ch of decoded2) {
       const code = ch.codePointAt(0) ?? 0;
       if (code >= 32 && code < 127 || code === 10 || code === 13 || code === 9) printable += 1;
     }
-    const isText = decoded.length > 0 && printable / decoded.length >= 0.9;
-    out.push({ index: m.index, length: run2.length, decodedText: isText ? decoded : null });
+    const isText = decoded2.length > 0 && printable / decoded2.length >= 0.9;
+    out.push({ index: m.index, length: run2.length, decodedText: isText ? decoded2 : null });
   }
   return out;
 }
@@ -128700,8 +128962,8 @@ function base64Literals(text3) {
   let tried = 0;
   for (const m of text3.matchAll(/[A-Za-z0-9+/]{16,}={0,2}/g)) {
     if ((tried += 1) > MAX_BASE64_LITERALS) break;
-    const decoded = decodeBase64(m[0]);
-    if (decoded !== void 0 && !decoded.includes("\uFFFD")) out.push(decoded);
+    const decoded2 = decodeBase64(m[0]);
+    if (decoded2 !== void 0 && !decoded2.includes("\uFFFD")) out.push(decoded2);
   }
   return out;
 }
@@ -129809,7 +130071,7 @@ function hereStringText(words) {
 }
 function textOutputOf(members2, feed = {}, end = members2.length) {
   let decodes = 0;
-  const decoded = (text3) => {
+  const decoded2 = (text3) => {
     let t = text3;
     for (let k = 0; k < decodes; k += 1) {
       const d = decodeBase64(t);
@@ -129822,12 +130084,12 @@ function textOutputOf(members2, feed = {}, end = members2.length) {
     const last = members2[i];
     if (last === void 0) return void 0;
     const lone = last.length === 1 ? last[0] : void 0;
-    if (feed.powershell === true && i === 0 && lone !== void 0 && lone.quoted) return decoded(lone.value);
+    if (feed.powershell === true && i === 0 && lone !== void 0 && lone.quoted) return decoded2(lone.value);
     const at = resolveCommand(last).index;
     const name = commandName(last[at]?.value ?? "");
     const args = withoutRedirections(last.slice(at + 1));
-    if (name === "echo") return decoded(args.filter((a, k) => !(k === 0 && /^-[neE]+$/.test(a))).join(" "));
-    if (name === "printf") return decoded(args[args.length - 1] ?? "");
+    if (name === "echo") return decoded2(args.filter((a, k) => !(k === 0 && /^-[neE]+$/.test(a))).join(" "));
+    if (name === "printf") return decoded2(args[args.length - 1] ?? "");
     if (!(name === "cat" && args.every((a) => a === "-") || name === "tee")) {
       const decoder2 = decoderOf(last);
       if (decoder2 === void 0) return decodes > 0 ? "opaque" : void 0;
@@ -129835,8 +130097,8 @@ function textOutputOf(members2, feed = {}, end = members2.length) {
       decodes += 1;
     }
     const here = hereStringText(last);
-    if (here !== void 0) return decoded(here);
-    if (feed.heredocs !== void 0 && feed.heredocs.length > 0) return decoded(feed.heredocs.join("\n"));
+    if (here !== void 0) return decoded2(here);
+    if (feed.heredocs !== void 0 && feed.heredocs.length > 0) return decoded2(feed.heredocs.join("\n"));
   }
   return decodes > 0 ? "opaque" : void 0;
 }
@@ -131434,36 +131696,8 @@ function assessReadings(readings, cut, now, deadline, where, source) {
   };
 }
 
-// src/hooks/textEncoding.ts
-var SAMPLE = 4096;
-function decodeUtf16(bytes, order) {
-  const even = bytes.length - bytes.length % 2;
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, even);
-  const le = order === "le" ? buf : Buffer.from(buf).swap16();
-  return le.toString("utf16le");
-}
-function utf16Order(bytes) {
-  const pairs = Math.floor(Math.min(bytes.length, SAMPLE) / 2);
-  if (pairs < 2) return null;
-  let evenNul = 0;
-  let oddNul = 0;
-  for (let p = 0; p < pairs; p += 1) {
-    if (bytes[2 * p] === 0) evenNul += 1;
-    if (bytes[2 * p + 1] === 0) oddNul += 1;
-  }
-  if (oddNul >= 0.4 * pairs && evenNul <= 0.05 * pairs) return "le";
-  if (evenNul >= 0.4 * pairs && oddNul <= 0.05 * pairs) return "be";
-  return null;
-}
-function decodeText(bytes) {
-  if (bytes[0] === 255 && bytes[1] === 254) return decodeUtf16(bytes.subarray(2), "le");
-  if (bytes[0] === 254 && bytes[1] === 255) return decodeUtf16(bytes.subarray(2), "be");
-  if (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return Buffer.from(bytes.subarray(3)).toString("utf8");
-  const order = utf16Order(bytes);
-  return order === null ? Buffer.from(bytes).toString("utf8") : decodeUtf16(bytes, order);
-}
-
 // src/cli.ts
+init_textEncoding();
 init_untrustedText();
 init_version();
 init_projectFs();
@@ -131821,6 +132055,7 @@ function metricsHuman(c, ctx) {
 }
 
 // src/metrics/metricFile.ts
+init_textEncoding();
 import { closeSync as closeSync3, constants as constants4, fstatSync as fstatSync3, openSync as openSync3, readSync as readSync3 } from "node:fs";
 var OPEN_FLAGS3 = constants4.O_RDONLY | (constants4.O_NONBLOCK ?? 0);
 function reasonOf(e) {

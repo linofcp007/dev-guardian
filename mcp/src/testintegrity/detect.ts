@@ -28,8 +28,9 @@
  *
  * Every rule but `test-focused` is medium: a skip can be legitimate (a flaky
  * test quarantined with a ticket, a platform the test cannot run on), so the
- * finding asks for the reason rather than calling it a defect. A comment line
- * is never read (`// it.only(` documents, it does not focus).
+ * finding asks for the reason rather than calling it a defect. A comment is
+ * never read (`// it.only(` documents, it does not focus) — but the code after
+ * one that ends on its line is ({@link codeReadings}).
  *
  * Pure: a change set in, findings out (`gitChanges.ts` builds the change set).
  */
@@ -211,11 +212,66 @@ const ASSERTIONS: Readonly<Record<Lang, RegExp>> = {
 const JS_TEST_DECL = /\b(?:it|test)\s*\(/;
 
 /** A comment line: never read as code. `#[` is Rust's attribute, never a comment. */
-function isComment(text: string, lang: Lang): boolean {
+export function isComment(text: string, lang: Lang): boolean {
   const t = text.trim();
   if (t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) return true;
   if ((lang === 'py' || lang === 'rb' || lang === 'php') && t.startsWith('#') && !t.startsWith('#[')) return true;
   return false;
+}
+
+/**
+ * What the languages a test is written in also end a line with, besides the LF git's diff splits on: a lone CR
+ * (JavaScript, Python, C#), U+2028 and U+2029 (JavaScript, C#) and NEL, U+0085 (C#). Built, never written literally.
+ */
+const OTHER_BREAKS = new RegExp(`[${String.fromCharCode(0x0d, 0x2028, 0x2029, 0x85)}]`);
+
+/**
+ * The code on a piece of a line {@link isComment} calls a comment: what follows the block comments that close on it
+ * (`/* x *\/ code`, repeated; a JSDoc line's ` * … *\/ code`; a leading `*\/`), or null when the rest is comment too.
+ */
+function codeAfterComments(piece: string, lang: Lang): string | null {
+  let t = piece.trim();
+  // Each turn strips one comment off the front, so a line ends the loop; the bound is for the reader.
+  for (let turn = 0; turn < piece.length + 1; turn += 1) {
+    if (t === '') return null;
+    if (!isComment(t, lang)) return t;
+    if (t.startsWith('/*') || (t.startsWith('*') && !t.startsWith('*/'))) {
+      // `/*/` opens a comment and does not close it: the search starts after the opener.
+      const end = t.indexOf('*/', t.startsWith('/*') ? 2 : 0);
+      if (end < 0) return null;
+      t = t.slice(end + 2).trim();
+      continue;
+    }
+    if (t.startsWith('*/')) {
+      t = t.slice(2).trim();
+      continue;
+    }
+    return null; // a line comment: the rest of the line is comment
+  }
+  return null;
+}
+
+/**
+ * Every text of an added or removed line the markers read: the line itself whenever {@link isComment} reads it as
+ * code (today's reading, always first), and, for each piece another line break of the language starts
+ * ({@link OTHER_BREAKS}) and for a line that starts with a comment, the code after the comments that close on it.
+ * Only ever ADDS readings to today's: a comment that ends on its line no longer hides the code after it. Louder in a
+ * language whose lone CR ends no comment (Go, Ruby). `countAssertions` keeps {@link isComment}: a reading that
+ * counted an assertion after a comment would refill the count a removed assertion left — another way to make a
+ * weakened test read as unchanged.
+ */
+export function codeReadings(text: string, lang: Lang): string[] {
+  const out = isComment(text, lang) ? [] : [text];
+  const pieces = OTHER_BREAKS.test(text) ? text.split(OTHER_BREAKS) : [text];
+  for (const piece of pieces) {
+    if (!isComment(piece, lang)) {
+      if (piece !== text && piece.trim() !== '') out.push(piece);
+      continue;
+    }
+    const code = codeAfterComments(piece, lang);
+    if (code !== null) out.push(code);
+  }
+  return out;
 }
 
 /** The assertions in `text` — comment lines left out. */
@@ -322,10 +378,14 @@ export function detectTestWeakening(changes: readonly ChangedFile[]): Finding[] 
     if (lang === null) continue;
     // `#[ignore]` marks a test wherever it is written; every other marker only in a test file.
     if (!isTest && lang !== 'rs') continue;
-    const removedTest = c.removed.some((l) => !isComment(l.text, lang) && JS_TEST_DECL.test(l.text));
+    const removedTest = c.removed.some((l) => codeReadings(l.text, lang).some((code) => JS_TEST_DECL.test(code)));
     for (const added of c.added) {
-      if (isComment(added.text, lang)) continue;
-      const marker = MARKERS[lang].find((m) => m.re.test(added.text));
+      const readings = codeReadings(added.text, lang);
+      let marker: Marker | undefined;
+      for (const code of readings) {
+        marker = MARKERS[lang].find((m) => m.re.test(code));
+        if (marker !== undefined) break;
+      }
       if (marker === undefined) continue;
       if (lang === 'rs' && !isTest && marker.rule !== 'test-skipped') continue;
       if (marker.rule === 'test-todo-replaced' && !removedTest) continue;
