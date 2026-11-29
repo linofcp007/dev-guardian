@@ -1330,6 +1330,7 @@ function neutraliseListing(entries3, env) {
   const vars = {};
   const notApplied = /* @__PURE__ */ new Set();
   const drivers = /* @__PURE__ */ new Set();
+  const filterKeys = [];
   const notRunKeys = /* @__PURE__ */ new Set();
   const extraHeaders = /* @__PURE__ */ new Set();
   let credentials = false;
@@ -1367,12 +1368,21 @@ function neutraliseListing(entries3, env) {
     const value = mine ?? neutralValue(key, env);
     config2.push([key, value]);
     const filter = FILTER_KEY.exec(key);
-    if (filter?.[1] !== void 0 && mine === null) {
-      drivers.add(filter[1]);
-      notRunKeys.add(key);
+    if (filter?.[1] !== void 0) {
+      filterKeys.push([key, filter[1]]);
+      if (mine === null) drivers.add(filter[1]);
     }
   }
   for (const driver of drivers) config2.push([`filter.${driver}.required`, "false"]);
+  const applied = (driver, name) => {
+    const key = `filter.${driver}.${name}`;
+    return trustedValue(key) ?? (untrusted.some((e) => e.key === key) ? "" : null);
+  };
+  const runs = (driver) => {
+    const process5 = applied(driver, "process");
+    return process5 !== null ? process5 !== "" : (applied(driver, "clean") ?? "") !== "";
+  };
+  for (const [key, driver] of filterKeys) if (!runs(driver)) notRunKeys.add(key);
   const filtersDefined = /* @__PURE__ */ new Set();
   for (const { key } of entries3) {
     const driver = FILTER_KEY.exec(key)?.[1];

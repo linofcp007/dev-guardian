@@ -448,7 +448,8 @@ export interface TrackedChanges {
  * Only when the repository's own configuration names a driver dev-guardian
  * does not run ({@link GitResult.filtersNotRun}, from 3.18's own call): no
  * git call is added otherwise — a filter of the user's own configuration
- * (Git LFS installed globally, or Git for Windows' system one) runs, as git
+ * (Git LFS installed globally, or Git for Windows' system one; a `process` of
+ * the user's own whatever the repository's clean / smudge say) runs, as git
  * ran it when the index was written, and its files are left to 3.18's
  * listing. Then the cost is one `ls-files` and one `ls-tree -r`, and one
  * `hash-object` per command line of such files (`runners/argBatches.ts`),
@@ -457,8 +458,14 @@ export interface TrackedChanges {
  * Limits, none of them quieter than 3.18: a driver defined nowhere is looked
  * for only when the repository's configuration also names one it does not
  * run (to know otherwise takes the attribute listing on every pass of every
- * repository), else its files get 3.18's answer; such a file whose bytes
- * differ from HEAD's only by git's own end-of-line conversion is listed; a
+ * repository), else its files get 3.18's answer; a driver the user's
+ * configuration and the repository's both define with different commands
+ * counts as run, though the user's git wrote the index with the repository's
+ * (local beats global), so its files keep 3.18's answer and its flip; such a
+ * file whose bytes differ from HEAD's only by git's own end-of-line
+ * conversion is listed (with `core.autocrlf`, Git for Windows' default, a
+ * text file whose line ends are not HEAD's: a secret committed in it is then
+ * reported from the working tree too); a
  * driver of the user's own whose name a pathspec cannot hold (anything but
  * letters, digits, `-` and `_`) cannot be left out, and its files are
  * compared by their bytes too.
