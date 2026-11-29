@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5328479, sha256: "b7e7daa5963906207d6ba798ac4e3fbf074dda418aaad3bf2cef55239344a153" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5329513, sha256: "f0a03fa237bb4a533fa4dc5e8b08b3d630bbf4ba7cfaa396cfc06c5c94ba7120" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
@@ -417,6 +417,7 @@ function neutraliseListing(entries, env) {
   const vars = {};
   const notApplied = /* @__PURE__ */ new Set();
   const drivers = /* @__PURE__ */ new Set();
+  const notRunKeys = /* @__PURE__ */ new Set();
   const extraHeaders = /* @__PURE__ */ new Set();
   let credentials = false;
   const trustedValue = (key) => {
@@ -453,9 +454,17 @@ function neutraliseListing(entries, env) {
     const value = mine ?? neutralValue(key, env);
     config.push([key, value]);
     const filter = FILTER_KEY.exec(key);
-    if (filter?.[1] !== void 0 && mine === null) drivers.add(filter[1]);
+    if (filter?.[1] !== void 0 && mine === null) {
+      drivers.add(filter[1]);
+      notRunKeys.add(key);
+    }
   }
   for (const driver of drivers) config.push([`filter.${driver}.required`, "false"]);
+  const filtersRun = /* @__PURE__ */ new Set();
+  for (const { key } of entries) {
+    const driver = FILTER_KEY.exec(key)?.[1];
+    if (driver !== void 0 && !drivers.has(driver)) filtersRun.add(driver);
+  }
   for (const key of extraHeaders) {
     config.push([key, ""]);
     for (const e of trusted) {
@@ -468,7 +477,14 @@ function neutraliseListing(entries, env) {
       if (CREDENTIAL_HELPER.test(e.key) && e.value !== null) config.push([e.key, e.value]);
     }
   }
-  return { config, vars, notApplied: [...notApplied].sort(), probeSeen };
+  return {
+    config,
+    vars,
+    notApplied: [...notApplied].sort(),
+    probeSeen,
+    filtersNotRun: [...notRunKeys].sort(),
+    filtersRun: [...filtersRun].sort()
+  };
 }
 function probeArgs(dir) {
   return ["-c", "safe.directory=*", "-C", dir, "config", "--includes", "--show-scope", "-z", "--get-regexp", COMMAND_KEYS_REGEX];
@@ -501,6 +517,8 @@ function combine(probes, env, platform) {
   const config = [...base.config];
   const vars = { ...base.vars };
   const notApplied = /* @__PURE__ */ new Set();
+  const filtersNotRun = /* @__PURE__ */ new Set();
+  const filtersRun = /* @__PURE__ */ new Set();
   const refusals = [];
   const seen = /* @__PURE__ */ new Set();
   for (const { dir, probe, submodule } of probes) {
@@ -531,11 +549,17 @@ function combine(probes, env, platform) {
     }
     Object.assign(vars, n.vars);
     for (const k of n.notApplied) notApplied.add(submodule === void 0 ? k : `${k} (submodule ${submodule})`);
+    if (submodule !== void 0) continue;
+    for (const k of n.filtersNotRun) filtersNotRun.add(k);
+    for (const d of n.filtersRun) filtersRun.add(d);
   }
+  for (const k of filtersNotRun) filtersRun.delete(FILTER_KEY.exec(k)?.[1] ?? "");
   return {
     config,
     vars,
     notApplied: [...notApplied].sort(),
+    ...filtersNotRun.size > 0 ? { filtersNotRun: [...filtersNotRun].sort() } : {},
+    ...filtersRun.size > 0 ? { filtersRun: [...filtersRun].sort() } : {},
     refused: refusals.length > 0 ? [...new Set(refusals)].join("; ") : null
   };
 }
@@ -798,6 +822,12 @@ function describeNotApplied(keys) {
   const more = keys.length > 6 ? ` and ${keys.length - 6} more` : "";
   return `the repository's own git configuration was not applied for ${shown}${more} \u2014 dev-guardian never runs a command a scanned repository configures (files were read as stored in git)`;
 }
+function filterFields(safety) {
+  return {
+    ...safety.filtersNotRun !== void 0 ? { filtersNotRun: safety.filtersNotRun } : {},
+    ...safety.filtersRun !== void 0 ? { filtersRun: safety.filtersRun } : {}
+  };
+}
 var DEFAULT_MAX_BUFFER = 1e8;
 var DEFAULT_TIMEOUT_MS = 6e4;
 async function execGit(dir, args, opts = {}) {
@@ -819,7 +849,8 @@ async function execGitBuffer(dir, args, opts = {}) {
     stdout: r.stdout,
     stderr: r.stderr.toString("utf8"),
     failure: r.error === void 0 ? null : execFailure(r.error, timeoutMs, maxBuffer),
-    notApplied: safety.notApplied
+    notApplied: safety.notApplied,
+    ...filterFields(safety)
   };
 }
 function execGitSync(dir, args, opts = {}) {
@@ -847,7 +878,8 @@ function execGitSync(dir, args, opts = {}) {
     stdout: typeof r.stdout === "string" ? r.stdout : "",
     stderr: typeof r.stderr === "string" ? r.stderr : "",
     failure: r.error === void 0 ? null : execFailure(r.error, timeoutMs, maxBuffer),
-    notApplied: safety.notApplied
+    notApplied: safety.notApplied,
+    ...filterFields(safety)
   };
 }
 var SYNC_SWEEP_TIMEOUT_MS = 15e3;

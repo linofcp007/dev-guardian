@@ -323,6 +323,7 @@ describe.skipIf(!GITLEAKS)('scan_secrets with real gitleaks', () => {
    * repository's own configuration transforms (git-crypt's shape;
    * dev-guardian never runs such a driver) was read after a `touch` and not
    * after a `git status` — skipped / 0, then ok / 1 high, measured on 3.18.0.
+   * Such a file is now compared with HEAD by its bytes.
    * Isolated from this machine's git configuration (an empty global file, no
    * system file, HOME in the row's directory, no GIT_* variable of its own).
    */
@@ -369,10 +370,9 @@ describe.skipIf(!GITLEAKS)('scan_secrets with real gitleaks', () => {
         const res = r as unknown as SecretsResult;
         const pass = res.tools_run.find((t) => t.name === 'gitleaks-working-tree');
         expect(pass?.status).toBe('ok');
-        expect(pass?.reason).toContain(
-          "; the repository's own filter `rot` was not run: the files it transforms are read as on disk, unless the user's own git configuration names that filter too",
-        );
-        expect(pass?.reason).not.toMatch(/`tv`/);
+        // Exact: the user's own configuration names no `rot`, so nothing hedges it.
+        expect(pass?.reason?.endsWith("; the repository's own filter `rot` was not run: the files it transforms are read as on disk")).toBe(true);
+        expect(pass?.reason).not.toMatch(/`tv`|unless/);
         const found = findings(p, res.scan_id);
         expect(found.map((f) => f.file_path)).toEqual(['secret.env']);
         expect(found[0]?.message).toMatch(/working_tree/);
