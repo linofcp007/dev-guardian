@@ -22,8 +22,11 @@
  * ({@link worktreeBytes}). git's own diff is set aside for one pair only: one
  * with a UTF-16 side, whose lines git gives as its bytes — the decoded texts'
  * comparison stands in for them. A file decoded by its mark is judged a second
- * time as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines as
- * 3.18.0's diff gave them — and its findings are both readings'
+ * time as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines (no
+ * `--text` where the decoded comparison replaces them) — and, when its after
+ * side carries the mark, a third time: its two UTF-8 sides compared line by
+ * line, the code after a mark and a UTF-16 lead line (PHP, a shell) that git's
+ * diff of a binary pair does not show. Its findings are every reading's
  * ({@link beyond}): whatever the file's own tools read, never fewer than
  * 3.18.0's.
  *
@@ -54,10 +57,12 @@ import type { Finding, ToolRun } from '../types.js';
 import { detectTestWeakening, isRelevantPath, NOT_TESTS, TEST_INTEGRITY_TOOL, type ChangedFile, type DiffLine } from './detect.js';
 import {
   detectSuppressions,
+  DIRECTIVE_OUTCOMES,
   mayHoldSuppression,
   PICKAXE_ERE,
   SUPPRESSIONS_TOOL,
   suppressionLanguageOf,
+  type DirectiveOutcome,
   type SuppressionCounts,
   type SuppressionFile,
 } from './suppressions.js';
@@ -226,8 +231,9 @@ function utf16Mark(bytes: Buffer): 'le' | 'be' | null {
  * comment of NUL-interleaved text made a whole UTF-8 test file read as UTF-16 (its assertions' count then the
  * comment's). The mark is no proof of what the file's tools read either — C# and `tsc` decode it, PHP prints the bytes
  * before its open tag and runs the UTF-8 code after them, a shell runs on after a failed first line —, so a file decoded
- * by it is judged in both readings, never fewer findings than 3.18.0's in any language (`readChangeSet`'s `asUtf8`,
- * `readSuppressionChanges`'s). A file in UTF-16 with no mark reads as 3.18.0 read it, and so does a
+ * by it is judged in both readings (and, its after side marked, as its UTF-8 sides line by line), never fewer findings
+ * than 3.18.0's in any language (`readChangeSet`'s `asUtf8` / `asUtf8Lines`, `readSuppressionChanges`'s). A file in
+ * UTF-16 with no mark reads as 3.18.0 read it, and so does a
  * `working-tree-encoding` one on the working tree (a change can declare one for a UTF-8 file that its runner still
  * reads as UTF-8). UTF-32LE's mark starts with UTF-16LE's: decoded so, it reads as NUL-interleaved text, as 3.18.0's
  * UTF-8 reading of it did.
@@ -390,10 +396,20 @@ interface ChangeSetRead {
   changes: ChangedFile[];
   /**
    * Each of `changes` decoded by its UTF-16 byte-order mark, read as 3.18.0 read it: its bytes in UTF-8 on both sides,
-   * git's lines as 3.18.0's diff gave them (no `--text`: none for a pair git judges binary). Judged beside `changes`,
-   * never in their place — a PHP file's mark is no code PHP runs, a C# file's is what Roslyn decodes.
+   * git's lines of the pair — 3.18.0's diff (no `--text`: none for a pair git judges binary) where the decoded comparison
+   * replaces them, else the `--text` diff every file gets (a `working-tree-encoding` file's conversion, a file whose base
+   * was not read). Judged beside `changes`, never in their place — a PHP file's mark is no code PHP runs, a C# file's is
+   * what Roslyn decodes.
    */
   asUtf8: ChangedFile[];
+  /**
+   * Each of `changes` whose after side carries the mark, its base read (or new to git): the two sides' UTF-8 readings
+   * compared line by line (`lineChanges`, no git call) — the code a tool runs past a mark and a UTF-16 lead (PHP, a
+   * shell), which neither reading above holds when git judges the pair binary. Lines only (no texts, so no assertion
+   * count: the two texts are `asUtf8`'s, counted there). Never for a mark on the base alone: a file re-saved from UTF-16
+   * to UTF-8 would read every line of its UTF-8 side as added.
+   */
+  asUtf8Lines: ChangedFile[];
   /** Relevant files past {@link MAX_FILES}, not read. */
   skipped: number;
   /** What the read left out, said in the run's reason. */
@@ -475,6 +491,7 @@ export async function readChangeSet(
   }
   const changes: ChangedFile[] = [];
   const asUtf8: ChangedFile[] = [];
+  const asUtf8Lines: ChangedFile[] = [];
   const over: string[] = [];
   for (const l of [...relevant.slice(0, cap), ...unlisted]) {
     const b = l.status === 'added' ? null : await showDecoded(cwd, base, l.oldPath ?? l.path, pg.bytes);
@@ -516,11 +533,11 @@ export async function readChangeSet(
     const kept = { status: l.status, path: l.path, ...(l.oldPath !== undefined ? { oldPath: l.oldPath } : {}) };
     changes.push({ ...kept, ...lines, before, after });
     // Decoded by its mark: read as 3.18.0 read it too — the bytes in UTF-8 on both sides (each reading's assertions
-    // counted against its own), git's lines as 3.18.0's diff gave them; an untracked file numbered from its UTF-8 text.
-    // Never for a file git does not list (3.18.0 read none).
+    // counted against its own), git's lines (`asUtf8`); an untracked file numbered from its UTF-8 text. Never for a
+    // file git does not list (3.18.0 read none).
+    const before18 = utf8OfRead(b);
+    const after18 = utf8OfRead(a);
     if ((isUtf16(b) || isUtf16(a)) && l.unlisted !== true) {
-      const before18 = utf8OfRead(b);
-      const after18 = utf8OfRead(a);
       const lines18 =
         l.untracked !== true || after18 === null
           ? byGit
@@ -529,9 +546,14 @@ export async function readChangeSet(
             : { added: numbered(after18), removed: [] };
       asUtf8.push({ ...kept, ...lines18, before: before18, after: after18 });
     }
+    // The after side carries the mark: its two UTF-8 readings compared line by line, lines only (`asUtf8Lines`).
+    if (isUtf16(a) && after18 !== null && (before18 !== null || l.status === 'added')) {
+      const js = before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
+      asUtf8Lines.push({ ...kept, ...js, before: null, after: null });
+    }
   }
   notes.push(...named(over, (p) => `${p} is over 2 MiB: its texts were not compared (no assertion count)`, (n) => `${n} more changed test file(s) over 2 MiB were not compared`));
-  return { changes, asUtf8, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
+  return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
 }
 
 /**
@@ -777,9 +799,11 @@ export async function runTestIntegrityCheck(
     return fail(e instanceof Error ? e.message : String(e));
   }
   if (read.changes.length === 0 && read.gaps.length === 0) return null;
-  // A file decoded by its UTF-16 mark: the decoded reading's findings and 3.18.0's reading's, the same one once.
+  // A file decoded by its UTF-16 mark: the decoded reading's findings, 3.18.0's reading's and, when its after side
+  // carries the mark, its UTF-8 sides' line by line — the same one once.
   const decodedFindings = detectTestWeakening(read.changes);
-  const findings = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read.asUtf8))];
+  const both = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read.asUtf8))];
+  const findings = [...both, ...beyond(both, detectTestWeakening(read.asUtf8Lines))];
   const where =
     opts.target.kind === 'index' ? 'the staged changes' : opts.target.kind === 'commit' ? opts.target.sha.slice(0, 12) : 'the working tree';
   const unreadMore = read.unread.length - UNREAD_NAMED;
@@ -814,6 +838,13 @@ interface SuppressionRead {
    * does not list) — judged beside `files`, never in their place. Null when no file was so decoded.
    */
   asUtf8: SuppressionFile[] | null;
+  /**
+   * When a file whose after side carries the mark had its base read (the early read: line 1 changed with a U+FFFD):
+   * the same files with each such one swapped for its two sides' UTF-8 readings compared line by line (no git call),
+   * the lines it removes carrying only its own added ones — the code after a mark and a UTF-16 lead, which neither
+   * reading above holds when git judges the pair binary. Never for a mark on the base alone. Null when none was.
+   */
+  asUtf8Lines: SuppressionFile[] | null;
   /** No file to read: none listed by `-G` (after the language, `NOT_TESTS` and scope filters), none untracked, nothing left out. */
   empty: boolean;
   /** Files it could not read (a failed diff, an untracked file over the bound): their lines were not judged. */
@@ -961,7 +992,9 @@ async function readSuppressionChanges(
   }
   const files: SuppressionFile[] = [];
   const asUtf8: SuppressionFile[] = [];
+  const asUtf8Lines: SuppressionFile[] = [];
   let decodedAny = false;
+  let swapped = false;
   let unread = 0;
   let kept = 0;
   for (const l of [...listed.slice(0, cap), ...unlisted]) {
@@ -1011,6 +1044,18 @@ async function readSuppressionChanges(
     if (judged && afterRead === undefined) afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
     const file: SuppressionFile = { path: l.path, added: judged ? lines.added : [], removed, ...(own.length > 0 ? { removedOwn: own } : {}), after: judged ? textOfRead(afterRead ?? null) : null };
     files.push(file);
+    // The after side carries the mark, its base read early (or new to git): its two UTF-8 readings compared line by
+    // line, the lines that removes own-only (`asUtf8Lines`); every other file as the decoded set reads it.
+    const after18 = isUtf16(afterRead ?? null) ? utf8OfRead(afterRead ?? null) : null;
+    const before18 = utf8OfRead(b);
+    if (after18 !== null && (before18 !== null || l.status === 'added')) {
+      const js = before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
+      const judgedJs = js.added.some((a) => mayHoldSuppression(a.text));
+      asUtf8Lines.push({ path: l.path, added: judgedJs ? js.added : [], removed: [], ...(js.removed.length > 0 ? { removedOwn: js.removed } : {}), after: judgedJs ? after18 : null });
+      swapped = true;
+    } else {
+      asUtf8Lines.push(file);
+    }
     if (!isUtf16(b) && !isUtf16(afterRead ?? null)) {
       asUtf8.push(file);
       continue;
@@ -1042,12 +1087,20 @@ async function readSuppressionChanges(
         const file: SuppressionFile = { path, added: numbered(t.text), removed: [], after: t.text };
         files.push(file);
         asUtf8.push(file);
+        asUtf8Lines.push(file);
       }
       if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
     }
   }
   const listedByGit = listed.filter((l) => l.unlisted !== true).length;
-  return { files, asUtf8: decodedAny ? asUtf8 : null, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
+  return {
+    files,
+    asUtf8: decodedAny ? asUtf8 : null,
+    asUtf8Lines: swapped ? asUtf8Lines : null,
+    empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0,
+    unread,
+    notes,
+  };
 }
 
 /** What the suppressions pass gives its caller: its `tools_run` entry, its findings, and its notes (never a gap). */
@@ -1058,20 +1111,29 @@ interface SuppressionResult {
   notes: string[];
 }
 
+type Detected = ReturnType<typeof detectSuppressions>;
+
 /**
- * Two readings' counts of one change, each the larger; `reported` the findings both readings report together, and
- * `added` at least that. A directive the two judge differently (reasoned in one, bare in the other) is in both figures.
+ * The counts of several readings of one change, the decoded one first: each directive once — its key a finding's own
+ * identity (kind, file, line) — as the loudest reading judged it: reported (no reason, no rule named) over a rule named
+ * over a reason over kept or moved. A directive one reading reports is never also counted with a reason (a
+ * `working-tree-encoding=UTF-16` file's reason above it, which 3.18.0's reading does not read), and none is counted
+ * both as kept or moved and as new; `reported` is the findings the readings report together. `files` and `unread` are the decoded reading's: every other
+ * reading reads a subset of its files, each one's text read alike.
  */
-function largerCounts(a: SuppressionCounts, b: SuppressionCounts, reported: number): SuppressionCounts {
-  return {
-    files: Math.max(a.files, b.files),
-    added: Math.max(a.added, b.added, reported),
-    reported,
-    named: Math.max(a.named, b.named),
-    reasoned: Math.max(a.reasoned, b.reasoned),
-    carried: Math.max(a.carried, b.carried),
-    unread: Math.max(a.unread, b.unread),
-  };
+function mergedCounts(first: Detected, others: readonly Detected[]): SuppressionCounts {
+  const loudest = new Map<string, DirectiveOutcome>();
+  for (const r of [first, ...others]) {
+    for (const [key, o] of r.outcomes) {
+      const was = loudest.get(key);
+      if (was === undefined || DIRECTIVE_OUTCOMES.indexOf(o) > DIRECTIVE_OUTCOMES.indexOf(was)) loudest.set(key, o);
+    }
+  }
+  const count = (o: DirectiveOutcome): number => [...loudest.values()].filter((v) => v === o).length;
+  const reported = count('reported');
+  const named = count('named');
+  const reasoned = count('reasoned');
+  return { files: first.counts.files, added: reported + named + reasoned, reported, named, reasoned, carried: count('carried'), unread: first.counts.unread };
 }
 
 function suppressionSummary(c: SuppressionCounts, from: string, where: string): string {
@@ -1130,11 +1192,12 @@ export async function runSuppressionCheck(
   }
   if (read.empty) return null;
   const decodedRead = detectSuppressions(read.files);
-  // A file decoded by its UTF-16 mark is judged as 3.18.0 read it too: a finding only that reading makes is reported,
-  // and each count is the larger reading's — the reason never says less than 3.18.0's reading does.
-  const asRead = read.asUtf8 === null ? null : detectSuppressions(read.asUtf8);
-  const findings = [...decodedRead.findings, ...(asRead === null ? [] : beyond(decodedRead.findings, asRead.findings))];
-  const counts = asRead === null ? decodedRead.counts : largerCounts(decodedRead.counts, asRead.counts, findings.length);
+  // A file decoded by its UTF-16 mark is judged as 3.18.0 read it too, and one whose after side carries the mark as its
+  // two UTF-8 sides line by line: a finding only such a reading makes is reported, each directive counted once.
+  const others = [read.asUtf8, read.asUtf8Lines].flatMap((set) => (set === null ? [] : [detectSuppressions(set)]));
+  let findings = decodedRead.findings;
+  for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
+  const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);
   const unread = counts.unread + read.unread;
   const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : [])];
   const where =

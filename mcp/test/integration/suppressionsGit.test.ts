@@ -734,7 +734,9 @@ describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
   // Changed on purpose (fix round 2 of 3.19.0, the union): the files are decoded by their mark, so they are also read
   // as 3.18.0 read them — git's lines (its conversion) beside the disk's UTF-16 bytes as UTF-8, which disagree on every
   // line: each directive judged by itself, the reason above b.ts's not read, as in the no-mark row above. c.ts's, which
-  // both readings report on its line, once.
+  // both readings report on its line, once. Changed on purpose again (fix round 3, R3-ATTR-03): b.ts's directive, reasoned
+  // in one reading and reported in the other, is counted once, as reported (the louder) — the reason read "2 with no
+  // reason reported, 1 with a reason" for 2 directives.
   it('UTF-16 working-tree-encoding (a mark): the decoded reading reads the reason above b.ts, 3.18.0\'s does not; c.ts once', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.put('src/b.ts', S_BASE);
@@ -747,7 +749,7 @@ describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
       return runSuppressionCheck(row.dir, row.at('worktree'));
     });
     expect(findingRows(r)).toEqual(['suppression-added src/b.ts:2', 'suppression-added src/c.ts:1']);
-    expect(r?.toolRun.reason).toContain('1 with a reason');
+    expect(r?.toolRun.reason).toMatch(/^read 2 changed file\(s\) with a suppression token from \w+ to the working tree: 2 suppression\(s\) added — 2 with no reason reported$/);
   });
 
   it('UTF-16 working-tree-encoding (a mark), one bare directive: both readings report it on its line, reported and counted once', async () => {
@@ -980,6 +982,113 @@ describe('review 1 of 3.19.0: the suppressions pass reads what the tools read', 
     expect(findingRows(r.out)).toEqual(['suppression-added src/c.ts:1']);
     expect(r.out?.notes).toEqual([]);
     expect(r.shows).toBe(0);
+  });
+});
+
+// Fix round 3 of 3.19.0 (R3-ATTR-01, R3-ATTR-03). A file whose after side carries a UTF-16 mark, a UTF-16 lead line,
+// then UTF-8 code (PHP prints the bytes before its open tag, a shell runs on after the failed first line, a Svelte
+// file's text outside its blocks is no code): git judges the pair binary (the lead's NULs), so 3.18.0's listing never
+// holds it, and decoded its code is garbage — no reading read the directive, and the reason said "no suppression added".
+// A third reading compares its two sides' UTF-8 texts line by line (no git call), the lines it removes carrying only its
+// own added ones. Never for a mark on the base alone. And the reason counts each directive once, as the loudest
+// reading judged it, under a finding's own identity (kind, file, line).
+describe('fix round 3 of 3.19.0: a file whose after side carries the mark is read as its UTF-8 sides line by line too', () => {
+  const markLead = (code: string): Buffer => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('lead\n', 'utf16le'), Buffer.from(code)]);
+  const marked = (s: string): Buffer => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, 'utf16le')]);
+  const textMark = (s: string): Buffer => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s)]);
+  const caseLines = (name: string, base: string): string => `${suppressionCase(name).lines.filter((l) => !base.startsWith(l)).join('\n')}\n`;
+  const S_BASE = 'export const b = 1;\n';
+  /** The rows and the reason on each target, and whether the reason's reported count is the rows'. */
+  const onTargets = (row: GitRow): Promise<Record<AttrTarget, { rows: string[] | null; reason: string }>> =>
+    onEachTarget(row, async (o) => {
+      const r = await runSuppressionCheck(row.dir, o);
+      return { rows: findingRows(r), reason: (r?.toolRun.reason ?? '').replace(/from \w+ to [^:]+:/, 'from <base> to <target>:') };
+    });
+  const each = <T>(v: T): Record<AttrTarget, T> => ({ worktree: v, index: v, commit: v });
+  const ONE = 'read 1 changed file(s) with a suppression token from <base> to <target>: 1 suppression(s) added — 1 with no reason reported';
+
+  it.each([
+    ['a PHP file', 'src/b.php', 'phpcs: disable', '<?php\n$a = 1;\n', 'suppression-added src/b.php:4'],
+    ['a shell script', 'scripts/a.sh', 'ShellCheck: all', '#!/bin/sh\necho a\n', 'suppression-added scripts/a.sh:5'],
+    ['a Svelte file', 'src/A.svelte', 'ESLint: a Svelte HTML comment, every rule', '<div></div>\n', 'suppression-added src/A.svelte:3'],
+    ['a Python file (no list of languages)', 'pkg/a.py', 'noqa: every code', 'x = 1\n', 'suppression-added pkg/a.py:3'],
+  ])('%s gains a directive after a mark and a UTF-16 lead: reported on every target, the reason counting it', async (_name, path, name, base, want) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put(path, base);
+      row.branch();
+      row.put(path, markLead(`${base}${caseLines(name, base)}`));
+      return onTargets(row);
+    });
+    expect(got).toEqual(each({ rows: [want], reason: ONE }));
+  });
+
+  // A file new to git: staged or committed, every line of its UTF-8 reading is added; on the working tree it is
+  // untracked, read from disk as UTF-8 (as 3.18.0 read it).
+  it('a new PHP file led by the mark and a lead, a directive in its code: reported on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.php', '<?php\n');
+      row.branch();
+      row.put('src/b.php', markLead(`<?php\n${caseLines('phpcs: disable', '<?php\n')}`));
+      return onTargets(row);
+    });
+    expect(got).toEqual(each({ rows: ['suppression-added src/b.php:3'], reason: ONE }));
+  });
+
+  // N2b's namesake for the third reading: x.php re-saved in UTF-16 keeps its directive, which its UTF-8 sides read as
+  // removed — that carries only x.php's own added directives, never b.php's new one.
+  it("a file re-saved in UTF-16 keeping a directive, another gaining the same one after a mark and a lead: the other's reported", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      const kept = `<?php\n${caseLines('phpcs: disable', '<?php\n')}`;
+      row.put('src/x.php', kept);
+      row.put('src/b.php', '<?php\n$a = 1;\n');
+      row.branch();
+      row.put('src/x.php', marked(kept));
+      row.put('src/b.php', markLead(`<?php\n$a = 1;\n${caseLines('phpcs: disable', '<?php\n')}`));
+      return onEachTarget(row, async (o) => findingRows(await runSuppressionCheck(row.dir, o)));
+    });
+    expect(got).toEqual(each(['suppression-added src/b.php:4']));
+  });
+
+  // R3-ATTR-03: the maxima, each a reading's figure. A rule named in 3.18.0's reading (and the third), garbage decoded.
+  it('a directive naming its rule after a mark (no NUL): counted once, as naming its rule', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/b.ts', textMark(`\n${S_BASE}${caseLines('ESLint: the next line, a rule', S_BASE)}`));
+      return onTargets(row);
+    });
+    expect(got).toEqual(each({ rows: [], reason: 'read 1 changed file(s) with a suppression token from <base> to <target>: 1 suppression(s) added — 1 naming the rule(s) they silence' }));
+  });
+
+  it('two directives of one kind on two lines after a mark: two, each counted once', async () => {
+    const line = suppressionCase('ESLint: a line, every rule').lines[0] ?? '';
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/b.ts', textMark(`\n${S_BASE}${line}\n${line.replace('(x)', '(y)')}\n`));
+      return onTargets(row);
+    });
+    expect(got).toEqual(
+      each({
+        rows: ['suppression-added src/b.ts:3', 'suppression-added src/b.ts:4'],
+        reason: 'read 1 changed file(s) with a suppression token from <base> to <target>: 2 suppression(s) added — 2 with no reason reported',
+      }),
+    );
+  });
+
+  // `unread` is the decoded reading's (every reading reads a file's text alike): a file over the bound beside the mark-led one.
+  it('a mark-led file beside one over 2 MiB: the directive reported, the big file in the note', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/b.php', '<?php\n$a = 1;\n');
+      row.put('src/big.ts', 'export {};\n');
+      row.branch();
+      row.put('src/b.php', markLead(`<?php\n$a = 1;\n${caseLines('phpcs: disable', '<?php\n')}`));
+      row.put('src/big.ts', `${caseText(suppressionCase('ESLint: the whole file, every rule'))}${'// x\n'.repeat(450_000)}`);
+      return runSuppressionCheck(row.dir, row.at('commit'));
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/b.php:4']);
+    expect(r?.notes).toEqual(['1 changed file(s) over 2 MiB or unreadable were not read for suppressions']);
+    expect(r?.toolRun.reason).toContain(': 1 suppression(s) added — 1 with no reason reported; 1 changed file(s) over 2 MiB');
   });
 });
 
