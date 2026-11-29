@@ -163,14 +163,26 @@ bundle's directive edited in place stays carried in its own file (N3c). On the w
 its way in with a lossy attribute (`gitChanges.ts#LOSSY_ATTRIBUTES`: `ident`, `filter`) is read as its bytes too —
 both passes, one `check-attr -z` per 100 changed files —, the bytes' lines merged by count into git's, the lines only
 the bytes remove in `removedOwn`; an `ident` file git shows unchanged although its bytes changed (an edit inside the
-span: not even listed) is found by `ls-files ':(attr:ident)'`, git's own lookup, at most 500 read a run and a note
-past it. `LOSSY_ATTRIBUTES` is its own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks whether a file
-is what git stores, where any conversion counts): `working-tree-encoding` is not in it — git's conversion of it
-loses nothing, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII lines). Both passes decode a
-text as `hooks/textEncoding.ts#decodeText` does (UTF-16 by its byte-order mark or NUL-interleaving), blobs read as
-bytes (`gitChanges.ts#GitBytesRunner`): decoded as UTF-8 first, a UTF-16 blob loses its byte-order mark. A line
-where git's diff and the text disagree is judged by itself (lexed from code, no leading scope, no reason from
-above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
+span: not even listed) is found by `ls-files -s ':(attr:ident)'`, git's own lookup with the id git stores, at most
+500 read a run and a note past it — their own bound, never one of the pass's 500 changed files (an imported
+history's spans filled it: a false gap). Bytes that are the stored blob up to a checkout's own changes (git's smudge
+of `$Id$`, CRLF line ends) are no edit (`storedAs`, the blob id hashed in JS: `hash-object --no-filters` cannot see
+through the checkout). `LOSSY_ATTRIBUTES` is its own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks
+whether a file is what git stores, where any conversion counts): `working-tree-encoding` is not in it — git's
+conversion of it loses nothing, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII lines); the
+same `check-attr` asks for it, only to know that git's lines of such a file are the conversion's. Both passes decode a
+text by its UTF-16 byte-order mark only (`gitChanges.ts#decoded`), blobs read as bytes
+(`gitChanges.ts#GitBytesRunner`: decoded as UTF-8 first, a UTF-16 blob loses its mark) and bounded in 3.18's unit (a
+blob's UTF-8 decoding in code units, the disk in bytes; a file over it named in the reason). Never
+`hooks/textEncoding.ts#decodeText`'s NUL-interleaving guess, right for the secrets hooks (a misguess is louder there)
+and wrong here, where it decides a count a gate compares: a UTF-8 test file led by a NUL-interleaved `//` comment read
+as UTF-16, its assertions the comment's. Never a declared `working-tree-encoding` either (a change can declare UTF-16
+for a UTF-8 file its runner reads as UTF-8), nor a mark where the language's tools run past it
+(`suppressions.ts#runsPastLeadingBytes`: PHP, Vue / Svelte, shell). For a pair with a UTF-16 side git does not convert,
+git's lines are that side's bytes: the decoded texts' `lineChanges` replace them (removed lines at line 1, own-only in
+the suppressions pass, which reads a candidate's texts early only when git's diff shows line 1 changed with a U+FFFD —
+a mark's two bytes to UTF-8). A line where git's diff and the text disagree is judged by itself (lexed from code, no
+leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
 to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
 untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
 two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,

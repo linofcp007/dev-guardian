@@ -3322,8 +3322,8 @@ function dirOf(path3) {
   return cut < 0 ? "" : path3.slice(0, cut);
 }
 function cdOperand(args) {
-  const named2 = psParam(args, ["path", "literalpath"]);
-  if (named2 !== void 0) return named2;
+  const named3 = psParam(args, ["path", "literalpath"]);
+  if (named3 !== void 0) return named3;
   const operands2 = [];
   let ended2 = false;
   for (const a of args) {
@@ -3570,7 +3570,7 @@ function psName(spelled) {
   return lower.length >= 3 ? all.find((n) => n.startsWith(lower)) : void 0;
 }
 function parseTransfer(args, slashSwitches) {
-  const named2 = [];
+  const named3 = [];
   const positional = [];
   let dest;
   let into = false;
@@ -3603,7 +3603,7 @@ function parseTransfer(args, slashSwitches) {
       const value = PS_PATH_PARAMS.includes(param) || PS_VALUE_PARAMS.includes(param) ? ps[2] ?? args[++i] : void 0;
       if (param === "recurse") recursive2 = true;
       else if (param === "destination") dest = value;
-      else if ((param === "path" || param === "literalpath") && value !== void 0) named2.push(value);
+      else if ((param === "path" || param === "literalpath") && value !== void 0) named3.push(value);
       continue;
     }
     if (COPY_VALUED.has(a)) {
@@ -3619,7 +3619,7 @@ function parseTransfer(args, slashSwitches) {
     }
     if (!a.startsWith("--") && /[rRa]/.test(a.slice(1))) recursive2 = true;
   }
-  const sources = [...named2, ...positional];
+  const sources = [...named3, ...positional];
   if (dest === void 0 && sources.length >= 2) dest = sources.pop();
   return dest === void 0 ? { sources, into, recursive: recursive2 } : { sources, dest, into, recursive: recursive2 };
 }
@@ -17155,12 +17155,12 @@ async function trackedGuardianOutput(cwd) {
 }
 function describeSubmodules(paths) {
   const unknown4 = paths.find(isGitUnanswered);
-  const named2 = paths.filter((p) => !isGitUnanswered(p));
+  const named3 = paths.filter((p) => !isGitUnanswered(p));
   const parts = [];
   if (unknown4 !== void 0) parts.push(`git could not say which submodules hold content ${unknown4} \u2014 their files would not have been scanned`);
-  if (named2.length > 0) {
-    const shown = named2.slice(0, 5).join(", ");
-    parts.push(`submodule contents not scanned: ${shown}${named2.length > 5 ? ` and ${named2.length - 5} more` : ""}`);
+  if (named3.length > 0) {
+    const shown = named3.slice(0, 5).join(", ");
+    parts.push(`submodule contents not scanned: ${shown}${named3.length > 5 ? ` and ${named3.length - 5} more` : ""}`);
   }
   return parts.join("; ");
 }
@@ -20218,11 +20218,11 @@ function suppressionNote(s) {
   if (s.count === null) {
     return `what the repository's ${s.file} suppressed cannot be listed (${s.unlisted_because ?? "unknown"})`;
   }
-  const named2 = s.ids.slice(0, NOTE_IDS).join(", ");
+  const named3 = s.ids.slice(0, NOTE_IDS).join(", ");
   const idCount = s.id_count ?? s.ids.length;
   const more = idCount > NOTE_IDS ? ` and ${idCount - NOTE_IDS} more` : "";
   const noun = s.count === 1 ? "finding" : "findings";
-  return `${s.count} ${noun} suppressed by the repository's ${s.file}${named2.length > 0 ? `: ${named2}` : ""}${more}`;
+  return `${s.count} ${noun} suppressed by the repository's ${s.file}${named3.length > 0 ? `: ${named3}` : ""}${more}`;
 }
 function acceptsNoPhoneHomeFlags(version2) {
   if (version2 === null) return false;
@@ -20319,13 +20319,13 @@ function trivyFiles(honoured) {
 function withHonoured(run2, trivy2) {
   const files = trivyFiles(trivy2.honoured);
   if (files.length === 0) return run2;
-  const named2 = withProjectConfig(run2, files);
+  const named3 = withProjectConfig(run2, files);
   const s = trivy2.suppressed;
   const shown = s !== void 0 && s.count !== 0 ? s : void 0;
-  if (shown === void 0) return named2;
+  if (shown === void 0) return named3;
   const note = suppressionNote(shown);
-  const reason = named2.reason !== void 0 && named2.reason.length > 0 ? `${named2.reason}; ${note}` : note;
-  return { ...named2, reason, suppressed_by_repo_config: shown };
+  const reason = named3.reason !== void 0 && named3.reason.length > 0 ? `${named3.reason}; ${note}` : note;
+  return { ...named3, reason, suppressed_by_repo_config: shown };
 }
 function scannedAPom(raw) {
   if (raw === null) return false;
@@ -20556,13 +20556,13 @@ function assessCoverage(scanType, toolsRun, missingTools, context = {}) {
       );
     }
     if (parts.length === 0) continue;
-    const named2 = parts.map((part) => {
+    const named3 = parts.map((part) => {
       const gap = manifestGaps.find((g) => g.ecosystem === part);
       return gap === void 0 ? part : nameOf(gap);
     });
     const covered = manifestGaps.filter((g) => parts.includes(g.ecosystem));
     clauses.push(
-      `${base2} ran, but ${named2.join(", ")} was not covered` + (covered.length > 0 ? ` \u2014 ${manifestAdvice(covered)}` : "")
+      `${base2} ran, but ${named3.join(", ")} was not covered` + (covered.length > 0 ? ` \u2014 ${manifestAdvice(covered)}` : "")
     );
   }
   if (ranWithGaps.length > 0) {
@@ -20719,12 +20719,12 @@ function describePartialParse(partial3, consequence) {
   return parts.join("; ");
 }
 function describeRulesNotLoaded(rules2, scanned) {
-  const named2 = rules2.map((r) => `${r.rule_id} \u2014 ${r.message}`).join("; ");
-  return `Semgrep ran, but ${rules2.length} rule(s) did not load: ${named2}. Findings of the other rules over ${scanned} file(s) are kept; fix or remove the rule and re-run`;
+  const named3 = rules2.map((r) => `${r.rule_id} \u2014 ${r.message}`).join("; ");
+  return `Semgrep ran, but ${rules2.length} rule(s) did not load: ${named3}. Findings of the other rules over ${scanned} file(s) are kept; fix or remove the rule and re-run`;
 }
 function describeNoRuleLoaded(rules2) {
-  const named2 = rules2.map((r) => `${r.rule_id} \u2014 ${r.message}`).join("; ");
-  return `no rule loaded: Semgrep ran, but every one of its ${rules2.length} rule(s) failed to load (${named2}) \u2014 nothing was scanned for; fix or remove the rules and re-run`;
+  const named3 = rules2.map((r) => `${r.rule_id} \u2014 ${r.message}`).join("; ");
+  return `no rule loaded: Semgrep ran, but every one of its ${rules2.length} rule(s) failed to load (${named3}) \u2014 nothing was scanned for; fix or remove the rules and re-run`;
 }
 function errorMessage(entry) {
   return getString(entry, "message") ?? getString(entry, "short_msg") ?? getString(entry, "long_msg");
@@ -20954,7 +20954,7 @@ function parseClass(p, start) {
   if (negated) j += 1;
   const members2 = /* @__PURE__ */ new Set();
   const ranges = [];
-  const named2 = [];
+  const named3 = [];
   let prev = null;
   for (let first = true; ; first = false) {
     if (j >= p.length) return null;
@@ -20983,7 +20983,7 @@ function parseClass(p, start) {
       }
       const test2 = POSIX_CLASSES[p.slice(j + 2, close - 1)];
       if (test2 === void 0) return null;
-      named2.push(test2);
+      named3.push(test2);
       prev = null;
       j = close + 1;
     } else {
@@ -20994,7 +20994,7 @@ function parseClass(p, start) {
   }
   const test = (ch) => {
     const code = ch.charCodeAt(0);
-    const member = members2.has(ch) || ranges.some(([lo, hi]) => code >= lo && code <= hi) || named2.some((t) => t(code));
+    const member = members2.has(ch) || ranges.some(([lo, hi]) => code >= lo && code <= hi) || named3.some((t) => t(code));
     return member !== negated && ch !== "/";
   };
   return { end: j + 1, test };
@@ -22204,13 +22204,13 @@ function scannerExclusions(texts) {
 }
 function boundPaths(entries3) {
   let extra = 0;
-  const named2 = /* @__PURE__ */ new Set();
+  const named3 = /* @__PURE__ */ new Set();
   for (const e of entries3) {
     const more = /^\+(\d+) more$/.exec(e);
     if (more !== null && more[1] !== void 0) extra += Number.parseInt(more[1], 10);
-    else named2.add(e);
+    else named3.add(e);
   }
-  const sorted = [...named2].sort();
+  const sorted = [...named3].sort();
   const shown = sorted.slice(0, MAX_NAMED_PATHS);
   const hidden = sorted.length - shown.length + extra;
   return hidden > 0 ? [...shown, `+${hidden} more`] : shown;
@@ -22762,16 +22762,16 @@ function semgrepGapNotes(gaps) {
 }
 function describeTrackedOutput(files) {
   const unknown4 = files.find(isGitUnanswered);
-  const named2 = files.filter((f) => !isGitUnanswered(f));
+  const named3 = files.filter((f) => !isGitUnanswered(f));
   const parts = [];
   if (unknown4 !== void 0) {
     parts.push(
       `git could not say which files it tracks in .guardian/'s generated output ${unknown4} \u2014 one there would not have been scanned`
     );
   }
-  if (named2.length > 0) {
+  if (named3.length > 0) {
     parts.push(
-      `${named2.length} file(s) git tracks in .guardian/'s generated output were not scanned: ${nameAFew(named2)} \u2014 dev-guardian never commits its reports, database or dashboard, and every scan leaves those paths out`
+      `${named3.length} file(s) git tracks in .guardian/'s generated output were not scanned: ${nameAFew(named3)} \u2014 dev-guardian never commits its reports, database or dashboard, and every scan leaves those paths out`
     );
   }
   return parts.join("; ");
@@ -22783,8 +22783,8 @@ function applySemgrepCoverageGaps(run2, gaps, opts = {}) {
   const ran = !(run2.status === "skipped" && run2.reason === "not_installed");
   const tooLong = ran ? notScanned(gaps.longPaths ?? [], opts.reports ?? []) : [];
   const applied = applyGaps(run2, gaps, opts, tooLong);
-  const named2 = ran ? withProjectConfig(applied.toolRun, gaps.honoured ?? []) : applied.toolRun;
-  return { toolRun: named2, missing: applied.missing };
+  const named3 = ran ? withProjectConfig(applied.toolRun, gaps.honoured ?? []) : applied.toolRun;
+  return { toolRun: named3, missing: applied.missing };
 }
 function describeTooLong(files) {
   return `${files.length} file(s) at a path of ${WINDOWS_MAX_PATH} characters or more, or in a directory of ${WINDOWS_DIR_MAX} or more, were not scanned (Windows MAX_PATH): ${nameAFew(files)} \u2014 move the project to a shorter path (Semgrep's engine is not long-path aware: LongPathsEnabled does not lift the limit for it)`;
@@ -23244,6 +23244,10 @@ function suppressionLanguageOf(path3) {
     default:
       return null;
   }
+}
+function runsPastLeadingBytes(path3) {
+  const lang = suppressionLanguageOf(path3);
+  return lang !== null && RUNS_PAST_LEADING_BYTES[lang];
 }
 function literalLine(line) {
   return { literal: true, comments: [], code: " ".repeat(line.length), substance: true };
@@ -23721,13 +23725,29 @@ function detectSuppressions(files) {
   }
   return { findings, counts };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2;
+var SUPPRESSIONS_TOOL, RUNS_PAST_LEADING_BYTES, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
     init_scannerParsers();
     init_detect();
     SUPPRESSIONS_TOOL = "guardian-suppressions";
+    RUNS_PAST_LEADING_BYTES = {
+      js: false,
+      html: true,
+      py: false,
+      go: false,
+      rs: false,
+      jvm: false,
+      cs: false,
+      php: true,
+      rb: false,
+      sh: true,
+      c: false,
+      tf: false,
+      yaml: false,
+      docker: false
+    };
     C_BLOCK = [["/*", "*/"]];
     BACKTICK = String.fromCharCode(96);
     LEXERS = {
@@ -24810,7 +24830,7 @@ function notAcceptedNote(refs, accept) {
     const files = uniqueFiles(listed2).join(", ");
     return at.error !== void 0 ? ` \u2014 not accepted: Timeout on ${files}, listed in ${ACCEPT_TIMEOUTS_SOURCE}, but whether it changed since ${at.ref} could not be told (${at.error}), and an acceptance covers a file only as it was when it was reviewed` : ` \u2014 not accepted: Timeout on ${files}, listed in ${ACCEPT_TIMEOUTS_SOURCE}, but changed since ${at.ref}: an acceptance covers a file only as it was when it was reviewed \u2014 review the change as if no SAST ran on it, or raise semgrep.timeout`;
   }
-  const named2 = refs.map((r) => `${r.type} on ${r.file}`);
+  const named3 = refs.map((r) => `${r.type} on ${r.file}`);
   const hints2 = [`--accept-partial-parse accepts parse errors only: ${ACCEPTABLE_PARSE_TYPES.join(", ")}`];
   if (refs.some((r) => r.type === ACCEPTABLE_TIMEOUT_TYPE)) hints2.push(`a reviewed per-file Timeout is accepted in ${ACCEPT_TIMEOUTS_SOURCE}`);
   if (listed2.length > 0 && at !== void 0) {
@@ -24818,7 +24838,7 @@ function notAcceptedNote(refs, accept) {
     hints2.push(`${uniqueFiles(listed2).join(", ")} is listed there but not accepted: ${why}`);
   }
   if (refs.some((r) => r.type === PATH_TOO_LONG_TYPE)) hints2.push("a file at a path too long for Windows was never opened and is never accepted");
-  return ` \u2014 not accepted: ${named2.join(", ")} (${hints2.join("; ")})`;
+  return ` \u2014 not accepted: ${named3.join(", ")} (${hints2.join("; ")})`;
 }
 function describeTaint(refs) {
   const files = uniqueFiles(refs);
@@ -56354,6 +56374,33 @@ function parseUnifiedZero(diff) {
   }
   return { added, removed };
 }
+function lineOneUnreadable(diff) {
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+  for (const raw of diff.split("\n")) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk !== null) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      inHunk = true;
+    } else if (!inHunk) {
+      continue;
+    } else if (raw.startsWith("-")) {
+      if (oldLine === 1 && raw.includes(NO_CHARACTER)) return true;
+      oldLine += 1;
+    } else if (raw.startsWith("+")) {
+      if (newLine === 1 && raw.includes(NO_CHARACTER)) return true;
+      newLine += 1;
+    } else if (raw.startsWith("diff --git")) {
+      inHunk = false;
+    } else if (raw.startsWith(" ") || raw === "") {
+      oldLine += 1;
+      newLine += 1;
+    }
+  }
+  return false;
+}
 async function showAt(cwd, rev, path3, run2 = git) {
   const r = await run2(cwd, ["show", "--no-textconv", `${rev}:./${path3}`]);
   if (r.exitCode !== 0 || r.stdout.length > MAX_TEXT_BYTES) return null;
@@ -56368,21 +56415,29 @@ function passGit(opts) {
   };
   return { run: run2, bytes: opts.gitBytes ?? through };
 }
-function decoded(bytes) {
-  const text3 = decodeText(bytes);
-  const utf8 = bytes.toString("utf8");
-  return { text: text3, utf16: text3 !== (utf8.charCodeAt(0) === 65279 ? utf8.slice(1) : utf8) };
+function utf16Mark(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 254) return "le";
+  if (bytes[0] === 254 && bytes[1] === 255) return "be";
+  return null;
+}
+function decoded(bytes, path3, utf8) {
+  const order = utf16Mark(bytes);
+  if (order !== null && !runsPastLeadingBytes(path3)) return { text: decodeUtf16(bytes.subarray(2), order), utf16: true };
+  const text3 = utf8 ?? bytes.toString("utf8");
+  return { text: text3.charCodeAt(0) === 65279 ? text3.slice(1) : text3, utf16: false };
 }
 async function showDecoded(cwd, rev, path3, bytes) {
   const r = await bytes(cwd, ["show", "--no-textconv", `${rev}:./${path3}`]);
-  if (r.exitCode !== 0 || r.stdout.length > MAX_TEXT_BYTES) return null;
-  return decoded(r.stdout);
+  if (r.exitCode !== 0) return null;
+  const utf8 = r.stdout.toString("utf8");
+  return utf8.length > MAX_TEXT_BYTES ? "over" : decoded(r.stdout, path3, utf8);
 }
 async function afterDecoded(cwd, target, path3, bytes) {
   if (target.kind === "commit") return showDecoded(cwd, target.sha, path3, bytes);
   if (target.kind === "index") return showDecoded(cwd, "", path3, bytes);
   const r = readProjectBytes(cwd, path3, MAX_TEXT_BYTES);
-  return r.status === "ok" ? decoded(r.bytes) : null;
+  if (r.status === "refused" && r.reason === "too-large") return "over";
+  return r.status === "ok" ? decoded(r.bytes, path3) : null;
 }
 function mergeByCount(gitLines, bytesLines) {
   const shown = /* @__PURE__ */ new Map();
@@ -56400,27 +56455,52 @@ function holdsIdentEdit(bytes) {
   for (const m of bytes.toString("latin1").matchAll(IDENT_SPAN)) if (!SMUDGED.test(m[1] ?? "")) return true;
   return false;
 }
+function blobIdOf(bytes, like) {
+  return createHash8(like.length === 64 ? "sha256" : "sha1").update(`blob ${String(bytes.length)}\0`).update(bytes).digest("hex");
+}
+function storedAs(bytes, id) {
+  const plain = bytes.toString("latin1").replace(SMUDGED_SPANS, () => "$Id$");
+  return [plain, plain.replace(/\r\n/g, "\n")].some((t) => blobIdOf(Buffer.from(t, "latin1"), id) === id);
+}
+function stagedIds(stdout) {
+  const out = /* @__PURE__ */ new Map();
+  for (const entry of splitNul(stdout)) {
+    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
+    if (m !== null) out.set(m[2] ?? "", m[1] ?? "");
+  }
+  return out;
+}
 async function worktreeBytes(cwd, changed, inPass, run2, cap) {
-  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], notes: [], error: null };
-  const idents = await run2(cwd, ["ls-files", "-z", "--cached", "--", ":(attr:ident)"]);
+  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], encoded: /* @__PURE__ */ new Set(), notes: [], error: null };
+  const idents = await run2(cwd, ["ls-files", "-s", "-z", "--", ":(attr:ident)"]);
   if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
   const listed2 = new Set(changed);
-  const unchanged = splitNul(idents.stdout).filter((p) => !listed2.has(p) && inPass(p));
-  for (const p of unchanged.slice(0, cap)) {
+  const unchanged = [...stagedIds(idents.stdout)].filter(([p]) => !listed2.has(p) && inPass(p));
+  const over = [];
+  for (const [p, id] of unchanged.slice(0, cap)) {
     const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
-    if (b.status === "ok" && holdsIdentEdit(b.bytes)) out.unlisted.push(p);
+    if (b.status === "refused" && b.reason === "too-large") over.push(p);
+    else if (b.status === "ok" && holdsIdentEdit(b.bytes) && !storedAs(b.bytes, id)) out.unlisted.push(p);
   }
+  out.notes.push(...named(over, (p) => `${p} has the ident attribute and is over 2 MiB: it was not read as its bytes`, (n) => `${n} more file(s) with the ident attribute over 2 MiB were not read as their bytes`));
   if (unchanged.length > cap) {
     out.notes.push(`${unchanged.length - cap} more file(s) with the ident attribute past the first ${cap} were not read as their bytes`);
   }
   for (const p of out.unlisted) out.read.add(p);
   for (let i = 0; i < changed.length; i += BATCH2) {
-    const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "--", ...changed.slice(i, i + BATCH2)]);
+    const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "working-tree-encoding", "--", ...changed.slice(i, i + BATCH2)]);
     if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
     const f = r.stdout.split("\0");
-    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] !== "unspecified" && f[j + 2] !== "unset") out.read.add(f[j] ?? "");
+    for (let j = 0; j + 2 < f.length; j += 3) {
+      if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
+      (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(f[j] ?? "");
+    }
   }
   return out;
+}
+function named(paths, one, more) {
+  const rest = paths.length - UNREAD_NAMED;
+  return [...paths.slice(0, UNREAD_NAMED).map(one), ...rest > 0 ? [more(rest)] : []];
 }
 async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap = MAX_FILES) {
   const run2 = pg.run;
@@ -56444,24 +56524,29 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
   const unread = [];
   const gaps = [];
   let asBytes = /* @__PURE__ */ new Set();
+  let encoded = /* @__PURE__ */ new Set();
+  const unlisted = [];
   if (target.kind === "worktree") {
     const changed = relevant.filter((l) => l.status !== "deleted" && l.untracked !== true).map((l) => l.path);
     const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === void 0 || member(p)), run2, cap);
     if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
     notes.push(...wb.notes);
-    for (const path3 of wb.unlisted) relevant.push({ status: "modified", path: path3, unlisted: true });
+    for (const path3 of wb.unlisted) unlisted.push({ status: "modified", path: path3, unlisted: true });
     asBytes = wb.read;
+    encoded = wb.encoded;
   }
   const changes = [];
-  for (const l of relevant.slice(0, cap)) {
+  const over = [];
+  for (const l of [...relevant.slice(0, cap), ...unlisted]) {
     const b = l.status === "added" ? null : await showDecoded(cwd, base2, l.oldPath ?? l.path, pg.bytes);
-    const before = b?.text ?? null;
+    const before = textOfRead(b);
     if (l.status === "deleted") {
       changes.push({ status: "deleted", path: l.path, added: [], removed: [], before, after: null });
       continue;
     }
     const a = await afterDecoded(cwd, target, l.path, pg.bytes);
-    const after2 = a?.text ?? null;
+    const after2 = textOfRead(a);
+    if (a === "over" || b === "over") over.push(l.path);
     let lines = { added: [], removed: [] };
     if (l.untracked === true && after2 !== null) {
       lines = l.oldPath !== void 0 && before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
@@ -56471,9 +56556,10 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
       if (d.exitCode !== 0) unread.push(`git diff could not read ${l.path}: ${firstLineOf(d)}`);
       lines = d.exitCode === 0 ? parseUnifiedZero(d.stdout) : { added: [], removed: [] };
     }
-    if (l.untracked !== true && after2 !== null && (asBytes.has(l.path) || a?.utf16 === true || b?.utf16 === true)) {
+    if (l.untracked !== true && after2 !== null) {
       const raw = before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
-      lines = { added: mergeByCount(lines.added, raw.added), removed: mergeByCount(lines.removed, raw.removed) };
+      if ((isUtf16(b) || isUtf16(a) && !encoded.has(l.path)) && (before !== null || l.status === "added")) lines = raw;
+      else if (asBytes.has(l.path) || isUtf16(a)) lines = { added: mergeByCount(lines.added, raw.added), removed: mergeByCount(lines.removed, raw.removed) };
     }
     if (l.unlisted === true && lines.added.length === 0 && lines.removed.length === 0) continue;
     changes.push({
@@ -56485,6 +56571,7 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
       after: after2
     });
   }
+  notes.push(...named(over, (p) => `${p} is over 2 MiB: its texts were not compared (no assertion count)`, (n) => `${n} more changed test file(s) over 2 MiB were not compared`));
   return { changes, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
 }
 function numbered(text3) {
@@ -56702,8 +56789,11 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   const judgedBinary = await binaryJudged(cwd, range, wanted, run2, notes);
   listed2.push(...judgedBinary.candidates);
   let asBytes = /* @__PURE__ */ new Set();
+  let encoded = /* @__PURE__ */ new Set();
+  const unlisted = [];
   if (target.kind === "worktree") {
     const wb = await worktreeBytes(cwd, judgedBinary.changed ?? [], wanted, run2, cap);
+    encoded = wb.encoded;
     if (judgedBinary.changed === null) {
       notes.push("the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions");
     }
@@ -56711,13 +56801,16 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     notes.push(...wb.notes);
     asBytes = wb.read;
     const inListing = new Set(listed2.map((l) => l.path));
-    for (const path3 of asBytes) if (!inListing.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
+    const identOnly = new Set(wb.unlisted);
+    for (const path3 of asBytes) if (!inListing.has(path3) && !identOnly.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
+    for (const path3 of identOnly) unlisted.push({ status: "modified", path: path3, unlisted: true });
   }
   const files = [];
   let unread = 0;
   let kept = 0;
-  for (const l of listed2.slice(0, cap)) {
+  for (const l of [...listed2.slice(0, cap), ...unlisted]) {
     let lines = { added: [], removed: [] };
+    let markOnLineOne = false;
     if (l.unlisted !== true) {
       const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
       const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-M", "--relative", ...range, "--", ...paths]);
@@ -56726,24 +56819,32 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
         continue;
       }
       lines = parseUnifiedZero(d.stdout);
+      markOnLineOne = lineOneUnreadable(d.stdout);
     }
-    const removed = l.ownCarry === true ? [] : lines.removed;
+    let removed = l.ownCarry === true ? [] : lines.removed;
     let own2 = l.ownCarry === true ? lines.removed : [];
-    let bytesText = null;
-    if (asBytes.has(l.path) && l.status !== "deleted") {
-      const t = readProjectBytes(cwd, l.path, MAX_TEXT_BYTES);
-      if (t.status === "ok") {
-        bytesText = decoded(t.bytes).text;
-        const before = l.status === "added" ? null : await showDecoded(cwd, from, l.oldPath ?? l.path, pg.bytes);
-        const raw = before !== null ? lineChanges(before.text, bytesText) : { added: numbered(bytesText), removed: [] };
-        own2 = [...own2, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
-        lines = { added: mergeByCount(lines.added, raw.added), removed: lines.removed };
+    let afterRead;
+    if (l.status !== "deleted" && (asBytes.has(l.path) || markOnLineOne)) {
+      afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
+      const afterText = textOfRead(afterRead);
+      const b = l.status === "added" || afterText === null ? null : await showDecoded(cwd, from, l.oldPath ?? l.path, pg.bytes);
+      const before = textOfRead(b);
+      if (afterText !== null) {
+        const raw = before !== null ? lineChanges(before, afterText) : { added: numbered(afterText), removed: [] };
+        if ((isUtf16(b) || isUtf16(afterRead) && !encoded.has(l.path)) && (before !== null || l.status === "added")) {
+          lines = { added: raw.added, removed: [] };
+          removed = [];
+          own2 = raw.removed;
+        } else if (asBytes.has(l.path)) {
+          own2 = [...own2, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
+          lines = { added: mergeByCount(lines.added, raw.added), removed: lines.removed };
+        }
       }
     }
     const judged = l.status !== "deleted" && lines.added.some((a) => mayHoldSuppression(a.text));
     if (l.unlisted === true && !judged) continue;
     if (l.unlisted === true) kept += 1;
-    const after2 = judged ? bytesText ?? (await afterDecoded(cwd, target, l.path, pg.bytes))?.text ?? null : null;
+    const after2 = judged ? textOfRead(afterRead !== void 0 ? afterRead : await afterDecoded(cwd, target, l.path, pg.bytes)) : null;
     files.push({ path: l.path, added: judged ? lines.added : [], removed, ...own2.length > 0 ? { removedOwn: own2 } : {}, after: after2 });
   }
   if (listed2.length > cap) notes.push(`${listed2.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
@@ -56812,7 +56913,7 @@ async function runSuppressionCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, gitBytes, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
+var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, SMUDGED_SPANS, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -56824,15 +56925,19 @@ var init_gitChanges = __esm({
     init_suppressions();
     MAX_FILES = 500;
     MAX_TEXT_BYTES = 2 * 1024 * 1024;
+    NO_CHARACTER = String.fromCharCode(65533);
     gitBytes = async (cwd, args) => {
       const r = await execGitBuffer(cwd, args);
       if (r.failure?.code === "refused") return { exitCode: 126, stdout: Buffer.alloc(0), stderr: r.stderr };
       if (r.status === null) return { exitCode: r.failure?.code === "not-found" ? 127 : 124, stdout: Buffer.alloc(0), stderr: r.failure?.message ?? "git could not be run" };
       return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr };
     };
+    textOfRead = (r) => r === null || r === "over" ? null : r.text;
+    isUtf16 = (r) => r !== null && r !== "over" && r.utf16;
     LOSSY_ATTRIBUTES = ["ident", "filter"];
     IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
     SMUDGED = /^ [0-9a-f]{40}(?:[0-9a-f]{24})? $/;
+    SMUDGED_SPANS = /\$Id: [0-9a-f]{40}(?:[0-9a-f]{24})? \$/g;
     UNREAD_NAMED = 3;
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
@@ -59066,11 +59171,11 @@ function scopeWarnings(scopeMeta) {
 }
 function stagedContentGap(notAsStaged) {
   if (notAsStaged.length === 0) return null;
-  const named2 = `${notAsStaged.slice(0, 5).join(", ")}${notAsStaged.length > 5 ? ", \u2026" : ""}`;
+  const named3 = `${notAsStaged.slice(0, 5).join(", ")}${notAsStaged.length > 5 ? ", \u2026" : ""}`;
   return {
     name: STAGED_CONTENT_GAP,
     status: "failed",
-    reason: `${notAsStaged.length} staged file(s) changed again in the working tree since git add (${named2}): the scanners read the working tree, not the staged content the commit carries \u2014 stage or stash the rest (git stash --keep-index) and re-scan`
+    reason: `${notAsStaged.length} staged file(s) changed again in the working tree since git add (${named3}): the scanners read the working tree, not the staged content the commit carries \u2014 stage or stash the rest (git stash --keep-index) and re-scan`
   };
 }
 function describeScope(block) {
@@ -60981,10 +61086,10 @@ function checkGosecReport(args) {
           unattributed.push(line.trim());
           continue;
         }
-        const named2 = toPosixPath(file2);
-        if (fileKeys.some((k) => k === named2 || k.endsWith(`/${named2}`))) continue;
+        const named3 = toPosixPath(file2);
+        if (fileKeys.some((k) => k === named3 || k.endsWith(`/${named3}`))) continue;
         const message3 = m[4] ?? line;
-        add2(named2, isSyntaxMessage(message3) ? GOSEC_SYNTAX_ERROR : GOSEC_TYPE_ERROR, message3);
+        add2(named3, isSyntaxMessage(message3) ? GOSEC_SYNTAX_ERROR : GOSEC_TYPE_ERROR, message3);
       }
     }
   }
@@ -61876,8 +61981,8 @@ function bySuffix(uri, files) {
   if (matches3.length === 1) return matches3[0] ?? uri;
   if (matches3.length > 1) return uri;
   const name = uri.slice(uri.lastIndexOf("/") + 1);
-  const named2 = files.filter((f) => f === name || f.endsWith(`/${name}`));
-  return named2.length === 1 ? named2[0] ?? uri : uri;
+  const named3 = files.filter((f) => f === name || f.endsWith(`/${name}`));
+  return named3.length === 1 ? named3[0] ?? uri : uri;
 }
 function mapResult2(raw, rules2, bases, files, ctx) {
   const ruleId = getString(raw, "ruleId");
@@ -62049,8 +62154,8 @@ async function detektFiles(args) {
     ...kept.left > 0 ? [`${kept.left} finding(s) in Kotlin the scan does not read (generated, ignored) left out`] : []
   ].join("; ");
   const toolRun = { name: DETEKT, status: "ok", reason };
-  const named2 = own2 === void 0 ? toolRun : withProjectConfig(toolRun, (await honouredFiles(args.projectPath, "detekt")).filter((f) => f.path === own2));
-  return { toolRun: named2, missing: [], report: kept.report, cancelled };
+  const named3 = own2 === void 0 ? toolRun : withProjectConfig(toolRun, (await honouredFiles(args.projectPath, "detekt")).filter((f) => f.path === own2));
+  return { toolRun: named3, missing: [], report: kept.report, cancelled };
 }
 var DETEKT, JAVA_RUNTIME, DETEKT_JAR, DETEKT_PROJECT_CONFIGS, DETEKT_EXCLUDES, DETEKT_BASE_CONFIG, NONE2;
 var init_detektRun = __esm({
@@ -62206,8 +62311,8 @@ function sourcesNewerThan(projectPath, files, roots, since) {
 function notifiedClass(text3) {
   const resource = / in (.+):([^:]+\.class)$/.exec(text3);
   if (resource !== null) return join52(resource[1] ?? "", resource[2] ?? "");
-  const named2 = /([\w$/.-]+\.class|[\w$]+(?:\/[\w$]+)+)/.exec(text3);
-  return named2?.[1] ?? text3.slice(0, 120);
+  const named3 = /([\w$/.-]+\.class|[\w$]+(?:\/[\w$]+)+)/.exec(text3);
+  return named3?.[1] ?? text3.slice(0, 120);
 }
 function judgeSpotbugs(args) {
   const { run: run2 } = args;
@@ -63089,9 +63194,9 @@ function checkEnvFile(relPath, text3) {
   for (const a of parseEnvFile(text3)) {
     const exposed = publicPrefixOf(a.name);
     if (exposed === null) continue;
-    const named2 = publicNameSaysSecret(a.name);
+    const named3 = publicNameSaysSecret(a.name);
     const kind = classifySecretValue(a.value);
-    if (kind === null && !named2) continue;
+    if (kind === null && !named3) continue;
     if (kind === null && jwtClaims(a.value)?.role === PUBLIC_JWT_ROLE) continue;
     const how = `${exposed.framework} writes every ${exposed.prefix} variable into the JavaScript the browser downloads`;
     let severity;
@@ -63099,8 +63204,8 @@ function checkEnvFile(relPath, text3) {
     let message3;
     if (template) {
       severity = "medium";
-      summary2 = named2 ? "a name that says secret" : `a name for ${kind?.label ?? "a secret"}`;
-      message3 = `${fileName} is a template, and it puts ${a.name} \u2014 ` + (named2 ? "whose name says it is a secret" : `meant, by the value it shows, for ${kind?.label ?? "a secret"}`) + ` \u2014 behind the browser prefix ${exposed.prefix} (${how}). Developers who copy this template would ship that secret to every visitor. A template's values ship nowhere and are not judged here: the name is the fix \u2014 drop the ${exposed.prefix} prefix and read the secret in server code only (an API route, a server action, an edge function).`;
+      summary2 = named3 ? "a name that says secret" : `a name for ${kind?.label ?? "a secret"}`;
+      message3 = `${fileName} is a template, and it puts ${a.name} \u2014 ` + (named3 ? "whose name says it is a secret" : `meant, by the value it shows, for ${kind?.label ?? "a secret"}`) + ` \u2014 behind the browser prefix ${exposed.prefix} (${how}). Developers who copy this template would ship that secret to every visitor. A template's values ship nowhere and are not judged here: the name is the fix \u2014 drop the ${exposed.prefix} prefix and read the secret in server code only (an API route, a server action, an edge function).`;
     } else {
       const empty = isPlaceholderValue(a.value);
       const humanSecret = HUMAN_SECRET_NAME.test(a.name) && !NOT_A_PASSWORD.test(a.value.trim());
@@ -63114,7 +63219,7 @@ function checkEnvFile(relPath, text3) {
       } else if (!seen) {
         message3 = `${fileName} sets ${a.name}, whose name says it is a secret, to a value that does not look like one (it is not shown here), and ${how}. Check what it holds: if it is a secret, every build that set it shipped it to browsers \u2014 rotate it at the provider, drop the ${exposed.prefix} prefix and read it in server code only; if it is not, rename the variable so its name stops saying secret.`;
       } else {
-        const aside = kind !== null && !named2 ? " \u2014 whatever its name says" : "";
+        const aside = kind !== null && !named3 ? " \u2014 whatever its name says" : "";
         const act = kind?.label === USER_TOKEN_LABEL ? "anyone who has it acts as that user until the token expires \u2014 revoke that session now (sign the user out everywhere)" : "revoke and rotate it at the provider now";
         message3 = `${fileName} sets ${a.name} to ${what}${aside}, and ${how}. If the app was built with it, the value has already reached the browsers of everyone who opened it: ${act} \u2014 the value is not shown here. Then drop the ${exposed.prefix} prefix and use the secret in server code only.` + (kind?.label === "a Supabase service-role key" ? " The browser needs the anon (publishable) key, with row-level security deciding what it may read." : "");
       }
@@ -66819,7 +66924,7 @@ function iacLookingFiles(projectPath, exclusions) {
 function clip2(text3) {
   return text3.length > MAX_MESSAGE ? `${text3.slice(0, MAX_MESSAGE - 1)}\u2026` : text3;
 }
-function named(items) {
+function named2(items) {
   const shown = items.slice(0, MAX_NAMED2).join(", ");
   return items.length > MAX_NAMED2 ? `${shown} and ${items.length - MAX_NAMED2} more` : shown;
 }
@@ -66861,12 +66966,12 @@ function judgeTrivyConfig(args) {
   const unnamed = log.parseErrors.flatMap((e) => e.file === null ? [clip2(e.message)] : []);
   if (unparsed.length > 0) {
     gaps.push(
-      `Trivy could not parse ${unparsed.length} file${unparsed.length === 1 ? "" : "s"}: ${named(unparsed)} \u2014 its misconfigurations were not checked`
+      `Trivy could not parse ${unparsed.length} file${unparsed.length === 1 ? "" : "s"}: ${named2(unparsed)} \u2014 its misconfigurations were not checked`
     );
   }
   if (unnamed.length > 0) {
     gaps.push(
-      `Trivy reported ${unnamed.length} error${unnamed.length === 1 ? " that names" : "s that name"} no file: ${named(unnamed)} \u2014 what it left unchecked is not known`
+      `Trivy reported ${unnamed.length} error${unnamed.length === 1 ? " that names" : "s that name"} no file: ${named2(unnamed)} \u2014 what it left unchecked is not known`
     );
   }
   const errored = new Set(log.parseErrors.map((e) => e.file).filter((f) => f !== null));
@@ -66877,7 +66982,7 @@ function judgeTrivyConfig(args) {
   if (unrecognised.length > 0) {
     const detected = log.detected ?? read3.length;
     gaps.push(
-      detected === 0 ? `no config file recognised: Trivy detected 0 config files, but ${named(unrecognised)} look like infrastructure-as-code (a templated manifest or a layout Trivy does not read) \u2014 not checked` : `Trivy read nothing from ${unrecognised.length} IaC-looking file${unrecognised.length === 1 ? "" : "s"}: ${named(unrecognised)} (a templated manifest or a layout Trivy does not read) \u2014 not checked`
+      detected === 0 ? `no config file recognised: Trivy detected 0 config files, but ${named2(unrecognised)} look like infrastructure-as-code (a templated manifest or a layout Trivy does not read) \u2014 not checked` : `Trivy read nothing from ${unrecognised.length} IaC-looking file${unrecognised.length === 1 ? "" : "s"}: ${named2(unrecognised)} (a templated manifest or a layout Trivy does not read) \u2014 not checked`
     );
   }
   const note = [];
@@ -66956,10 +67061,10 @@ async function runWorkflowScanner(spec, ctx, reportDir) {
     } catch {
     }
   }
-  const named2 = (run2) => nameRepoConfig(run2, ctx.projectPath, spec.name);
+  const named3 = (run2) => nameRepoConfig(run2, ctx.projectPath, spec.name);
   if (spec.isOk(result)) {
     return {
-      toolRun: await named2({ name: spec.name, status: "ok" }),
+      toolRun: await named3({ name: spec.name, status: "ok" }),
       missing: false,
       parserInput: { parser: spec.parser, input: result.stdout },
       // A run its spec accepts is a completed one, whatever the runner
@@ -66971,7 +67076,7 @@ async function runWorkflowScanner(spec, ctx, reportDir) {
   const exit = result.exitCode !== null ? `exit ${String(result.exitCode)}` : result.outcome;
   const how = result.outcome === "completed" || result.outcome === "failed" ? exit : result.outcome;
   const toolRun = { name: spec.name, status: "failed", reason: said.length > 0 ? `${how}: ${said}` : how };
-  return { toolRun: await named2(toolRun), missing: false, processOutcome: result.outcome };
+  return { toolRun: await named3(toolRun), missing: false, processOutcome: result.outcome };
 }
 var WORKFLOWS_DIR, WORKFLOW_EXTENSIONS;
 var init_scanIac = __esm({
@@ -68086,11 +68191,11 @@ async function readAttestation(ref, type, run2, returnedTypes) {
     const fault = referrerFaults(trace);
     if (fault !== null) return { state: "unknown", why: fault };
     const served = servedBundles(trace);
-    const named2 = served.filter((x) => x.predicateType === type).length;
+    const named3 = served.filter((x) => x.predicateType === type).length;
     const unannotated = served.filter((x) => x.predicateType === null).length;
-    const namedElse = served.length - named2 - unannotated;
+    const namedElse = served.length - named3 - unannotated;
     const returnedElse = returnedTypes.filter((t) => t !== type).length;
-    const short2 = named2 + unannotated - Math.min(unannotated, Math.max(0, returnedElse - namedElse));
+    const short2 = named3 + unannotated - Math.min(unannotated, Math.max(0, returnedElse - namedElse));
     if (short2 === 0) return { state: "absent" };
     if (attempt >= 2) {
       return {
@@ -70099,8 +70204,8 @@ async function checkScripts(args, rcArgs, notes, honoured) {
     toolRun.partially_parsed = partial3;
   }
   if (notes.length > 0) toolRun.reason += `; ${notes.join("; ")}`;
-  const named2 = honoured ? await nameRepoConfig(toolRun, args.projectPath, "shellcheck") : toolRun;
-  return { toolRun: named2, missing: partial3.length > 0, reports, cancelled };
+  const named3 = honoured ? await nameRepoConfig(toolRun, args.projectPath, "shellcheck") : toolRun;
+  return { toolRun: named3, missing: partial3.length > 0, reports, cancelled };
 }
 var SHELLCHECK, SHELL_EXTENSIONS, SHELL_SHEBANG, SHEBANG_BYTES, SHELLCHECK_SYNTAX_ERROR, PARSE_STOPPED, UNSUPPORTED_SHELL, UNREAD_LINE, RC_MAX_BYTES, RC_KEYS_KEPT;
 var init_shellcheckRun = __esm({
@@ -70128,13 +70233,13 @@ var init_shellcheckRun = __esm({
 import { existsSync as existsSync13 } from "node:fs";
 import { dirname as dirname22, join as join64, relative as relative22 } from "node:path";
 async function nameQualityConfig(projectPath, out) {
-  const named2 = [];
+  const named3 = [];
   for (const run2 of out.tools_run) {
     const runner = QUALITY_RUNNERS.find((r) => r === run2.name);
     const ran = !(run2.status === "skipped");
-    named2.push(runner !== void 0 && ran ? await nameRepoConfig(run2, projectPath, runner) : run2);
+    named3.push(runner !== void 0 && ran ? await nameRepoConfig(run2, projectPath, runner) : run2);
   }
-  out.tools_run = named2;
+  out.tools_run = named3;
 }
 function runBudgets(projectPath, reportDir, out) {
   const loaded = loadBudgets(projectPath);
@@ -72511,11 +72616,11 @@ async function runNpmAudit(opts) {
     missing_tools.push("npm");
     return;
   }
-  const named2 = (run2) => withNpmConfigNotRead(run2, ctx.projectPath, opts.notRead);
+  const named3 = (run2) => withNpmConfigNotRead(run2, ctx.projectPath, opts.notRead);
   const refused2 = npmSourcesRefusal(checkNpmSources(ctx.projectPath, gitRootAbove(ctx.projectPath) ?? ctx.projectPath));
   const copy = refused2 === null ? npmPlanningCopy(ctx.projectPath) : { ok: false, reason: refused2 };
   if (!copy.ok) {
-    tools_run.push(named2({ name: "npm", status: "failed", reason: `not run: ${copy.reason}` }));
+    tools_run.push(named3({ name: "npm", status: "failed", reason: `not run: ${copy.reason}` }));
     missing_tools.push("npm");
     return;
   }
@@ -72542,10 +72647,10 @@ async function runNpmAudit(opts) {
   const ok = exitOk && looksLikeNpmAuditReport(result.stdout);
   if (ok) {
     opts.parser_inputs.push({ parser: npmAuditParser, input: result.stdout });
-    tools_run.push(named2({ name: "npm", status: "ok", reason: "parsed into findings" }));
+    tools_run.push(named3({ name: "npm", status: "ok", reason: "parsed into findings" }));
   } else {
     const reason = exitOk ? "ran but produced no audit report (missing lockfile?)" : "failed to run";
-    tools_run.push(named2({ name: "npm", status: "failed", reason }));
+    tools_run.push(named3({ name: "npm", status: "failed", reason }));
     missing_tools.push("npm");
   }
 }
@@ -72618,10 +72723,10 @@ async function runPipAudit(opts) {
     }
   }
   const steering = pipSourcesNamed(ctx.projectPath, requirementsFiles, requirementsFiles.length === 0 && hasPyproject);
-  const named2 = (run2) => withOutsideRequirements(withProjectConfig(run2, steering), outside);
+  const named3 = (run2) => withOutsideRequirements(withProjectConfig(run2, steering), outside);
   if (anyOk) {
     tools_run.push(
-      named2({
+      named3({
         name: "pip-audit",
         status: "ok",
         reason: anyFailed ? "parsed into findings (failed for at least one target)" : "parsed into findings"
@@ -72630,7 +72735,7 @@ async function runPipAudit(opts) {
     if (anyFailed && outside.length === 0) missing_tools.push("pip-audit");
   } else {
     tools_run.push(
-      named2({
+      named3({
         name: "pip-audit",
         status: "failed",
         reason: "ran but produced no audit report for any target (resolution failure or unsupported project?)"
@@ -72956,8 +73061,8 @@ function unknownKeys(obj, allowed, prefix, errors) {
   let index = 0;
   for (const key of Object.keys(obj)) {
     if (allowed.includes(key)) continue;
-    const named2 = key.length <= MAX_ECHOED_KEY_CHARS && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
-    errors.push({ path: `${prefix}[unknown field #${index}]`, problem: named2 ? `unknown field ${key}` : "unknown field" });
+    const named3 = key.length <= MAX_ECHOED_KEY_CHARS && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+    errors.push({ path: `${prefix}[unknown field #${index}]`, problem: named3 ? `unknown field ${key}` : "unknown field" });
     index += 1;
   }
 }
@@ -73517,14 +73622,14 @@ function bookkeepingOf(storage, scan2) {
   return scan2.scan_type === "audit" ? auditBookkeeping(storage, scan2) : scan2;
 }
 function keyVerdict(book, key) {
-  let named2 = false;
+  let named3 = false;
   let anyOk = false;
   let anyFailed = false;
   const okNames = /* @__PURE__ */ new Set();
   for (const run2 of book.tools_run) {
     const ok = run2.status === "ok";
     if (!(keysOfRun(run2.name, ok)?.includes(key) ?? false)) continue;
-    named2 = true;
+    named3 = true;
     if (ok) {
       anyOk = true;
       okNames.add(run2.name);
@@ -73535,10 +73640,10 @@ function keyVerdict(book, key) {
   let missing = false;
   for (const name of book.missing_tools) {
     if (!(keysOfRun(name, false)?.includes(key) ?? false)) continue;
-    named2 = true;
+    named3 = true;
     if (!okNames.has(name)) missing = true;
   }
-  if (named2) {
+  if (named3) {
     if (anyFailed || missing) return "unmeasured";
     return anyOk ? "measured" : "not_run";
   }
@@ -73726,7 +73831,7 @@ function isNarrowGapName(name) {
 }
 function narrowGapNames(book) {
   const names = [];
-  const named2 = (files) => {
+  const named3 = (files) => {
     const more = files.length - NARROW_GAP_FILES_NAMED;
     return [...files.slice(0, NARROW_GAP_FILES_NAMED), ...more > 0 ? [`+${more} more`] : []].join(", ");
   };
@@ -73736,8 +73841,8 @@ function narrowGapNames(book) {
     const parsed2 = [...new Set(entries3.filter((pp) => !isPluginPackGap(pp)).map((pp) => pp.file))];
     const byPack = [...new Set(entries3.filter(isPluginPackGap).map((pp) => pp.file))].filter((f) => !parsed2.includes(f));
     const failed = run2.failed_rules ?? [];
-    if (parsed2.length > 0) names.push(`${run2.name} (partly parsed: ${named2(parsed2)})`);
-    if (byPack.length > 0) names.push(`${run2.name} (LLM pack partly measured: ${named2(byPack)})`);
+    if (parsed2.length > 0) names.push(`${run2.name} (partly parsed: ${named3(parsed2)})`);
+    if (byPack.length > 0) names.push(`${run2.name} (LLM pack partly measured: ${named3(byPack)})`);
     if (failed.length > 0) names.push(`${run2.name} (rules not loaded: ${failed.map((fr) => fr.rule_id).join(", ")})`);
   }
   return names;
@@ -74764,13 +74869,13 @@ function detectUnsupportedEcosystems(projectPath) {
 }
 function appendCatchAllUnplanned(opts) {
   const { projectPath, cves, steps, unplanned, runnerFailures } = opts;
-  const named2 = /* @__PURE__ */ new Set([
+  const named3 = /* @__PURE__ */ new Set([
     ...steps.map((s) => s.package_name.toLowerCase()),
     ...unplanned.map((u) => u.package_name.toLowerCase())
   ]);
   let evidenceMap;
   for (const [pkgLower, cve] of cves) {
-    if (named2.has(pkgLower)) continue;
+    if (named3.has(pkgLower)) continue;
     evidenceMap ??= readDependencyEvidence(projectPath);
     const evidence = evidenceMap.get(pkgLower);
     const fix = cve.fixedVersion ? ` (fixed in ${cve.fixedVersion})` : "";
@@ -75607,18 +75712,18 @@ async function runComposerOutdated(projectPath, cves) {
 }
 function cargoConfigRefusal(projectPath) {
   const top = gitRootAbove(projectPath) ?? projectPath;
-  const named2 = (dir, name) => toPosix(relative25(projectPath, join70(dir, name))) || name;
+  const named3 = (dir, name) => toPosix(relative25(projectPath, join70(dir, name))) || name;
   for (let dir = projectPath; ; dir = dirname24(dir)) {
     for (const name of [".cargo/config.toml", ".cargo/config"]) {
       if (presentInProject(dir, join70(dir, ...name.split("/")))) {
-        return `not run: ${named2(dir, name)} is the repository's own Cargo configuration, which can name a program cargo runs (build.rustc-wrapper, build.rustc, an alias for \`outdated\`) \u2014 run \`cargo outdated\` yourself where you trust it, or use create_fix_pr, which plans in a checkout with it set aside`;
+        return `not run: ${named3(dir, name)} is the repository's own Cargo configuration, which can name a program cargo runs (build.rustc-wrapper, build.rustc, an alias for \`outdated\`) \u2014 run \`cargo outdated\` yourself where you trust it, or use create_fix_pr, which plans in a checkout with it set aside`;
       }
     }
     for (const name of ["rust-toolchain.toml", "rust-toolchain"]) {
       const read3 = readProjectText(dir, join70(dir, name), RUST_TOOLCHAIN_MAX_BYTES);
       if (read3.status === "absent") continue;
       if (read3.status === "refused" || /^\s*path\s*=/m.test(read3.text)) {
-        return `not run: ${named2(dir, name)} ${read3.status === "refused" ? "could not be read to check for" : "names"} a toolchain \`path\`, which makes rustup run a cargo the repository chose \u2014 run \`cargo outdated\` yourself where you trust it`;
+        return `not run: ${named3(dir, name)} ${read3.status === "refused" ? "could not be read to check for" : "names"} a toolchain \`path\`, which makes rustup run a cargo the repository chose \u2014 run \`cargo outdated\` yourself where you trust it`;
       }
     }
     if (dir === top || dirname24(dir) === dir) return null;
@@ -79365,9 +79470,9 @@ function assessRunCompleteness(input2) {
   return { whole, unreadByFamily };
 }
 function partlyParsedGap(files) {
-  const named2 = files.slice(0, 3).map((f) => `'${f}'`).join(", ");
+  const named3 = files.slice(0, 3).map((f) => `'${f}'`).join(", ");
   const more = files.length > 3 ? ` and ${files.length - 3} more` : "";
-  return `Semgrep only partly parsed ${named2}${more} when the surface was mapped: a route or an import inside an unparsed span is missing, so the route list cannot certify an absent path`;
+  return `Semgrep only partly parsed ${named3}${more} when the surface was mapped: a route or an import inside an unparsed span is missing, so the route list cannot certify an absent path`;
 }
 function languagesWithResolvedEdges(input2) {
   const languages = /* @__PURE__ */ new Set();
@@ -80268,9 +80373,9 @@ function joinImpacts(values2) {
   return more > 0 ? `${shown}; and ${more} more on other copies of the finding` : shown;
 }
 function nameCopies(findings) {
-  const named2 = findings.slice(0, MAX_NAMED_COPIES).map((f) => `${f.file_path ?? "(no file)"} [${f.fingerprint.slice(0, 12)}]`).join(", ");
+  const named3 = findings.slice(0, MAX_NAMED_COPIES).map((f) => `${f.file_path ?? "(no file)"} [${f.fingerprint.slice(0, 12)}]`).join(", ");
   const more = findings.length - MAX_NAMED_COPIES;
-  return more > 0 ? `${named2} and ${more} more` : named2;
+  return more > 0 ? `${named3} and ${more} more` : named3;
 }
 function assess(subjects, fallback, index) {
   if (index === null) return null;
@@ -80700,9 +80805,9 @@ function incompleteReason2(scan2, side) {
 }
 function describeSkipped(skipped2) {
   if (skipped2.count === 0) return "";
-  const named2 = skipped2.newest.map((s) => s.scan_id).join(", ");
+  const named3 = skipped2.newest.map((s) => s.scan_id).join(", ");
   const more = skipped2.count > skipped2.newest.length ? `, and ${skipped2.count - skipped2.newest.length} older` : "";
-  return ` Skipped ${skipped2.count} scan(s) whose scanners did not run (coverage none): ${named2}${more}.`;
+  return ` Skipped ${skipped2.count} scan(s) whose scanners did not run (coverage none): ${named3}${more}.`;
 }
 function failDomain5(code, message3) {
   return { ok: false, error: { code, message: message3 } };
@@ -84637,9 +84742,9 @@ function gitDirFromFile(projectPath) {
   const read3 = readProjectText(projectPath, ".git", MAX_GIT_POINTER_BYTES);
   if (read3.status !== "ok") return { ok: false, reason: ".git is a file that could not be read" };
   const m = /^gitdir:\s*(.+?)\s*$/m.exec(read3.text);
-  const named2 = m?.[1];
-  if (named2 === void 0) return { ok: false, reason: ".git is a file without a gitdir: line" };
-  const gitDir = resolve24(projectPath, named2);
+  const named3 = m?.[1];
+  if (named3 === void 0) return { ok: false, reason: ".git is a file without a gitdir: line" };
+  const gitDir = resolve24(projectPath, named3);
   const dotGit = resolve24(projectPath, ".git");
   const back = readPointer(join81(gitDir, "gitdir"));
   if (back !== null && samePath2(resolve24(gitDir, back), dotGit)) {
@@ -84652,7 +84757,7 @@ function gitDirFromFile(projectPath) {
   }
   return {
     ok: false,
-    reason: `.git is a file naming ${isAbsolute15(named2) ? named2 : gitDir}, which is neither a worktree of that repository (its gitdir file does not point back here) nor a submodule of one enclosing this project \u2014 pre-commit would install hooks into another repository`
+    reason: `.git is a file naming ${isAbsolute15(named3) ? named3 : gitDir}, which is neither a worktree of that repository (its gitdir file does not point back here) nor a submodule of one enclosing this project \u2014 pre-commit would install hooks into another repository`
   };
 }
 function hookInstallTarget(projectPath) {
@@ -85156,9 +85261,9 @@ function candidateMarks(dir, hostPids, project, now) {
   const out = [];
   for (const name of names.slice(0, LIST_MAX)) {
     if (out.length >= READ_MAX) break;
-    const named2 = MARK_NAME.exec(name);
-    if (named2 === null) continue;
-    if (named2[1] !== project && !hostPids.includes(Number(named2[2]))) continue;
+    const named3 = MARK_NAME.exec(name);
+    if (named3 === null) continue;
+    if (named3[1] !== project && !hostPids.includes(Number(named3[2]))) continue;
     const read3 = readSmallText(join83(dir, name), MAX_HOOK_CONFIG_BYTES);
     if (read3.status !== "ok") continue;
     const mark = parseMark(read3.text, { now, fileName: name });
@@ -95598,8 +95703,8 @@ async function handler21(inp, ctx) {
 }
 function sessionHooks(ctx) {
   try {
-    const named2 = ctx.clientInfo?.();
-    const client = named2 === void 0 ? void 0 : { name: clientText(named2.name), version: clientText(named2.version) };
+    const named3 = ctx.clientInfo?.();
+    const client = named3 === void 0 ? void 0 : { name: clientText(named3.name), version: clientText(named3.version) };
     const sessionProject = process.env["CLAUDE_PROJECT_DIR"]?.trim() ?? "";
     return hooksStatus({
       expected: pluginServerExpected(process.env, dirname28(ctx.scriptsDir)),
@@ -97981,8 +98086,8 @@ var init_scanWordpress = __esm({
                 });
                 tools_run[at] = applied.toolRun;
                 const longDirs = longDirsNote(r);
-                const named2 = tools_run[at];
-                if (longDirs !== null && named2 !== void 0) named2.reason = [named2.reason, longDirs].filter(Boolean).join("; ");
+                const named3 = tools_run[at];
+                if (longDirs !== null && named3 !== void 0) named3.reason = [named3.reason, longDirs].filter(Boolean).join("; ");
                 if (applied.missing) markMissing(missing_tools, "semgrep-wp");
               }
             };
@@ -101955,9 +102060,9 @@ function readBatch(chunk, json2) {
   return { groups, unanswered: unanswered2, ...error62 !== void 0 ? { error: error62 } : {} };
 }
 async function queryOsv(packages, opts = {}) {
-  const named2 = packages.filter((p) => p.name);
-  const queryable = named2.slice(0, opts.maxQueries ?? MAX_QUERIES);
-  const unqueried = named2.length - queryable.length;
+  const named3 = packages.filter((p) => p.name);
+  const queryable = named3.slice(0, opts.maxQueries ?? MAX_QUERIES);
+  const unqueried = named3.length - queryable.length;
   if (queryable.length === 0) {
     return { online: true, queried: 0, unqueried, vulnerable_packages: [], unanswered: [] };
   }
@@ -106973,9 +107078,9 @@ function buildSnapshot(parsed2, projectPath, ctx, toolsRun, includeEnvVars, unre
   };
 }
 function importSpecs(projectPath, specPaths2) {
-  const named2 = specPaths2 === void 0 ? void 0 : dedupeResolved(specPaths2.map((p) => resolveExplicitSpecPath(projectPath, p)));
-  const onShare = (named2 ?? []).filter((p) => networkPathOf(p) !== null);
-  const resolvedSpecPaths = named2?.filter((p) => !onShare.includes(p));
+  const named3 = specPaths2 === void 0 ? void 0 : dedupeResolved(specPaths2.map((p) => resolveExplicitSpecPath(projectPath, p)));
+  const onShare = (named3 ?? []).filter((p) => networkPathOf(p) !== null);
+  const resolvedSpecPaths = named3?.filter((p) => !onShare.includes(p));
   const discovery = discoverSpecs(projectPath, resolvedSpecPaths);
   const specRoutes = [];
   const specFiles = onShare.map((file2) => ({
@@ -108477,8 +108582,8 @@ var init_probe = __esm({
 // src/dast/rateLimit.ts
 function selectRateLimitTarget(routes, explicitPath) {
   if (explicitPath !== null) {
-    const named2 = routes.find((r) => !r.path_partial && r.path_resolved === explicitPath);
-    return named2 === void 0 ? null : { route: named2, inferred: false };
+    const named3 = routes.find((r) => !r.path_partial && r.path_resolved === explicitPath);
+    return named3 === void 0 ? null : { route: named3, inferred: false };
   }
   const guessed = routes.find(
     (r) => !r.path_partial && looksLikeAuthPath(r.path_resolved) && isWriteCapable(r.method)
@@ -110218,11 +110323,11 @@ async function openPr(opts) {
   }
   const extra = changed.filter((path3) => !scope.allows(path3));
   if (extra.length > 0) {
-    const named2 = extra.slice(0, 5).join(", ") + (extra.length > 5 ? `, and ${extra.length - 5} more` : "");
+    const named3 = extra.slice(0, 5).join(", ") + (extra.length > 5 ? `, and ${extra.length - 5} more` : "");
     return {
       status: "refused",
       url: null,
-      detail: `The worktree changed beyond the fix's own files (${named2}) \u2014 left by the install, the re-scan or the project's tests, and not git-ignored. Nothing was committed or pushed for branch '${branch}'; git-ignore what they are, or open the pull request by hand.`
+      detail: `The worktree changed beyond the fix's own files (${named3}) \u2014 left by the install, the re-scan or the project's tests, and not git-ignored. Nothing was committed or pushed for branch '${branch}'; git-ignore what they are, or open the pull request by hand.`
     };
   }
   const add2 = await run2({
@@ -110825,10 +110930,10 @@ function describeRaised(raised) {
 }
 function describeStop(cycle, reachedDifferential) {
   if (cycle.blocking.length > 0) {
-    const named2 = cycle.blocking.map(
+    const named3 = cycle.blocking.map(
       (b) => `${b.package_name}@${b.version}: ${b.advisory}${b.fixed_version !== "" ? ` (fixed in ${b.fixed_version})` : ""}`
     );
-    return `. New: ${named2.join("; ")}${cycle.stopped !== null ? `. Target not raised: ${cycle.stopped}` : ""}`;
+    return `. New: ${named3.join("; ")}${cycle.stopped !== null ? `. Target not raised: ${cycle.stopped}` : ""}`;
   }
   return cycle.stopped !== null && !reachedDifferential ? ` (${cycle.stopped})` : "";
 }
@@ -121394,7 +121499,7 @@ function ageText(hours) {
   return days < 10 ? `${Math.round(days * 10) / 10} days ago` : `${Math.round(days)} days ago`;
 }
 function registryHost(ecosystem, value) {
-  let named2;
+  let named3;
   for (const token of value.split(/\s+/)) {
     const candidate = token.replace(/^[^=:/?#@]+=(?=https?:\/\/)/i, "");
     const url2 = parsedHttpUrl(candidate);
@@ -121403,9 +121508,9 @@ function registryHost(ecosystem, value) {
       continue;
     }
     if (strayAt(url2)) return void 0;
-    if (named2 === void 0 && !isPublicRegistryUrl(ecosystem, candidate)) named2 = `${url2.protocol}//${url2.hostname}`;
+    if (named3 === void 0 && !isPublicRegistryUrl(ecosystem, candidate)) named3 = `${url2.protocol}//${url2.hostname}`;
   }
-  return named2;
+  return named3;
 }
 function parsedHttpUrl(text3) {
   try {
@@ -123227,11 +123332,11 @@ function stopDelivery(storage, plan, candidates2, reason, now) {
   const undelivered = candidates2.filter((t) => t.delivered_at === null).map((t) => t.task_id);
   for (const id of undelivered) storage.llmScan.closeUnleased(plan.id, id, "not_delivered", now);
   settlePlan(storage, plan);
-  const named2 = listed(undelivered);
+  const named3 = listed(undelivered);
   return fail5(
     "limit_reached",
-    `Delivery stopped: ${reason}. Coverage is partial. ${String(named2.total)} task(s) were not delivered: ${named2.items.join(", ")}${named2.total > named2.items.length ? ", \u2026" : ""}.`,
-    { plan_id: plan.id, undelivered: named2.items, undelivered_total: named2.total }
+    `Delivery stopped: ${reason}. Coverage is partial. ${String(named3.total)} task(s) were not delivered: ${named3.items.join(", ")}${named3.total > named3.items.length ? ", \u2026" : ""}.`,
+    { plan_id: plan.id, undelivered: named3.items, undelivered_total: named3.total }
   );
 }
 function progressOf(storage, plan) {
@@ -127379,8 +127484,8 @@ async function main() {
   };
   mcp.server.oninitialized = () => {
     const client = mcp.server.getClientVersion();
-    const named2 = client === void 0 ? "unnamed" : `${client.name} ${client.version}`;
-    logErr(`client: ${named2.replace(/[^ -~]/g, "?").slice(0, 120)}`);
+    const named3 = client === void 0 ? "unnamed" : `${client.name} ${client.version}`;
+    logErr(`client: ${named3.replace(/[^ -~]/g, "?").slice(0, 120)}`);
   };
   attachAllTools(mcp, ctx);
   attachAllResources(mcp, ctx);
@@ -127922,12 +128027,12 @@ init_configFile();
 function windowsSegment(segment, trim) {
   if (segment === "" || segment === "." || segment === "..") return segment;
   const colon = segment.indexOf(":");
-  let named2 = colon < 0 ? segment : segment.slice(0, colon);
+  let named3 = colon < 0 ? segment : segment.slice(0, colon);
   if (trim) {
-    const trimmed = named2.replace(/[. ]+$/, "");
-    if (trimmed !== "") named2 = trimmed;
+    const trimmed = named3.replace(/[. ]+$/, "");
+    if (trimmed !== "") named3 = trimmed;
   }
-  return named2 === "" ? segment : named2;
+  return named3 === "" ? segment : named3;
 }
 function windowsName(path3) {
   if (!/[:. ]/.test(path3)) return path3;
@@ -128326,8 +128431,8 @@ function tail(path3) {
 function asWindowsOpens(paths) {
   const out = [...paths];
   for (const p of paths) {
-    const named2 = windowsName(p);
-    if (named2 !== p) out.push(named2);
+    const named3 = windowsName(p);
+    if (named3 !== p) out.push(named3);
   }
   return out;
 }
@@ -128745,8 +128850,8 @@ function rmLongOption(token) {
   const name = (token.slice(2).split("=")[0] ?? "").toLowerCase();
   if (name === "") return void 0;
   if (RM_LONG_OPTIONS.includes(name)) return name;
-  const named2 = RM_LONG_OPTIONS.filter((o) => o.startsWith(name));
-  return named2.length === 1 ? named2[0] : void 0;
+  const named3 = RM_LONG_OPTIONS.filter((o) => o.startsWith(name));
+  return named3.length === 1 ? named3[0] : void 0;
 }
 var RM_SHORT_CLUSTER = /^[dfiIPrRvWx]+$/;
 function assessRecursiveDelete(words, start, home, tildeUsers = true, ctx = {}) {
@@ -129115,21 +129220,21 @@ function expandWords(words) {
 }
 function literalsNameHookConfig(literals, scope) {
   const paths = literalPaths(literals);
-  const named2 = locate2(paths, (p) => HOOK_CONFIG_PATH.test(p) || USER_CONFIG_DIR.test(p), scope);
-  if (named2 === "inside") return named2;
+  const named3 = locate2(paths, (p) => HOOK_CONFIG_PATH.test(p) || USER_CONFIG_DIR.test(p), scope);
+  if (named3 === "inside") return named3;
   const has = (re) => paths.some((p) => re.test(p));
   if (has(/(?:^|\/)dev-guardian\/?$/i) && has(/(?:^|\/)hooks\.json$/i)) return "inside";
   if (has(/(?:^|\/)\.guardian\/?$/i) && has(/(?:^|\/)hooks[.-][^/]*\.json$/i)) return "inside";
-  return named2;
+  return named3;
 }
 function literalsNameClaudeSettings(literals, scope) {
   const configDirName = scope.configDirName;
   const paths = literalPaths(literals);
-  const named2 = locate2(paths, (p) => isSettingsPath(p, configDirName), scope);
-  if (named2 === "inside") return named2;
+  const named3 = locate2(paths, (p) => isSettingsPath(p, configDirName), scope);
+  if (named3 === "inside") return named3;
   const has = (re) => paths.some((p) => re.test(p));
   const inDir = has(/(?:^|\/)\.claude\/?$/i) || configDirName !== void 0 && paths.some((p) => p.toLowerCase().replace(/\/+$/, "").endsWith(configDirName));
-  return inDir && has(/^settings(?:\.local)?\.json$/i) ? "inside" : named2;
+  return inDir && has(/^settings(?:\.local)?\.json$/i) ? "inside" : named3;
 }
 function quoteTracker(text3) {
   let quote = "";
@@ -129482,15 +129587,15 @@ function throughLinks(effects, scope) {
   };
 }
 function judgeEffects(effects, scope) {
-  const { effects: named2, targets: linkTargets } = throughLinks(effects, scope);
+  const { effects: named3, targets: linkTargets } = throughLinks(effects, scope);
   const e = {
-    writes: asWindowsOpens(named2.writes.map(tail)),
-    removes: asWindowsOpens(named2.removes.map(tail)),
-    dirs: asWindowsOpens(named2.dirs.map(tail)),
-    special: asWindowsOpens(named2.special.map(tail)),
-    links: asWindowsOpens(named2.links.map(tail)),
-    hardLinkSources: asWindowsOpens(named2.hardLinkSources.map(tail)),
-    trees: named2.trees.map(tail),
+    writes: asWindowsOpens(named3.writes.map(tail)),
+    removes: asWindowsOpens(named3.removes.map(tail)),
+    dirs: asWindowsOpens(named3.dirs.map(tail)),
+    special: asWindowsOpens(named3.special.map(tail)),
+    links: asWindowsOpens(named3.links.map(tail)),
+    hardLinkSources: asWindowsOpens(named3.hardLinkSources.map(tail)),
+    trees: named3.trees.map(tail),
     aliases: []
   };
   const targets = asWindowsOpens(linkTargets.map(tail));
@@ -129571,7 +129676,7 @@ function findTakesSettings(words, start, scope) {
     return anyOf2 ? tests.some(match) : tests.every(match);
   };
   const configDirName = scope.configDirName;
-  const named2 = (p) => takesSettings(p, configDirName);
+  const named3 = (p) => takesSettings(p, configDirName);
   let dirs;
   let where = null;
   const seen = /* @__PURE__ */ new Set();
@@ -129584,9 +129689,9 @@ function findTakesSettings(words, start, scope) {
       break;
     }
     const spelled = s.replace(/\\/g, "/").replace(/(?<=.)\/+$/, "");
-    if (named2(resolved)) {
+    if (named3(resolved)) {
       const files = isSettingsPath(resolved, configDirName) ? [] : SETTINGS_FILE_NAMES.map((f) => `${spelled}/${f}`);
-      if (tests.length === 0 || finds(spelled, 0) || files.some((f) => finds(f, 1))) where = worst([where, locate2([resolved], named2, scope)]);
+      if (tests.length === 0 || finds(spelled, 0) || files.some((f) => finds(f, 1))) where = worst([where, locate2([resolved], named3, scope)]);
     } else if (tests.length > 0) {
       dirs ??= sessionSettingsDirs(scope);
       for (const rel2 of settingsDirsBelow(resolved, dirs, scope)) {
@@ -130509,7 +130614,7 @@ var VARIABLE_NAME_WINDOW = 256;
 var MAX_VARIABLE_NAMES = 256;
 function variableNamed(text3, from) {
   const end = Math.min(text3.length, from + VARIABLE_NAME_WINDOW);
-  let named2;
+  let named3;
   let positional;
   let wantName = false;
   let skipValue = false;
@@ -130535,7 +130640,7 @@ function variableNamed(text3, from) {
     i = j;
     if (wantName) {
       wantName = false;
-      named2 = /^[$\w{}:]+$/.test(word) ? psVariable(word) : "*";
+      named3 = /^[$\w{}:]+$/.test(word) ? psVariable(word) : "*";
       continue;
     }
     if (skipValue) {
@@ -130548,13 +130653,13 @@ function variableNamed(text3, from) {
       const inline2 = param[2];
       if ("name".startsWith(p)) {
         if (inline2 === void 0) wantName = true;
-        else named2 = /^[$\w{}:]+$/.test(inline2) ? psVariable(inline2) : "*";
+        else named3 = /^[$\w{}:]+$/.test(inline2) ? psVariable(inline2) : "*";
       } else if (inline2 === void 0 && p.length >= 2 && VARIABLE_VALUED.some((v) => v.startsWith(p))) skipValue = true;
       continue;
     }
     positional ??= /^[\w{}:]+$/.test(word) ? psVariable(word) : "*";
   }
-  return named2 ?? positional ?? "*";
+  return named3 ?? positional ?? "*";
 }
 function powershellDownloadExecution(text3) {
   if (!/iex|invoke-expression|scriptblock|invokescript/i.test(text3)) return false;
@@ -130649,15 +130754,15 @@ function posixSaves(name, words, at) {
   const valued = wget ? WGET_SHORT_VALUED : CURL_SHORT_VALUED;
   const saved = [...redirectTargets(words.slice(at + 1))];
   const urls = [];
-  let named2 = false;
+  let named3 = false;
   let remote = false;
   let dir = "";
   const save = (f) => {
     if (f === void 0 || f === "" || f === "-") {
-      if (f === "-") named2 = true;
+      if (f === "-") named3 = true;
       return;
     }
-    named2 = true;
+    named3 = true;
     saved.push(f);
   };
   const args = words.slice(at + 1).map((w) => w.value);
@@ -130687,7 +130792,7 @@ function posixSaves(name, words, at) {
     }
     if (URL_ARG.test(a)) urls.push(a);
   }
-  if (wget && !named2 || !wget && remote && !named2) {
+  if (wget && !named3 || !wget && remote && !named3) {
     for (const url2 of urls) {
       const file2 = remoteName(url2, wget ? "index.html" : void 0);
       if (file2 !== void 0) saved.push(dir === "" ? file2 : `${dir.replace(/[\\/]+$/, "")}/${file2}`);
