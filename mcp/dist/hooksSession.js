@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5329513, sha256: "f0a03fa237bb4a533fa4dc5e8b08b3d630bbf4ba7cfaa396cfc06c5c94ba7120" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5329509, sha256: "6387687d2795c4f4b5240d4b1de031ff34533cba01f934432c76a7ed9219efb7" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
@@ -460,10 +460,10 @@ function neutraliseListing(entries, env) {
     }
   }
   for (const driver of drivers) config.push([`filter.${driver}.required`, "false"]);
-  const filtersRun = /* @__PURE__ */ new Set();
+  const filtersDefined = /* @__PURE__ */ new Set();
   for (const { key } of entries) {
     const driver = FILTER_KEY.exec(key)?.[1];
-    if (driver !== void 0 && !drivers.has(driver)) filtersRun.add(driver);
+    if (driver !== void 0) filtersDefined.add(driver);
   }
   for (const key of extraHeaders) {
     config.push([key, ""]);
@@ -483,7 +483,7 @@ function neutraliseListing(entries, env) {
     notApplied: [...notApplied].sort(),
     probeSeen,
     filtersNotRun: [...notRunKeys].sort(),
-    filtersRun: [...filtersRun].sort()
+    filtersDefined: [...filtersDefined].sort()
   };
 }
 function probeArgs(dir) {
@@ -551,7 +551,7 @@ function combine(probes, env, platform) {
     for (const k of n.notApplied) notApplied.add(submodule === void 0 ? k : `${k} (submodule ${submodule})`);
     if (submodule !== void 0) continue;
     for (const k of n.filtersNotRun) filtersNotRun.add(k);
-    for (const d of n.filtersRun) filtersRun.add(d);
+    for (const d of n.filtersDefined) filtersRun.add(d);
   }
   for (const k of filtersNotRun) filtersRun.delete(FILTER_KEY.exec(k)?.[1] ?? "");
   return {

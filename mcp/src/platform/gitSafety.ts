@@ -397,7 +397,7 @@ function shellQuote(s: string): string {
 function neutraliseListing(
   entries: readonly Entry[],
   env: NodeJS.ProcessEnv,
-): Omit<GitSafety, 'refused' | 'filtersNotRun' | 'filtersRun'> & { probeSeen: boolean; filtersNotRun: string[]; filtersRun: string[] } {
+): Omit<GitSafety, 'refused' | 'filtersNotRun' | 'filtersRun'> & { probeSeen: boolean; filtersNotRun: string[]; filtersDefined: string[] } {
   const trusted = entries.filter((e) => TRUSTED_SCOPES.has(e.scope));
   const untrusted = entries.filter((e) => !TRUSTED_SCOPES.has(e.scope) && e.key !== PROBE_KEY);
   const probeSeen = entries.some((e) => e.scope === 'command' && e.key === PROBE_KEY);
@@ -459,11 +459,11 @@ function neutraliseListing(
     }
   }
   for (const driver of drivers) config.push([`filter.${driver}.required`, 'false']);
-  // Every driver a scope defines, the user's own and the repository's, but those passed through above.
-  const filtersRun = new Set<string>();
+  // Every driver a scope defines, the user's own and the repository's (those passed through above among them).
+  const filtersDefined = new Set<string>();
   for (const { key } of entries) {
     const driver = FILTER_KEY.exec(key)?.[1];
-    if (driver !== undefined && !drivers.has(driver)) filtersRun.add(driver);
+    if (driver !== undefined) filtersDefined.add(driver);
   }
   for (const key of extraHeaders) {
     // An empty value resets the list — under the repository's OWN key: git
@@ -490,7 +490,7 @@ function neutraliseListing(
     notApplied: [...notApplied].sort(),
     probeSeen,
     filtersNotRun: [...notRunKeys].sort(),
-    filtersRun: [...filtersRun].sort(),
+    filtersDefined: [...filtersDefined].sort(),
   };
 }
 
@@ -614,8 +614,9 @@ function combine(probes: readonly ReadDir[], env: NodeJS.ProcessEnv, platform: N
     // A submodule's drivers are its own repository's: a `filter` attribute of the named one never reaches them.
     if (submodule !== undefined) continue;
     for (const k of n.filtersNotRun) filtersNotRun.add(k);
-    for (const d of n.filtersRun) filtersRun.add(d);
+    for (const d of n.filtersDefined) filtersRun.add(d);
   }
+  // Run: defined, and passed through in none of the named repositories.
   for (const k of filtersNotRun) filtersRun.delete(FILTER_KEY.exec(k)?.[1] ?? '');
   return {
     config,

@@ -1373,10 +1373,10 @@ function neutraliseListing(entries3, env) {
     }
   }
   for (const driver of drivers) config2.push([`filter.${driver}.required`, "false"]);
-  const filtersRun = /* @__PURE__ */ new Set();
+  const filtersDefined = /* @__PURE__ */ new Set();
   for (const { key } of entries3) {
     const driver = FILTER_KEY.exec(key)?.[1];
-    if (driver !== void 0 && !drivers.has(driver)) filtersRun.add(driver);
+    if (driver !== void 0) filtersDefined.add(driver);
   }
   for (const key of extraHeaders) {
     config2.push([key, ""]);
@@ -1396,7 +1396,7 @@ function neutraliseListing(entries3, env) {
     notApplied: [...notApplied].sort(),
     probeSeen,
     filtersNotRun: [...notRunKeys].sort(),
-    filtersRun: [...filtersRun].sort()
+    filtersDefined: [...filtersDefined].sort()
   };
 }
 function probeArgs(dir) {
@@ -1463,7 +1463,7 @@ function combine(probes, env, platform) {
     for (const k of n.notApplied) notApplied.add(submodule === void 0 ? k : `${k} (submodule ${submodule})`);
     if (submodule !== void 0) continue;
     for (const k of n.filtersNotRun) filtersNotRun.add(k);
-    for (const d of n.filtersRun) filtersRun.add(d);
+    for (const d of n.filtersDefined) filtersRun.add(d);
   }
   for (const k of filtersNotRun) filtersRun.delete(FILTER_KEY.exec(k)?.[1] ?? "");
   return {

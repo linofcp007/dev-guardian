@@ -198,17 +198,18 @@ describe("uncommittedFiles: 3.18's listing, plus the files a filter dev-guardian
     write(root, 'secret.env', 'note = plain text the filter would encode\n');
     write(root, 'app.js', 'const a = 1;\n');
     commitAll(root);
+    write(root, 'app.js', 'const a = 2;\n'); // an edit git's own diff lists: kept beside the comparison by bytes
     settle(root);
     const objects = filesUnder(join(root, '.git', 'objects'));
     const keys: string[] = [];
-    expect((await uncommittedFiles(root, true, [], (k) => keys.push(...k))).sort()).toEqual(['secret.env']);
+    expect((await uncommittedFiles(root, true, [], (k) => keys.push(...k))).sort()).toEqual(['app.js', 'secret.env']);
     // Exactly the repository's filter keys the user has no value for — never another command it names.
     expect(keys).toEqual(['filter.rot.clean', 'filter.rot.smudge']);
     touch(root);
-    expect(await listed(root)).toEqual(['secret.env']);
-    // The user's git, which runs the filter, calls the tree clean — and refreshes its index.
-    expect(g(root, ['status', '--porcelain'])).toBe('');
-    expect(await listed(root)).toEqual(['secret.env']);
+    expect(await listed(root)).toEqual(['app.js', 'secret.env']);
+    // The user's git, which runs the filter, calls secret.env unchanged — and refreshes its index.
+    expect(g(root, ['status', '--porcelain'])).toBe(' M app.js\n');
+    expect(await listed(root)).toEqual(['app.js', 'secret.env']);
     // Hashed, never stored: nothing written among the repository's objects.
     expect(filesUnder(join(root, '.git', 'objects'))).toEqual(objects);
   });
