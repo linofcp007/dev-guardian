@@ -639,6 +639,19 @@ describe('review 1 of 3.19.0: a file re-encoded from or to UTF-16 is compared de
     const one = ['test-skipped tests/Foo.Tests/FooTests.cs:10'];
     expect(await reencoded(utf8bom(CS), utf16le(CS_IGNORED))).toEqual({ worktree: one, index: one, commit: one });
   });
+
+  // git's lines of the UTF-8 side are every line it held, removed: merged beside the decoded comparison, a new `.todo`
+  // read as replacing a test that is still there.
+  it('UTF-8 to UTF-16LE with a new .todo added: no test was removed, nothing reported', async () => {
+    const tests = "it('a', () => { expect(1).toBe(1); });\nit('b', () => { expect(2).toBe(2); });\n";
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', tests);
+      row.branch();
+      row.put('src/a.test.ts', utf16le(`${tests}it.todo('later');\n`));
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    expect(got).toEqual({ worktree: [], index: [], commit: [] });
+  });
 });
 
 // Review 1 of 3.19.0 (R1-ATTR-03): an `ident` file whose bytes are what git stores is no edit — an imported history's
