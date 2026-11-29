@@ -1117,8 +1117,8 @@ type Detected = ReturnType<typeof detectSuppressions>;
  * The counts of several readings of one change, the decoded one first: each directive once — its key a finding's own
  * identity (kind, file, line) — as the loudest reading judged it: reported (no reason, no rule named) over a rule named
  * over a reason over kept or moved. A directive one reading reports is never also counted with a reason (a
- * `working-tree-encoding=UTF-16` file's reason above it, which 3.18.0's reading does not read), nor a moved one as new;
- * `reported` is the findings the readings report together. `files` and `unread` are the decoded reading's: every other
+ * `working-tree-encoding=UTF-16` file's reason above it, which 3.18.0's reading does not read), and none is counted
+ * both as kept or moved and as new; `reported` is the findings the readings report together. `files` and `unread` are the decoded reading's: every other
  * reading reads a subset of its files, each one's text read alike.
  */
 function mergedCounts(first: Detected, others: readonly Detected[]): SuppressionCounts {
