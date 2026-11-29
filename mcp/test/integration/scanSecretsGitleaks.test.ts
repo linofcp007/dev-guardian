@@ -362,8 +362,10 @@ describe.skipIf(!GITLEAKS)('scan_secrets with real gitleaks', () => {
       const now = new Date();
       utimesSync(join(dir, 'secret.env'), now, now); // the same bytes, a new mtime
       const touched = await scan(dir);
+      // A scoped scan of every uncommitted change reports the same pass, from the same listing.
+      const scoped = await scan(dir, { scope: { diff: {} } });
       const counts: Array<Record<string, number>> = [];
-      for (const { r, p } of [settled, touched]) {
+      for (const { r, p } of [settled, touched, scoped]) {
         const res = r as unknown as SecretsResult;
         const pass = res.tools_run.find((t) => t.name === 'gitleaks-working-tree');
         expect(pass?.status).toBe('ok');
@@ -377,6 +379,7 @@ describe.skipIf(!GITLEAKS)('scan_secrets with real gitleaks', () => {
         counts.push(res.findings_count_by_severity);
       }
       expect(counts[1]).toEqual(counts[0]);
+      expect(counts[2]).toEqual(counts[0]);
     } finally {
       vi.unstubAllEnvs();
     }
