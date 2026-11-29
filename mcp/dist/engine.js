@@ -22759,6 +22759,38 @@ function isComment(text3, lang) {
   if ((lang === "py" || lang === "rb" || lang === "php") && t.startsWith("#") && !t.startsWith("#[")) return true;
   return false;
 }
+function codeAfterComments(piece, lang) {
+  let t = piece.trim();
+  for (let turn = 0; turn < piece.length + 1; turn += 1) {
+    if (t === "") return null;
+    if (!isComment(t, lang)) return t;
+    if (t.startsWith("/*") || t.startsWith("*") && !t.startsWith("*/")) {
+      const end = t.indexOf("*/", t.startsWith("/*") ? 2 : 0);
+      if (end < 0) return null;
+      t = t.slice(end + 2).trim();
+      continue;
+    }
+    if (t.startsWith("*/")) {
+      t = t.slice(2).trim();
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+function codeReadings(text3, lang) {
+  const out = isComment(text3, lang) ? [] : [text3];
+  const pieces = OTHER_BREAKS.test(text3) ? text3.split(OTHER_BREAKS) : [text3];
+  for (const piece of pieces) {
+    if (!isComment(piece, lang)) {
+      if (piece !== text3 && piece.trim() !== "") out.push(piece);
+      continue;
+    }
+    const code = codeAfterComments(piece, lang);
+    if (code !== null) out.push(code);
+  }
+  return out;
+}
 function countAssertions(text3, lang) {
   let n = 0;
   for (const line of text3.split(/\r?\n/)) {
@@ -22832,10 +22864,14 @@ function detectTestWeakening(changes) {
     const lang = languageOf(c.path);
     if (lang === null) continue;
     if (!isTest && lang !== "rs") continue;
-    const removedTest = c.removed.some((l) => !isComment(l.text, lang) && JS_TEST_DECL.test(l.text));
+    const removedTest = c.removed.some((l) => codeReadings(l.text, lang).some((code) => JS_TEST_DECL.test(code)));
     for (const added of c.added) {
-      if (isComment(added.text, lang)) continue;
-      const marker = MARKERS[lang].find((m) => m.re.test(added.text));
+      const readings = codeReadings(added.text, lang);
+      let marker;
+      for (const code of readings) {
+        marker = MARKERS[lang].find((m) => m.re.test(code));
+        if (marker !== void 0) break;
+      }
       if (marker === void 0) continue;
       if (lang === "rs" && !isTest && marker.rule !== "test-skipped") continue;
       if (marker.rule === "test-todo-replaced" && !removedTest) continue;
@@ -22924,7 +22960,7 @@ function scriptFindings(c) {
   }
   return out;
 }
-var TEST_INTEGRITY_TOOL, NOT_TESTS, JS_CALLEE, NAMED_DECLARATION, MARKERS, ASSERTIONS, JS_TEST_DECL, TEST_SCRIPT, ALWAYS_PASSES, NO_OP, ASK;
+var TEST_INTEGRITY_TOOL, NOT_TESTS, JS_CALLEE, NAMED_DECLARATION, MARKERS, ASSERTIONS, JS_TEST_DECL, OTHER_BREAKS, TEST_SCRIPT, ALWAYS_PASSES, NO_OP, ASK;
 var init_detect = __esm({
   "src/testintegrity/detect.ts"() {
     "use strict";
@@ -22980,6 +23016,7 @@ var init_detect = __esm({
       rb: /\bexpect\s*[({]|\.should\b|\bassert\w*\b|\brefute\w*\b/g
     };
     JS_TEST_DECL = /\b(?:it|test)\s*\(/;
+    OTHER_BREAKS = new RegExp(`[${String.fromCharCode(13, 8232, 8233, 133)}]`);
     TEST_SCRIPT = /^(?:tests?|ci|check|verify)(?:[:._-].*)?$|^.*[:._-]tests?(?:[:._-].*)?$/i;
     ALWAYS_PASSES = /--pass-?with-?no-?tests\b|\|\|\s*(?:true\b|exit\s+0\b|:|echo\b)|;\s*exit\s+0\b/i;
     NO_OP = /^\s*(?:echo\b[^|&;]*|exit\s+0|true|:)\s*$/;
