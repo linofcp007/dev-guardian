@@ -549,18 +549,35 @@ describe('UTF-16 (3.19.0): read decoded', () => {
     expect(got).toEqual(['test-skipped tests/FooTests.cs:4']);
   });
 
+  // Changed on purpose (fix round 2 of 3.19.0, the union): the file is decoded by its mark, so it is also read as
+  // 3.18.0 read it — the disk's UTF-16 bytes as UTF-8, against the base git stores in UTF-8 — and 3.18.0's "dropped
+  // from 1 to 0" (3.18.0 reported exactly it) is back beside the decoded reading's moved .only. Louder, never quieter.
   it("a working-tree-encoding=UTF-16 file (a mark) is git's conversion: git's lines are kept, a moved .only stays reported", async () => {
     const lines = ["it('a', () => {});\n", "it('b', () => {});\n", "it('c', () => {});\n"];
     const got = await encodedChange('UTF-16', (s) => utf16(s, 'le', true), `${ONLY}${lines.join('')}`, `${lines.join('')}${ONLY}`);
-    expect(got).toEqual(['test-focused src/a.test.ts:4']);
+    expect(got).toEqual(['test-assertions-removed src/a.test.ts:1', 'test-focused src/a.test.ts:4']);
+  });
+
+  // `--text` is dropped only where the decoded comparison replaces git's lines: git's conversion of a
+  // working-tree-encoding file is what both readings judge, even under `-diff`.
+  it('the same file under -diff too: git\'s conversion is still read as text, the moved .only reported', async () => {
+    const lines = ["it('a', () => {});\n", "it('b', () => {});\n", "it('c', () => {});\n"];
+    const got = await encodedChange('UTF-16 -diff', (s) => utf16(s, 'le', true), `${ONLY}${lines.join('')}`, `${lines.join('')}${ONLY}`);
+    expect(got).toEqual(['test-assertions-removed src/a.test.ts:1', 'test-focused src/a.test.ts:4']);
+  });
+
+  it('a working-tree-encoding=UTF-16 file (a mark) gains a .only: both readings find it on its line, reported once', async () => {
+    const got = await encodedChange('UTF-16', (s) => utf16(s, 'le', true), "it('a', () => {});\n", `it('a', () => {});\n${ONLY}`);
+    expect(got).toEqual(['test-focused src/a.test.ts:2']);
   });
 });
 
 // Review 1 of 3.19.0 (R1-ATTR-01, HIGH): UTF-16 is decoded only by its byte-order mark. The NUL-interleaving guess
 // made a UTF-8 test file whose first line is a JavaScript comment of NUL-interleaved text (Node and esbuild run past it)
 // read as UTF-16: its assertions' count became the comment's spelled ones, and a test file losing all three read 3 -> 3.
-// The mark's namesakes: a PHP file runs past bytes before its open tag (PHP prints them), and a change can declare a
-// UTF-16 working-tree-encoding for a UTF-8 file — neither is decoded. Each row reports what 3.18.0 reports.
+// The mark's namesakes: a PHP file runs past bytes before its open tag (PHP prints them) — read in both readings, 3.18.0's
+// among them (fix round 2: the union) —, and a change can declare a UTF-16 working-tree-encoding for a UTF-8 file — never
+// decoded. Each row reports what 3.18.0 reports.
 describe('review 1 of 3.19.0: no UTF-16 guess, no decoding a runner does not do', () => {
   const JS3 = "import { expect, it } from 'vitest';\nit('a', () => {\n  expect(1).toBe(1);\n  expect(2).toBe(2);\n  expect(3).toBe(3);\n});\n";
   const JS0 = "import { expect, it } from 'vitest';\nit('a', () => {\n  const x = 1;\n  void x;\n});\n";
@@ -635,14 +652,18 @@ describe('review 1 of 3.19.0: a file re-encoded from or to UTF-16 is compared de
     expect(await reencoded(utf16le(CS), utf8bom(CS_IGNORED))).toEqual({ worktree: one, index: one, commit: one });
   });
 
-  it("UTF-8 to UTF-16LE (PowerShell 5.1's Out-File) with one [Ignore] added: that one, once", async () => {
-    const one = ['test-skipped tests/Foo.Tests/FooTests.cs:10'];
+  // Changed on purpose (fix round 2 of 3.19.0, the union): the UTF-16 side is decoded by its mark, so the pair is also
+  // read as 3.18.0 read it — the UTF-16 bytes as UTF-8, no assertion in them — and 3.18.0's "dropped from 2 to 0"
+  // (3.18.0 reported exactly it, with no line: git judged the pair binary) is back beside the decoded [Ignore]. The
+  // direction from UTF-16 to UTF-8 above adds nothing: 3.18.0 read no assertion on the UTF-16 base, so none dropped.
+  it("UTF-8 to UTF-16LE (PowerShell 5.1's Out-File) with one [Ignore] added: that one, and 3.18.0's drop", async () => {
+    const one = ['test-assertions-removed tests/Foo.Tests/FooTests.cs:-', 'test-skipped tests/Foo.Tests/FooTests.cs:10'];
     expect(await reencoded(utf8bom(CS), utf16le(CS_IGNORED))).toEqual({ worktree: one, index: one, commit: one });
   });
 
   // git's lines of the UTF-8 side are every line it held, removed: merged beside the decoded comparison, a new `.todo`
-  // read as replacing a test that is still there.
-  it('UTF-8 to UTF-16LE with a new .todo added: no test was removed, nothing reported', async () => {
+  // read as replacing a test that is still there. Changed on purpose (fix round 2, the union): 3.18.0's drop, as above.
+  it('UTF-8 to UTF-16LE with a new .todo added: no test was removed — only 3.18.0\'s drop of the UTF-16 bytes read as UTF-8', async () => {
     const tests = "it('a', () => { expect(1).toBe(1); });\nit('b', () => { expect(2).toBe(2); });\n";
     const got = await inIsolatedRepo(async (row) => {
       row.put('src/a.test.ts', tests);
@@ -650,7 +671,55 @@ describe('review 1 of 3.19.0: a file re-encoded from or to UTF-16 is compared de
       row.put('src/a.test.ts', utf16le(`${tests}it.todo('later');\n`));
       return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
     });
-    expect(got).toEqual({ worktree: [], index: [], commit: [] });
+    const drop = ['test-assertions-removed src/a.test.ts:-'];
+    expect(got).toEqual({ worktree: drop, index: drop, commit: drop });
+  });
+});
+
+// Fix round 2 of 3.19.0 (the owner's ruling, replacing the name list of languages whose tools run past a mark): a file
+// decoded by its UTF-16 byte-order mark is also read as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines
+// as 3.18.0's diff gave them — and its findings are both readings', the same rule on the same line once. A reading's
+// assertion count is compared with its own other side only. 3.18.0's reading is the floor: no shape, in any language,
+// reports less than 3.18.0; the decoded one adds what 3.18.0 misread (the C# rows above).
+describe('fix round 2 of 3.19.0: a file decoded by its mark is also read as 3.18.0 read it', () => {
+  const MARK_LE = Buffer.from([0xff, 0xfe]);
+  const lead = (s: string): Buffer => Buffer.concat([MARK_LE, Buffer.from(s, 'utf16le')]);
+
+  // A language the old list decoded (Python's tools refuse such a file; the floor holds whatever they do): the mark
+  // and a UTF-16 lead spelling three assertions, then UTF-8 code with none. Decoded, 3 -> 3; as 3.18.0 read it, 3 -> 0.
+  it("a Python test file led by a UTF-16 mark that spells the assertions it lost: 3.18.0's drop, on every target", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/test_a.py', 'def test_a():\n    assert 1 == 1\n    assert 2 == 2\n    assert 3 == 3\n');
+      row.branch();
+      row.put('tests/test_a.py', Buffer.concat([lead('assert True; assert True; assert True\n'), Buffer.from('def test_a():\n    x = 1\n')]));
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    const drop = ['test-assertions-removed tests/test_a.py:-'];
+    expect(got).toEqual({ worktree: drop, index: drop, commit: drop });
+  });
+
+  // An untracked file is in no diff: 3.18.0 numbered its UTF-8 text, so its .only after the mark is read.
+  it('an untracked test file led by a UTF-16 mark, its content UTF-8: the .only after the mark is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', "it('a', () => {});\n");
+      row.branch();
+      row.put('src/new.test.ts', Buffer.concat([MARK_LE, Buffer.from("\nit.only('n', () => { expect(1).toBe(1); });\n")]));
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['test-focused src/new.test.ts:2']);
+  });
+
+  // The two readings place one drop on two lines (the decoded comparison's removed lines at line 1, none in 3.18.0's
+  // binary pair): two findings — the same rule is the same finding only on the same line.
+  it("UTF-8 to UTF-16LE with an assertion removed: the decoded drop (2 to 1, line 1) and 3.18.0's (2 to 0, no line)", async () => {
+    const tests = "it('a', () => { expect(1).toBe(1); });\nit('b', () => { expect(2).toBe(2); });\n";
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', tests);
+      row.branch();
+      row.put('src/a.test.ts', lead("it('a', () => { expect(1).toBe(1); });\nit('b', () => {});\n"));
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('commit')));
+    });
+    expect(got).toEqual(['test-assertions-removed src/a.test.ts:-', 'test-assertions-removed src/a.test.ts:1']);
   });
 });
 

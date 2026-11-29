@@ -731,7 +731,11 @@ describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
     expect(findingRows(r)).toEqual(['suppression-added src/b.ts:2', 'suppression-added src/c.ts:1']);
   });
 
-  it('UTF-16 working-tree-encoding (a mark): decoded, a bare directive reported once, one with a reason above it read as reasoned', async () => {
+  // Changed on purpose (fix round 2 of 3.19.0, the union): the files are decoded by their mark, so they are also read
+  // as 3.18.0 read them — git's lines (its conversion) beside the disk's UTF-16 bytes as UTF-8, which disagree on every
+  // line: each directive judged by itself, the reason above b.ts's not read, as in the no-mark row above. c.ts's, which
+  // both readings report on its line, once.
+  it('UTF-16 working-tree-encoding (a mark): the decoded reading reads the reason above b.ts, 3.18.0\'s does not; c.ts once', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.put('src/b.ts', S_BASE);
       row.put('src/c.ts', S_BASE);
@@ -742,8 +746,20 @@ describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
       row.put('src/c.ts', marked(caseText(BLANKET) + S_BASE));
       return runSuppressionCheck(row.dir, row.at('worktree'));
     });
-    expect(findingRows(r)).toEqual(['suppression-added src/c.ts:1']);
+    expect(findingRows(r)).toEqual(['suppression-added src/b.ts:2', 'suppression-added src/c.ts:1']);
     expect(r?.toolRun.reason).toContain('1 with a reason');
+  });
+
+  it('UTF-16 working-tree-encoding (a mark), one bare directive: both readings report it on its line, reported and counted once', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/c.ts', S_BASE);
+      row.branch();
+      row.put('.gitattributes', '*.ts working-tree-encoding=UTF-16\n');
+      row.put('src/c.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(caseText(BLANKET) + S_BASE, 'utf16le')]));
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/c.ts:1']);
+    expect(r?.toolRun.reason).toContain(': 1 suppression(s) added — 1 with no reason reported');
   });
 
   it('the files git converts could not be listed: a note, nothing else lost', async () => {
@@ -762,8 +778,9 @@ describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
 
 // Review 1 of 3.19.0 (R1-ATTR-01, -02, -03) in the suppressions pass: no UTF-16 guess; a pair with a UTF-16 side git
 // does not convert compared decoded in place of git's lines (its lines are the side's bytes), the decoded removed
-// lines carrying only the file's own directives; never a decoding the language's tools do not do (a shell runs on
-// after a failed first line, a Svelte file's markup is rendered); the ident files git shows unchanged their own bound.
+// lines carrying only the file's own directives; a file decoded by its mark read as 3.18.0 read it too, whatever its
+// language's tools do with the mark (a shell runs on after a failed first line, a Svelte file's markup is rendered —
+// fix round 2: the union, no list of languages); the ident files git shows unchanged their own bound.
 describe('review 1 of 3.19.0: the suppressions pass reads what the tools read', () => {
   const BLANKET = suppressionCase('ESLint: the whole file, every rule');
   const LINE = suppressionCase('ESLint: a line, every rule').lines[0] ?? '';
@@ -821,19 +838,109 @@ describe('review 1 of 3.19.0: the suppressions pass reads what the tools read', 
     expect(got).toEqual(onAll(['suppression-added src/c.ts:1']));
   });
 
+  // Fix round 2 of 3.19.0 (the union, in place of a list of the languages whose tools run past a mark): such a file is
+  // decoded by its mark AND read as 3.18.0 read it — git's lines, its text in UTF-8 — and its findings are both
+  // readings'. Decoded, its UTF-8 content is garbage; 3.18.0's reading reports the directive after the mark, in a
+  // language the old list named (a shell, Svelte, PHP) or not (Python, TypeScript). Each holds on 3.18.0.
   it.each([
     ['a shell script (it runs on after a failed first line)', 'scripts/a.sh', 'ShellCheck: all', 'echo hi\n', 'suppression-added scripts/a.sh:3'],
     ['a Svelte file (its markup is rendered)', 'src/A.svelte', 'ESLint: a Svelte HTML comment, every rule', '<div></div>\n', 'suppression-added src/A.svelte:3'],
-  ])('%s led by a UTF-16 mark and no NUL: read as its bytes, the directive after the mark reported', async (_name, path, name, base, want) => {
+    ['a PHP file (PHP prints the bytes before its open tag)', 'src/A.php', 'phpcs: disable', '<?php\n', 'suppression-added src/A.php:3'],
+    ['a Python file (not on the old list)', 'pkg/a.py', 'noqa: every code', 'x = 1\n', 'suppression-added pkg/a.py:3'],
+    ['a TypeScript file (not on the old list)', 'src/b.ts', 'ESLint: the whole file, every rule', S_BASE, 'suppression-added src/b.ts:3'],
+  ])("%s led by a UTF-16 mark, its content UTF-8 (no NUL): 3.18.0's reading, the directive after the mark reported on every target", async (_name, path, name, base, want) => {
     const c = suppressionCase(name);
     const lines = c.lines.filter((l) => !base.startsWith(l));
     const got = await inIsolatedRepo(async (row) => {
       row.put(path, base);
       row.branch();
       row.put(path, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${base}${lines.join('\n')}\n`)]));
-      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+      return onTargets(row);
     });
-    expect(got).toEqual([want]);
+    expect(got).toEqual(onAll([want]));
+  });
+
+  // 3.18.0's reading judges each line with its context (git's line and the UTF-8 text agree): the reason above one
+  // directive is read, the bare one is reported and counted.
+  it("a TypeScript file led by a UTF-16 mark, its content UTF-8: 3.18.0's reading reads the reason above one directive, reports the bare one", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/b.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}// generated by the build step\n${caseText(BLANKET)}${LINE}\n`)]));
+      return runSuppressionCheck(row.dir, row.at('commit'));
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/b.ts:5']);
+    // The larger reading's counts: 3.18.0's reason, word for word.
+    expect(r?.toolRun.reason).toContain(': 2 suppression(s) added — 1 with no reason reported, 1 with a reason');
+  });
+
+  it('a mark-led file and a plain one add the same directive on the same line: one finding each', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/a.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}${caseText(BLANKET)}`)]));
+      row.put('src/b.ts', `\n${S_BASE}${caseText(BLANKET)}`);
+      return runSuppressionCheck(row.dir, row.at('commit'));
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/a.ts:3', 'suppression-added src/b.ts:3']);
+  });
+
+  // The namesake of N2b for the union: 3.18.0's reading carries what the change's other files remove.
+  it('a directive moved from a plain file into a mark-led one: carried, nothing reported, the reason counting it, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/x.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/x.ts', S_BASE);
+      row.put('src/b.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}${caseText(BLANKET)}`)]));
+      return onEachTarget(row, async (o) => {
+        const r = await runSuppressionCheck(row.dir, o);
+        // 3.18.0's reading is the one that sees the move: its count is the reason's (3.18.0's words).
+        return { rows: findingRows(r), carried: (r?.toolRun.reason ?? '').endsWith(': no suppression added; 1 kept or moved from a removed line (not new)') };
+      });
+    });
+    const none = { rows: [], carried: true };
+    expect(got).toEqual({ worktree: none, index: none, commit: none });
+  });
+
+  // Under a forced `diff` attribute git judges a UTF-16 pair as text and lists it: 3.18.0 read its UTF-16 side's bytes
+  // as lines, so a re-save from UTF-16 reads every directive of the UTF-8 side as added — the floor reports what 3.18.0
+  // reported. The decoded reading alone (the default, a pair git judges binary: the rows above) reports nothing.
+  it('UTF-16LE to UTF-8 under `*.ts diff`, the content unchanged: 3.18.0\'s finding, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts diff\n');
+      row.put('src/b.ts', marked(caseText(BLANKET) + S_BASE));
+      row.branch();
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      return onTargets(row);
+    });
+    expect(got).toEqual(onAll(['suppression-added src/b.ts:1']));
+  });
+
+  it('the same re-save adding a @ts-ignore beside the kept directive: the decoded reading\'s one and 3.18.0\'s two, two findings', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts diff\n');
+      row.put('src/b.ts', marked(`${BLANKET.lines[0] ?? ''}\n${S_BASE}`));
+      row.branch();
+      row.put('src/b.ts', `${BLANKET.lines[0] ?? ''} ${suppressionCase('TypeScript: @ts-ignore').lines[0] ?? ''}\n${S_BASE}`);
+      return runSuppressionCheck(row.dir, row.at('commit'));
+    });
+    expect(r?.findings.map((f) => `${f.subcategory ?? ''} ${f.file_path ?? ''}:${String(f.line_start)}`).sort()).toEqual([
+      'suppression:eslint-disable src/b.ts:1',
+      'suppression:ts-ignore src/b.ts:1',
+    ]);
+  });
+
+  // 3.18.0's reading carries what git's lines remove: a directive the change only moves inside such a file is no new one.
+  it('a TypeScript file led by a UTF-16 mark, its content UTF-8, its directive moved down: nothing reported, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      row.branch();
+      row.put('src/b.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}${caseText(BLANKET)}`)]));
+      return onTargets(row);
+    });
+    expect(got).toEqual(onAll([]));
   });
 
   it('the ident files git shows unchanged never count toward the bound: 2 changed files and a span directive at maxFiles 2', async () => {
