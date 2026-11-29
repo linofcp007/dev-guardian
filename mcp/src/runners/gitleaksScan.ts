@@ -392,8 +392,9 @@ async function scopedScan(
 /**
  * The working-tree pass's clause (3.19.0) when a filter driver of the
  * repository's own configuration ran nothing for the listing
- * (`runners/git.ts#TrackedChanges.filtersNotRun`: the user's own
- * configuration has no value for its key): the files it maps were compared
+ * (`runners/git.ts#TrackedChanges.filtersNotRun`: under dev-guardian's
+ * overrides the driver has no command of the user's own on the way in —
+ * `platform/gitSafety.ts#GitSafety.filtersNotRun`): the files it maps were compared
  * with HEAD, and read, as they are on disk — a git-crypt checkout's plaintext
  * is then a finding on every scan, which only the user accepts. Only the
  * `filter.<driver>.*` keys; a submodule's are not this listing's.

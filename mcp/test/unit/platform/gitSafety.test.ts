@@ -285,6 +285,33 @@ describe('safetyFromListing: what the repository asked for, and what it gets ins
     expect(none.filtersRun).toEqual(['lfs']);
   });
 
+  it("filtersNotRun is decided per driver, in git's order (3.19.0 review 2, R2-MISC-02): the user's process wins over the repository's clean / smudge; an emptied process blocks the user's clean", () => {
+    const s = safetyFromListing(
+      '/r',
+      listing([
+        // the user's process alone, the repository's clean / smudge: git runs the user's process — run, not named
+        ['global', 'filter.lfsp.process', 'git-lfs filter-process'],
+        ['local', 'filter.lfsp.clean', 'git-lfs clean -- %f'],
+        ['local', 'filter.lfsp.smudge', 'git-lfs smudge -- %f'],
+        // the user's clean, the repository's clean / smudge: git runs the user's clean (a smudge never runs on the way in)
+        ['global', 'filter.nb.clean', 'nbstripout'],
+        ['local', 'filter.nb.clean', 'nbstripout'],
+        ['local', 'filter.nb.smudge', 'cat'],
+        // the user's clean set to nothing: no command — not run
+        ['global', 'filter.empty.clean', ''],
+        ['local', 'filter.empty.clean', 'e'],
+        // the repository's clean and process, the user's clean: the process, emptied, wins and runs nothing — both keys named
+        ['global', 'filter.both.clean', 'mine'],
+        ['local', 'filter.both.clean', 'e'],
+        ['local', 'filter.both.process', 'e'],
+      ]),
+      {},
+      'linux',
+    );
+    expect(s.filtersNotRun).toEqual(['filter.both.clean', 'filter.both.process', 'filter.empty.clean']);
+    expect(s.filtersRun).toEqual(['lfsp', 'nb']);
+  });
+
   it('a subsection written in any case is overridden exactly as git spells it', () => {
     const s = safetyFromListing('/r', listing([['local', 'filter.EvIl.clean', 'e']]), {}, 'linux');
     expect(dynamic(s)).toEqual(['filter.EvIl.clean=', 'filter.EvIl.required=false']);

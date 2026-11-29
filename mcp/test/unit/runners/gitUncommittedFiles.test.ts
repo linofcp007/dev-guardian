@@ -22,12 +22,13 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetGitConfigReads, spawnGitPlain, useGitSpawner, type GitSpawner } from '../../../src/platform/gitSafety.js';
 import { resolveScope } from '../../../src/platform/scope.js';
 import { trackedChangedFromHead, uncommittedFiles } from '../../../src/runners/git.js';
+import { CAN_SYMLINK } from '../../helpers/fsCapabilities.js';
 import { cleanupTempDirs, makeTempDir } from '../../helpers/tempDir.js';
 
 // Real git, a few dozen calls a row; the sparse row builds a 20,000-entry index.
@@ -332,6 +333,66 @@ describe("uncommittedFiles: 3.18's listing, plus the files a filter dev-guardian
     await expect(recordGit(() => listed(root), (a) => a[0] === 'ls-files' && a.includes(':(exclude,attr:!filter)'))).rejects.toThrow(
       /git failed listing filtered files/,
     );
+  });
+
+  it("R11 the user's own process beside the repository's clean / smudge of the same driver: git runs the user's process, so the driver is not named, nothing is listed, no git call is added and nothing runs (3.19.0 review 2, R2-MISC-02)", async () => {
+    const repo = newRepo('git-uncommitted-userprocess-');
+    const { root } = repo;
+    write(root, '.gitattributes', 'secret.env filter=rot\n');
+    repositoryFilter(root);
+    write(root, 'secret.env', 'note = plain text the filter would encode\n'); // its blob is the rot13 text
+    commitAll(root);
+    settle(root);
+    // Git LFS's `filter-process` shape, of the user's own: git takes a `process` over any clean / smudge.
+    g(root, ['config', '--file', repo.globalConfig, 'filter.rot.process', repo.mark('rotprocess')]);
+    const keys: string[] = [];
+    const run = await recordGit(() => uncommittedFiles(root, true, [], (k) => keys.push(...k)));
+    expect(run.value).toEqual([]);
+    expect(keys).toEqual([]);
+    expect(subcommands(run.calls)).toEqual(['ls-files', 'diff']);
+    expect(takeMarkers(repo)).toEqual([]);
+  });
+
+  /** A repository whose `info/attributes` maps every path (`* filter=rot`), the filter configured after the commits. */
+  function mappedEverywhere(prefix: string, withLink: boolean): Repo {
+    const repo = newRepo(prefix);
+    const { root } = repo;
+    const src = join(repo.base, 'sub-src');
+    mkdirSync(src);
+    g(src, ['init', '-q']);
+    write(src, 's.txt', 's\n');
+    commitAll(src);
+    for (let i = 1; i <= 3; i += 1) write(root, `f${i}.env`, `same ${i}\n`);
+    write(root, 'target.txt', 'what the link points at\n');
+    commitAll(root);
+    g(root, ['-c', 'protocol.file.allow=always', 'submodule', '-q', 'add', shPath(src), 'lib']);
+    if (withLink) {
+      g(root, ['config', 'core.symlinks', 'true']);
+      symlinkSync('target.txt', join(root, 'link'));
+      g(root, ['add', 'link']);
+      expect(g(root, ['ls-files', '-s', 'link'])).toMatch(/^120000 /);
+    }
+    g(root, ['commit', '-qm', 'sub']);
+    mkdirSync(join(root, '.git', 'info'), { recursive: true });
+    writeFileSync(join(root, '.git', 'info', 'attributes'), '* filter=rot\n');
+    repositoryFilter(root); // every mapped regular file's bytes are its blob
+    settle(root);
+    return repo;
+  }
+
+  it('F7 a mapped submodule gitlink is never handed to hash-object (a directory: git dies on it, and the whole batch would be listed) — only the regular files are hashed, nothing listed (3.19.0 review 2, R2-MISC-05)', async () => {
+    const { root } = mappedEverywhere('git-uncommitted-gitlink-', false);
+    expect(g(root, ['ls-files', '-s', 'lib'])).toMatch(/^160000 /);
+    const run = await recordGit(() => listed(root));
+    expect(run.value).toEqual([]);
+    expect(hashed(run.calls).sort()).toEqual(['.gitmodules', 'f1.env', 'f2.env', 'f3.env', 'target.txt']);
+  });
+
+  it.skipIf(!CAN_SYMLINK)('F7b a mapped symlink is never followed: not hashed (through its target), not listed (3.19.0 review 2, R2-MISC-05)', async () => {
+    const { root } = mappedEverywhere('git-uncommitted-symlink-', true);
+    const run = await recordGit(() => listed(root));
+    expect(run.value).toEqual([]);
+    expect(hashed(run.calls).sort()).toEqual(['.gitmodules', 'f1.env', 'f2.env', 'f3.env', 'target.txt']);
   });
 
   it('F6 a project in a subdirectory: its own mapped files, relative to it — a spaced, non-ASCII name and one two levels down', async () => {

@@ -192,7 +192,9 @@ leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 M
 to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
 untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
 two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,
-which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes); M4 of the 3.19
+which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes; a driver is
+not run, decided per driver in git's order, when it has neither a `process` of the user's own nor, with no `process`
+set anywhere, a `clean` of the user's own: `platform/gitSafety.ts#GitSafety.filtersNotRun`); M4 of the 3.19
 round, cut, reopens with a listing of the whole tree by content, which must first answer the four findings that
 reverted 3.19.0's temporary-index design (the helper's comment lists them).
 

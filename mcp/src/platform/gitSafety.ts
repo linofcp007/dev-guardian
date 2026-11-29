@@ -98,9 +98,12 @@ export interface GitSafety {
   readonly notApplied: readonly string[];
   /**
    * Of {@link notApplied}, the `filter.<driver>.clean|smudge|process` keys of
-   * the repository the caller named (never a submodule's) that run nothing
-   * here: the user's own configuration has no value for that key, so it is
-   * the empty pass-through. Sorted, unique; absent when there is none.
+   * the repository the caller named (never a submodule's) whose driver runs
+   * nothing here — decided per driver, as git decides: under these overrides
+   * the driver has no command on the way in, neither a `process` of the
+   * user's own (which wins over any `clean`) nor, with no `process` set
+   * anywhere, a `clean` of the user's own (an empty value is none). Sorted,
+   * unique; absent when there is none.
    */
   readonly filtersNotRun?: readonly string[];
   /**
@@ -405,6 +408,8 @@ function neutraliseListing(
   const vars: Record<string, string> = {};
   const notApplied = new Set<string>();
   const drivers = new Set<string>();
+  /** Every `filter.<driver>.clean|smudge|process` key of the repository's, with its driver. */
+  const filterKeys: [key: string, driver: string][] = [];
   const notRunKeys = new Set<string>();
   const extraHeaders = new Set<string>();
   let credentials = false;
@@ -453,12 +458,26 @@ function neutraliseListing(
     const value = mine ?? neutralValue(key, env);
     config.push([key, value]);
     const filter = FILTER_KEY.exec(key);
-    if (filter?.[1] !== undefined && mine === null) {
-      drivers.add(filter[1]);
-      notRunKeys.add(key);
+    if (filter?.[1] !== undefined) {
+      filterKeys.push([key, filter[1]]);
+      if (mine === null) drivers.add(filter[1]);
     }
   }
   for (const driver of drivers) config.push([`filter.${driver}.required`, 'false']);
+  // Not run is decided per driver, as git decides (convert.c#apply_filter): a `process` set anywhere wins over
+  // `clean` and runs only when it is not empty; with no `process` at all, a `clean` that is not empty runs. Under the
+  // overrides above each is the user's own value, or empty where only the repository sets it — so the user's
+  // `process` runs whatever the repository's clean / smudge say, and the repository's empty-made `process` blocks the
+  // user's `clean`. Every repository key of a driver that runs nothing is named.
+  const applied = (driver: string, name: 'clean' | 'process'): string | null => {
+    const key = `filter.${driver}.${name}`;
+    return trustedValue(key) ?? (untrusted.some((e) => e.key === key) ? '' : null);
+  };
+  const runs = (driver: string): boolean => {
+    const process = applied(driver, 'process');
+    return process !== null ? process !== '' : (applied(driver, 'clean') ?? '') !== '';
+  };
+  for (const [key, driver] of filterKeys) if (!runs(driver)) notRunKeys.add(key);
   // Every driver a scope defines, the user's own and the repository's (those passed through above among them).
   const filtersDefined = new Set<string>();
   for (const { key } of entries) {
