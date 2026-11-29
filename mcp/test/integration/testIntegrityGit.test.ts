@@ -723,6 +723,73 @@ describe('fix round 2 of 3.19.0: a file decoded by its mark is also read as 3.18
   });
 });
 
+// Fix round 3 of 3.19.0 (R3-ATTR-01, the owner's ruling): a file whose after side carries a UTF-16 mark, a UTF-16 lead
+// line after it and UTF-8 code after that — what PHP prints and runs past, what a shell runs on after — holds its code
+// in neither reading above when git judges the pair binary (the lead's NULs): decoded, the code is garbage; 3.18.0's
+// diff gives no line. A third reading compares its two sides' UTF-8 texts line by line (no git call), lines only — its
+// texts are 3.18.0's reading's, whose assertion count is judged there. fbc4dc41 (and 9b7b4d0e) reported these; 2ba09ec5
+// did not. Never for a mark on the base alone: the re-save rows above stay as they are.
+describe('fix round 3 of 3.19.0: a file whose after side carries the mark is read as its UTF-8 sides line by line too', () => {
+  const MARK_LE = Buffer.from([0xff, 0xfe]);
+  const markLead = (lead: string, code: string): Buffer => Buffer.concat([MARK_LE, Buffer.from(`${lead}\n`, 'utf16le'), Buffer.from(code)]);
+  const PHP = '<?php\nclass ATest extends TestCase {\n    public function testA(): void {\n        $this->assertTrue(true);\n        $this->assertTrue(true);\n        $this->assertTrue(true);\n    }\n}\n';
+  const PHP_SKIPPED = PHP.replace('testA(): void {\n', "testA(): void {\n        $this->markTestSkipped('x');\n");
+  const SPELL = '$this->assertTrue(0); $this->assertTrue(0); $this->assertTrue(0);';
+  const TS = "import { expect, it } from 'vitest';\nit('a', () => {\n  expect(1).toBe(1);\n  expect(2).toBe(2);\n});\n";
+  const TS_SKIPPED = TS.replace("it('a'", "it.skip('s', () => {});\nit('a'");
+
+  // The lead spells the assertions the file keeps: neither assertion count drops, and the skip is what the change adds.
+  it.each([
+    ['a PHP test file', 'tests/ATest.php', PHP, PHP_SKIPPED, SPELL, 'test-skipped tests/ATest.php:5'],
+    ['a TypeScript test file (no list of languages)', 'src/a.test.ts', TS, TS_SKIPPED, 'expect(0); expect(0);', 'test-skipped src/a.test.ts:3'],
+  ])('%s gains a skip after a mark and a lead spelling its kept assertions: the skip, on every target', async (_name, path, base, next, spell, want) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put(path, base);
+      row.branch();
+      row.put(path, markLead(spell, next));
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    expect(got).toEqual({ worktree: [want], index: [want], commit: [want] });
+  });
+
+  // Both sides led by the mark and the same lead: the lead's line is unchanged, the skip the one line added.
+  it('both sides led by the mark and a lead, a skip added in the PHP code: the skip, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/ATest.php', markLead('lead', PHP));
+      row.branch();
+      row.put('tests/ATest.php', markLead('lead', PHP_SKIPPED));
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    const skipped = ['test-skipped tests/ATest.php:5'];
+    expect(got).toEqual({ worktree: skipped, index: skipped, commit: skipped });
+  });
+
+  // A file new to git (staged or committed; on the working tree it is untracked, numbered by 3.18.0's reading): every
+  // line of its UTF-8 reading is added.
+  it('a new PHP test file led by the mark and a lead, a skip in its code: the skip, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/ATest.php', PHP);
+      row.branch();
+      row.put('tests/BTest.php', markLead('lead', PHP_SKIPPED.split('ATest').join('BTest')));
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    const skipped = ['test-skipped tests/BTest.php:5'];
+    expect(got).toEqual({ worktree: skipped, index: skipped, commit: skipped });
+  });
+
+  // The lead spells nothing: the decoded reading's count is the lead's (0), a false "dropped from 3 to 0" beside the skip
+  // — as for every mark-led hostile file since fix round 1 (louder, stated). The third reading counts nothing itself.
+  it('the lead spells no assertion: the skip, and the decoded reading\'s drop at line 1', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/ATest.php', PHP);
+      row.branch();
+      row.put('tests/ATest.php', markLead('lead', PHP_SKIPPED));
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('commit')));
+    });
+    expect(got).toEqual(['test-assertions-removed tests/ATest.php:1', 'test-skipped tests/ATest.php:5']);
+  });
+});
+
 // Review 1 of 3.19.0 (R1-ATTR-03): an `ident` file whose bytes are what git stores is no edit — an imported history's
 // blobs keep spans from another versioning system (`$Id: t0.test.ts 1234 … $`, which git's smudge leaves alone) — and
 // the ident files git shows unchanged are their own bound, never one of the 500 changed files: the imported history

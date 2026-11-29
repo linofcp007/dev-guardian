@@ -1388,10 +1388,25 @@ function countRemoved(removed: readonly DiffLine[], lang: SuppressionLang, into:
   }
 }
 
-/** Every finding and count of one change's files (see the module comment). */
-export function detectSuppressions(files: readonly SuppressionFile[]): { findings: Finding[]; counts: SuppressionCounts } {
+/** How one reading judged one directive, from the quietest to the loudest. */
+export const DIRECTIVE_OUTCOMES = ['carried', 'reasoned', 'named', 'reported'] as const;
+export type DirectiveOutcome = (typeof DIRECTIVE_OUTCOMES)[number];
+
+/**
+ * A directive's key across readings of one change: its kind, file and line — a finding's own identity (one hit per row
+ * on a line, the kind its row). Two readings of one file count the directive they place on the same line once.
+ */
+const directiveKey = (kind: string, path: string, line: number): string => `${kind}\0${path}\0${String(line)}`;
+
+/** Every finding and count of one change's files (see the module comment), and how each directive was judged. */
+export function detectSuppressions(files: readonly SuppressionFile[]): {
+  findings: Finding[];
+  counts: SuppressionCounts;
+  outcomes: Map<string, DirectiveOutcome>;
+} {
   const counts: SuppressionCounts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings: Finding[] = [];
+  const outcomes = new Map<string, DirectiveOutcome>();
   const read = files.filter((f) => !NOT_TESTS.test(f.path));
   // Every removed directive of the change, by its text: each carries one added directive.
   const carried = new Map<string, number>();
@@ -1435,16 +1450,19 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
         const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
         const key = keyOf(h, lineText);
+        const directive = directiveKey(kindOf(h.row), f.path, a.line);
         const mine = own.get(key) ?? 0;
         if (mine > 0) {
           own.set(key, mine - 1);
           counts.carried += 1;
+          outcomes.set(directive, 'carried');
           continue;
         }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
           counts.carried += 1;
+          outcomes.set(directive, 'carried');
           continue;
         }
         const reasoned = sameLineReason(lineText, lineLexed, hits, h) || (agree && aboveReason(lines, raw, idx, lang));
@@ -1456,8 +1474,9 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
           counts.reported += 1;
           findings.push(finding(h, f.path, a.line, outcome, what.names, what.file));
         }
+        outcomes.set(directive, outcome === 'named' || outcome === 'reasoned' ? outcome : 'reported');
       }
     }
   }
-  return { findings, counts };
+  return { findings, counts, outcomes };
 }

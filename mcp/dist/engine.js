@@ -23658,6 +23658,7 @@ function countRemoved(removed, lang, into) {
 function detectSuppressions(files) {
   const counts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings = [];
+  const outcomes = /* @__PURE__ */ new Map();
   const read3 = files.filter((f) => !NOT_TESTS.test(f.path));
   const carried = /* @__PURE__ */ new Map();
   for (const f of read3) {
@@ -23695,16 +23696,19 @@ function detectSuppressions(files) {
         const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
         const key = keyOf(h, lineText);
+        const directive = directiveKey(kindOf(h.row), f.path, a.line);
         const mine = own2.get(key) ?? 0;
         if (mine > 0) {
           own2.set(key, mine - 1);
           counts.carried += 1;
+          outcomes.set(directive, "carried");
           continue;
         }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
           counts.carried += 1;
+          outcomes.set(directive, "carried");
           continue;
         }
         const reasoned = sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang);
@@ -23716,12 +23720,13 @@ function detectSuppressions(files) {
           counts.reported += 1;
           findings.push(finding(h, f.path, a.line, outcome, what.names, what.file));
         }
+        outcomes.set(directive, outcome === "named" || outcome === "reasoned" ? outcome : "reported");
       }
     }
   }
-  return { findings, counts };
+  return { findings, counts, outcomes };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24264,6 +24269,8 @@ var init_suppressions = __esm({
       /^\/\/ Code generated .* DO NOT EDIT\.$/
     ];
     BOM2 = String.fromCharCode(65279);
+    DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
+    directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
   }
 });
 
@@ -56517,6 +56524,7 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
   }
   const changes = [];
   const asUtf8 = [];
+  const asUtf8Lines = [];
   const over = [];
   for (const l of [...relevant.slice(0, cap), ...unlisted]) {
     const b = l.status === "added" ? null : await showDecoded(cwd, base2, l.oldPath ?? l.path, pg.bytes);
@@ -56548,15 +56556,19 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
     if (l.unlisted === true && lines.added.length === 0 && lines.removed.length === 0) continue;
     const kept = { status: l.status, path: l.path, ...l.oldPath !== void 0 ? { oldPath: l.oldPath } : {} };
     changes.push({ ...kept, ...lines, before, after: after2 });
+    const before18 = utf8OfRead(b);
+    const after18 = utf8OfRead(a);
     if ((isUtf16(b) || isUtf16(a)) && l.unlisted !== true) {
-      const before18 = utf8OfRead(b);
-      const after18 = utf8OfRead(a);
       const lines18 = l.untracked !== true || after18 === null ? byGit : l.oldPath !== void 0 && before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
       asUtf8.push({ ...kept, ...lines18, before: before18, after: after18 });
     }
+    if (isUtf16(a) && after18 !== null && (before18 !== null || l.status === "added")) {
+      const js = before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
+      asUtf8Lines.push({ ...kept, ...js, before: null, after: null });
+    }
   }
   notes.push(...named(over, (p) => `${p} is over 2 MiB: its texts were not compared (no assertion count)`, (n) => `${n} more changed test file(s) over 2 MiB were not compared`));
-  return { changes, asUtf8, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
+  return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
 }
 function beyond(first, second) {
   const key = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
@@ -56706,7 +56718,8 @@ async function runTestIntegrityCheck(cwd, opts) {
   }
   if (read3.changes.length === 0 && read3.gaps.length === 0) return null;
   const decodedFindings = detectTestWeakening(read3.changes);
-  const findings = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read3.asUtf8))];
+  const both = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read3.asUtf8))];
+  const findings = [...both, ...beyond(both, detectTestWeakening(read3.asUtf8Lines))];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
   const unreadMore = read3.unread.length - UNREAD_NAMED;
   const notes = [
@@ -56797,7 +56810,9 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   }
   const files = [];
   const asUtf8 = [];
+  const asUtf8Lines = [];
   let decodedAny = false;
+  let swapped = false;
   let unread = 0;
   let kept = 0;
   for (const l of [...listed2.slice(0, cap), ...unlisted]) {
@@ -56841,6 +56856,16 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     if (judged && afterRead === void 0) afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
     const file2 = { path: l.path, added: judged ? lines.added : [], removed, ...own2.length > 0 ? { removedOwn: own2 } : {}, after: judged ? textOfRead(afterRead ?? null) : null };
     files.push(file2);
+    const after18 = isUtf16(afterRead ?? null) ? utf8OfRead(afterRead ?? null) : null;
+    const before18 = utf8OfRead(b);
+    if (after18 !== null && (before18 !== null || l.status === "added")) {
+      const js = before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
+      const judgedJs = js.added.some((a) => mayHoldSuppression(a.text));
+      asUtf8Lines.push({ path: l.path, added: judgedJs ? js.added : [], removed: [], ...js.removed.length > 0 ? { removedOwn: js.removed } : {}, after: judgedJs ? after18 : null });
+      swapped = true;
+    } else {
+      asUtf8Lines.push(file2);
+    }
     if (!isUtf16(b) && !isUtf16(afterRead ?? null)) {
       asUtf8.push(file2);
       continue;
@@ -56869,23 +56894,34 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
         const file2 = { path: path3, added: numbered(t.text), removed: [], after: t.text };
         files.push(file2);
         asUtf8.push(file2);
+        asUtf8Lines.push(file2);
       }
       if (untracked2.length > cap) notes.push(`${untracked2.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
     }
   }
   const listedByGit = listed2.filter((l) => l.unlisted !== true).length;
-  return { files, asUtf8: decodedAny ? asUtf8 : null, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
-}
-function largerCounts(a, b, reported) {
   return {
-    files: Math.max(a.files, b.files),
-    added: Math.max(a.added, b.added, reported),
-    reported,
-    named: Math.max(a.named, b.named),
-    reasoned: Math.max(a.reasoned, b.reasoned),
-    carried: Math.max(a.carried, b.carried),
-    unread: Math.max(a.unread, b.unread)
+    files,
+    asUtf8: decodedAny ? asUtf8 : null,
+    asUtf8Lines: swapped ? asUtf8Lines : null,
+    empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0,
+    unread,
+    notes
   };
+}
+function mergedCounts(first, others) {
+  const loudest = /* @__PURE__ */ new Map();
+  for (const r of [first, ...others]) {
+    for (const [key, o] of r.outcomes) {
+      const was = loudest.get(key);
+      if (was === void 0 || DIRECTIVE_OUTCOMES.indexOf(o) > DIRECTIVE_OUTCOMES.indexOf(was)) loudest.set(key, o);
+    }
+  }
+  const count = (o) => [...loudest.values()].filter((v) => v === o).length;
+  const reported = count("reported");
+  const named3 = count("named");
+  const reasoned = count("reasoned");
+  return { files: first.counts.files, added: reported + named3 + reasoned, reported, named: named3, reasoned, carried: count("carried"), unread: first.counts.unread };
 }
 function suppressionSummary(c, from, where) {
   const head = `read ${c.files} changed file(s) with a suppression token from ${from.slice(0, 12)} to ${where}`;
@@ -56920,9 +56956,10 @@ async function runSuppressionCheck(cwd, opts) {
   }
   if (read3.empty) return null;
   const decodedRead = detectSuppressions(read3.files);
-  const asRead = read3.asUtf8 === null ? null : detectSuppressions(read3.asUtf8);
-  const findings = [...decodedRead.findings, ...asRead === null ? [] : beyond(decodedRead.findings, asRead.findings)];
-  const counts = asRead === null ? decodedRead.counts : largerCounts(decodedRead.counts, asRead.counts, findings.length);
+  const others = [read3.asUtf8, read3.asUtf8Lines].flatMap((set3) => set3 === null ? [] : [detectSuppressions(set3)]);
+  let findings = decodedRead.findings;
+  for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
+  const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);
   const unread = counts.unread + read3.unread;
   const notes = [...read3.notes, ...unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : []];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
