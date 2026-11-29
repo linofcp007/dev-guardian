@@ -99,7 +99,12 @@ other, and a new rule pack needs a canary (`configs/selftest/README.md`).
 its own `tools_run` name (`history/runNames.ts`):
 
 - `guardian-test-integrity` (`detect.ts`, `gitChanges.ts#runTestIntegrityCheck`): weakened tests. Null when the
-  change touches no test file, `package.json` or Rust source; a change git cannot read is a failed run, a gap.
+  change touches no test file, `package.json` or Rust source; a change git cannot read is a failed run, a gap. A
+  file whose own `-U0` git cannot give (a timeout) is counted as the 500-file bound counts (3.19.0): the run stays
+  `ok` with every finding — the file's texts still compared —, its reason names it, the pass is a gap. The markers
+  read `detect.ts#codeReadings` (3.19.0): the line as `isComment` reads it, plus the code after the comments that
+  close on it and each piece after a lone CR, U+2028, U+2029 or NEL — readings only ever added; `countAssertions`
+  keeps `isComment` (an assertion behind a comment must not refill a removed one's count: two rules, two predicates).
 - `guardian-suppressions` (3.17.0, `suppressions.ts`, `gitChanges.ts#runSuppressionCheck`): the suppressions the
   change adds with no reason. Its own name so a reader of the verdict (dev-spec-driven's finish labels every
   `guardian-test-integrity` finding a weakened test) never takes one for the other. It never gates: no finding is high, a failed listing or
@@ -145,8 +150,37 @@ for a superlinear regex. The cases live under `test/fixtures/` because the pass 
 held a bare `nosemgrep` in a string would be a real Semgrep suppression on dev-guardian's own branches. For the same
 reason the table builds the two directives read on a whole line (gitleaks' allow, Semgrep's blank-led one) instead
 of spelling them, and `suppressions.test.ts` holds every file of `mcp/src` to no token of those rows and no finding.
-A tracked file git diffs as binary or `-diff` — the bundles in `mcp/dist/` (`.gitattributes`) — is never read: `git
-diff -G` does not search it, so it is not listed, and no note says so; an untracked one is read from disk like any.
+A tracked file git judges binary — `binary` / `-diff` from any attributes file, a diff driver's `binary = true`, a NUL
+byte; the bundles in `mcp/dist/` (`.gitattributes`) too — is read (3.19.0). `git diff -G` never searches it, so one
+`--numstat` listing of the range (no `-G`, no `--text`, no pathspec) picks the entries git reports `-\t-` in a read
+language, and only when it found any a `-G --text` listing of those paths alone (`:(literal)`, 100 entries a call)
+gives the ones whose diff holds a token; their `-U0` is `--text`, as test-integrity's always is. git's pickaxe skips a
+pair binary on either side — exactly the pairs `--numstat` reports `-\t-` — so no file is in both listings. Such a
+file's removed lines are its `SuppressionFile.removedOwn`: they carry only its own added directives, spent before the
+change-wide ones. Change-wide, a `-diff` file MODIFIED so its directive goes made the same directive added in any
+other file read as moved (the N2b row of `suppressionsGit.test.ts`, which holds on 3.18.0 and after), while a
+bundle's directive edited in place stays carried in its own file (N3c). On the working tree, a file git converts on
+its way in with a lossy attribute (`gitChanges.ts#LOSSY_ATTRIBUTES`: `ident`, `filter`) is read as its bytes too —
+both passes, one `check-attr -z` per 100 changed files —, the bytes' lines merged by count into git's, the lines only
+the bytes remove in `removedOwn`; an `ident` file git shows unchanged although its bytes changed (an edit inside the
+span: not even listed) is found by `ls-files ':(attr:ident)'`, git's own lookup, at most 500 read a run and a note
+past it. `LOSSY_ATTRIBUTES` is its own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks whether a file
+is what git stores, where any conversion counts): `working-tree-encoding` is not in it — git's conversion of it
+loses nothing, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII lines). Both passes decode a
+text as `hooks/textEncoding.ts#decodeText` does (UTF-16 by its byte-order mark or NUL-interleaving), blobs read as
+bytes (`gitChanges.ts#GitBytesRunner`): decoded as UTF-8 first, a UTF-16 blob loses its byte-order mark. A line
+where git's diff and the text disagree is judged by itself (lexed from code, no leading scope, no reason from
+above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
+to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
+untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
+two passes read git's diff (the secrets pass's working-tree listing, `runners/git.ts#trackedChangedFromHead`,
+compares content instead); M4 of the 3.19 round, cut, reopens as `worktreeAgainst(rev)` built on that helper.
+
+A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
+`fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below
+a lone CR is keyed on the LF split's line, marked `text-lf` only where that text differs from the universal split's —
+no key computed so equals one computed the old way. Every other tool keeps the universal split (measured for Bandit
+and Roslyn); a tool joins the table only once measured.
 
 A row's scope says when a directive covers the whole file. Beyond `file`, the leading forms are certain by syntax
 only before the file's first code: `leading` (mypy's `# type: ignore`), `leading-only` (`@ts-nocheck`),

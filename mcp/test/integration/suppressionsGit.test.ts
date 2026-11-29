@@ -19,7 +19,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { parseNameStatus, git as realGit, type GitResult } from '../../src/runners/git.js';
 import { parseNumstat, runSuppressionCheck } from '../../src/testintegrity/gitChanges.js';
 import { mayHoldSuppression } from '../../src/testintegrity/suppressions.js';
-import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget } from '../helpers/attributeRepos.js';
+import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget, type GitRow } from '../helpers/attributeRepos.js';
 import { caseText, SUPPRESSION_CASES, suppressionCase, type SuppressionCase } from '../helpers/suppressionCases.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -339,14 +339,16 @@ describe('runSuppressionCheck: its git calls, counted', () => {
     expect(named.sort()).toEqual(['src/f000.ts', 'src/f001.ts', 'src/gone.ts']);
   });
 
-  it('a worktree target: no show (the text is read from disk); untracked files add one listing', async () => {
+  // 3.19.0, on purpose: on the working tree, one `ls-files ':(attr:ident)'` and one `check-attr` per 100 of the 301
+  // changed files of a read language (the 300 sources and gone.ts; the fixture folder's file is not read).
+  it('a worktree target: no show (the text is read from disk); the files git converts, asked of git; untracked files add one listing', async () => {
     const dir = costRepo();
     const tracked = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: false }, git: tracked.run });
-    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3 });
+    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1, 'check-attr': 4 });
     const all = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true }, git: all.run });
-    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1 });
+    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 2, 'check-attr': 4 });
   });
 });
 
@@ -606,7 +608,10 @@ describe('the attribute class (3.19.0): a file git judges binary is read', () =>
       return runSuppressionCheck(row.dir, { ...row.at('worktree'), git: refusing });
     });
     expect(findingRows(r)).toEqual(ADDED);
-    expect(r?.notes).toEqual(['the files git reads as binary could not be listed (fatal: refused): none of them was read for suppressions']);
+    expect(r?.notes).toEqual([
+      'the files git reads as binary could not be listed (fatal: refused): none of them was read for suppressions',
+      'the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions',
+    ]);
   });
 
   it('a -G --text listing git refuses: a note, nothing else lost', async () => {
@@ -652,6 +657,89 @@ describe('the attribute class (3.19.0): a file git judges binary is read', () =>
       expect(ns.length).toBe(6);
       expect(ns.filter((e) => e.binary).map(shape)).toEqual(['src/bin/moved.ts>src/bin/renamed.ts']);
     });
+  });
+});
+
+// 3.19.0: on the working tree, a file git converts on its way in with `ident` or a `filter` is read as its bytes too
+// (a token the conversion hides is in no -G listing), its byte-only removed lines carrying only its own added
+// directives; an `ident` file git shows unchanged is listed by `ls-files ':(attr:ident)'`. A file in UTF-16 is read
+// decoded, and a line where git's diff and the text disagree is judged by itself (M7), never skipped.
+describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
+  const BLANKET = suppressionCase('ESLint: the whole file, every rule');
+  const S_BASE = 'export const b = 1;\n';
+  const ADDED = ['suppression-added src/b.ts:1'];
+  const FAKE_FILTER = '[filter "fake"]\n\tclean = git hash-object --stdin | sed -e s/^/oid-/\n\tsmudge = cat\n';
+  const worktree = async (row: GitRow): Promise<string[] | null> => findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+  const spanned = `/* $Id: */ ${BLANKET.lines.join('')} /* $ */\n${S_BASE}`;
+
+  it.each(['change', 'info'] as const)('a directive inside an ident span only (attribute from %s): git lists nothing, the bytes are read', async (source) => {
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, source, '*.ts ident\n', [{ path: 'src/b.ts', base: `/* $Id$ */\n${S_BASE}`, next: spanned }]);
+      return worktree(row);
+    });
+    expect(got).toEqual(ADDED);
+  });
+
+  it('a user-global filter (an LFS-like clean): git diffs the pointer, the bytes are read', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.setGlobal(FAKE_FILTER);
+      attributedChange(row, 'change', '*.ts filter=fake\n', [{ path: 'src/b.ts', base: S_BASE, next: caseText(BLANKET) + S_BASE }]);
+      return worktree(row);
+    });
+    expect(got).toEqual(ADDED);
+  });
+
+  // The namesake of N2b for the bytes: a line only the bytes remove (a span re-written on a line holding a directive)
+  // carries its own file's re-added directive, never one another file adds. Holds on 3.18.0.
+  it('namesake: an ident span re-written on a directive line, the same directive added in another file: that one is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts ident\n');
+      row.put('src/x.ts', `${BLANKET.lines.join('')} // $Id$\nexport const x = 1;\n`);
+      row.put('src/c.ts', S_BASE);
+      row.branch();
+      row.put('src/x.ts', `${BLANKET.lines.join('')} // $Id: rewritten $\nexport const x = 1;\n`);
+      row.put('src/c.ts', caseText(BLANKET) + S_BASE);
+      return worktree(row);
+    });
+    expect(got).toEqual(['suppression-added src/c.ts:1']);
+  });
+
+  it('ISO-8859-1 working-tree-encoding, a directive added on a non-ASCII line: reported once (the line the text disagrees on is judged by itself)', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts working-tree-encoding=ISO-8859-1\n');
+      row.put('src/b.ts', Buffer.from(S_BASE, 'latin1'));
+      row.branch();
+      row.put('src/b.ts', Buffer.from(`${S_BASE}${BLANKET.lines.join('')} // caf${String.fromCharCode(0xe9)}\n`, 'latin1'));
+      return worktree(row);
+    });
+    expect(got).toEqual(['suppression-added src/b.ts:2']);
+  });
+
+  it('UTF-16LE working-tree-encoding: a bare directive reported once, one with a reason above it read as reasoned', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.put('src/c.ts', S_BASE);
+      row.branch();
+      row.put('.gitattributes', '*.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/b.ts', Buffer.from(`// generated by the build step\n${caseText(BLANKET)}${S_BASE}`, 'utf16le'));
+      row.put('src/c.ts', Buffer.from(caseText(BLANKET) + S_BASE, 'utf16le'));
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/c.ts:1']);
+    expect(r?.toolRun.reason).toContain('1 with a reason');
+  });
+
+  it('the files git converts could not be listed: a note, nothing else lost', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      const refusing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args[0] === 'check-attr' ? { exitCode: 128, stdout: '', stderr: 'fatal: refused\n' } : realGit(cwd, args);
+      return runSuppressionCheck(row.dir, { ...row.at('worktree'), git: refusing });
+    });
+    expect(findingRows(r)).toEqual(ADDED);
+    expect(r?.notes).toEqual(['the files git converts on their way in could not be listed (fatal: refused): none was read as its bytes for suppressions']);
   });
 });
 

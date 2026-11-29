@@ -1424,13 +1424,17 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
       const crlf = a.text.endsWith('\r') ? a.text.slice(0, -1) : a.text;
       // A byte-order mark is no part of line 1: git's diff keeps it, a read of the working tree drops it.
       const addedText = a.line === 1 ? withoutBom(crlf) : crlf;
-      // The diff and the text disagree on this line: a doubt, not read.
-      if (text === undefined || lexed === undefined || text !== addedText) continue;
-      const hits = hitsOn(text, lexed, lang);
+      // The diff and the text disagree on this line (git read a conversion of the file — a Latin-1 one, say — or it
+      // changed between the two reads): the diff's line is judged by itself, lexed from code as a removed line is,
+      // with no leading scope and no reason from the lines above. Never skipped: the line is what the change adds.
+      const agree = text !== undefined && lexed !== undefined && text === addedText;
+      const lineText = agree ? text : addedText;
+      const lineLexed = agree ? lexed : readLine(addedText, LEXERS[lang], CODE).read;
+      const hits = hitsOn(lineText, lineLexed, lang);
       for (const h of hits) {
-        const what = readHit(h, text, { leading: idx < leadingUntil, packageDoc: doc !== null && idx >= doc.from && idx < doc.to }, testFile);
+        const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
-        const key = keyOf(h, text);
+        const key = keyOf(h, lineText);
         const mine = own.get(key) ?? 0;
         if (mine > 0) {
           own.set(key, mine - 1);
@@ -1443,7 +1447,7 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
           counts.carried += 1;
           continue;
         }
-        const reasoned = sameLineReason(text, lexed, hits, h) || aboveReason(lines, raw, idx, lang);
+        const reasoned = sameLineReason(lineText, lineLexed, hits, h) || (agree && aboveReason(lines, raw, idx, lang));
         const outcome = what.doubt && !reasoned ? 'named' : outcomeOf(h.row.cls, what.names, what.file, reasoned);
         counts.added += 1;
         if (outcome === 'named') counts.named += 1;

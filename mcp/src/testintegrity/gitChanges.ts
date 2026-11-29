@@ -15,15 +15,25 @@
  * Bounded: at most {@link MAX_FILES} files are read, each at most
  * {@link MAX_TEXT_BYTES}; past either the run says what it left out.
  *
+ * Whatever git's attributes make it judge a file (3.19.0): every content read
+ * is `--text`; a text is decoded (UTF-16 too, {@link decoded}); on the working
+ * tree a file git converts with `ident` or a `filter` is read as its bytes as
+ * well, merged by count into git's lines ({@link worktreeBytes}). git's own
+ * diff is never set aside: these readings only add lines.
+ *
  * The same change is read again, its own way, by the suppressions pass
  * ({@link runSuppressionCheck}, `suppressions.ts`): one `git diff -G`
  * listing of the files whose added or removed lines hold a directive's
- * token, then a `-U0` diff and the text of each one listed. Its bounds and a
- * failed listing are notes, never a gap: nothing it adds gates a scan.
+ * token, one `--numstat` listing for the files git judges binary
+ * ({@link binaryJudged}), then a `-U0` diff and the text of each one listed.
+ * Its bounds and a failed listing are notes, never a gap: nothing it adds
+ * gates a scan.
  */
 
 import { createHash } from 'node:crypto';
-import { readProjectText } from '../platform/projectFs.js';
+import { decodeText } from '../hooks/textEncoding.js';
+import { execGitBuffer } from '../platform/gitSafety.js';
+import { readProjectBytes, readProjectText } from '../platform/projectFs.js';
 import {
   git,
   mergeBase,
@@ -68,6 +78,8 @@ function diffRange(base: string, target: ChangeTarget): string[] {
 interface Listed extends NameStatusEntry {
   /** Listed by `ls-files --others`: in no diff, every line of it is new. */
   untracked?: boolean;
+  /** In no diff although its bytes changed (an edit inside an `ident` span): read as its bytes alone. */
+  unlisted?: true;
 }
 
 /**
@@ -113,11 +125,141 @@ async function showAt(cwd: string, rev: string, path: string, run: GitRunner = g
   return r.stdout;
 }
 
-async function textAfter(cwd: string, target: ChangeTarget, path: string, run: GitRunner = git): Promise<string | null> {
-  if (target.kind === 'commit') return showAt(cwd, target.sha, path, run);
-  if (target.kind === 'index') return showAt(cwd, '', path, run);
-  const r = readProjectText(cwd, path, MAX_TEXT_BYTES);
-  return r.status === 'ok' ? r.text : null;
+/** A git run whose stdout is wanted as bytes: a blob as git stores it (decoded as UTF-8, a UTF-16 file loses its byte-order mark). */
+type GitBytesRunner = (cwd: string, args: readonly string[]) => Promise<{ exitCode: number; stdout: Buffer; stderr: string }>;
+
+/** `runners/git.ts#git`'s run, its exit codes too (126 refused, 127 no git, 124 stopped), with stdout as bytes. */
+const gitBytes: GitBytesRunner = async (cwd, args) => {
+  const r = await execGitBuffer(cwd, args);
+  if (r.failure?.code === 'refused') return { exitCode: 126, stdout: Buffer.alloc(0), stderr: r.stderr };
+  if (r.status === null) return { exitCode: r.failure?.code === 'not-found' ? 127 : 124, stdout: Buffer.alloc(0), stderr: r.failure?.message ?? 'git could not be run' };
+  return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr };
+};
+
+/** How a pass runs git: as text, and as bytes for a blob. */
+interface PassGit {
+  run: GitRunner;
+  bytes: GitBytesRunner;
+}
+
+/** A caller's runner (a test's counting or failing one) runs every call, blobs too (read as UTF-8 through it); else git's own. */
+function passGit(opts: { git?: GitRunner; gitBytes?: GitBytesRunner }): PassGit {
+  const run = opts.git;
+  if (run === undefined) return { run: git, bytes: opts.gitBytes ?? gitBytes };
+  const through: GitBytesRunner = async (cwd, args) => {
+    const r = await run(cwd, args);
+    return { exitCode: r.exitCode, stdout: Buffer.from(r.stdout, 'utf8'), stderr: r.stderr };
+  };
+  return { run, bytes: opts.gitBytes ?? through };
+}
+
+/** A text the passes read, decoded as `hooks/textEncoding.ts#decodeText` decodes it, and whether it was UTF-16. */
+interface Decoded {
+  text: string;
+  utf16: boolean;
+}
+
+/** UTF-16 by its byte-order mark or NUL-interleaving, else UTF-8 (a UTF-8 byte-order mark dropped). */
+function decoded(bytes: Buffer): Decoded {
+  const text = decodeText(bytes);
+  const utf8 = bytes.toString('utf8');
+  return { text, utf16: text !== (utf8.charCodeAt(0) === 0xfeff ? utf8.slice(1) : utf8) };
+}
+
+/** A file at a revision (`<rev>:./<path>`), decoded; null when git cannot show it or it is over {@link MAX_TEXT_BYTES}. */
+async function showDecoded(cwd: string, rev: string, path: string, bytes: GitBytesRunner): Promise<Decoded | null> {
+  const r = await bytes(cwd, ['show', '--no-textconv', `${rev}:./${path}`]);
+  if (r.exitCode !== 0 || r.stdout.length > MAX_TEXT_BYTES) return null;
+  return decoded(r.stdout);
+}
+
+/** A file after the change, decoded: the target's blob, or the working tree's bytes. */
+async function afterDecoded(cwd: string, target: ChangeTarget, path: string, bytes: GitBytesRunner): Promise<Decoded | null> {
+  if (target.kind === 'commit') return showDecoded(cwd, target.sha, path, bytes);
+  if (target.kind === 'index') return showDecoded(cwd, '', path, bytes);
+  const r = readProjectBytes(cwd, path, MAX_TEXT_BYTES);
+  return r.status === 'ok' ? decoded(r.bytes) : null;
+}
+
+/**
+ * git's lines with a reading of the bytes merged in: a line's (trimmed) text is added once more only where the bytes
+ * hold more copies of it than git's diff shows. For a file git does not convert this adds nothing (any diff adds at
+ * least as many copies of a text as the bytes gained), and a line git shows moved stays git's.
+ */
+function mergeByCount(gitLines: readonly DiffLine[], bytesLines: readonly DiffLine[]): DiffLine[] {
+  const shown = new Map<string, number>();
+  for (const l of gitLines) shown.set(l.text.trim(), (shown.get(l.text.trim()) ?? 0) + 1);
+  const out = [...gitLines];
+  for (const l of bytesLines) {
+    const k = l.text.trim();
+    const n = shown.get(k) ?? 0;
+    if (n > 0) shown.set(k, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+/**
+ * The attributes whose conversion on the way into git loses what the working tree's bytes hold: `ident` collapses
+ * any `$Id:…$` to `$Id$`, a `filter` (Git LFS, git-crypt) stores what its clean command writes. On the working tree
+ * such a file's bytes can hold a line git's diff of it never shows, so it is read as its bytes too. Its own rule, not
+ * `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks whether a file is what git stores, where any conversion counts):
+ * `working-tree-encoding` is left out on purpose. git's conversion of it is lossless, so its diff already shows every
+ * line, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII line read as added: a skip that was
+ * already there reported on every change, a directive on such a line reported twice).
+ */
+const LOSSY_ATTRIBUTES: readonly string[] = ['ident', 'filter'];
+
+/** A `$Id:…$` span — git's clean collapses it, up to the line's next `$` — and git's own smudge of one. */
+const IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
+const SMUDGED = /^ [0-9a-f]{40}(?:[0-9a-f]{24})? $/;
+
+/** Whether `bytes` hold a span git's clean collapses that is not git's own smudge (`$Id: <object id> $`). */
+function holdsIdentEdit(bytes: Buffer): boolean {
+  for (const m of bytes.toString('latin1').matchAll(IDENT_SPAN)) if (!SMUDGED.test(m[1] ?? '')) return true;
+  return false;
+}
+
+/** What the working tree's bytes add to git's view of a change. */
+interface WorktreeBytes {
+  /** The files to read as their bytes. */
+  read: Set<string>;
+  /** Of those, the ones git's diff does not list at all (an edit inside a `$Id:…$` span only). */
+  unlisted: string[];
+  notes: string[];
+  /** git could not list them (its first line): none was read as its bytes. */
+  error: string | null;
+}
+
+/**
+ * On the working tree, the files whose bytes can hold a line git's diff of them does not show: of `changed` (the
+ * pass's changed files), those a {@link LOSSY_ATTRIBUTES} conversion applies to (one `check-attr -z` per
+ * {@link BATCH}); and of the tracked files git applies `ident` to (one `ls-files -- ':(attr:ident)'`: git's own
+ * lookup, every attributes file, macros expanded) that `inPass` reads and git shows unchanged, those whose bytes hold
+ * an edited span — at most `cap` of them read, past which a note says how many were not.
+ */
+async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p: string) => boolean, run: GitRunner, cap: number): Promise<WorktreeBytes> {
+  const out: WorktreeBytes = { read: new Set(), unlisted: [], notes: [], error: null };
+  const idents = await run(cwd, ['ls-files', '-z', '--cached', '--', ':(attr:ident)']);
+  if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
+  const listed = new Set(changed);
+  const unchanged = splitNul(idents.stdout).filter((p) => !listed.has(p) && inPass(p));
+  for (const p of unchanged.slice(0, cap)) {
+    const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
+    if (b.status === 'ok' && holdsIdentEdit(b.bytes)) out.unlisted.push(p);
+  }
+  if (unchanged.length > cap) {
+    out.notes.push(`${unchanged.length - cap} more file(s) with the ident attribute past the first ${cap} were not read as their bytes`);
+  }
+  for (const p of out.unlisted) out.read.add(p);
+  for (let i = 0; i < changed.length; i += BATCH) {
+    const r = await run(cwd, ['check-attr', '-z', ...LOSSY_ATTRIBUTES, '--', ...changed.slice(i, i + BATCH)]);
+    if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
+    // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
+    const f = r.stdout.split('\0');
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] !== 'unspecified' && f[j + 2] !== 'unset') out.read.add(f[j] ?? '');
+  }
+  return out;
 }
 
 interface ChangeSetRead {
@@ -128,6 +270,8 @@ interface ChangeSetRead {
   notes: string[];
   /** Relevant files whose diff git could not give (a timeout, a refusal): their lines were not read — a gap. */
   unread: string[];
+  /** What else git could not answer, a gap too: the files it converts could not be listed. */
+  gaps: string[];
 }
 
 /** How many of the files whose diff git could not give the reason names; the rest are counted. */
@@ -140,16 +284,21 @@ const UNREAD_NAMED = 3;
  * text (`--text`), whatever git's attributes or a NUL byte make it judge the
  * file: a test file marked `binary` or `-diff` from any attributes file was
  * "Binary files differ", no line of it read. A file whose diff git cannot
- * give is counted (`unread`), its texts still compared; `run`: a test's
- * runner.
+ * give is counted (`unread`), its texts still compared. The texts are
+ * decoded (UTF-16 by its byte-order mark or NUL-interleaving), and a file in
+ * UTF-16 is compared decoded besides git's lines; on the working tree, so is
+ * a file git converts on its way in ({@link worktreeBytes}). `pg`, `cap`: a
+ * test's runners and a smaller bound.
  */
 export async function readChangeSet(
   cwd: string,
   base: string,
   target: ChangeTarget,
   member?: (path: string) => boolean,
-  run: GitRunner = git,
+  pg: PassGit = passGit({}),
+  cap: number = MAX_FILES,
 ): Promise<ChangeSetRead> {
+  const run = pg.run;
   const r = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', ...diffRange(base, target), '--']);
   if (r.exitCode !== 0) {
     throw new Error(`git diff could not list the changes: ${firstLineOf(r)}`);
@@ -164,30 +313,51 @@ export async function readChangeSet(
     const cut = await pairUntrackedMoves(cwd, base, listed, run);
     if (cut !== null) notes.push(cut);
   }
-  const relevant = listed.filter(
+  const relevant: Listed[] = listed.filter(
     (l) => (isRelevantPath(l.path) || (l.oldPath !== undefined && isRelevantPath(l.oldPath))) && (member === undefined || member(l.path) || (l.oldPath !== undefined && member(l.oldPath))),
   );
-  const changes: ChangedFile[] = [];
   const unread: string[] = [];
-  for (const l of relevant.slice(0, MAX_FILES)) {
-    const before = l.status === 'added' ? null : await showAt(cwd, base, l.oldPath ?? l.path, run);
+  const gaps: string[] = [];
+  // On the working tree, the files whose bytes can hold a line git's diff does not show (`ident`, a `filter`): an
+  // index or a commit is compared blob to blob, which git never converts.
+  let asBytes = new Set<string>();
+  if (target.kind === 'worktree') {
+    const changed = relevant.filter((l) => l.status !== 'deleted' && l.untracked !== true).map((l) => l.path);
+    const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === undefined || member(p)), run, cap);
+    if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
+    notes.push(...wb.notes);
+    for (const path of wb.unlisted) relevant.push({ status: 'modified', path, unlisted: true });
+    asBytes = wb.read;
+  }
+  const changes: ChangedFile[] = [];
+  for (const l of relevant.slice(0, cap)) {
+    const b = l.status === 'added' ? null : await showDecoded(cwd, base, l.oldPath ?? l.path, pg.bytes);
+    const before = b?.text ?? null;
     if (l.status === 'deleted') {
       changes.push({ status: 'deleted', path: l.path, added: [], removed: [], before, after: null });
       continue;
     }
-    const after = await textAfter(cwd, target, l.path, run);
-    let lines: { added: DiffLine[]; removed: DiffLine[] };
+    const a = await afterDecoded(cwd, target, l.path, pg.bytes);
+    const after = a?.text ?? null;
+    let lines: { added: DiffLine[]; removed: DiffLine[] } = { added: [], removed: [] };
     if (l.untracked === true && after !== null) {
       // Untracked: in no diff. Every line is new — or, for a file moved from a
       // deleted one (`pairUntrackedMoves`), every line its old text lacks.
       lines = l.oldPath !== undefined && before !== null ? lineChanges(before, after) : { added: numbered(after), removed: [] };
-    } else {
+    } else if (l.unlisted !== true) {
       const paths = l.oldPath !== undefined ? [l.oldPath, l.path] : [l.path];
       const d = await run(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-M', '--relative', ...diffRange(base, target), '--', ...paths]);
       // A diff git could not give is no empty change: counted, a gap — the texts are still compared below.
       if (d.exitCode !== 0) unread.push(`git diff could not read ${l.path}: ${firstLineOf(d)}`);
       lines = d.exitCode === 0 ? parseUnifiedZero(d.stdout) : { added: [], removed: [] };
     }
+    // Read as its bytes too: a file git converts on its way in, and a file in UTF-16 on either side (git's lines of it
+    // are its bytes, or the conversion's), compared decoded — git's lines kept, the bytes' merged in by count.
+    if (l.untracked !== true && after !== null && (asBytes.has(l.path) || a?.utf16 === true || b?.utf16 === true)) {
+      const raw = before !== null ? lineChanges(before, after) : { added: numbered(after), removed: [] };
+      lines = { added: mergeByCount(lines.added, raw.added), removed: mergeByCount(lines.removed, raw.removed) };
+    }
+    if (l.unlisted === true && lines.added.length === 0 && lines.removed.length === 0) continue;
     changes.push({
       status: l.status,
       path: l.path,
@@ -197,7 +367,7 @@ export async function readChangeSet(
       after,
     });
   }
-  return { changes, skipped: Math.max(0, relevant.length - MAX_FILES), notes, unread };
+  return { changes, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
 }
 
 /** Every line of `text`, numbered from 1. */
@@ -394,20 +564,21 @@ interface TestIntegrityResult {
  * a change set git cannot list, is a failed run, never a clean one. A file
  * whose diff git cannot give is counted as the {@link MAX_FILES} bound counts
  * the files past it: the run stays `ok` with every finding, its reason names
- * the file, and the pass is a gap. `git`: a test's runner.
+ * the file, and the pass is a gap. `git` / `gitBytes`, `maxFiles`: a test's runners and a smaller bound.
  */
 export async function runTestIntegrityCheck(
   cwd: string,
-  opts: { base: string; head?: string; target: ChangeTarget; member?: (path: string) => boolean; label?: string; git?: GitRunner },
+  opts: { base: string; head?: string; target: ChangeTarget; member?: (path: string) => boolean; label?: string; git?: GitRunner; gitBytes?: GitBytesRunner; maxFiles?: number },
 ): Promise<TestIntegrityResult | null> {
-  const run = opts.git ?? git;
+  const pg = passGit(opts);
+  const cap = opts.maxFiles ?? MAX_FILES;
   const fail = (reason: string): TestIntegrityResult => ({
     toolRun: { name: TEST_INTEGRITY_TOOL, status: 'failed', reason },
     missing: [TEST_INTEGRITY_TOOL],
     findings: [],
   });
   const label = opts.label ?? opts.base;
-  const from = await mergeBase(cwd, opts.base, opts.head ?? 'HEAD', run);
+  const from = await mergeBase(cwd, opts.base, opts.head ?? 'HEAD', pg.run);
   if (from === null) {
     if ((await resolveCommit(cwd, opts.base)) === null) return fail(`${label} names no commit: the change could not be read`);
     // A shallow clone that fetched the base alone: compared with the base's
@@ -426,20 +597,21 @@ export async function runTestIntegrityCheck(
   }
   let read: ChangeSetRead;
   try {
-    read = await readChangeSet(cwd, from, opts.target, opts.member, run);
+    read = await readChangeSet(cwd, from, opts.target, opts.member, pg, cap);
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }
-  if (read.changes.length === 0) return null;
+  if (read.changes.length === 0 && read.gaps.length === 0) return null;
   const findings = detectTestWeakening(read.changes);
   const where =
     opts.target.kind === 'index' ? 'the staged changes' : opts.target.kind === 'commit' ? opts.target.sha.slice(0, 12) : 'the working tree';
   const unreadMore = read.unread.length - UNREAD_NAMED;
   const notes = [
     ...read.notes,
-    ...(read.skipped > 0 ? [`${read.skipped} more changed test file(s) past the first ${MAX_FILES} were not read`] : []),
+    ...(read.skipped > 0 ? [`${read.skipped} more changed test file(s) past the first ${cap} were not read`] : []),
     ...read.unread.slice(0, UNREAD_NAMED),
     ...(unreadMore > 0 ? [`git diff could not read ${unreadMore} more changed test file(s)`] : []),
+    ...read.gaps,
   ];
   return {
     toolRun: {
@@ -447,7 +619,7 @@ export async function runTestIntegrityCheck(
       status: 'ok',
       reason: [`compared ${read.changes.length} changed test file(s) and manifest(s) from ${from.slice(0, 12)} to ${where}`, ...notes].join('; '),
     },
-    missing: read.skipped > 0 || read.unread.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
+    missing: read.skipped > 0 || read.unread.length > 0 || read.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings,
   };
 }
@@ -508,6 +680,8 @@ const BATCH = 100;
 interface SuppressionCandidate extends NameStatusEntry {
   /** Its removed lines carry only its own added ones ({@link SuppressionFile.removedOwn}). */
   ownCarry?: true;
+  /** In no `-G` listing (git's conversion hides its token, or it shows no change at all): read as its bytes alone. */
+  unlisted?: true;
 }
 
 /**
@@ -517,7 +691,7 @@ interface SuppressionCandidate extends NameStatusEntry {
  * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, {@link BATCH}
  * entries a call) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
  * Each comes back with `ownCarry`: its removed lines carry only its own added lines, never a directive added in
- * another file.
+ * another file. `changed`: every changed path of a read language the `--numstat` listing names (null when it failed).
  */
 async function binaryJudged(
   cwd: string,
@@ -525,18 +699,19 @@ async function binaryJudged(
   wanted: (p: string) => boolean,
   run: GitRunner,
   notes: string[],
-): Promise<SuppressionCandidate[]> {
+): Promise<{ candidates: SuppressionCandidate[]; changed: string[] | null }> {
   const failed = (r: GitResult, left: string): void => {
     notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
   };
   const numstat = await run(cwd, ['diff', '-z', '--numstat', '-M', '--relative', '--no-ext-diff', '--no-textconv', ...range, '--']);
   if (numstat.exitCode !== 0) {
     failed(numstat, 'none of them was read');
-    return [];
+    return { candidates: [], changed: null };
   }
+  const entries = parseNumstat(numstat.stdout).filter((e) => wanted(e.path));
   // Never a path the `-G` listing holds: git's pickaxe skips a pair either side of which it judges binary — exactly
   // the pairs `--numstat` reports `-\t-` — so the two listings never share one.
-  const picked = parseNumstat(numstat.stdout).filter((e) => e.binary && wanted(e.path));
+  const picked = entries.filter((e) => e.binary);
   const out: SuppressionCandidate[] = [];
   for (let i = 0; i < picked.length; i += BATCH) {
     const specs = picked.slice(i, i + BATCH).flatMap((e) => (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path])).map((p) => `:(literal)${p}`);
@@ -549,7 +724,7 @@ async function binaryJudged(
     // removed lines would carry nothing (they are its own): not diffed.
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== 'deleted') out.push({ ...e, ownCarry: true });
   }
-  return out;
+  return { candidates: out, changed: entries.map((e) => e.path) };
 }
 
 /**
@@ -568,35 +743,66 @@ async function readSuppressionChanges(
   from: string,
   target: ChangeTarget,
   member: ((path: string) => boolean) | undefined,
-  run: GitRunner,
+  pg: PassGit,
   cap: number,
 ): Promise<SuppressionRead | { error: string }> {
+  const run = pg.run;
   const range = diffRange(from, target);
   const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', PICKAXE_ERE, ...range, '--']);
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
   const wanted = (p: string): boolean => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p) && (member === undefined || member(p));
   const listed: SuppressionCandidate[] = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
   const notes: string[] = [];
-  listed.push(...(await binaryJudged(cwd, range, wanted, run, notes)));
+  const judgedBinary = await binaryJudged(cwd, range, wanted, run, notes);
+  listed.push(...judgedBinary.candidates);
+  // On the working tree, the changed files git converts on their way in and the `ident` files git shows unchanged
+  // although their bytes changed: read as their bytes too (a token git's conversion hides is never in a `-G` listing).
+  let asBytes = new Set<string>();
+  if (target.kind === 'worktree') {
+    const wb = await worktreeBytes(cwd, judgedBinary.changed ?? [], wanted, run, cap);
+    if (judgedBinary.changed === null) {
+      notes.push('the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions');
+    }
+    if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
+    notes.push(...wb.notes);
+    asBytes = wb.read;
+    const inListing = new Set(listed.map((l) => l.path));
+    for (const path of asBytes) if (!inListing.has(path)) listed.push({ status: 'modified', path, unlisted: true });
+  }
   const files: SuppressionFile[] = [];
   let unread = 0;
+  let kept = 0;
   for (const l of listed.slice(0, cap)) {
-    const paths = l.oldPath !== undefined ? [l.oldPath, l.path] : [l.path];
-    const d = await run(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-M', '--relative', ...range, '--', ...paths]);
-    if (d.exitCode !== 0) {
-      unread += 1;
-      continue;
+    let lines: { added: DiffLine[]; removed: DiffLine[] } = { added: [], removed: [] };
+    if (l.unlisted !== true) {
+      const paths = l.oldPath !== undefined ? [l.oldPath, l.path] : [l.path];
+      const d = await run(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-M', '--relative', ...range, '--', ...paths]);
+      if (d.exitCode !== 0) {
+        unread += 1;
+        continue;
+      }
+      lines = parseUnifiedZero(d.stdout);
     }
-    const lines = parseUnifiedZero(d.stdout);
+    // A binary-judged file's removed lines carry only its own added ones; so do the lines only its bytes remove.
+    const removed = l.ownCarry === true ? [] : lines.removed;
+    let own = l.ownCarry === true ? lines.removed : [];
+    let bytesText: string | null = null;
+    if (asBytes.has(l.path) && l.status !== 'deleted') {
+      const t = readProjectBytes(cwd, l.path, MAX_TEXT_BYTES);
+      if (t.status === 'ok') {
+        bytesText = decoded(t.bytes).text;
+        const before = l.status === 'added' ? null : await showDecoded(cwd, from, l.oldPath ?? l.path, pg.bytes);
+        const raw = before !== null ? lineChanges(before.text, bytesText) : { added: numbered(bytesText), removed: [] };
+        own = [...own, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
+        lines = { added: mergeByCount(lines.added, raw.added), removed: lines.removed };
+      }
+    }
     // A file whose added lines hold no token adds nothing to judge: its text is not read (its removals still carry).
     const judged = l.status !== 'deleted' && lines.added.some((a) => mayHoldSuppression(a.text));
-    const after = judged ? await textAfter(cwd, target, l.path, run) : null;
-    files.push({
-      path: l.path,
-      added: judged ? lines.added : [],
-      ...(l.ownCarry === true ? { removed: [], removedOwn: lines.removed } : { removed: lines.removed }),
-      after,
-    });
+    if (l.unlisted === true && !judged) continue;
+    if (l.unlisted === true) kept += 1;
+    const after = judged ? (bytesText ?? (await afterDecoded(cwd, target, l.path, pg.bytes))?.text ?? null) : null;
+    files.push({ path: l.path, added: judged ? lines.added : [], removed, ...(own.length > 0 ? { removedOwn: own } : {}), after });
   }
   if (listed.length > cap) notes.push(`${listed.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
   let fresh = 0;
@@ -619,7 +825,8 @@ async function readSuppressionChanges(
       if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
     }
   }
-  return { files, empty: listed.length === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
+  const listedByGit = listed.filter((l) => l.unlisted !== true).length;
+  return { files, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
 }
 
 /** What the suppressions pass gives its caller: its `tools_run` entry, its findings, and its notes (never a gap). */
@@ -648,7 +855,7 @@ function suppressionSummary(c: SuppressionCounts, from: string, where: string): 
  * file to read (none whose diff holds a token, no untracked one): the pass
  * does not apply. It never gates: a base with no merge base, or a change git
  * cannot list, is `skipped` with the reason; a bound that leaves files
- * unread is a note. `git` and `maxFiles`: a test's counting runner and a
+ * unread is a note. `git` / `gitBytes` and `maxFiles`: a test's runners and a
  * smaller bound.
  */
 export async function runSuppressionCheck(
@@ -660,10 +867,12 @@ export async function runSuppressionCheck(
     member?: (path: string) => boolean;
     label?: string;
     git?: GitRunner;
+    gitBytes?: GitBytesRunner;
     maxFiles?: number;
   },
 ): Promise<SuppressionResult | null> {
-  const run = opts.git ?? git;
+  const pg = passGit(opts);
+  const run = pg.run;
   const label = opts.label ?? opts.base;
   const head = opts.head ?? 'HEAD';
   const skipped = (reason: string, notes: string[]): SuppressionResult => ({
@@ -677,7 +886,7 @@ export async function runSuppressionCheck(
     const why = (await resolveCommit(cwd, opts.base)) === null ? `${label} names no commit` : `no merge base of ${label} and ${head} in this clone`;
     return skipped(`${why}: the change was not read for suppressions`, []);
   }
-  const read = await readSuppressionChanges(cwd, from, opts.target, opts.member, run, opts.maxFiles ?? MAX_FILES);
+  const read = await readSuppressionChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES);
   if ('error' in read) {
     const note = `the change could not be listed for suppressions (${read.error}): no file was read for them`;
     return skipped(note, [note]);
