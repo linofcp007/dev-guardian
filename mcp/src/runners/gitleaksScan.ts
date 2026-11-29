@@ -12,13 +12,15 @@
  *
  * So what gets scanned depends on what the project is:
  *
- *   | project                   | history pass (`gitleaks`)  | files pass                          |
- *   | ------------------------- | -------------------------- | ----------------------------------- |
- *   | git, with commits         | every commit (or log_opts) | uncommitted + untracked-not-ignored |
- *   | git, no commits yet       | skipped — nothing to read  | index + untracked-not-ignored       |
- *   | not a git repository      | —                          | the whole directory, in place       |
- *   | a commit range (review)   | exactly that range         | uncommitted files, when asked       |
- *   | a scoped scan             | the scope's range/--since  | exactly the scope's files           |
+ *   | project                   | history pass (`gitleaks`)  | files pass                                       |
+ *   | ------------------------- | -------------------------- | ------------------------------------------------ |
+ *   | git, with commits         | every commit (or log_opts) | the files whose content differs from HEAD (by    |
+ *   |                           |                            | content, never the index's stat cache) +         |
+ *   |                           |                            | untracked-not-ignored                            |
+ *   | git, no commits yet       | skipped — nothing to read  | index + untracked-not-ignored                    |
+ *   | not a git repository      | —                          | the whole directory, in place                    |
+ *   | a commit range (review)   | exactly that range         | uncommitted files, when asked                    |
+ *   | a scoped scan             | the scope's range/--since  | exactly the scope's files                        |
  *
  * **A scoped scan** (`platform/scope.ts`) reads only what its scope names:
  * `scope.diff.base` / `scope.since` are commit ranges (or `--since=<date>`)
@@ -137,6 +139,8 @@ export type SecretScanScope =
       kind: 'scoped';
       history: { base: string; head: string } | { logOpts: string } | null;
       files: readonly string[];
+      /** `ResolvedScope.gitNotApplied`: the working-tree pass names a filter the listing did not run. */
+      gitNotApplied?: readonly string[];
     };
 
 export interface GitleaksScanOptions {
@@ -379,6 +383,28 @@ async function scopedScan(
     none: 'the scope holds no file',
     scanned: (n) => `scope: ${n} file(s) scanned, read from the working tree`,
   });
+  noteFiltersNotRun(result, scope.gitNotApplied ?? []);
+}
+
+/**
+ * The working-tree pass's clause (3.19.0) when the listing compared the
+ * tracked files with HEAD without a filter driver of the repository's own
+ * configuration (`runners/git.ts#TrackedChanges.notApplied`): the files it
+ * maps were read as they are on disk — a git-crypt checkout's plaintext is
+ * then a finding on every scan, which only the user accepts. Only the
+ * `filter.<driver>.*` keys; a submodule's are not this listing's.
+ */
+function noteFiltersNotRun(result: GitleaksScanResult, keys: readonly string[]): void {
+  const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
+  if (drivers.length === 0) return;
+  const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
+  if (entry === undefined) return;
+  const shown = drivers.slice(0, 6).map((d) => `\`${d}\``).join(', ') + (drivers.length > 6 ? ` and ${drivers.length - 6} more` : '');
+  const note =
+    drivers.length === 1
+      ? `the repository's own filter ${shown} was not run: the files it transforms are read as on disk, unless the user's own git configuration names that filter too`
+      : `the repository's own filters ${shown} were not run: the files they transform are read as on disk, unless the user's own git configuration names those filters too`;
+  entry.reason = entry.reason !== undefined && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
 
 /** `git rev-list --count <--since=…> HEAD` — `logOpts` is one validated `--since=` option. */
@@ -678,13 +704,17 @@ async function withRemergePaths(projectPath: string, text: string, outFile: stri
  */
 async function workingTreePass(opts: ScanRun, result: GitleaksScanResult, hasCommits: boolean): Promise<void> {
   let files: string[];
+  let notApplied: readonly string[] = [];
   try {
-    files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS);
+    files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
+      notApplied = keys;
+    });
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: 'failed', reason: `working tree: ${message(e)}` });
     return;
   }
   await filesPass(opts, result, files);
+  noteFiltersNotRun(result, notApplied);
 }
 
 /**

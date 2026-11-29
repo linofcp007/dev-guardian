@@ -32,7 +32,7 @@ import { readSmallText } from '../hooks/configFile.js';
 import { ROOT_OUTPUT_PATHS } from '../platform/guardianOutput.js';
 import { listProjectDir, projectEntryKindIn } from '../platform/projectFs.js';
 import { textLines } from '../platform/textLines.js';
-import { execGit } from '../platform/gitSafety.js';
+import { applyGitSafety, execGit } from '../platform/gitSafety.js';
 // Every git here is stopped with its whole tree on a timeout (review 10, finding 12).
 import './gitExec.js';
 
@@ -362,31 +362,150 @@ export async function countCommits(cwd: string, range: string): Promise<number> 
 
 /**
  * Every file under `cwd` that is in the working tree but in no commit:
- * tracked files that differ from HEAD (staged or not), and untracked files
- * that are not ignored. For a repository with no commits, everything in the
- * index plus every untracked, non-ignored file. Deleted files are left out —
- * there is nothing on disk to read. `excludeDirs` drops UNTRACKED files under
- * those directory names (an un-ignored `node_modules/`), never tracked ones.
+ * tracked files whose content differs from HEAD, staged or not
+ * ({@link trackedChangedFromHead}), and untracked files that are not ignored.
+ * For a repository with no commits, everything in the index plus every
+ * untracked, non-ignored file. Deleted files are left out — there is nothing
+ * on disk to read. `excludeDirs` drops UNTRACKED files under those directory
+ * names (an un-ignored `node_modules/`), never tracked ones. `onNotApplied`
+ * hears the repository's own configuration keys the content comparison did
+ * not apply ({@link TrackedChanges.notApplied}).
  */
 export async function uncommittedFiles(
   cwd: string,
   hasCommits: boolean,
   excludeDirs: readonly string[],
+  onNotApplied?: (keys: readonly string[]) => void,
 ): Promise<string[]> {
   const excludes = excludeDirs.map((d) => `--exclude=${d}/`);
   const untracked = await git(cwd, ['ls-files', '-z', '--others', '--exclude-standard', ...excludes]);
   if (untracked.exitCode !== 0) {
     throw new Error(`git ls-files failed: ${firstLine(untracked.stderr) || `exit ${untracked.exitCode}`}`);
   }
-  // `--ignore-submodules=dirty`: not into a submodule's work tree (a moved
-  // submodule commit is still listed — as a directory, which no caller reads).
-  const tracked = hasCommits
-    ? await git(cwd, ['diff', '-z', '--name-only', '--relative', '--diff-filter=d', '--no-renames', '--ignore-submodules=dirty', 'HEAD', '--'])
-    : await git(cwd, ['ls-files', '-z', '--cached']);
-  if (tracked.exitCode !== 0) {
-    throw new Error(`git failed listing changed files: ${firstLine(tracked.stderr) || `exit ${tracked.exitCode}`}`);
+  if (!hasCommits) {
+    const index = await git(cwd, ['ls-files', '-z', '--cached']);
+    if (index.exitCode !== 0) {
+      throw new Error(`git failed listing changed files: ${firstLine(index.stderr) || `exit ${index.exitCode}`}`);
+    }
+    return [...new Set([...splitNul(index.stdout), ...splitNul(untracked.stdout)])];
   }
-  return [...new Set([...splitNul(tracked.stdout), ...splitNul(untracked.stdout)])];
+  const tracked = await trackedChangedFromHead(cwd);
+  onNotApplied?.(tracked.notApplied);
+  return [...new Set([...tracked.files, ...splitNul(untracked.stdout)])];
+}
+
+/**
+ * The listing's arguments: NUL-separated names relative to the project,
+ * deleted files left out (nothing on disk to read), no rename pairing, and
+ * `--ignore-submodules=dirty` — not into a submodule's work tree (a moved
+ * submodule commit is still listed, as a directory, which no caller reads).
+ */
+const AGAINST_HEAD = ['-z', '--name-only', '--relative', '--diff-filter=d', '--no-renames', '--ignore-submodules=dirty', 'HEAD', '--'];
+
+/** What {@link trackedChangedFromHead} answers. */
+export interface TrackedChanges {
+  /** Paths relative to the project, as git lists them. */
+  files: string[];
+  /**
+   * The repository's own configuration keys the content comparison (the
+   * refresh) did not apply ({@link GitResult.notApplied}): a
+   * `filter.<driver>.clean` among them means the files that driver maps
+   * were compared with HEAD as they are on disk.
+   */
+  notApplied: readonly string[];
+}
+
+/**
+ * The tracked files under `cwd` whose content is not HEAD's (3.19.0): the
+ * working-tree pass's listing (`gitleaksScan.ts`, through
+ * {@link uncommittedFiles}) and a scope's every-uncommitted-change listing
+ * (`platform/scope.ts`, `diff: {}`). The union of:
+ *
+ *   - what the index holds that HEAD does not — plumbing `diff-index
+ *     --cached`: blob ids, no stat data, and an intent-to-add entry (`git
+ *     add -N`), which porcelain `git diff --cached` hides, is listed;
+ *   - the working tree against HEAD by content: an index read from HEAD into
+ *     a temporary file holds no stat data, so its refresh reads and hashes
+ *     every tracked file once, as git would store it, and `diff-index` lists
+ *     what still differs. Before 3.19.0 the repository's own index decided:
+ *     git trusts an entry whose stat data matches, so a file whose bytes, as
+ *     this git converts them, are not the index's blob — a filter of the
+ *     repository's own configuration, which dev-guardian never runs; an
+ *     attribute changed since the add; an `assume-unchanged` or
+ *     `skip-worktree` flag; an edit that kept size and mtime — was read on
+ *     one run and not on the next (a `git status`, a `touch`, an editor's
+ *     save changes the cache), or never. That index is never written here:
+ *     plumbing after one refresh (porcelain `git diff` refreshes the index it
+ *     reads), and `core.splitIndex` off for the temporary index, which would
+ *     otherwise write a `sharedindex.<id>` into the repository's `.git/`;
+ *   - when the change stages a `.gitattributes` (anywhere in the repository)
+ *     that is not HEAD's, 3.18's `git diff HEAD` listing too: git reads the
+ *     attributes of a `.gitattributes` absent on disk from the index, and the
+ *     temporary one holds HEAD's. In that state only, that porcelain diff may
+ *     refresh the repository's index.
+ *
+ * Costs, and what the bounds hide: the refresh reads every tracked file of
+ * the REPOSITORY once (a project in a subdirectory too) — about one `git
+ * hash-object` pass, measured at +0.45–0.7 s for 10,000 files (100 MB) on
+ * Linux and +1.6–2.4 s on a loaded Windows machine, the order of the tree
+ * hash a scan computes anyway; a filter of the user's own configuration (a
+ * global git-lfs) runs over every file it maps, on every pass. A sparse
+ * checkout's entries outside its cone are absent on disk and still stat'ed,
+ * by the refresh and by the listing: 20,000 of them cost 0.4 s on Linux and
+ * 2–3 s on Windows with Git for Windows' default `core.fscache` (7.7 s
+ * without). The refresh and the listing are bounded at a checkout's 10
+ * minutes: past it the pass is `failed`, never a shorter list. A tracked
+ * file another process holds open exclusively is listed, and then a "could
+ * not be read" gap, on every pass.
+ *
+ * The other readers of the working tree keep git's own diff, which trusts
+ * the stat cache (and may refresh the repository's index): the test-integrity
+ * and suppressions passes' working-tree target (`testintegrity/gitChanges.ts`),
+ * `ci/changedSince.ts#filesChangedFrom`'s `[commit]` side, and `scope.ts`'s
+ * `deleted` and `notAsStaged` listings. Every git error throws.
+ */
+export async function trackedChangedFromHead(cwd: string): Promise<TrackedChanges> {
+  const staged = await git(cwd, ['diff-index', '--cached', ...AGAINST_HEAD]);
+  if (staged.exitCode !== 0) throw new Error(`git failed listing staged files: ${firstLine(staged.stderr) || `exit ${staged.exitCode}`}`);
+  const worktree = await worktreeAgainstHead(cwd);
+  // `top`: every `.gitattributes` of the repository, from a project in a subdirectory too.
+  const attributes = await git(cwd, ['diff-index', '-z', '--cached', '--name-only', 'HEAD', '--', ':(top,glob)**/.gitattributes']);
+  if (attributes.exitCode !== 0) {
+    throw new Error(`git failed listing staged attributes: ${firstLine(attributes.stderr) || `exit ${attributes.exitCode}`}`);
+  }
+  let throughIndex: string[] = [];
+  if (splitNul(attributes.stdout).length > 0) {
+    const r = await git(cwd, ['diff', ...AGAINST_HEAD]);
+    if (r.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`);
+    throughIndex = splitNul(r.stdout);
+  }
+  return { files: [...new Set([...splitNul(staged.stdout), ...worktree.files, ...throughIndex])], notApplied: worktree.notApplied };
+}
+
+/** {@link trackedChangedFromHead}'s second part: the working tree against HEAD, through a temporary index. */
+async function worktreeAgainstHead(cwd: string): Promise<TrackedChanges> {
+  const holder = mkdtempSync(join(tmpdir(), 'guardian-index-'));
+  try {
+    const env = applyGitSafety({ config: [], vars: { GIT_INDEX_FILE: join(holder, 'index') }, notApplied: [], refused: null }, process.env);
+    const read = await git(cwd, ['-c', 'core.splitIndex=false', 'read-tree', 'HEAD'], GIT_TIMEOUT_MS, env);
+    if (read.exitCode !== 0) throw new Error(`git read-tree HEAD failed: ${firstLine(read.stderr) || `exit ${read.exitCode}`}`);
+    // Reads every tracked file, as a checkout writes them: a checkout's timeout. `-q`: an entry that differs, or
+    // is absent, is no error.
+    const refresh = await git(cwd, ['-c', 'core.splitIndex=false', 'update-index', '-q', '--refresh'], CHECKOUT_TIMEOUT_MS, env);
+    if (refresh.exitCode !== 0) {
+      throw new Error(`git could not compare the working tree with HEAD: ${firstLine(refresh.stderr) || `exit ${refresh.exitCode}`}`);
+    }
+    // Stats every entry again — a sparse checkout's absent ones too: the refresh's bound.
+    const changed = await git(cwd, ['diff-index', ...AGAINST_HEAD], CHECKOUT_TIMEOUT_MS, env);
+    if (changed.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine(changed.stderr) || `exit ${changed.exitCode}`}`);
+    return { files: splitNul(changed.stdout), notApplied: refresh.notApplied ?? [] };
+  } finally {
+    try {
+      rmSync(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // A temporary index left behind never takes the listing with it.
+    }
+  }
 }
 
 /**

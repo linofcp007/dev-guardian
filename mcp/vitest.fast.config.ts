@@ -36,6 +36,8 @@ const SLOW_UNIT_FILES = [
   'test/unit/pkgvet/vet.test.ts',
   // the suppressions pass's cost, one 16 KiB / 128 KiB comparison per row of its table
   'test/unit/testintegrity/suppressionsTiming.test.ts',
+  // the working-tree listing on real git: a 2,000-file split index and a 20,000-entry sparse checkout
+  'test/unit/runners/gitUncommittedFiles.test.ts',
 ];
 
 export default defineConfig({
