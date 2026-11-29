@@ -23245,10 +23245,6 @@ function suppressionLanguageOf(path3) {
       return null;
   }
 }
-function runsPastLeadingBytes(path3) {
-  const lang = suppressionLanguageOf(path3);
-  return lang !== null && RUNS_PAST_LEADING_BYTES[lang];
-}
 function literalLine(line) {
   return { literal: true, comments: [], code: " ".repeat(line.length), substance: true };
 }
@@ -23725,29 +23721,13 @@ function detectSuppressions(files) {
   }
   return { findings, counts };
 }
-var SUPPRESSIONS_TOOL, RUNS_PAST_LEADING_BYTES, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
     init_scannerParsers();
     init_detect();
     SUPPRESSIONS_TOOL = "guardian-suppressions";
-    RUNS_PAST_LEADING_BYTES = {
-      js: false,
-      html: true,
-      py: false,
-      go: false,
-      rs: false,
-      jvm: false,
-      cs: false,
-      php: true,
-      rb: false,
-      sh: true,
-      c: false,
-      tf: false,
-      yaml: false,
-      docker: false
-    };
     C_BLOCK = [["/*", "*/"]];
     BACKTICK = String.fromCharCode(96);
     LEXERS = {
@@ -56420,24 +56400,24 @@ function utf16Mark(bytes) {
   if (bytes[0] === 254 && bytes[1] === 255) return "be";
   return null;
 }
-function decoded(bytes, path3, utf8) {
+function decoded(bytes, utf8) {
+  const read3 = utf8 ?? bytes.toString("utf8");
+  const asUtf8 = read3.charCodeAt(0) === 65279 ? read3.slice(1) : read3;
   const order = utf16Mark(bytes);
-  if (order !== null && !runsPastLeadingBytes(path3)) return { text: decodeUtf16(bytes.subarray(2), order), utf16: true };
-  const text3 = utf8 ?? bytes.toString("utf8");
-  return { text: text3.charCodeAt(0) === 65279 ? text3.slice(1) : text3, utf16: false };
+  return order !== null ? { text: decodeUtf16(bytes.subarray(2), order), utf16: true, utf8: asUtf8 } : { text: asUtf8, utf16: false, utf8: asUtf8 };
 }
 async function showDecoded(cwd, rev, path3, bytes) {
   const r = await bytes(cwd, ["show", "--no-textconv", `${rev}:./${path3}`]);
   if (r.exitCode !== 0) return null;
   const utf8 = r.stdout.toString("utf8");
-  return utf8.length > MAX_TEXT_BYTES ? "over" : decoded(r.stdout, path3, utf8);
+  return utf8.length > MAX_TEXT_BYTES ? "over" : decoded(r.stdout, utf8);
 }
 async function afterDecoded(cwd, target, path3, bytes) {
   if (target.kind === "commit") return showDecoded(cwd, target.sha, path3, bytes);
   if (target.kind === "index") return showDecoded(cwd, "", path3, bytes);
   const r = readProjectBytes(cwd, path3, MAX_TEXT_BYTES);
   if (r.status === "refused" && r.reason === "too-large") return "over";
-  return r.status === "ok" ? decoded(r.bytes, path3) : null;
+  return r.status === "ok" ? decoded(r.bytes) : null;
 }
 function mergeByCount(gitLines, bytesLines) {
   const shown = /* @__PURE__ */ new Map();
@@ -56536,6 +56516,7 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
     encoded = wb.encoded;
   }
   const changes = [];
+  const asUtf8 = [];
   const over = [];
   for (const l of [...relevant.slice(0, cap), ...unlisted]) {
     const b = l.status === "added" ? null : await showDecoded(cwd, base2, l.oldPath ?? l.path, pg.bytes);
@@ -56547,32 +56528,47 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
     const a = await afterDecoded(cwd, target, l.path, pg.bytes);
     const after2 = textOfRead(a);
     if (a === "over" || b === "over") over.push(l.path);
-    let lines = { added: [], removed: [] };
+    const replaced = (isUtf16(b) || isUtf16(a) && !encoded.has(l.path)) && (before !== null || l.status === "added");
+    let byGit = { added: [], removed: [] };
+    let lines = byGit;
     if (l.untracked === true && after2 !== null) {
       lines = l.oldPath !== void 0 && before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
     } else if (l.unlisted !== true) {
       const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
-      const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-M", "--relative", ...diffRange(base2, target), "--", ...paths]);
+      const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", ...replaced ? [] : ["--text"], "-M", "--relative", ...diffRange(base2, target), "--", ...paths]);
       if (d.exitCode !== 0) unread.push(`git diff could not read ${l.path}: ${firstLineOf(d)}`);
-      lines = d.exitCode === 0 ? parseUnifiedZero(d.stdout) : { added: [], removed: [] };
+      if (d.exitCode === 0) byGit = parseUnifiedZero(d.stdout);
+      lines = byGit;
     }
     if (l.untracked !== true && after2 !== null) {
       const raw = before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
-      if ((isUtf16(b) || isUtf16(a) && !encoded.has(l.path)) && (before !== null || l.status === "added")) lines = raw;
-      else if (asBytes.has(l.path) || isUtf16(a)) lines = { added: mergeByCount(lines.added, raw.added), removed: mergeByCount(lines.removed, raw.removed) };
+      if (replaced) lines = raw;
+      else if (asBytes.has(l.path) || isUtf16(a)) lines = { added: mergeByCount(byGit.added, raw.added), removed: mergeByCount(byGit.removed, raw.removed) };
     }
     if (l.unlisted === true && lines.added.length === 0 && lines.removed.length === 0) continue;
-    changes.push({
-      status: l.status,
-      path: l.path,
-      ...l.oldPath !== void 0 ? { oldPath: l.oldPath } : {},
-      ...lines,
-      before,
-      after: after2
-    });
+    const kept = { status: l.status, path: l.path, ...l.oldPath !== void 0 ? { oldPath: l.oldPath } : {} };
+    changes.push({ ...kept, ...lines, before, after: after2 });
+    if ((isUtf16(b) || isUtf16(a)) && l.unlisted !== true) {
+      const before18 = utf8OfRead(b);
+      const after18 = utf8OfRead(a);
+      const lines18 = l.untracked !== true || after18 === null ? byGit : l.oldPath !== void 0 && before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
+      asUtf8.push({ ...kept, ...lines18, before: before18, after: after18 });
+    }
   }
   notes.push(...named(over, (p) => `${p} is over 2 MiB: its texts were not compared (no assertion count)`, (n) => `${n} more changed test file(s) over 2 MiB were not compared`));
-  return { changes, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
+  return { changes, asUtf8, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
+}
+function beyond(first, second) {
+  const key = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
+  const held = /* @__PURE__ */ new Map();
+  for (const f of first) held.set(key(f), (held.get(key(f)) ?? 0) + 1);
+  const out = [];
+  for (const f of second) {
+    const n = held.get(key(f)) ?? 0;
+    if (n > 0) held.set(key(f), n - 1);
+    else out.push(f);
+  }
+  return out;
 }
 function numbered(text3) {
   return text3.split(/\r?\n/).map((line, i) => ({ line: i + 1, text: line }));
@@ -56716,7 +56712,8 @@ async function runTestIntegrityCheck(cwd, opts) {
     return fail6(e instanceof Error ? e.message : String(e));
   }
   if (read3.changes.length === 0 && read3.gaps.length === 0) return null;
-  const findings = detectTestWeakening(read3.changes);
+  const decodedFindings = detectTestWeakening(read3.changes);
+  const findings = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read3.asUtf8))];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
   const unreadMore = read3.unread.length - UNREAD_NAMED;
   const notes = [
@@ -56806,6 +56803,8 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     for (const path3 of identOnly) unlisted.push({ status: "modified", path: path3, unlisted: true });
   }
   const files = [];
+  const asUtf8 = [];
+  let decodedAny = false;
   let unread = 0;
   let kept = 0;
   for (const l of [...listed2.slice(0, cap), ...unlisted]) {
@@ -56821,13 +56820,15 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
       lines = parseUnifiedZero(d.stdout);
       markOnLineOne = lineOneUnreadable(d.stdout);
     }
+    const byGit = lines;
     let removed = l.ownCarry === true ? [] : lines.removed;
     let own2 = l.ownCarry === true ? lines.removed : [];
     let afterRead;
+    let b = null;
     if (l.status !== "deleted" && (asBytes.has(l.path) || markOnLineOne)) {
       afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
       const afterText = textOfRead(afterRead);
-      const b = l.status === "added" || afterText === null ? null : await showDecoded(cwd, from, l.oldPath ?? l.path, pg.bytes);
+      b = l.status === "added" || afterText === null ? null : await showDecoded(cwd, from, l.oldPath ?? l.path, pg.bytes);
       const before = textOfRead(b);
       if (afterText !== null) {
         const raw = before !== null ? lineChanges(before, afterText) : { added: numbered(afterText), removed: [] };
@@ -56844,8 +56845,17 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     const judged = l.status !== "deleted" && lines.added.some((a) => mayHoldSuppression(a.text));
     if (l.unlisted === true && !judged) continue;
     if (l.unlisted === true) kept += 1;
-    const after2 = judged ? textOfRead(afterRead !== void 0 ? afterRead : await afterDecoded(cwd, target, l.path, pg.bytes)) : null;
-    files.push({ path: l.path, added: judged ? lines.added : [], removed, ...own2.length > 0 ? { removedOwn: own2 } : {}, after: after2 });
+    if (judged && afterRead === void 0) afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
+    const file2 = { path: l.path, added: judged ? lines.added : [], removed, ...own2.length > 0 ? { removedOwn: own2 } : {}, after: judged ? textOfRead(afterRead ?? null) : null };
+    files.push(file2);
+    if (!isUtf16(b) && !isUtf16(afterRead ?? null)) {
+      asUtf8.push(file2);
+      continue;
+    }
+    decodedAny = true;
+    if (l.ownCarry === true || l.unlisted === true) continue;
+    const judged18 = l.status !== "deleted" && byGit.added.some((a) => mayHoldSuppression(a.text));
+    asUtf8.push({ path: l.path, added: judged18 ? byGit.added : [], removed: byGit.removed, after: judged18 ? utf8OfRead(afterRead ?? null) : null });
   }
   if (listed2.length > cap) notes.push(`${listed2.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
   let fresh = 0;
@@ -56863,13 +56873,15 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
         }
         if (!mayHoldSuppression(t.text)) continue;
         fresh += 1;
-        files.push({ path: path3, added: numbered(t.text), removed: [], after: t.text });
+        const file2 = { path: path3, added: numbered(t.text), removed: [], after: t.text };
+        files.push(file2);
+        asUtf8.push(file2);
       }
       if (untracked2.length > cap) notes.push(`${untracked2.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
     }
   }
   const listedByGit = listed2.filter((l) => l.unlisted !== true).length;
-  return { files, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
+  return { files, asUtf8: decodedAny ? asUtf8 : null, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
 }
 function suppressionSummary(c, from, where) {
   const head = `read ${c.files} changed file(s) with a suppression token from ${from.slice(0, 12)} to ${where}`;
@@ -56903,7 +56915,11 @@ async function runSuppressionCheck(cwd, opts) {
     return skipped2(note, [note]);
   }
   if (read3.empty) return null;
-  const { findings, counts } = detectSuppressions(read3.files);
+  const { findings: decodedFindings, counts } = detectSuppressions(read3.files);
+  const extra = read3.asUtf8 === null ? [] : beyond(decodedFindings, detectSuppressions(read3.asUtf8).findings);
+  counts.added += extra.length;
+  counts.reported += extra.length;
+  const findings = [...decodedFindings, ...extra];
   const unread = counts.unread + read3.unread;
   const notes = [...read3.notes, ...unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : []];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
@@ -56913,7 +56929,7 @@ async function runSuppressionCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, SMUDGED_SPANS, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
+var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, SMUDGED_SPANS, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -56933,6 +56949,7 @@ var init_gitChanges = __esm({
       return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr };
     };
     textOfRead = (r) => r === null || r === "over" ? null : r.text;
+    utf8OfRead = (r) => r === null || r === "over" ? null : r.utf8;
     isUtf16 = (r) => r !== null && r !== "over" && r.utf16;
     LOSSY_ATTRIBUTES = ["ident", "filter"];
     IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
@@ -122582,9 +122599,9 @@ function excerptRange(lines, flagged) {
 }
 function renderExcerpt(text3, flagged, maxChars = MAX_EXCERPT_CHARS) {
   const lines = text3.split(/\r?\n/);
-  const beyond = flagged !== void 0 && flagged > lines.length;
+  const beyond2 = flagged !== void 0 && flagged > lines.length;
   const at = Math.min(Math.max(flagged ?? 1, 1), lines.length);
-  const note = beyond ? `(the flagged line ${String(flagged)} is beyond the end of the file; the last line, ${String(at)}, is marked)
+  const note = beyond2 ? `(the flagged line ${String(flagged)} is beyond the end of the file; the last line, ${String(at)}, is marked)
 ` : "";
   const [from, to] = excerptRange(lines, at);
   const scrubbed = scrubSecrets(lines.slice(from - 1, to).join("\n"), from).split("\n");
