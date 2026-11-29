@@ -122,9 +122,18 @@ async function listed(cwd: string): Promise<string[]> {
   return (await uncommittedFiles(cwd, true, [])).sort();
 }
 
-/** Every path under `.git/` (names only), sorted. */
-function gitDirEntries(root: string): string[] {
-  return readdirSync(join(root, '.git'), { recursive: true, encoding: 'utf8' }).sort();
+/**
+ * Every path under `.git/`, a file with its size and mtime, sorted: a shared index written with the name of one
+ * already there (the same content) replaces it, so a listing of names alone would miss that write.
+ */
+function gitDirState(root: string): string[] {
+  const dir = join(root, '.git');
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .map((rel) => {
+      const st = statSync(join(dir, rel));
+      return st.isFile() ? `${rel} ${st.size} ${st.mtimeMs}` : rel;
+    })
+    .sort();
 }
 
 describe('uncommittedFiles: the tracked files whose content differs from HEAD, whatever the stat cache says', () => {
@@ -185,20 +194,26 @@ describe('uncommittedFiles: the tracked files whose content differs from HEAD, w
     expect(await listed(root)).toEqual(['local.env', 'over.env']);
   });
 
+  // A refresh of the temporary index without `-c core.splitIndex=false` writes a `sharedindex.<id>` into `.git/`
+  // (measured: git 2.56 in this shape and every other tried; git 2.39.5 only while the files are racily clean, so on
+  // Linux this row shows that nothing is written, and pins the `-c` on Windows). `core.splitIndex` is set once the
+  // index exists, as a user who just turned it on has it: git converts the index at its next write, and none is here.
+  // (A split index's own `sharedindex` gets a new mtime whenever git reads it — 3.18 too — so it would hide a write.)
   it("R5 the repository's own index is never written, nor anything under .git — core.splitIndex=true, 2,000 files, one edited, one touched", async () => {
     const { root } = newRepo('git-uncommitted-split-');
-    g(root, ['config', 'core.splitIndex', 'true']);
     for (let i = 0; i < 2000; i += 1) write(root, `d/f${i}.txt`, `f${i}\n`);
     commitAll(root);
     settle(root);
+    g(root, ['config', 'core.splitIndex', 'true']);
+    expect(readdirSync(join(root, '.git')).filter((n) => n.startsWith('sharedindex.'))).toEqual([]);
     write(root, 'd/f1.txt', 'edited\n');
     const now = new Date();
     utimesSync(join(root, 'd', 'f2.txt'), now, now); // stat-dirty, same bytes: a refresh would rewrite the index
     const index = readFileSync(join(root, '.git', 'index'));
-    const entries = gitDirEntries(root);
+    const entries = gitDirState(root);
     expect(await listed(root)).toEqual(['d/f1.txt']);
     expect(readFileSync(join(root, '.git', 'index')).equals(index)).toBe(true);
-    expect(gitDirEntries(root)).toEqual(entries);
+    expect(gitDirState(root)).toEqual(entries);
   });
 
   it("R6 staged new, staged then reverted, edited (a spaced, non-ASCII name) and untracked are listed, a deleted file is not, and the index's staged entries stay", async () => {
