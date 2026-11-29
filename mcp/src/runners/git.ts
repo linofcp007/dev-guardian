@@ -454,13 +454,14 @@ export interface TrackedChanges {
  * `hash-object` per command line of such files (`runners/argBatches.ts`),
  * which reads each of them whole (a checkout's 10 minutes per call).
  *
- * Limits, each louder, never quieter, than 3.18: a driver defined nowhere is
- * looked for only when the repository's configuration also names one it does
- * not run (to know otherwise takes the attribute listing on every pass of
- * every repository); such a file whose bytes differ from HEAD's only by git's
- * own end-of-line conversion is listed; a driver of the user's own whose name
- * a pathspec cannot hold (anything but letters, digits, `-` and `_`) cannot be
- * left out, and its files are compared by their bytes too.
+ * Limits, none of them quieter than 3.18: a driver defined nowhere is looked
+ * for only when the repository's configuration also names one it does not
+ * run (to know otherwise takes the attribute listing on every pass of every
+ * repository), else its files get 3.18's answer; such a file whose bytes
+ * differ from HEAD's only by git's own end-of-line conversion is listed; a
+ * driver of the user's own whose name a pathspec cannot hold (anything but
+ * letters, digits, `-` and `_`) cannot be left out, and its files are
+ * compared by their bytes too.
  *
  * Every other file is 3.18's answer, through the stat cache: an
  * `assume-unchanged` or `skip-worktree` flag, an edit that kept size and
@@ -477,7 +478,8 @@ export interface TrackedChanges {
  * filter of the user's own run over every file it maps on every pass, and the
  * staged `.gitattributes` state that still refreshed the index.
  *
- * A listing git cannot give throws.
+ * `git diff` or the attribute listing git cannot give throws (a `failed`
+ * pass, never a shorter list).
  */
 export async function trackedChangedFromHead(cwd: string): Promise<TrackedChanges> {
   const r = await git(cwd, ['diff', ...AGAINST_HEAD]);
