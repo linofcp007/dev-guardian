@@ -17,7 +17,12 @@
  *     of the fixture's version or newer is on this machine, the fixture is
  *     held to it: each tool is in its `tools/list` (a real handshake, in
  *     Claude Code plugin mode) and each command is one of its command files.
- *     With none, that part is skipped, and its title says why.
+ *     With none, that part is skipped, and its title says why;
+ *   - the other direction, when that dev-spec-driven has `commands/spec-garden.md`
+ *     (its global check, 1.43+, which drives dev-guardian's tools): every
+ *     dev-guardian name it backticks — a tool and its arguments, a parameter, a
+ *     `guardian://` URI, a `/guardian-*` command and its arguments, a CLI line —
+ *     exists in dev-guardian ({@link gardenNameProblems}). Skipped without it.
  *
  * The lists, and where they come from: `devSpecNames.ts`. CHANGELOG.md is
  * history and names the old spellings on purpose, so it is not read.
@@ -27,8 +32,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { z } from 'zod';
 
+import { RESOURCES } from '../../../src/resources/index.js';
+import { listedTools as dgListedTools } from '../../../src/tools/index.js';
+import { SEVERITIES } from '../../../src/types.js';
 import { cleanupTempDirs, makeTempDir } from '../../helpers/tempDir.js';
 import {
   DEV_SPEC_COMMANDS,
@@ -38,8 +47,11 @@ import {
   DEV_SPEC_RETIRED_COMMANDS,
   DEV_SPEC_TOOLS,
 } from './devSpecNames.js';
-import { proseFiles, REPO_ROOT, walkText } from './pluginDocs.js';
+import { commandDocs, enumValues, frontmatter, objectShape, proseFiles, REPO_ROOT, skillDocs, walkText } from './pluginDocs.js';
 
+beforeAll(async () => {
+  await import('../../../src/registerAll.js');
+});
 afterAll(cleanupTempDirs);
 
 // ------------------------------------------------------------------ prose
@@ -320,5 +332,214 @@ describe(`the fixture against a live dev-spec-driven (${SOURCE})`, () => {
     const forwarded = (m?.[1] ?? '').split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
     expect([...forwarded, 'help']).toEqual(DEV_SPEC_LAUNCHER_FORWARDS);
     expect(src).toMatch(/GUARDIAN_FORWARDED\.concat\(\["help"/);
+  });
+});
+
+// ------------------------------------ the other direction: a live garden
+
+/** What of dev-guardian a dev-spec-driven command file can name. */
+interface DevGuardianSurface {
+  tools: Map<string, Record<string, z.ZodType>>;
+  /** Every parameter of every listed tool, at any depth, and every enum value one takes. */
+  params: Set<string>;
+  /** Each registered resource as a regex (a `{param}` segment captured by name), and its params in order. */
+  resources: Array<{ re: RegExp; params: string[] }>;
+  /** `/name` (a command or a skill) and its frontmatter's `argument-hint` ('' without one). */
+  invocable: Map<string, string>;
+  /** The CLI's subcommands (its usage lines, `node cli/dev-guardian.mjs <sub> …`) and the flags their lines name. */
+  cli: Map<string, Set<string>>;
+}
+
+function devGuardianSurface(): DevGuardianSurface {
+  const tools = new Map(dgListedTools().map((t) => [t.name, t.inputSchema] as const));
+  const params = new Set<string>();
+  const collect = (shape: Record<string, z.ZodType>): void => {
+    for (const [k, v] of Object.entries(shape)) {
+      params.add(k);
+      for (const value of enumValues(v) ?? []) params.add(value);
+      const nested = objectShape(v);
+      if (nested !== null) collect(nested);
+    }
+  };
+  for (const shape of tools.values()) collect(shape);
+  const resources = RESOURCES.map((r) => {
+    const names: string[] = [];
+    const source = r.uri
+      .replace(/\{\?[^}]*\}$/, '')
+      .split(/(\{[a-z_]+\})/)
+      .map((part) => {
+        if (!/^\{[a-z_]+\}$/.test(part)) return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        names.push(part.slice(1, -1));
+        return '([^/{}]+|\\{[a-z_]+\\})';
+      })
+      .join('');
+    return { re: new RegExp(`^${source}$`), params: names };
+  });
+  const invocable = new Map<string, string>();
+  for (const d of [...commandDocs(), ...skillDocs()]) {
+    const hint = frontmatter(d)['argument-hint'];
+    invocable.set(d.name, typeof hint === 'string' ? hint : '');
+  }
+  const cli = new Map<string, Set<string>>();
+  const cliSource = readFileSync(resolve(REPO_ROOT, 'cli', 'dev-guardian.mjs'), 'utf8');
+  for (const m of cliSource.matchAll(/^\s+node cli\/dev-guardian\.mjs ([a-z][a-z-]*)([^\n]*)$/gm)) {
+    const flags = cli.get(m[1] ?? '') ?? new Set<string>();
+    for (const f of (m[2] ?? '').matchAll(/--[a-z][a-z-]*/g)) flags.add(f[0]);
+    cli.set(m[1] ?? '', flags);
+  }
+  return { tools, params, resources, invocable, cli };
+}
+
+/** dev-spec-driven's own tools (the prefixes the matchers above read as its). */
+const DEV_SPEC_TOOL = /^(?:spec|ears|steering|trace)_/;
+const SNAKE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+const flagIn = (flag: string, text: string): boolean => new RegExp(`(?<![\\w-])${flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text);
+
+/**
+ * Every dev-guardian name a dev-spec-driven command file backticks that dev-guardian does not have — a property over
+ * the file, read the way dev-guardian reads its own prose (`docReferences.test.ts`) — and how many it read. Per span
+ * (whitespace folded: a span may wrap):
+ *
+ *   - `name {a, b: v}` whose name is not dev-spec-driven's: a listed tool; each key in its schema; a quoted value in
+ *     the key's enum when it has one;
+ *   - a bare snake_case name not dev-spec-driven's: a listed tool, or a parameter or enum value of one;
+ *   - each `guardian://…`: a registered resource or template; a `{level}` given as a word, one of the severities;
+ *   - `/guardian…` and its arguments: a command or a skill; a `<placeholder>`'s last word in a placeholder of its
+ *     `argument-hint`, a `--flag` in it;
+ *   - a bare `--flag` not in the file's own `argument-hint`: in some dev-guardian command's;
+ *   - a CLI line — `<sub> --project …` (the dev-guardian CLI's project flag), or one through `dev-guardian.mjs` /
+ *     `.specs/guardian.cjs` —: `<sub>` one of the CLI's subcommands, each `--flag` on its usage line.
+ *
+ * What it cannot hold: a name dev-spec-driven writes unbackticked, a dev-guardian CLI line with neither the launcher
+ * nor `--project`, a snake_case word of dev-spec-driven's own that has no tool prefix (it reads as dev-guardian's and
+ * fails: a false failure, never a silent pass).
+ */
+function gardenNameProblems(text: string, dg: DevGuardianSurface): { problems: string[]; seen: number } {
+  const problems: string[] = [];
+  let seen = 0;
+  const ownHint = /^argument-hint:\s*(.*)$/m.exec(text)?.[1] ?? '';
+  const allHints = [...dg.invocable.values()].join(' ');
+  const spans = [...text.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`]+)`/g)].map((m) => (m[1] ?? '').replace(/\s+/g, ' ').trim());
+  for (const s of spans) {
+    const call = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+) ?\{([^{}]*)\}$/.exec(s);
+    if (call !== null && !DEV_SPEC_TOOL.test(call[1] ?? '')) {
+      seen += 1;
+      const tool = call[1] ?? '';
+      const shape = dg.tools.get(tool);
+      if (shape === undefined) {
+        problems.push(`${s}: no dev-guardian tool ${tool}`);
+        continue;
+      }
+      for (const entry of (call[2] ?? '').split(',').map((e) => e.trim()).filter((e) => e !== '')) {
+        const kv = /^([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*(.+))?$/.exec(entry);
+        const field = kv === null ? undefined : shape[kv[1] ?? ''];
+        if (kv === null || field === undefined) {
+          problems.push(`${s}: ${tool} takes no ${entry}`);
+          continue;
+        }
+        const literal = /^["'](.*)["']$/.exec(kv[2] ?? '')?.[1];
+        const allowed = enumValues(field);
+        if (literal !== undefined && allowed !== null && !allowed.includes(literal)) problems.push(`${s}: ${kv[1] ?? ''}="${literal}" not in [${allowed.join(', ')}]`);
+      }
+      continue;
+    }
+    if (SNAKE.test(s) && !DEV_SPEC_TOOL.test(s)) {
+      seen += 1;
+      if (!dg.tools.has(s) && !dg.params.has(s)) problems.push(`${s}: no dev-guardian tool or parameter`);
+      continue;
+    }
+    const uris = [...s.matchAll(/guardian:\/\/[A-Za-z0-9_/{}-]+/g)].map((m) => m[0].replace(/\/+$/, ''));
+    for (const uri of uris) {
+      seen += 1;
+      const hit = dg.resources.map((r) => ({ r, m: r.re.exec(uri) })).find((x) => x.m !== null);
+      if (hit === undefined) {
+        problems.push(`${uri}: no dev-guardian resource`);
+        continue;
+      }
+      const level = hit.r.params.indexOf('level');
+      const value = level < 0 ? undefined : hit.m?.[level + 1];
+      if (value !== undefined && !value.startsWith('{') && !(SEVERITIES as readonly string[]).includes(value)) problems.push(`${uri}: ${value} is no severity`);
+    }
+    if (uris.length > 0) continue;
+    const command = /^\/(guardian[a-z0-9-]*)((?: \S+)*)$/.exec(s);
+    if (command !== null) {
+      seen += 1;
+      const hint = dg.invocable.get(command[1] ?? '');
+      if (hint === undefined) {
+        problems.push(`${s}: no dev-guardian command or skill /${command[1] ?? ''}`);
+        continue;
+      }
+      for (const arg of (command[2] ?? '').trim().split(' ').filter((a) => a !== '')) {
+        const word = /^<(?:[^<>]*\s)?([A-Za-z-]+)>$/.exec(arg)?.[1];
+        if (word !== undefined && !new RegExp(`<[^<>]*\\b${word}\\b[^<>]*>`).test(hint)) problems.push(`${s}: /${command[1] ?? ''} takes no ${arg} (${hint})`);
+        if (arg.startsWith('--') && !flagIn(arg, hint)) problems.push(`${s}: /${command[1] ?? ''} takes no ${arg} (${hint})`);
+      }
+      continue;
+    }
+    if (/^--[a-z][a-z-]*$/.test(s)) {
+      if (flagIn(s, ownHint)) continue;
+      seen += 1;
+      if (!flagIn(s, allHints)) problems.push(`${s}: no dev-guardian command takes it`);
+      continue;
+    }
+    const line = /^([a-z][a-z-]*) --project\b/.exec(s) ?? /(?:dev-guardian\.mjs|\.specs\/guardian\.cjs)"? ([a-z][a-z-]*)/.exec(s);
+    if (line !== null) {
+      seen += 1;
+      const flags = dg.cli.get(line[1] ?? '');
+      if (flags === undefined) {
+        problems.push(`${s}: no dev-guardian CLI command ${line[1] ?? ''}`);
+        continue;
+      }
+      for (const f of s.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)) if (!flags.has(f[0])) problems.push(`${s}: ${line[1] ?? ''} takes no ${f[0]}`);
+    }
+  }
+  return { problems, seen };
+}
+
+describe('the garden reader (what a dev-spec-driven command names of dev-guardian)', () => {
+  it('passes what exists and names each name dev-guardian does not have', () => {
+    const text = [
+      '---',
+      'argument-hint: "[--quick]"',
+      '---',
+      'Call `health_status {project_path}`, `scan_sast {project_path, local_only: true}`, `scan_secrets {project_path}` (never',
+      '`verify_live`, never `auto_fix`), `spec_doctor',
+      '   {all: true}`, `spec_approve`; read `guardian://findings/open` and `guardian://findings/by-severity/high`; then',
+      '`/guardian-fix <fingerprint>` and its `--verify`; `--quick`; its CLI\'s `status --project .` or',
+      '`node "<root>/cli/dev-guardian.mjs" dashboard --project . --no-open`; prose: `doFirst`, `kinds`, `doctor <f>`.',
+      'Wrong: `health_check {project_path}`, `scan_sast {project_path, offline: true}`, `scan_secrets {verify: true}`,',
+      '`no_such_param`, `guardian://findings/by-severity/severe`, `guardian://finding/open`, `/guardian-mend <fingerprint>`,',
+      '`/guardian-fix <ticket>`, `/guardian-fix --apply-all`, `--redo`, `summary --project .`, `dashboard --project . --serve`.',
+    ].join('\n');
+    const { problems, seen } = gardenNameProblems(text, devGuardianSurface());
+    expect(problems).toEqual([
+      'health_check {project_path}: no dev-guardian tool health_check',
+      'scan_sast {project_path, offline: true}: scan_sast takes no offline: true',
+      'scan_secrets {verify: true}: scan_secrets takes no verify: true',
+      'no_such_param: no dev-guardian tool or parameter',
+      'guardian://findings/by-severity/severe: severe is no severity',
+      'guardian://finding/open: no dev-guardian resource',
+      '/guardian-mend <fingerprint>: no dev-guardian command or skill /guardian-mend',
+      expect.stringMatching(/^\/guardian-fix <ticket>: \/guardian-fix takes no <ticket> \(/),
+      expect.stringMatching(/^\/guardian-fix --apply-all: \/guardian-fix takes no --apply-all \(/),
+      '--redo: no dev-guardian command takes it',
+      'summary --project .: no dev-guardian CLI command summary',
+      'dashboard --project . --serve: dashboard takes no --serve',
+    ]);
+    // 11 names that exist (dev-spec-driven's own — `spec_*`, `--quick`, `doctor <f>` — are not counted), 12 that do not.
+    expect(seen).toBe(23);
+  });
+});
+
+const GARDEN = live === null ? null : join(live.root, 'commands', 'spec-garden.md');
+const HAS_GARDEN = GARDEN !== null && existsSync(GARDEN);
+
+describe(`a live dev-spec-driven's garden, toward dev-guardian (${HAS_GARDEN ? SOURCE : `skipped: ${live === null ? reason : `${live.version} (${live.where}) has no commands/spec-garden.md`}`})`, () => {
+  it.skipIf(!HAS_GARDEN)('every dev-guardian tool, argument, URI, command and CLI line commands/spec-garden.md names exists', () => {
+    if (GARDEN === null) return;
+    const { problems, seen } = gardenNameProblems(readFileSync(GARDEN, 'utf8'), devGuardianSurface());
+    // A positive control: the garden drives dev-guardian's checkup, so a reader that finds nothing fails here.
+    expect(seen).toBeGreaterThan(10);
+    expect(problems).toEqual([]);
   });
 });
