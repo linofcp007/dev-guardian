@@ -887,16 +887,21 @@ describe('review 1 of 3.19.0: the suppressions pass reads what the tools read', 
   });
 
   // The namesake of N2b for the union: 3.18.0's reading carries what the change's other files remove.
-  it('a directive moved from a plain file into a mark-led one: carried in both readings, nothing reported, on every target', async () => {
+  it('a directive moved from a plain file into a mark-led one: carried, nothing reported, the reason counting it, on every target', async () => {
     const got = await inIsolatedRepo(async (row) => {
       row.put('src/x.ts', caseText(BLANKET) + S_BASE);
       row.put('src/b.ts', S_BASE);
       row.branch();
       row.put('src/x.ts', S_BASE);
       row.put('src/b.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}${caseText(BLANKET)}`)]));
-      return onTargets(row);
+      return onEachTarget(row, async (o) => {
+        const r = await runSuppressionCheck(row.dir, o);
+        // 3.18.0's reading is the one that sees the move: its count is the reason's (3.18.0's words).
+        return { rows: findingRows(r), carried: (r?.toolRun.reason ?? '').endsWith(': no suppression added; 1 kept or moved from a removed line (not new)') };
+      });
     });
-    expect(got).toEqual(onAll([]));
+    const none = { rows: [], carried: true };
+    expect(got).toEqual({ worktree: none, index: none, commit: none });
   });
 
   // Under a forced `diff` attribute git judges a UTF-16 pair as text and lists it: 3.18.0 read its UTF-16 side's bytes
