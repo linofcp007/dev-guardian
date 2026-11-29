@@ -56560,15 +56560,8 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
 }
 function beyond(first, second) {
   const key = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
-  const held = /* @__PURE__ */ new Map();
-  for (const f of first) held.set(key(f), (held.get(key(f)) ?? 0) + 1);
-  const out = [];
-  for (const f of second) {
-    const n = held.get(key(f)) ?? 0;
-    if (n > 0) held.set(key(f), n - 1);
-    else out.push(f);
-  }
-  return out;
+  const held = new Set(first.map(key));
+  return second.filter((f) => !held.has(key(f)));
 }
 function numbered(text3) {
   return text3.split(/\r?\n/).map((line, i) => ({ line: i + 1, text: line }));
@@ -56883,6 +56876,17 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   const listedByGit = listed2.filter((l) => l.unlisted !== true).length;
   return { files, asUtf8: decodedAny ? asUtf8 : null, empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0, unread, notes };
 }
+function largerCounts(a, b, reported) {
+  return {
+    files: Math.max(a.files, b.files),
+    added: Math.max(a.added, b.added, reported),
+    reported,
+    named: Math.max(a.named, b.named),
+    reasoned: Math.max(a.reasoned, b.reasoned),
+    carried: Math.max(a.carried, b.carried),
+    unread: Math.max(a.unread, b.unread)
+  };
+}
 function suppressionSummary(c, from, where) {
   const head = `read ${c.files} changed file(s) with a suppression token from ${from.slice(0, 12)} to ${where}`;
   const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : "";
@@ -56915,11 +56919,10 @@ async function runSuppressionCheck(cwd, opts) {
     return skipped2(note, [note]);
   }
   if (read3.empty) return null;
-  const { findings: decodedFindings, counts } = detectSuppressions(read3.files);
-  const extra = read3.asUtf8 === null ? [] : beyond(decodedFindings, detectSuppressions(read3.asUtf8).findings);
-  counts.added += extra.length;
-  counts.reported += extra.length;
-  const findings = [...decodedFindings, ...extra];
+  const decodedRead = detectSuppressions(read3.files);
+  const asRead = read3.asUtf8 === null ? null : detectSuppressions(read3.asUtf8);
+  const findings = [...decodedRead.findings, ...asRead === null ? [] : beyond(decodedRead.findings, asRead.findings)];
+  const counts = asRead === null ? decodedRead.counts : largerCounts(decodedRead.counts, asRead.counts, findings.length);
   const unread = counts.unread + read3.unread;
   const notes = [...read3.notes, ...unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : []];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";

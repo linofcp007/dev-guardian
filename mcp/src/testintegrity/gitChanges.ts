@@ -536,19 +536,13 @@ export async function readChangeSet(
 
 /**
  * The findings of `second` that `first` does not already hold: two readings of the same files, the same finding —
- * rule, kind, file and line — counted once (as many times as the reading that holds it more often).
+ * rule, kind, file and line — reported once. One reading holds each such finding once: a line's one marker (test
+ * integrity), a row's one hit on a line (suppressions).
  */
 function beyond(first: readonly Finding[], second: readonly Finding[]): Finding[] {
   const key = (f: Finding): string => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join('\0');
-  const held = new Map<string, number>();
-  for (const f of first) held.set(key(f), (held.get(key(f)) ?? 0) + 1);
-  const out: Finding[] = [];
-  for (const f of second) {
-    const n = held.get(key(f)) ?? 0;
-    if (n > 0) held.set(key(f), n - 1);
-    else out.push(f);
-  }
-  return out;
+  const held = new Set(first.map(key));
+  return second.filter((f) => !held.has(key(f)));
 }
 
 /** Every line of `text`, numbered from 1. */
@@ -1064,6 +1058,22 @@ interface SuppressionResult {
   notes: string[];
 }
 
+/**
+ * Two readings' counts of one change, each the larger; `reported` the findings both readings report together, and
+ * `added` at least that. A directive the two judge differently (reasoned in one, bare in the other) is in both figures.
+ */
+function largerCounts(a: SuppressionCounts, b: SuppressionCounts, reported: number): SuppressionCounts {
+  return {
+    files: Math.max(a.files, b.files),
+    added: Math.max(a.added, b.added, reported),
+    reported,
+    named: Math.max(a.named, b.named),
+    reasoned: Math.max(a.reasoned, b.reasoned),
+    carried: Math.max(a.carried, b.carried),
+    unread: Math.max(a.unread, b.unread),
+  };
+}
+
 function suppressionSummary(c: SuppressionCounts, from: string, where: string): string {
   const head = `read ${c.files} changed file(s) with a suppression token from ${from.slice(0, 12)} to ${where}`;
   const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : '';
@@ -1119,13 +1129,12 @@ export async function runSuppressionCheck(
     return skipped(note, [note]);
   }
   if (read.empty) return null;
-  const { findings: decodedFindings, counts } = detectSuppressions(read.files);
-  // A file decoded by its UTF-16 mark is judged as 3.18.0 read it too: a finding only that reading makes is reported
-  // and counted as one more added with no reason (a directive the two readings judge differently is counted in each).
-  const extra = read.asUtf8 === null ? [] : beyond(decodedFindings, detectSuppressions(read.asUtf8).findings);
-  counts.added += extra.length;
-  counts.reported += extra.length;
-  const findings = [...decodedFindings, ...extra];
+  const decodedRead = detectSuppressions(read.files);
+  // A file decoded by its UTF-16 mark is judged as 3.18.0 read it too: a finding only that reading makes is reported,
+  // and each count is the larger reading's — the reason never says less than 3.18.0's reading does.
+  const asRead = read.asUtf8 === null ? null : detectSuppressions(read.asUtf8);
+  const findings = [...decodedRead.findings, ...(asRead === null ? [] : beyond(decodedRead.findings, asRead.findings))];
+  const counts = asRead === null ? decodedRead.counts : largerCounts(decodedRead.counts, asRead.counts, findings.length);
   const unread = counts.unread + read.unread;
   const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : [])];
   const where =

@@ -558,6 +558,14 @@ describe('UTF-16 (3.19.0): read decoded', () => {
     expect(got).toEqual(['test-assertions-removed src/a.test.ts:1', 'test-focused src/a.test.ts:4']);
   });
 
+  // `--text` is dropped only where the decoded comparison replaces git's lines: git's conversion of a
+  // working-tree-encoding file is what both readings judge, even under `-diff`.
+  it('the same file under -diff too: git\'s conversion is still read as text, the moved .only reported', async () => {
+    const lines = ["it('a', () => {});\n", "it('b', () => {});\n", "it('c', () => {});\n"];
+    const got = await encodedChange('UTF-16 -diff', (s) => utf16(s, 'le', true), `${ONLY}${lines.join('')}`, `${lines.join('')}${ONLY}`);
+    expect(got).toEqual(['test-assertions-removed src/a.test.ts:1', 'test-focused src/a.test.ts:4']);
+  });
+
   it('a working-tree-encoding=UTF-16 file (a mark) gains a .only: both readings find it on its line, reported once', async () => {
     const got = await encodedChange('UTF-16', (s) => utf16(s, 'le', true), "it('a', () => {});\n", `it('a', () => {});\n${ONLY}`);
     expect(got).toEqual(['test-focused src/a.test.ts:2']);

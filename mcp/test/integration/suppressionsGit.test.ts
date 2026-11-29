@@ -870,7 +870,61 @@ describe('review 1 of 3.19.0: the suppressions pass reads what the tools read', 
       return runSuppressionCheck(row.dir, row.at('commit'));
     });
     expect(findingRows(r)).toEqual(['suppression-added src/b.ts:5']);
-    expect(r?.toolRun.reason).toContain(': 1 suppression(s) added — 1 with no reason reported');
+    // The larger reading's counts: 3.18.0's reason, word for word.
+    expect(r?.toolRun.reason).toContain(': 2 suppression(s) added — 1 with no reason reported, 1 with a reason');
+  });
+
+  it('a mark-led file and a plain one add the same directive on the same line: one finding each', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/a.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}${caseText(BLANKET)}`)]));
+      row.put('src/b.ts', `\n${S_BASE}${caseText(BLANKET)}`);
+      return runSuppressionCheck(row.dir, row.at('commit'));
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/a.ts:3', 'suppression-added src/b.ts:3']);
+  });
+
+  // The namesake of N2b for the union: 3.18.0's reading carries what the change's other files remove.
+  it('a directive moved from a plain file into a mark-led one: carried in both readings, nothing reported, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/x.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/x.ts', S_BASE);
+      row.put('src/b.ts', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${S_BASE}${caseText(BLANKET)}`)]));
+      return onTargets(row);
+    });
+    expect(got).toEqual(onAll([]));
+  });
+
+  // Under a forced `diff` attribute git judges a UTF-16 pair as text and lists it: 3.18.0 read its UTF-16 side's bytes
+  // as lines, so a re-save from UTF-16 reads every directive of the UTF-8 side as added — the floor reports what 3.18.0
+  // reported. The decoded reading alone (the default, a pair git judges binary: the rows above) reports nothing.
+  it('UTF-16LE to UTF-8 under `*.ts diff`, the content unchanged: 3.18.0\'s finding, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts diff\n');
+      row.put('src/b.ts', marked(caseText(BLANKET) + S_BASE));
+      row.branch();
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      return onTargets(row);
+    });
+    expect(got).toEqual(onAll(['suppression-added src/b.ts:1']));
+  });
+
+  it('the same re-save adding a @ts-ignore beside the kept directive: the decoded reading\'s one and 3.18.0\'s two, two findings', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts diff\n');
+      row.put('src/b.ts', marked(`${BLANKET.lines[0] ?? ''}\n${S_BASE}`));
+      row.branch();
+      row.put('src/b.ts', `${BLANKET.lines[0] ?? ''} ${suppressionCase('TypeScript: @ts-ignore').lines[0] ?? ''}\n${S_BASE}`);
+      return runSuppressionCheck(row.dir, row.at('commit'));
+    });
+    expect(r?.findings.map((f) => `${f.subcategory ?? ''} ${f.file_path ?? ''}:${String(f.line_start)}`).sort()).toEqual([
+      'suppression:eslint-disable src/b.ts:1',
+      'suppression:ts-ignore src/b.ts:1',
+    ]);
   });
 
   // 3.18.0's reading carries what git's lines remove: a directive the change only moves inside such a file is no new one.
