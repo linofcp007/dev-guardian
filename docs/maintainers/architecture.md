@@ -179,12 +179,22 @@ and wrong here, where it decides a count a gate compares: a UTF-8 test file led 
 as UTF-16, its assertions the comment's. Never a declared `working-tree-encoding` either (a change can declare UTF-16
 for a UTF-8 file its runner reads as UTF-8). A mark is no proof of what the file's tools read (C# decodes it, PHP prints
 the bytes before its open tag and runs the UTF-8 after them), so a file decoded by it is read twice and its findings are
-both readings': 3.18.0's (the bytes in UTF-8 on both sides, git's lines as 3.18.0's diff gave them — no `--text`, so none
-for a pair git judges binary; in the suppressions pass only a file 3.18.0's `-G` listing held: `Decoded.utf8`, the
-`asUtf8` sets) and the decoded one, a finding of the same rule, kind, file and line once (`gitChanges.ts#beyond`), a
-reading's assertion count compared with its own other side only. 3.18.0's reading is the floor in every language, by
-construction, never a list of languages; it brings back 3.18.0's false drops too (a UTF-8 file re-saved in UTF-16, a
-`working-tree-encoding=UTF-16` file on the working tree). For a pair with a UTF-16 side git does not convert,
+both readings': 3.18.0's (the bytes in UTF-8 on both sides, git's lines — 3.18.0's diff, no `--text`, where the decoded
+comparison replaces them, so none for a pair git judges binary; the `--text` diff of a `working-tree-encoding` file,
+git's conversion, or of one whose base was not read; in the suppressions pass only a file 3.18.0's `-G` listing held:
+`Decoded.utf8`, the `asUtf8` sets) and the decoded one, a finding of the same rule, kind, file and line once
+(`gitChanges.ts#beyond`), a reading's assertion count compared with its own other side only. 3.18.0's reading is the
+floor in every language, by construction, never a list of languages; it brings back 3.18.0's false drops too (a UTF-8
+file re-saved in UTF-16, a `working-tree-encoding=UTF-16` file on the working tree). Neither holds the UTF-8 code after a
+mark and a UTF-16 lead line (what PHP and a shell run) in a pair git judges binary, so a file whose AFTER side carries
+the mark is read a third time (3.19.0 fix round 3, the `asUtf8Lines` sets): its two `Decoded.utf8` texts compared line
+by line (`lineChanges`, `numbered` for a file new to git), no git call — lines only in test integrity (its texts are
+`asUtf8`'s, counted there: a second count would place 3.18.0's `:-` drop on line 1 too), in the suppressions pass where
+the base was read early, the lines it removes own-only. Never for a mark on the base alone: a re-save from UTF-16 to
+UTF-8 would read every line of its UTF-8 side as added. The suppressions reason counts each directive once across the
+readings (`gitChanges.ts#mergedCounts`): its key the finding's own identity (kind, file, line), its outcome the loudest
+reading's (reported, a rule named, a reason, carried); `files` and `unread` are the decoded reading's, every other
+reading reading a subset of its files. For a pair with a UTF-16 side git does not convert,
 git's lines are that side's bytes: the decoded texts' `lineChanges` replace them (removed lines at line 1, own-only in
 the suppressions pass, which reads a candidate's texts early only when git's diff shows line 1 changed with a U+FFFD —
 a mark's two bytes to UTF-8). A line where git's diff and the text disagree is judged by itself (lexed from code, no

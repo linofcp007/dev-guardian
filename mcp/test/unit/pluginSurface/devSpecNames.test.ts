@@ -412,7 +412,11 @@ const flagIn = (flag: string, text: string): boolean => new RegExp(`(?<![\\w-])$
  *
  * What it cannot hold: a name dev-spec-driven writes unbackticked, a dev-guardian CLI line with neither the launcher
  * nor `--project`, a snake_case word of dev-spec-driven's own that has no tool prefix (it reads as dev-guardian's and
- * fails: a false failure, never a silent pass).
+ * fails: a false failure, never a silent pass). And four shapes that pass unread: a one-word name (a resource's
+ * response field the garden names — `sources`, `total` — is no snake_case word, so `sources` renamed passes); a call
+ * with nested braces (`tool {a, b: {c: {}}}` is no call span: its tool is not looked up); a call span with text after
+ * its closing brace (`tool {a} -> findings`); and a dev-guardian name that starts with one of dev-spec-driven's tool
+ * prefixes (`spec_paths`, say), exempt as dev-spec-driven's own. None is in today's garden but the one-word fields.
  */
 function gardenNameProblems(text: string, dg: DevGuardianSurface): { problems: string[]; seen: number } {
   const problems: string[] = [];

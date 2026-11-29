@@ -61,15 +61,21 @@ skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
   declared encoding (a change can declare UTF-16 for a UTF-8 file its runner still reads as UTF-8). With its
   byte-order mark (`working-tree-encoding=UTF-16`, or `UTF-16LE-BOM`) it is read decoded as well, on the working tree
   beside the same reading as 3.18.0's (next line): the drop can still read there.
-- **A file that starts with a UTF-16 byte-order mark is read twice — decoded, and as 3.18.0 read it (its bytes as
-  UTF-8) — and the weakened-tests and suppressions steps report what either reading finds** (the same finding on the
-  same line once). Nothing 3.18.0 found is lost, in any language, whatever its tools make of the mark (C# and `tsc`
-  decode it, PHP prints the bytes before its open tag and runs the UTF-8 code after them, a shell runs on past it).
-  3.18.0's misreadings stay with it: a UTF-8 test file re-saved in UTF-16 (PowerShell 5.1's `Out-File`) reads as
-  "assertions dropped to 0" beside what the decoded reading finds, so does a `working-tree-encoding=UTF-16` test file
-  on the working tree, and one drop the two readings place on two lines is two findings; in the suppressions step a
-  `working-tree-encoding=UTF-16` file's directive under a reason can read as bare on the working tree. A file re-saved
-  from UTF-16 to UTF-8 reads as unchanged (3.18.0 read nothing on its UTF-16 side).
+- **A file that starts with a UTF-16 byte-order mark is read decoded and as 3.18.0 read it (its bytes as UTF-8) —
+  and, when the change's new side carries the mark, as its two sides' UTF-8 texts compared line by line — and the
+  weakened-tests and suppressions steps report what any reading finds** (the same finding on the same line once; the
+  suppressions step's reason counts each directive once, as the loudest reading judged it). Nothing 3.18.0 found is
+  lost, in any language, whatever its tools make of the mark (C# and `tsc` decode it, PHP prints the bytes before its
+  open tag and runs the UTF-8 code after them, a shell runs on past it), and a skip or a directive in the UTF-8 code
+  after a mark and a UTF-16 lead line is read. 3.18.0's misreadings stay with it: a UTF-8 test file re-saved in UTF-16
+  (PowerShell 5.1's `Out-File`) reads as "assertions dropped to 0" beside what the decoded reading finds, so does a
+  `working-tree-encoding=UTF-16` test file on the working tree, and one drop the two readings place on two lines is
+  two findings; decoded, a file whose UTF-16 lead spells no assertion reads as dropped to 0 too; in the suppressions
+  step a `working-tree-encoding=UTF-16` file's directive under a reason can read as bare on the working tree. A file
+  re-saved from UTF-16 to UTF-8 reads as unchanged (3.18.0 read nothing on its UTF-16 side) — unless a `diff`
+  attribute makes git read the pair as text: 3.18.0's reading then reads every line of the UTF-8 side as added, its
+  skips and directives included, as 3.18.0 did. The suppressions step reads a file only when git lists it: one in
+  UTF-16 on both sides is not read (git's search cannot match its NUL-interleaved text), as in 3.18.0.
 
 ### Changed
 
@@ -80,8 +86,8 @@ skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
   `filter-process` beside the repository's clean and smudge, is not named. On a whole-project scan and on
   `scope: { diff: {} }`.
 - **`/guardian-status` says its MCP fallback is not read-only**: `risk_score` asks CISA KEV and FIRST EPSS about the
-  project's CVEs (at most once a day each — per CVE, and for the KEV catalog; `GUARDIAN_OFFLINE=1` skips it). The CLI
-  screen it prefers makes no request.
+  project's CVEs (at most once a day each while both answer — per CVE, and for the KEV catalog; a failed fetch asks
+  again on the next call; `GUARDIAN_OFFLINE=1` skips it). The CLI screen it prefers makes no request.
 - **`/guardian-fix`: `--verify` and a suppression each run on the user's own yes** — the re-scan may reach the network
   and run the project's own code, a suppression takes a finding out of every report and gate —, and its `sast`
   re-scan keeps the `local_only` the original scan recorded, as `create_fix_pr`'s does: a registry run compared with a
@@ -92,7 +98,8 @@ skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
   --text` listing per 100 binary-judged files of a read language, only when there are any); on the working tree, +1
   `ls-files` and one `check-attr` per 100 changed files of a read language. Test-integrity on the working tree: +1
   `ls-files`, one `check-attr` per 100 changed test files. A change with a file that starts with a UTF-16 mark is
-  judged a second time (3.18.0's reading), with no git call more. The real cost is a committed bundle marked `-diff` in
+  judged a second time (3.18.0's reading) and, its new side marked, a third (its UTF-8 sides line by line), with no
+  git call more. The real cost is a committed bundle marked `-diff` in
   a read language: it is now diffed as text, and on dev-guardian's own release ranges (Linux, git 2.39.5, medians of
   7, two runs on two loads) a suppressions pass takes 2 to 3.9 times as long, +0.2 to +1.7 s: `v3.17.0..v3.18.0`
   141–257 → 356–919 ms on a commit (236–465 → 597–1,161 ms on the working tree), `v3.16.1..v3.17.0` 619–1,102 →
@@ -109,11 +116,14 @@ skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
   judge it.** A test file marked `binary` or `-diff` (from the change's `.gitattributes`, the base's, a nested one,
   `$GIT_DIR/info/attributes` or `core.attributesFile`), a diff driver's `binary = true`, a macro that sets `binary`, or
   a NUL byte was "Binary files differ": its added `.only` was never read, and the suppressions step never listed such
-  a file at all. Measured on git 2.34, 2.39 and 2.56: every source, every target where git applies it.
-  - Test-integrity's per-file diff is `--text`. The suppressions step adds one `--numstat` listing (no `-G`, no
-    `--text`, no pathspec) that picks the files git reports binary, and only when it finds one, a `-G --text` listing
-    of those paths alone. A directive such a file loses carries only its own file's added directives: a `-diff` file
-    modified so its directive goes no longer makes the same directive added in another file read as moved.
+  a file at all (it still lists none in UTF-16 on both sides: Upgrading). Measured on git 2.34, 2.39 and 2.56: every
+  source, every target where git applies it.
+  - Test-integrity's per-file diff is `--text` (but where a UTF-16 side's decoded comparison replaces git's lines:
+    there it is 3.18.0's diff, which 3.18.0's reading of the pair judges). The suppressions step adds one `--numstat`
+    listing (no `-G`, no `--text`, no pathspec) that picks the files git reports binary, and only when it finds one, a
+    `-G --text` listing of those paths alone. A directive such a file loses carries only its own file's added
+    directives: a `-diff` file modified so its directive goes no longer makes the same directive added in another file
+    read as moved.
   - On the working tree, a file git converts on its way in with `ident` or a `filter` (Git LFS) is also read as its
     bytes, compared with the base and merged by count into git's lines: an edit inside an `$Id:…$` span (which git
     does not even list, found by `ls-files -s ':(attr:ident)'`) and a line an LFS-like clean hides are read. Such
@@ -121,11 +131,12 @@ skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
     files — and one whose bytes are what git stores, up to a checkout's own `$Id$` and CRLF line ends, is no edit (an
     imported history's `$Id:` spans from another versioning system: hashed, never shown). `working-tree-encoding` is
     not read as bytes (git's conversion loses nothing).
-  - A file in UTF-16 with its byte-order mark is read decoded on every target — and as 3.18.0 read it too, both
-    readings' findings reported (Upgrading above), never a list of languages —, and when a side of the change is
+  - A file in UTF-16 with its byte-order mark is read decoded on every target — and as 3.18.0 read it too, every
+    reading's findings reported (Upgrading above), never a list of languages —, and when a side of the change is
     UTF-16 the two decoded texts are compared in place of git's lines, which are that side's bytes: a C# test file
-    Visual Studio saved in UTF-16 gains `[Ignore]` and is reported once, and a file re-saved from UTF-16 to UTF-8 (or
-    back) reads as unchanged, its `[Ignore]` and `#pragma warning disable` already there not reported again. UTF-16 is
+    Visual Studio saved in UTF-16 gains `[Ignore]` and is reported once, and a file re-saved from UTF-16 to UTF-8 reads
+    as unchanged, its `[Ignore]` and `#pragma warning disable` already there not reported again (the other way round,
+    3.18.0's "dropped to 0" is reported too; under a `diff` attribute, 3.18.0's lines: Upgrading). UTF-16 is
     never guessed from NUL bytes: a UTF-8 test file led by a comment of NUL-interleaved text keeps reading as UTF-8,
     its assertions counted as Node counts them.
   - A line where git's diff and the text read from disk disagree (a Latin-1 `working-tree-encoding` file's
@@ -155,9 +166,10 @@ skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
 - (maintainers) guardian-review's reader test (`reviewCleanPass.test.ts`) refuses a command line of the skill that is
   more than one simple command — a pipe, a list, `$(…)`, a backtick, a redirection or a heredoc, a quote, a brace
   group — whatever its placeholders; none of the skill's 14 live command lines is refused. `devSpecNames.test.ts`
-  checks every dev-guardian name dev-spec-driven's `/spec-garden` uses — tool, argument, enum value, resource,
+  checks every dev-guardian name dev-spec-driven's `/spec-garden` backticks — tool, argument, enum value, resource,
   command, flag, CLI line — against dev-guardian's own (the live row runs where a dev-spec-driven with that command is
-  installed or checked out beside this one).
+  installed or checked out beside this one); its comment names the shapes it does not read (a one-word name, a call
+  with nested braces or text after it, a name with a dev-spec-driven tool prefix).
 
 ## [3.18.0] - 2026-11-27
 

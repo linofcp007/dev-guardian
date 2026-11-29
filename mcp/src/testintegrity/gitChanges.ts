@@ -22,8 +22,11 @@
  * ({@link worktreeBytes}). git's own diff is set aside for one pair only: one
  * with a UTF-16 side, whose lines git gives as its bytes — the decoded texts'
  * comparison stands in for them. A file decoded by its mark is judged a second
- * time as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines as
- * 3.18.0's diff gave them — and its findings are both readings'
+ * time as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines (no
+ * `--text` where the decoded comparison replaces them) — and, when its after
+ * side carries the mark, a third time: its two UTF-8 sides compared line by
+ * line, the code after a mark and a UTF-16 lead line (PHP, a shell) that git's
+ * diff of a binary pair does not show. Its findings are every reading's
  * ({@link beyond}): whatever the file's own tools read, never fewer than
  * 3.18.0's.
  *
@@ -228,8 +231,9 @@ function utf16Mark(bytes: Buffer): 'le' | 'be' | null {
  * comment of NUL-interleaved text made a whole UTF-8 test file read as UTF-16 (its assertions' count then the
  * comment's). The mark is no proof of what the file's tools read either — C# and `tsc` decode it, PHP prints the bytes
  * before its open tag and runs the UTF-8 code after them, a shell runs on after a failed first line —, so a file decoded
- * by it is judged in both readings, never fewer findings than 3.18.0's in any language (`readChangeSet`'s `asUtf8`,
- * `readSuppressionChanges`'s). A file in UTF-16 with no mark reads as 3.18.0 read it, and so does a
+ * by it is judged in both readings (and, its after side marked, as its UTF-8 sides line by line), never fewer findings
+ * than 3.18.0's in any language (`readChangeSet`'s `asUtf8` / `asUtf8Lines`, `readSuppressionChanges`'s). A file in
+ * UTF-16 with no mark reads as 3.18.0 read it, and so does a
  * `working-tree-encoding` one on the working tree (a change can declare one for a UTF-8 file that its runner still
  * reads as UTF-8). UTF-32LE's mark starts with UTF-16LE's: decoded so, it reads as NUL-interleaved text, as 3.18.0's
  * UTF-8 reading of it did.
