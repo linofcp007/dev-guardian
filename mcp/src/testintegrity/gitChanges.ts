@@ -371,11 +371,8 @@ async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p
     // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
     const f = r.stdout.split('\0');
     for (let j = 0; j + 2 < f.length; j += 3) {
-      const value = f[j + 2];
-      if (value === 'unspecified' || value === 'unset') continue;
-      // An encoding is a value: a bare `working-tree-encoding` (set) names none, and git converts nothing.
-      if (f[j + 1] !== 'working-tree-encoding') out.read.add(f[j] ?? '');
-      else if (value !== 'set') out.encoded.add(f[j] ?? '');
+      if (f[j + 2] === 'unspecified' || f[j + 2] === 'unset') continue;
+      (f[j + 1] === 'working-tree-encoding' ? out.encoded : out.read).add(f[j] ?? '');
     }
   }
   return out;

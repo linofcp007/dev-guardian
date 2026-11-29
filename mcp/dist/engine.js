@@ -56446,10 +56446,8 @@ async function worktreeBytes(cwd, changed, inPass, run2, cap) {
     if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
     const f = r.stdout.split("\0");
     for (let j = 0; j + 2 < f.length; j += 3) {
-      const value = f[j + 2];
-      if (value === "unspecified" || value === "unset") continue;
-      if (f[j + 1] !== "working-tree-encoding") out.read.add(f[j] ?? "");
-      else if (value !== "set") out.encoded.add(f[j] ?? "");
+      if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
+      (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(f[j] ?? "");
     }
   }
   return out;
