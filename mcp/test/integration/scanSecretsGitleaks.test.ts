@@ -13,7 +13,7 @@
  */
 
 import { execa } from 'execa';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -38,6 +38,8 @@ const GITLEAKS = await isInstalled('gitleaks');
 // Built at runtime so this file itself never holds a key-shaped literal.
 const AWS_KEY_ID = ['AKIA', 'IOSFODNN7', 'ABCDEFG'].join('');
 const SECRET_LINE = `aws_access_key_id = ${AWS_KEY_ID}\n`;
+// A generic high-entropy key gitleaks' default rules report, no provider's prefix (built at runtime too).
+const GENERIC_LINE = `api_key = "${['q7Zt4Lw9', 'Xp2Rk8Vn', '3Bc6Hm1J', 'd5Fs0Ga'].join('')}"\n`;
 
 afterAll(cleanupTempDirs);
 
@@ -313,6 +315,74 @@ describe.skipIf(!GITLEAKS)('scan_secrets with real gitleaks', () => {
     const allRes = all.r as unknown as SecretsResult;
     expect(allRes.tools_run.find((t) => t.name === 'gitleaks')?.reason).toMatch(/history truncated at/);
     expect(allRes.missing_tools).toContain('gitleaks');
+  });
+
+  /**
+   * 3.19.0: the working-tree pass listed the uncommitted files through the
+   * index's stat cache, so on the same bytes a file a filter of the
+   * repository's own configuration transforms (git-crypt's shape;
+   * dev-guardian never runs such a driver) was read after a `touch` and not
+   * after a `git status` — skipped / 0, then ok / 1 high, measured on 3.18.0.
+   * Isolated from this machine's git configuration (an empty global file, no
+   * system file, HOME in the row's directory, no GIT_* variable of its own).
+   */
+  it("the working-tree pass reads the same files whatever the index's stat cache says, and names the repository's filter it did not run", async () => {
+    const base = makeTempDir('secrets-statcache-');
+    const home = join(base, 'home');
+    mkdirSync(home);
+    writeFileSync(join(base, 'empty.gitconfig'), '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(base, 'empty.gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'));
+    try {
+      const dir = join(base, 'repo');
+      mkdirSync(dir);
+      await git(dir, 'init', '-q');
+      await git(dir, 'config', 'user.email', 'guardian-test@example.com');
+      await git(dir, 'config', 'user.name', 'Guardian Test');
+      await git(dir, 'config', 'core.autocrlf', 'false');
+      writeFileSync(join(dir, '.gitattributes'), 'secret.env filter=rot\n');
+      await git(dir, 'config', 'filter.rot.clean', 'tr a-zA-Z n-za-mN-ZA-M');
+      await git(dir, 'config', 'filter.rot.smudge', 'tr a-zA-Z n-za-mN-ZA-M');
+      // Another command of the repository's own configuration: not a filter, never named as one.
+      await git(dir, 'config', 'diff.tv.textconv', 'cat');
+      writeFileSync(join(dir, 'secret.env'), GENERIC_LINE);
+      writeFileSync(join(dir, 'app.js'), 'const a = 1;\n');
+      await git(dir, 'add', '-A');
+      await git(dir, 'commit', '-q', '-m', 'filtered');
+      const past = new Date(Date.now() - 600_000);
+      for (const f of ['.gitattributes', 'secret.env', 'app.js']) utimesSync(join(dir, f), past, past);
+      // The user's git, which runs the filter, calls the tree clean (and refreshes its index: settled).
+      expect(await git(dir, 'status', '--porcelain')).toBe('');
+
+      const settled = await scan(dir);
+      const now = new Date();
+      utimesSync(join(dir, 'secret.env'), now, now); // the same bytes, a new mtime
+      const touched = await scan(dir);
+      // A scoped scan of every uncommitted change reports the same pass, from the same listing.
+      const scoped = await scan(dir, { scope: { diff: {} } });
+      const counts: Array<Record<string, number>> = [];
+      for (const { r, p } of [settled, touched, scoped]) {
+        const res = r as unknown as SecretsResult;
+        const pass = res.tools_run.find((t) => t.name === 'gitleaks-working-tree');
+        expect(pass?.status).toBe('ok');
+        expect(pass?.reason).toContain(
+          "; the repository's own filter `rot` was not run: the files it transforms are read as on disk, unless the user's own git configuration names that filter too",
+        );
+        expect(pass?.reason).not.toMatch(/`tv`/);
+        const found = findings(p, res.scan_id);
+        expect(found.map((f) => f.file_path)).toEqual(['secret.env']);
+        expect(found[0]?.message).toMatch(/working_tree/);
+        counts.push(res.findings_count_by_severity);
+      }
+      expect(counts[1]).toEqual(counts[0]);
+      expect(counts[2]).toEqual(counts[0]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

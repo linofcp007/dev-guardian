@@ -16940,6 +16940,7 @@ __export(git_exports, {
   shallowBoundary: () => shallowBoundary,
   showPrefix: () => showPrefix,
   splitNul: () => splitNul,
+  trackedChangedFromHead: () => trackedChangedFromHead,
   trackedGuardianOutput: () => trackedGuardianOutput,
   uncommittedFiles: () => uncommittedFiles,
   withoutTreeAttributes: () => withoutTreeAttributes
@@ -17106,17 +17107,58 @@ async function countCommits(cwd, range) {
   }
   return n;
 }
-async function uncommittedFiles(cwd, hasCommits, excludeDirs) {
+async function uncommittedFiles(cwd, hasCommits, excludeDirs, onNotApplied) {
   const excludes = excludeDirs.map((d) => `--exclude=${d}/`);
   const untracked2 = await git(cwd, ["ls-files", "-z", "--others", "--exclude-standard", ...excludes]);
   if (untracked2.exitCode !== 0) {
     throw new Error(`git ls-files failed: ${firstLine2(untracked2.stderr) || `exit ${untracked2.exitCode}`}`);
   }
-  const tracked = hasCommits ? await git(cwd, ["diff", "-z", "--name-only", "--relative", "--diff-filter=d", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"]) : await git(cwd, ["ls-files", "-z", "--cached"]);
-  if (tracked.exitCode !== 0) {
-    throw new Error(`git failed listing changed files: ${firstLine2(tracked.stderr) || `exit ${tracked.exitCode}`}`);
+  if (!hasCommits) {
+    const index = await git(cwd, ["ls-files", "-z", "--cached"]);
+    if (index.exitCode !== 0) {
+      throw new Error(`git failed listing changed files: ${firstLine2(index.stderr) || `exit ${index.exitCode}`}`);
+    }
+    return [.../* @__PURE__ */ new Set([...splitNul(index.stdout), ...splitNul(untracked2.stdout)])];
   }
-  return [.../* @__PURE__ */ new Set([...splitNul(tracked.stdout), ...splitNul(untracked2.stdout)])];
+  const tracked = await trackedChangedFromHead(cwd);
+  onNotApplied?.(tracked.notApplied);
+  return [.../* @__PURE__ */ new Set([...tracked.files, ...splitNul(untracked2.stdout)])];
+}
+async function trackedChangedFromHead(cwd) {
+  const staged = await git(cwd, ["diff-index", "--cached", ...AGAINST_HEAD]);
+  if (staged.exitCode !== 0) throw new Error(`git failed listing staged files: ${firstLine2(staged.stderr) || `exit ${staged.exitCode}`}`);
+  const worktree = await worktreeAgainstHead(cwd);
+  const attributes3 = await git(cwd, ["diff-index", "-z", "--cached", "--name-only", "HEAD", "--", ":(top,glob)**/.gitattributes"]);
+  if (attributes3.exitCode !== 0) {
+    throw new Error(`git failed listing staged attributes: ${firstLine2(attributes3.stderr) || `exit ${attributes3.exitCode}`}`);
+  }
+  let throughIndex = [];
+  if (splitNul(attributes3.stdout).length > 0) {
+    const r = await git(cwd, ["diff", ...AGAINST_HEAD]);
+    if (r.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine2(r.stderr) || `exit ${r.exitCode}`}`);
+    throughIndex = splitNul(r.stdout);
+  }
+  return { files: [.../* @__PURE__ */ new Set([...splitNul(staged.stdout), ...worktree.files, ...throughIndex])], notApplied: worktree.notApplied };
+}
+async function worktreeAgainstHead(cwd) {
+  const holder = mkdtempSync(join20(tmpdir2(), "guardian-index-"));
+  try {
+    const env = applyGitSafety({ config: [], vars: { GIT_INDEX_FILE: join20(holder, "index") }, notApplied: [], refused: null }, process.env);
+    const read3 = await git(cwd, ["-c", "core.splitIndex=false", "read-tree", "HEAD"], GIT_TIMEOUT_MS2, env);
+    if (read3.exitCode !== 0) throw new Error(`git read-tree HEAD failed: ${firstLine2(read3.stderr) || `exit ${read3.exitCode}`}`);
+    const refresh = await git(cwd, ["-c", "core.splitIndex=false", "update-index", "-q", "--refresh"], CHECKOUT_TIMEOUT_MS, env);
+    if (refresh.exitCode !== 0) {
+      throw new Error(`git could not compare the working tree with HEAD: ${firstLine2(refresh.stderr) || `exit ${refresh.exitCode}`}`);
+    }
+    const changed = await git(cwd, ["diff-index", ...AGAINST_HEAD], CHECKOUT_TIMEOUT_MS, env);
+    if (changed.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine2(changed.stderr) || `exit ${changed.exitCode}`}`);
+    return { files: splitNul(changed.stdout), notApplied: refresh.notApplied ?? [] };
+  } finally {
+    try {
+      rmSync4(holder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+    }
+  }
 }
 async function historyState(cwd) {
   const head = await resolveCommit(cwd, "HEAD");
@@ -17173,7 +17215,7 @@ async function materialiseCommit(cwd, sha) {
 function firstLine2(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX;
+var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD;
 var init_git = __esm({
   "src/runners/git.ts"() {
     "use strict";
@@ -17189,6 +17231,7 @@ var init_git = __esm({
     SHALLOW_QUERY_TIMEOUT_MS = 1e4;
     SHALLOW_FILE_MAX_BYTES = 16 * 1024 * 1024;
     UNANSWERED_PREFIX = "(git could not answer: ";
+    AGAINST_HEAD = ["-z", "--name-only", "--relative", "--diff-filter=d", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"];
   }
 });
 
@@ -56979,6 +57022,7 @@ async function resolveScope(projectPath, scope, opts) {
   let history = null;
   let contentFiles;
   let notAsStaged = [];
+  let gitNotApplied = [];
   let changes = null;
   const meta3 = {};
   if (diff !== void 0 || since !== void 0) {
@@ -56988,6 +57032,7 @@ async function resolveScope(projectPath, scope, opts) {
     files = change.files.filter(inPaths);
     contentFiles = change.contentFiles.filter(inPaths);
     notAsStaged = (change.notAsStaged ?? []).filter(inPaths);
+    gitNotApplied = change.gitNotApplied ?? [];
     touched = new Set([...change.touched, ...change.files].filter(inPaths));
     history = change.history;
     changes = change.changes;
@@ -57034,7 +57079,7 @@ async function resolveScope(projectPath, scope, opts) {
       })
     ).digest("hex")
   };
-  return { kind, files, member, history, contentFiles, meta: describedMeta, cacheState, excludedByIgnore, notAsStaged, changes };
+  return { kind, files, member, history, contentFiles, meta: describedMeta, cacheState, excludedByIgnore, notAsStaged, gitNotApplied, changes };
 }
 function resolvePaths(projectPath, entries3) {
   const root = realOrSelf(projectPath);
@@ -57250,24 +57295,24 @@ async function resolveDiff(projectPath, diff) {
   const headSha = hasCommits ? await resolveCommit(projectPath, "HEAD") : null;
   let tracked;
   let notAsStaged = [];
+  let gitNotApplied = [];
   if (diff.staged === true) {
     tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
     const unstaged = new Set(
       await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--no-renames", "--ignore-submodules=dirty", "--"])
     );
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
+  } else if (hasCommits) {
+    let changed;
+    try {
+      changed = await trackedChangedFromHead(projectPath);
+    } catch (e) {
+      throw new ScopeError(e instanceof Error ? e.message : String(e), "not_a_git_repo");
+    }
+    tracked = changed.files.map(normaliseRelPath);
+    gitNotApplied = changed.notApplied;
   } else {
-    tracked = hasCommits ? await listZ(projectPath, [
-      "diff",
-      "-z",
-      "--name-only",
-      "--relative",
-      "--diff-filter=d",
-      "--no-renames",
-      "--ignore-submodules=dirty",
-      "HEAD",
-      "--"
-    ]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
+    tracked = await listZ(projectPath, ["ls-files", "-z", "--cached"]);
   }
   const extra = includeUntracked ? onDisk(projectPath, await untracked(projectPath), true) : [];
   const files = [.../* @__PURE__ */ new Set([...onDisk(projectPath, tracked), ...extra])].sort();
@@ -57289,6 +57334,7 @@ async function resolveDiff(projectPath, diff) {
     contentFiles: files,
     history: null,
     notAsStaged,
+    gitNotApplied,
     changes: hasCommits && headSha !== null ? { base: headSha, target: diff.staged === true ? "index" : "worktree", untracked: includeUntracked } : null,
     meta: { diff: { staged: diff.staged === true, include_untracked: includeUntracked } }
   };
@@ -64772,6 +64818,16 @@ async function scopedScan(opts, result, scope) {
     none: "the scope holds no file",
     scanned: (n) => `scope: ${n} file(s) scanned, read from the working tree`
   });
+  noteFiltersNotRun(result, scope.gitNotApplied ?? []);
+}
+function noteFiltersNotRun(result, keys) {
+  const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
+  if (drivers.length === 0) return;
+  const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
+  if (entry === void 0) return;
+  const shown = drivers.slice(0, 6).map((d) => `\`${d}\``).join(", ") + (drivers.length > 6 ? ` and ${drivers.length - 6} more` : "");
+  const note = drivers.length === 1 ? `the repository's own filter ${shown} was not run: the files it transforms are read as on disk, unless the user's own git configuration names that filter too` : `the repository's own filters ${shown} were not run: the files they transform are read as on disk, unless the user's own git configuration names those filters too`;
+  entry.reason = entry.reason !== void 0 && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
 async function countCommitsSince(cwd, logOpts) {
   const r = await git(cwd, ["rev-list", "--count", logOpts, "HEAD", "--"]);
@@ -64930,13 +64986,17 @@ async function withRemergePaths(projectPath, text3, outFile) {
 }
 async function workingTreePass(opts, result, hasCommits) {
   let files;
+  let notApplied = [];
   try {
-    files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS);
+    files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
+      notApplied = keys;
+    });
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
     return;
   }
   await filesPass(opts, result, files);
+  noteFiltersNotRun(result, notApplied);
 }
 function copyForScan(opts, candidates2, tmp, limits) {
   const { maxFile, maxTotal } = limits;
@@ -65951,7 +66011,7 @@ var init_scanSecrets = __esm({
         if (ctx.scope !== null) {
           const h = ctx.scope.history;
           const history = h === null ? null : "base" in h ? h : { logOpts: await resolveLogOpts(ctx.projectPath, h.logOpts) ?? h.logOpts };
-          scope = { kind: "scoped", history, files: ctx.scope.contentFiles };
+          scope = { kind: "scoped", history, files: ctx.scope.contentFiles, gitNotApplied: ctx.scope.gitNotApplied };
         }
         const narrowed = logOpts !== void 0 && ctx.scope === null && logOpts.split(" ").some((t) => t !== "--all");
         const scoped = narrowed ? {

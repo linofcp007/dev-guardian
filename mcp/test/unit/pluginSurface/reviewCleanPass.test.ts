@@ -57,6 +57,28 @@ function namePlaceholders(line: string): string[] {
   return names.filter((n) => !/-sha$/.test(n) && n !== 'number' && n !== 'last-tag');
 }
 
+/** The allowed placeholders, as {@link namePlaceholders} allows them: a hex commit (`<…-sha>`), a PR number, §1's `<last-tag>`. */
+const ALLOWED_PLACEHOLDER = /<(?:[^<>\s]+-sha|number|last-tag)>/g;
+/**
+ * What makes a command line more than one simple command: POSIX's operators and quotes (XCU 2.2) and a brace
+ * group — a pipe, a list, `$(…)` or a backtick, a redirection or a heredoc, a quoted `sh -c` script, `xargs -I{}`.
+ * Through any of them git's output — a changed file's name, the author's text — reaches another program or a shell.
+ * No program is named (`sh`, `eval`, `xargs`): the characters are the property. Globs (`* ? [ ]`), `~` and `!` are
+ * left out on purpose: they pass names as arguments, never as code. No `$ ` prompt and no trailing comment is
+ * stripped: a comment or a prompt that holds one of these characters fails the row (a maintainer rewords it).
+ */
+const SHELL_SYNTAX = /[|&;<>()$`\\"'{}]/g;
+
+/** The characters of {@link SHELL_SYNTAX} a command line holds once its allowed placeholders are taken out, each once. */
+function shellSyntax(line: string): string[] {
+  return [...new Set(line.replace(ALLOWED_PLACEHOLDER, 'X').match(SHELL_SYNTAX) ?? [])];
+}
+
+/** What the property row refuses on a command line: a name ({@link namePlaceholders}) or more than one simple command ({@link shellSyntax}). */
+function commandLineFaults(line: string): string[] {
+  return [...namePlaceholders(line), ...shellSyntax(line)];
+}
+
 /** Every command line guardian-review's texts give, read from every file of the skill's folder. */
 function commandLines(): Array<{ file: string; line: string }> {
   const dir = resolve(SKILLS_DIR, 'guardian-review');
@@ -120,7 +142,15 @@ describe('guardian-review: the fresh-eyes passes', () => {
   // the skill's texts written in any of these shapes.
   // The other way (R3-DGREV-04), it reads code that is no shell command — a slash command, a span of words, a
   // word-led line of a ```markdown fence (the info string is not read) — so such a line holding a name fails the
-  // property row below: reword it. The last assertion pins that limit.
+  // property row below: reword it. The last assertion pins that limit. Since 3.19.0 that limit is stricter: a
+  // word-led template line holding `(`, `|` or a quote is refused too (the second assertion) — reword it as well.
+  // The second assertion of the property row (3.19.0, review 3's R3-DGREV-02) refuses a line that is more than one
+  // simple command (a pipe, a list, `$(…)`, a heredoc, a quoted script): through those a changed file's name reaches a
+  // shell with only hex placeholders on the line. It refuses a safe pipe too (`| xargs -0 git log --`, `<<'EOF'`):
+  // the skill takes the diff once and splits it in context. Not seen: a command that writes names to a file
+  // (`--output=`) and another line that reads it; and a program run by another's option — one simple command, not
+  // read — such as `xargs -a <file> sh`, `git difftool -x`, `git -c core.pager=…`, `git rebase --exec`,
+  // `git bisect run` (no list of option names here: it would be incomplete the day it ships).
   it('the reader reads the command shapes written here, after any separator, and not an MCP call, a bare placeholder, a URI, a path or a markdown heading or list line', () => {
     const text = [
       '1. A step:',
@@ -189,10 +219,55 @@ describe('guardian-review: the fresh-eyes passes', () => {
     ]);
   });
 
+  // 3.19.0 (R3-DGREV-02): each character of SHELL_SYNTAX pinned by a real shape, the exact set asserted.
+  it('a line that is more than one simple command is refused, whatever its placeholders', () => {
+    /** The one command line `text` gives. */
+    const only = (text: string): string => {
+      const lines = commandLinesOf(text);
+      expect(lines, text).toHaveLength(1);
+      return lines[0] ?? '';
+    };
+    const fenced = (...body: string[]): string => ['```bash', ...body, '```', ''].join('\n');
+    // M7, a pipe into a quoted `sh -c` script, and M6, an unquoted heredoc: hex placeholders only, so 3.18's
+    // name assertion passes them, and both ran a changed file's `$(…)` (measured). Refused by the second half.
+    const m7 = only("`git diff --name-only <base-sha>...<head-sha> | xargs -I{} sh -c 'git log -1 -- {}'`");
+    const m6 = only(fenced('xargs git log -1 -- <<EOF', '<files>', 'EOF'));
+    expect(shellSyntax(m7)).toEqual(['|', '{', '}', "'"]);
+    expect(shellSyntax(m6)).toEqual(['<']);
+    for (const line of [m7, m6]) {
+      expect(namePlaceholders(line), line).toEqual([]);
+      expect(commandLineFaults(line), line).not.toEqual([]);
+    }
+    const rows: Array<[string, string[]]> = [
+      // M8, a command substitution.
+      ['`git log -1 -- $(git diff --name-only <base-sha>...<head-sha>)`', ['$', '(', ')']],
+      // A backtick substitution (in a fence: a span cannot hold a backtick).
+      [fenced('git log -1 -- `git diff --name-only <base-sha>...<head-sha>`'), ['`']],
+      ['`git diff --name-only <base-sha>...<head-sha> > names.txt`', ['>']],
+      ['`git log <base-sha>..<head-sha>; sh names.txt`', [';']],
+      ['`git fetch && sh names.txt`', ['&']],
+      ['`git log --format="%h" <base-sha>..<head-sha>`', ['"']],
+      // A continued line: the backslash itself.
+      [fenced('git log \\', '  --oneline'), ['\\']],
+      // Refused on purpose (C1, C2): a safe pipe and a quoted heredoc — the skill splits the diff in context.
+      ['`git diff --name-only -z <base-sha>...<head-sha> | xargs -0 git log --`', ['|']],
+      [fenced("xargs git log -1 -- <<'EOF'", 'EOF'), ['<', "'"]],
+      // Accepted: every allowed placeholder, and §1's lines.
+      ['`git diff <last-tag>..HEAD`', []],
+      ['`gh pr view <number> --json title,body`', []],
+      ['`git log --format=%s <base-sha>..<head-sha>`', []],
+    ];
+    for (const [text, faults] of rows) {
+      const line = only(text);
+      expect(shellSyntax(line), line).toEqual(faults);
+      expect(commandLineFaults(line), line).toEqual(faults);
+    }
+  });
+
   // 3.18.0 fix round 1 (R1-DGREVIEW-03): a changed file's name and a branch name are the author's text (`x$(touch
   // y).js` and `feat/$(…)` are legal), and the clean pass's first template spliced them into a shell. Every command
   // the skill gives now takes hex commits and a PR number only: one diff of the whole range, split by its headers.
-  it('no command line in the skill holds a placeholder but a hex commit or a PR number', () => {
+  it('no command line in the skill holds a placeholder but a hex commit or a PR number, and each is one simple command', () => {
     const lines = commandLines();
     // Not vacuous: the reader finds the skill's own command lines, the new ones among them.
     expect(lines.map((l) => l.line)).toEqual(
@@ -206,7 +281,11 @@ describe('guardian-review: the fresh-eyes passes', () => {
         'git diff origin/main...HEAD     # PR',
       ]),
     );
-    for (const { file, line } of lines) expect(namePlaceholders(line), `${file}: a name on a command line: ${line}`).toEqual([]);
+    // A name, or more than one simple command (3.19.0, R3-DGREV-02: a pipe or a heredoc carries git's output — the
+    // change's file names — into a shell with only hex placeholders on the line).
+    for (const { file, line } of lines) {
+      expect(commandLineFaults(line), `${file}: a name or more than one simple command: ${line}`).toEqual([]);
+    }
     const ref = flat(read('guardian-review', 'references', 'clean-pass.md'));
     expect(ref).toMatch(/\*\*No name on a command line\.\*\*/);
     expect(ref).toMatch(/split it by its `diff --git` headers in this context/);
