@@ -123,6 +123,37 @@ export function suppressionLanguageOf(path: string): SuppressionLang | null {
   }
 }
 
+/**
+ * Whether a language's tools run a file past bytes that are not code: PHP prints what comes before its open tag, a
+ * Vue or Svelte file's text outside its blocks is no code, a shell runs on after a failed first line. A UTF-16
+ * byte-order mark there is never what they read, so the diff passes read such a file as its bytes, as 3.18.0 did
+ * (`gitChanges.ts#decoded`). Every other language's tools read a mark: they decode it (C#, TypeScript's `tsc`, YAML)
+ * or refuse the file (Node, esbuild, Python, Go, Rust) — measured: Node 22, esbuild, CPython 3.15 refuse it, `tsc`
+ * decodes it, bash runs past it, PHP 8.4 prints it. A language added to {@link SuppressionLang} must say which.
+ */
+const RUNS_PAST_LEADING_BYTES: Readonly<Record<SuppressionLang, boolean>> = {
+  js: false,
+  html: true,
+  py: false,
+  go: false,
+  rs: false,
+  jvm: false,
+  cs: false,
+  php: true,
+  rb: false,
+  sh: true,
+  c: false,
+  tf: false,
+  yaml: false,
+  docker: false,
+};
+
+/** {@link RUNS_PAST_LEADING_BYTES} of `path`'s language; false for a file of none (a `package.json`). */
+export function runsPastLeadingBytes(path: string): boolean {
+  const lang = suppressionLanguageOf(path);
+  return lang !== null && RUNS_PAST_LEADING_BYTES[lang];
+}
+
 // ---------------------------------------------------------------------------
 // The lexer: what of each line is code, a comment or a string, with the state
 // the lines above leave (a block comment, a string that runs on, a heredoc).

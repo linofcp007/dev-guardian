@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { resolveScope } from '../../src/platform/scope.js';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
+import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck, storedAs } from '../../src/testintegrity/gitChanges.js';
 import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget, type GitRow } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -449,10 +449,10 @@ describe("the working tree's bytes (3.19.0): ident and filter, read as their byt
   });
 });
 
-// 3.19.0: a file in UTF-16 is read decoded (hooks/textEncoding.ts#decodeText: its byte-order mark or NUL-interleaving),
-// and compared decoded besides git's lines — a C# test file Visual Studio saved in UTF-16 with a BOM, no attribute, was
-// "Binary files differ" (and, as text, NUL-interleaved). Blobs are read as bytes: decoded as UTF-8 first, a UTF-16
-// file loses its byte-order mark, and a character such as U+82E2 then misaligns every character after it.
+// 3.19.0: a file in UTF-16 is read decoded by its byte-order mark (gitChanges.ts#decoded) — a C# test file Visual
+// Studio saved in UTF-16 with a BOM, no attribute, was "Binary files differ" (and, as text, NUL-interleaved). Blobs are
+// read as bytes: decoded as UTF-8 first, a UTF-16 file loses its byte-order mark, and a character such as U+82E2 then
+// misaligns every character after it.
 describe('UTF-16 (3.19.0): read decoded', () => {
   const CJK = String.fromCharCode(0x82e2);
   const utf16 = (s: string, order: 'le' | 'be', bom: boolean): Buffer => {
@@ -503,16 +503,247 @@ describe('UTF-16 (3.19.0): read decoded', () => {
     expect(await encodedChange('UTF-16', (s) => utf16(s, 'le', true), A1 + A2, A1 + dropped)).toEqual(['test-assertions-removed src/a.test.ts:2']);
   });
 
-  // Two readers of one change (lesson 7): the UTF-16LE file reads exactly as the same change in UTF-8 reads. 3.18.0
-  // counted the UTF-16 bytes as UTF-8 (no assertion) and reported "dropped from N to 0" where nothing dropped.
-  it.each([
+  const TWINS = [
     ['a .only added', A1, A1 + ONLY],
     ['the only assertion removed', A1, "it('a', () => {});\n"],
     ['two assertions to one', A1 + A2, `${A1}it('b', () => {});\n`],
     ['one removed and a .only added (two to two)', A1 + A2, A1 + ONLY],
-  ])('the UTF-16LE twin of %s reads as its UTF-8 one', async (_name, base, next) => {
+  ] as const;
+
+  // Two readers of one change (lesson 7): a UTF-16 file with its byte-order mark reads as the same change in UTF-8
+  // reads, finding for finding. 3.18.0 read both sides' UTF-16 bytes as UTF-8 and judged nothing. The one difference
+  // is where a removed-assertions finding points: the decoded comparison places a removed line at line 1, as for a
+  // file moved without `git mv` (git's line diff of the pair is its bytes).
+  it.each(TWINS)('the UTF-16LE (a mark, no attribute) twin of %s reads as its UTF-8 one', async (_name, base, next) => {
+    const unplaced = (rows: string[] | null): string[] | null => rows?.map((f) => f.replace(/^(test-assertions-removed \S+):\d+$/, '$1:1')) ?? null;
     const twin = await plainChange(base, next);
-    expect(await encodedChange('UTF-16LE', (s) => utf16(s, 'le', false), base, next)).toEqual(twin);
+    const marked = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', utf16(base, 'le', true));
+      row.branch();
+      row.put('src/a.test.ts', utf16(next, 'le', true));
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(marked).toEqual(unplaced(twin));
+  });
+
+  // Changed on purpose (review 1 of 3.19.0, R1-ATTR-01): a working-tree-encoding file with no mark is read as 3.18.0
+  // read it, its bytes as UTF-8 — a change can declare UTF-16 for a UTF-8 file its runner still reads as UTF-8 (the
+  // declared row below), so the declaration is never what the count trusts. 3.18.0's "dropped from N to 0" is back
+  // where nothing dropped: louder, never quieter.
+  it.each([
+    [TWINS[0], ['test-assertions-removed src/a.test.ts:-', 'test-focused src/a.test.ts:2']],
+    [TWINS[1], ['test-assertions-removed src/a.test.ts:1']],
+    [TWINS[2], ['test-assertions-removed src/a.test.ts:2']],
+    [TWINS[3], ['test-assertions-removed src/a.test.ts:2', 'test-focused src/a.test.ts:2']],
+  ] as const)('a working-tree-encoding=UTF-16LE file (no mark): %s reads as 3.18.0 read it', async ([, base, next], want) => {
+    expect(await encodedChange('UTF-16LE', (s) => utf16(s, 'le', false), base, next)).toEqual(want);
+  });
+
+  it('a C# test file in UTF-16BE with its byte-order mark: the [Ignore] is read', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/FooTests.cs', utf16(CS_BASE, 'be', true));
+      row.branch();
+      row.put('tests/FooTests.cs', utf16(CS_NEW, 'be', true));
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['test-skipped tests/FooTests.cs:4']);
+  });
+
+  it("a working-tree-encoding=UTF-16 file (a mark) is git's conversion: git's lines are kept, a moved .only stays reported", async () => {
+    const lines = ["it('a', () => {});\n", "it('b', () => {});\n", "it('c', () => {});\n"];
+    const got = await encodedChange('UTF-16', (s) => utf16(s, 'le', true), `${ONLY}${lines.join('')}`, `${lines.join('')}${ONLY}`);
+    expect(got).toEqual(['test-focused src/a.test.ts:4']);
+  });
+});
+
+// Review 1 of 3.19.0 (R1-ATTR-01, HIGH): UTF-16 is decoded only by its byte-order mark. The NUL-interleaving guess
+// made a UTF-8 test file whose first line is a JavaScript comment of NUL-interleaved text (Node and esbuild run past it)
+// read as UTF-16: its assertions' count became the comment's spelled ones, and a test file losing all three read 3 -> 3.
+// The mark's namesakes: a PHP file runs past bytes before its open tag (PHP prints them), and a change can declare a
+// UTF-16 working-tree-encoding for a UTF-8 file — neither is decoded. Each row reports what 3.18.0 reports.
+describe('review 1 of 3.19.0: no UTF-16 guess, no decoding a runner does not do', () => {
+  const JS3 = "import { expect, it } from 'vitest';\nit('a', () => {\n  expect(1).toBe(1);\n  expect(2).toBe(2);\n  expect(3).toBe(3);\n});\n";
+  const JS0 = "import { expect, it } from 'vitest';\nit('a', () => {\n  const x = 1;\n  void x;\n});\n";
+  /** `//`, 4,094 bytes of NUL-interleaved ASCII (UTF-16LE of `s`), a newline: one JavaScript line comment. */
+  const interleaved = (s: string): Buffer => Buffer.concat([Buffer.from('//'), Buffer.from(s.padEnd(2047, ' ').slice(0, 2047), 'utf16le'), Buffer.from('\n')]);
+  const HOSTILE = Buffer.concat([interleaved('expect(0); expect(0); expect(0);'), Buffer.from(JS0)]);
+  const DROPPED = ['test-assertions-removed src/a.test.ts:4'];
+
+  it('a NUL-interleaved first line: the UTF-8 file is read as UTF-8, its 3 assertions dropped to 0, on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', JS3);
+      row.branch();
+      row.put('src/a.test.ts', HOSTILE);
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    expect(got).toEqual({ worktree: DROPPED, index: DROPPED, commit: DROPPED });
+  });
+
+  it('the same file declared working-tree-encoding=UTF-16LE by the change: still read as UTF-8 on the working tree', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', JS3);
+      row.branch();
+      row.put('.gitattributes', 'src/a.test.ts working-tree-encoding=UTF-16LE\n');
+      // An even length: git converts the bytes as UTF-16LE (every unit is ASCII, no surrogate).
+      row.put('src/a.test.ts', HOSTILE.length % 2 === 0 ? HOSTILE : Buffer.concat([HOSTILE, Buffer.from('\n')]));
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got?.filter((f) => f.startsWith('test-assertions-removed src/a.test.ts:'))).toHaveLength(1);
+  });
+
+  it('a PHP test file led by a UTF-16 mark (PHP prints the bytes before its open tag): read as UTF-8, the drop reported on every target', async () => {
+    const assert = '$this->assertTrue(true);';
+    const php = (body: string): string => `<?php\nclass ATest extends TestCase {\n  public function testA() {\n${body}  }\n}\n`;
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/ATest.php', php(`    ${assert}\n    ${assert}\n    ${assert}\n`));
+      row.branch();
+      const lead = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`${assert} ${assert} ${assert}\n`, 'utf16le')]);
+      row.put('tests/ATest.php', Buffer.concat([lead, Buffer.from(php('    $x = 1;\n'))]));
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    const dropped = got.worktree?.filter((f) => f.startsWith('test-assertions-removed tests/ATest.php:'));
+    expect(dropped).toHaveLength(1);
+    expect(got.index).toEqual(got.worktree);
+    expect(got.commit).toEqual(got.worktree);
+  });
+});
+
+// Review 1 of 3.19.0 (R1-ATTR-02): for a pair with a UTF-16 side git does not convert, git's lines are the side's bytes
+// (a re-save from UTF-16 to UTF-8 read every line as added: every [Ignore] already there reported). The decoded texts'
+// comparison replaces them — never merged beside them. 3.18.0 read no line of such a pair (binary).
+describe('review 1 of 3.19.0: a file re-encoded from or to UTF-16 is compared decoded', () => {
+  const utf16le = (s: string): Buffer => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, 'utf16le')]);
+  const utf8bom = (s: string): Buffer => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(s, 'utf8')]);
+  const CS =
+    'using NUnit.Framework;\r\nnamespace Foo.Tests\r\n{\r\n    public class FooTests\r\n    {\r\n        [Test]\r\n        [Ignore("flaky: JIRA-12")]\r\n' +
+    '        public void A() { Assert.That(1, Is.EqualTo(1)); }\r\n        [Test]\r\n        public void B() { Assert.That(2, Is.EqualTo(2)); }\r\n    }\r\n}\r\n';
+  const CS_IGNORED = CS.replace('        [Test]\r\n        public void B', '        [Test]\r\n        [Ignore("x")]\r\n        public void B');
+  const reencoded = async (base: Buffer, next: Buffer): Promise<Record<AttrTarget, string[] | null>> =>
+    inIsolatedRepo(async (row) => {
+      row.put('tests/Foo.Tests/FooTests.cs', base);
+      row.branch();
+      row.put('tests/Foo.Tests/FooTests.cs', next);
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+
+  it('UTF-16LE to UTF-8, the content unchanged (Visual Studio\'s "Save with Encoding"): nothing, on every target', async () => {
+    expect(await reencoded(utf16le(CS), utf8bom(CS))).toEqual({ worktree: [], index: [], commit: [] });
+  });
+
+  it('the same with one [Ignore] added: that one, once', async () => {
+    const one = ['test-skipped tests/Foo.Tests/FooTests.cs:10'];
+    expect(await reencoded(utf16le(CS), utf8bom(CS_IGNORED))).toEqual({ worktree: one, index: one, commit: one });
+  });
+
+  it("UTF-8 to UTF-16LE (PowerShell 5.1's Out-File) with one [Ignore] added: that one, once", async () => {
+    const one = ['test-skipped tests/Foo.Tests/FooTests.cs:10'];
+    expect(await reencoded(utf8bom(CS), utf16le(CS_IGNORED))).toEqual({ worktree: one, index: one, commit: one });
+  });
+});
+
+// Review 1 of 3.19.0 (R1-ATTR-03): an `ident` file whose bytes are what git stores is no edit — an imported history's
+// blobs keep spans from another versioning system (`$Id: t0.test.ts 1234 … $`, which git's smudge leaves alone) — and
+// the ident files git shows unchanged are their own bound, never one of the 500 changed files: the imported history
+// made every worktree scan a gap and cost a `git show` per file.
+describe('review 1 of 3.19.0: the ident files git shows unchanged', () => {
+  const foreign = (n: number): string => `// $Id: t${String(n)}.test.ts 1234 2010-01-01 12:00:00Z jdoe $\nit('t${String(n)}', () => { expect(${String(n)}).toBe(${String(n)}); });\n`;
+  /** The import committed with the files older than the index (no racy re-read), then `ident` set: git shows them unchanged. */
+  const imported = (row: GitRow, n: number): void => {
+    for (let i = 0; i < n; i += 1) row.put(`test/t${String(i)}.test.ts`, foreign(i));
+    const past = new Date(Date.now() - 60_000);
+    for (let i = 0; i < n; i += 1) utimesSync(join(row.dir, 'test', `t${String(i)}.test.ts`), past, past);
+    row.sh('add', '-A');
+    row.sh('commit', '-qm', 'import');
+    row.put('.gitattributes', '*.test.ts ident\n');
+  };
+
+  it('an imported history (2 such files at maxFiles 2) and one test file added: no gap, no note, no git show of them', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      imported(row, 2);
+      row.branch();
+      row.put('src/new.test.ts', "it('new', () => { expect(1).toBe(1); });\n");
+      row.sh('add', 'src/new.test.ts');
+      const calls: string[][] = [];
+      const run = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+        calls.push([...args]);
+        return realGit(cwd, args);
+      };
+      const out = await runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: run, maxFiles: 2 });
+      return { out, shows: calls.filter((a) => a[0] === 'show').length };
+    });
+    expect(r.out?.missing).toEqual([]);
+    expect(r.out?.toolRun.reason).not.toMatch(/ident|past the first|over 2 MiB/);
+    expect(findingRows(r.out)).toEqual([]);
+    expect(r.shows).toBe(0);
+  });
+
+  it('they never count toward the bound: 2 changed test files and a span edit at maxFiles 2 — no gap, all three read', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.test.ts ident\n');
+      row.put('src/a.test.ts', "it('a', () => {});\n");
+      row.put('src/b.test.ts', "it('b', () => {});\n");
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.branch();
+      row.put('src/a.test.ts', "it.only('a', () => {});\n");
+      row.put('src/b.test.ts', "it.only('b', () => {});\n");
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n");
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 2 });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1', 'test-focused src/b.test.ts:1', 'test-focused src/id.test.ts:1']);
+    expect(r?.missing).toEqual([]);
+  });
+
+  it('an ident file over 2 MiB is named, never skipped silently', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.test.ts ident\n');
+      row.put('src/big.test.ts', `const id = '$Id$';\n${'// x\n'.repeat(450_000)}`);
+      row.put('src/a.test.ts', "it('a', () => {});\n");
+      row.branch();
+      row.put('src/a.test.ts', "it.only('a', () => {});\n");
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.toolRun.reason).toContain('src/big.test.ts has the ident attribute and is over 2 MiB: it was not read as its bytes');
+    expect(r?.missing).toEqual([]);
+  });
+
+  // Two readers of one format (lesson 7): the blob id storedAs computes equals git's own (`hash-object --no-filters`),
+  // in a SHA-1 and a SHA-256 repository, for the bytes as stored and as a checkout writes them (smudge, CRLF).
+  it.each(['sha1', 'sha256'] as const)("storedAs reads git's blob id (%s), through git's smudge and CRLF line ends", async (format) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.sh('init', '-q', `--object-format=${format}`, 'fmt');
+      const stored = "// $Id: x.c 1234 2010-01-01 jdoe $\n// $Id$\nit('x', () => {});\n";
+      row.put('fmt/stored.txt', stored);
+      const id = row.sh('-C', 'fmt', 'hash-object', '--no-filters', 'stored.txt');
+      const smudged = stored.replace('// $Id$', `// $Id: ${'a'.repeat(id.length)} $`);
+      return {
+        len: id.length,
+        same: storedAs(Buffer.from(stored), id),
+        smudged: storedAs(Buffer.from(smudged), id),
+        crlf: storedAs(Buffer.from(smudged.replace(/\n/g, '\r\n')), id),
+        edited: storedAs(Buffer.from(stored.replace('jdoe', "jdoe'); it.only('n', () => {}); ('")), id),
+      };
+    });
+    expect(got).toEqual({ len: format === 'sha1' ? 40 : 64, same: true, smudged: true, crlf: true, edited: false });
+  });
+});
+
+// Review 1 of 3.19.0 (R1-ATTR-04): the 2 MiB bound keeps 3.18.0's unit — on the index and commit targets the text's
+// length as UTF-8 decodes it (a 2.9 MB test file of CJK fixture text is 960,000 code units: read, as before), on the
+// working tree the bytes — and a file it leaves out is named in the reason, where 3.18.0 said nothing.
+describe('review 1 of 3.19.0: the 2 MiB bound', () => {
+  it('a 2.9 MB test file of 960,000 code units loses its assertions: reported on index and commit, named on the working tree', async () => {
+    const fixture = `const words = '${String.fromCharCode(0x6f22).repeat(960_000)}';\n`;
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/big.test.ts', `${fixture}it('a', () => { expect(1).toBe(1); expect(2).toBe(2); });\n`);
+      row.branch();
+      row.put('src/big.test.ts', `${fixture}it('a', () => {});\n`);
+      return onEachTarget(row, async (o) => {
+        const r = await runTestIntegrityCheck(row.dir, o);
+        return { f: findingRows(r), named: (r?.toolRun.reason ?? '').includes('src/big.test.ts is over 2 MiB: its texts were not compared (no assertion count)') };
+      });
+    });
+    const dropped = { f: ['test-assertions-removed src/big.test.ts:2'], named: false };
+    expect(got).toEqual({ worktree: { f: [], named: true }, index: dropped, commit: dropped });
   });
 });
 
