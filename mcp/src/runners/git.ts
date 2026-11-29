@@ -33,6 +33,7 @@ import { ROOT_OUTPUT_PATHS } from '../platform/guardianOutput.js';
 import { listProjectDir, projectEntryKindIn } from '../platform/projectFs.js';
 import { textLines } from '../platform/textLines.js';
 import { execGit } from '../platform/gitSafety.js';
+import { batchArgs } from './argBatches.js';
 // Every git here is stopped with its whole tree on a timeout (review 10, finding 12).
 import './gitExec.js';
 
@@ -49,6 +50,10 @@ export interface GitResult {
    * (`platform/gitSafety.ts`) — absent for almost every repository.
    */
   notApplied?: readonly string[];
+  /** Of those, the filter keys that ran nothing (`GitSafety.filtersNotRun`) — absent when there is none. */
+  filtersNotRun?: readonly string[];
+  /** The filter drivers this run did run (`GitSafety.filtersRun`) — absent when there is none. */
+  filtersRun?: readonly string[];
 }
 
 /**
@@ -59,7 +64,11 @@ export interface GitResult {
  */
 export async function git(cwd: string, args: readonly string[], timeoutMs = GIT_TIMEOUT_MS, env?: NodeJS.ProcessEnv): Promise<GitResult> {
   const r = await execGit(cwd, args, { timeoutMs, ...(env !== undefined ? { env } : {}) });
-  const notApplied = r.notApplied.length > 0 ? { notApplied: r.notApplied } : {};
+  const notApplied = {
+    ...(r.notApplied.length > 0 ? { notApplied: r.notApplied } : {}),
+    ...(r.filtersNotRun !== undefined ? { filtersNotRun: r.filtersNotRun } : {}),
+    ...(r.filtersRun !== undefined ? { filtersRun: r.filtersRun } : {}),
+  };
   if (r.failure?.code === 'refused') return { exitCode: 126, stdout: '', stderr: r.stderr, ...notApplied };
   // No exit code. 127 — the shell's "command not found" — only when git is not
   // installed; a git that was killed (a timeout, an oversized output, a failed
@@ -362,31 +371,179 @@ export async function countCommits(cwd: string, range: string): Promise<number> 
 
 /**
  * Every file under `cwd` that is in the working tree but in no commit:
- * tracked files that differ from HEAD (staged or not), and untracked files
- * that are not ignored. For a repository with no commits, everything in the
- * index plus every untracked, non-ignored file. Deleted files are left out —
- * there is nothing on disk to read. `excludeDirs` drops UNTRACKED files under
- * those directory names (an un-ignored `node_modules/`), never tracked ones.
+ * tracked files that differ from HEAD, staged or not
+ * ({@link trackedChangedFromHead}), and untracked files that are not ignored.
+ * For a repository with no commits, everything in the index plus every
+ * untracked, non-ignored file. Deleted files are left out — there is nothing
+ * on disk to read. `excludeDirs` drops UNTRACKED files under those directory
+ * names (an un-ignored `node_modules/`), never tracked ones.
+ * `onFiltersNotRun` hears the filter keys of the repository's own
+ * configuration the listing ran nothing for ({@link TrackedChanges.filtersNotRun}).
  */
 export async function uncommittedFiles(
   cwd: string,
   hasCommits: boolean,
   excludeDirs: readonly string[],
+  onFiltersNotRun?: (keys: readonly string[]) => void,
 ): Promise<string[]> {
   const excludes = excludeDirs.map((d) => `--exclude=${d}/`);
   const untracked = await git(cwd, ['ls-files', '-z', '--others', '--exclude-standard', ...excludes]);
   if (untracked.exitCode !== 0) {
     throw new Error(`git ls-files failed: ${firstLine(untracked.stderr) || `exit ${untracked.exitCode}`}`);
   }
-  // `--ignore-submodules=dirty`: not into a submodule's work tree (a moved
-  // submodule commit is still listed — as a directory, which no caller reads).
-  const tracked = hasCommits
-    ? await git(cwd, ['diff', '-z', '--name-only', '--relative', '--diff-filter=d', '--no-renames', '--ignore-submodules=dirty', 'HEAD', '--'])
-    : await git(cwd, ['ls-files', '-z', '--cached']);
-  if (tracked.exitCode !== 0) {
-    throw new Error(`git failed listing changed files: ${firstLine(tracked.stderr) || `exit ${tracked.exitCode}`}`);
+  if (!hasCommits) {
+    const index = await git(cwd, ['ls-files', '-z', '--cached']);
+    if (index.exitCode !== 0) {
+      throw new Error(`git failed listing changed files: ${firstLine(index.stderr) || `exit ${index.exitCode}`}`);
+    }
+    return [...new Set([...splitNul(index.stdout), ...splitNul(untracked.stdout)])];
   }
-  return [...new Set([...splitNul(tracked.stdout), ...splitNul(untracked.stdout)])];
+  const tracked = await trackedChangedFromHead(cwd);
+  onFiltersNotRun?.(tracked.filtersNotRun);
+  return [...new Set([...tracked.files, ...splitNul(untracked.stdout)])];
+}
+
+/**
+ * 3.18's listing's arguments: NUL-separated names relative to the project,
+ * deleted files left out (nothing on disk to read), no rename pairing, and
+ * `--ignore-submodules=dirty` — not into a submodule's work tree (a moved
+ * submodule commit is still listed, as a directory, which no caller reads).
+ */
+const AGAINST_HEAD = ['-z', '--name-only', '--relative', '--diff-filter=d', '--no-renames', '--ignore-submodules=dirty', 'HEAD', '--'];
+
+/** What {@link trackedChangedFromHead} answers. */
+export interface TrackedChanges {
+  /** Paths relative to the project, as git lists them. */
+  files: string[];
+  /**
+   * The `filter.<driver>.clean|smudge|process` keys of the repository's own
+   * configuration the listing ran nothing for ({@link GitResult.filtersNotRun}):
+   * the files those drivers map were compared with HEAD as their bytes on disk.
+   */
+  filtersNotRun: readonly string[];
+}
+
+/**
+ * The tracked files under `cwd` that differ from HEAD: the working-tree
+ * pass's listing (`gitleaksScan.ts`, through {@link uncommittedFiles}) and a
+ * scope's every-uncommitted-change listing (`platform/scope.ts`, `diff: {}`).
+ *
+ * 3.18's listing — porcelain `git diff HEAD`, whose answer goes through the
+ * index's stat cache: an entry whose stat data matches is taken as the
+ * index's blob and never read — plus (3.19.0) the files whose `filter`
+ * attribute names a driver dev-guardian does not run, compared with HEAD by
+ * their bytes. Such a file's bytes are not what the git that wrote the index
+ * stored (git-crypt's plaintext, its blob the ciphertext), so 3.18 read it
+ * only while its stat data was dirty: the same bytes were listed after a
+ * `touch` and not after a `git status`, and a high finding came and went
+ * with them. Now: git's own attribute lookup lists them (one `ls-files`:
+ * every attributes file, macros expanded; a `filter` set to a value, minus
+ * the drivers this git runs — {@link GitResult.filtersRun} — so a driver
+ * defined nowhere counts too, git passes it through); each present as a
+ * regular file is hashed as its bytes (`hash-object --no-filters`: no filter
+ * of any kind, no conversion, nothing written) and compared with its blob in
+ * HEAD (one `ls-tree -r` of the project). Different, absent from HEAD, or not
+ * hashed (git could not read it: the pass then names it as a gap) → listed.
+ *
+ * Only when the repository's own configuration names a driver dev-guardian
+ * does not run ({@link GitResult.filtersNotRun}, from 3.18's own call): no
+ * git call is added otherwise — a filter of the user's own configuration
+ * (Git LFS installed globally, or Git for Windows' system one; a `process` of
+ * the user's own whatever the repository's clean / smudge say) runs, as git
+ * ran it when the index was written, and its files are left to 3.18's
+ * listing. Then the cost is one `ls-files` and one `ls-tree -r`, and one
+ * `hash-object` per command line of such files (`runners/argBatches.ts`),
+ * which reads each of them whole (a checkout's 10 minutes per call).
+ *
+ * Limits, none of them quieter than 3.18: a driver defined nowhere is looked
+ * for only when the repository's configuration also names one it does not
+ * run (to know otherwise takes the attribute listing on every pass of every
+ * repository), else its files get 3.18's answer; a driver the user's
+ * configuration and the repository's both define with different commands
+ * counts as run, though the user's git wrote the index with the repository's
+ * (local beats global), so its files keep 3.18's answer and its flip; such a
+ * file whose bytes differ from HEAD's only by git's own end-of-line
+ * conversion is listed (with `core.autocrlf`, Git for Windows' default, a
+ * text file whose line ends are not HEAD's: a secret committed in it is then
+ * reported from the working tree too); a
+ * driver of the user's own whose name a pathspec cannot hold (anything but
+ * letters, digits, `-` and `_`) cannot be left out, and its files are
+ * compared by their bytes too.
+ *
+ * Every other file is 3.18's answer, through the stat cache: an
+ * `assume-unchanged` or `skip-worktree` flag, an edit that kept size and
+ * mtime, an attribute changed since the add. So are the working tree's
+ * other readers, which keep git's own diff (and may refresh the
+ * repository's index): the test-integrity and suppressions passes'
+ * working-tree target (`testintegrity/gitChanges.ts`),
+ * `ci/changedSince.ts#filesChangedFrom`'s `[commit]` side, and `scope.ts`'s
+ * `deleted` and `notAsStaged` listings. Backlog: a listing of the whole tree
+ * by content (3.19.0's temporary-index design, reverted in its first review)
+ * must first answer that review's four findings — a submodule's
+ * neutralisation under a temporary `GIT_INDEX_FILE`, a HEAD path git refuses
+ * to read into an index (a name NTFS cannot hold, `.GIT/`), a per-file clean
+ * filter of the user's own run over every file it maps on every pass, and the
+ * staged `.gitattributes` state that still refreshed the index.
+ *
+ * `git diff` or the attribute listing git cannot give throws (a `failed`
+ * pass, never a shorter list).
+ */
+export async function trackedChangedFromHead(cwd: string): Promise<TrackedChanges> {
+  const r = await git(cwd, ['diff', ...AGAINST_HEAD]);
+  if (r.exitCode !== 0) throw new Error(`git failed listing changed files: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`);
+  const files = splitNul(r.stdout);
+  const filtersNotRun = r.filtersNotRun ?? [];
+  if (filtersNotRun.length === 0) return { files, filtersNotRun };
+  return { files: [...new Set([...files, ...(await filteredUnlikeHead(cwd, r.filtersRun ?? []))])], filtersNotRun };
+}
+
+/** A driver name a pathspec's `attr:filter=<name>` can hold: git dies on any other character there. */
+const ATTR_VALUE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * {@link trackedChangedFromHead}'s second part: the tracked files under `cwd`
+ * whose `filter` attribute names a driver not in `run`, present as regular
+ * files, whose bytes are not their blob in HEAD.
+ */
+async function filteredUnlikeHead(cwd: string, run: readonly string[]): Promise<string[]> {
+  const listing = await git(cwd, [
+    'ls-files',
+    '-z',
+    '--cached',
+    '--',
+    '.',
+    // `filter` unspecified, unset, or set with no value: no driver.
+    ':(exclude,attr:!filter)',
+    ':(exclude,attr:-filter)',
+    ':(exclude,attr:filter)',
+    ...run.filter((d) => ATTR_VALUE.test(d)).map((d) => `:(exclude,attr:filter=${d})`),
+  ]);
+  if (listing.exitCode !== 0) throw new Error(`git failed listing filtered files: ${firstLine(listing.stderr) || `exit ${listing.exitCode}`}`);
+  // An unmerged path is listed once per stage; a link, a directory or an absent entry holds no bytes to compare.
+  const candidates = [...new Set(splitNul(listing.stdout))].filter((p) => projectEntryKindIn(cwd, p) === 'file');
+  if (candidates.length === 0) return [];
+  const tree = await git(cwd, ['ls-tree', '-r', '-z', 'HEAD', '--', '.']);
+  // git could not say what HEAD holds: each one is listed, never left out.
+  if (tree.exitCode !== 0) return candidates;
+  const wanted = new Set(candidates);
+  const inHead = new Map<string, string>();
+  for (const entry of splitNul(tree.stdout)) {
+    // `<mode> SP <type> SP <object> TAB <path>`.
+    const tab = entry.indexOf('\t');
+    const path = entry.slice(tab + 1);
+    if (tab > 0 && wanted.has(path)) inHead.set(path, entry.slice(0, tab).split(' ')[2] ?? '');
+  }
+  const out: string[] = [];
+  const hashArgs = ['hash-object', '--no-filters', '--'];
+  for (const batch of batchArgs(candidates, { fixedArgs: ['-C', cwd, ...hashArgs] })) {
+    const hashed = await git(cwd, [...hashArgs, ...batch], CHECKOUT_TIMEOUT_MS);
+    // One id a line, in order; a file git could not read stops it — the whole batch is listed.
+    const ids = hashed.exitCode === 0 ? hashed.stdout.split(/\r?\n/) : [];
+    batch.forEach((p, i) => {
+      if (hashed.exitCode !== 0 || ids[i] !== inHead.get(p)) out.push(p);
+    });
+  }
+  return out;
 }
 
 /**

@@ -17,7 +17,7 @@
  * `GUARDIAN_REQUIRE_SEMGREP=1` turn a missing scanner into a failure.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { dirname, join, resolve } from 'node:path';
@@ -29,7 +29,16 @@ import { createWorktree } from '../../src/fixpr/worktree.js';
 import { openPr } from '../../src/fixpr/pr.js';
 import { projectTreeState } from '../../src/fixpr/treeState.js';
 import { languagesFromFiles, languagesFromFilesAsync } from '../../src/frameworks/projectLanguages.js';
-import { applyGitSafety, execGit, forgetGitConfigReads, GIT_COMMAND, gitSafetyFor } from '../../src/platform/gitSafety.js';
+import {
+  applyGitSafety,
+  execGit,
+  forgetGitConfigReads,
+  GIT_COMMAND,
+  gitSafetyFor,
+  spawnGitPlain,
+  useGitSpawner,
+  type GitSpawner,
+} from '../../src/platform/gitSafety.js';
 import { resolveScope } from '../../src/platform/scope.js';
 import {
   changedFiles,
@@ -443,6 +452,46 @@ describe("submodules: each one's OWN drivers — absorbed, nested and in-tree �
       expect((await projectTreeState(s.root)).ok).toBe(true);
       const at = await resolveCiRef(s.root, 'HEAD', '--rules-ref');
       await configDifferences(s.root, at, await copyConfigFromRef(s.root, at, makeTempDir('guardian-rules-ref-sub-')));
+    });
+
+    // 3.19.0: the working-tree listing compares a file by its bytes when its `filter` names a driver dev-guardian does
+    // not run, once the superproject's own configuration names one (here `top`, mapping nothing).
+    it("the listing's byte comparison runs nothing, nor any submodule's filter — and a driver only a submodule defines is passed through in the superproject", async () => {
+      const info = join(s.root, '.git', 'info', 'attributes');
+      const a = join(s.root, 'a.txt');
+      const kept = statSync(a);
+      // The submodules' filters are not the superproject's: nothing to compare by bytes, nothing to name.
+      const before = await execGit(s.root, ['rev-parse', 'HEAD']);
+      expect(before.notApplied).toEqual(expect.arrayContaining(['filter.sm.clean (submodule sub)']));
+      expect(before.filtersNotRun).toBeUndefined();
+      mkdirSync(dirname(info), { recursive: true });
+      // `sm` is defined in submodule sub's configuration only — nowhere in the superproject's.
+      writeFileSync(info, 'a.txt filter=sm\n');
+      s.plainGit(['config', 'filter.top.clean', `sh '${shPath(join(s.base, 'bin', 'mark.sh'))}' TOPCLEAN; cat`], s.root);
+      forgetGitConfigReads(); // the reading above is reused for 2 s otherwise
+      const calls: string[] = [];
+      try {
+        // The same size, its mtime put back: unchanged through the stat cache (Windows; Linux git sees the ctime).
+        writeFileSync(a, 'b\n');
+        utimesSync(a, kept.atime, kept.mtime);
+        let inner: GitSpawner = spawnGitPlain;
+        inner = useGitSpawner((command, args, opts) => {
+          if (args[0] === '-C') calls.push(args[2] ?? '');
+          return inner(command, args, opts);
+        });
+        try {
+          expect(await uncommittedFiles(s.root, true, [])).toContain('a.txt');
+          expect((await resolveScope(s.root, { diff: {} }, { exclusions: null })).files).toContain('a.txt');
+        } finally {
+          useGitSpawner(inner);
+        }
+        expect(calls).toEqual(expect.arrayContaining(['ls-files', 'ls-tree', 'hash-object']));
+      } finally {
+        s.plainGit(['config', '--unset', 'filter.top.clean'], s.root);
+        rmSync(info, { force: true });
+        writeFileSync(a, 'a\n');
+        utimesSync(a, kept.atime, kept.mtime);
+      }
     });
 
     it('a scanner running status and log -p itself (and the repository asks for diffs inside submodules)', async () => {

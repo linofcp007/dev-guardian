@@ -8,6 +8,169 @@ version bump.
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-11-29
+
+The garden round, shared with dev-spec-driven 1.43.0 (whose `/spec-garden` runs dev-guardian's checkup, local by
+default): the 3.18 backlog. The weakened-tests and suppressions steps read a file git judges binary as text, a UTF-16
+file decoded as well as the way 3.18.0 read it, and the code after a comment that ends on its line; the working-tree
+secrets pass reads a file transformed by a repository filter dev-guardian never runs (git-crypt's plaintext) on every
+scan, not on some; a Semgrep finding below a lone carriage return is keyed on its own line; `/guardian-status` says
+its MCP fallback reaches the network, and `/guardian-fix` asks before a re-scan or a suppression. No tool, resource,
+skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Upgrading from 3.18.0
+
+- **git-crypt and other filters of a repository's own configuration: the plaintext is read on every scan.** A file
+  whose `filter` attribute names a driver dev-guardian does not run — the repository's own (`git-crypt unlock`,
+  `git lfs install --local` with no Git LFS of your own); in such a repository, one no configuration defines too — is
+  compared with HEAD by its bytes on disk, so a secret git-crypt keeps is reported from the working tree
+  (`working_tree`) by `scan_secrets`, `security_scan_full`, `review_pr` (head checked out) and `scan_wordpress` on every
+  scan, not on some; `--fail-on high` and `/guardian-release` block until the finding is accepted (`.gitleaksignore`:
+  your call, never dev-guardian's). A Git LFS of your own (a global or system install — Git for Windows' system
+  configuration names one —, its `filter-process` alone included) runs as before, and its files are listed as before.
+  The pass's reason names the repository's filter it did not run.
+- **Two limits of that listing.** A driver your configuration and the repository's both define, with different
+  commands, counts as run: your git wrote the index with the repository's command (the repository's key wins over
+  yours), dev-guardian runs yours, and its files are listed as 3.18.0 listed them — through the stat cache, so such a
+  file can still be read on one run and not on the next. And with `core.autocrlf` (Git for Windows' default), a text
+  file a filter dev-guardian does not run maps, whose bytes differ from HEAD's only by line endings (an nbstripout
+  notebook not re-filtered since checkout), is listed on every scan: a secret committed in it is reported twice — from
+  the history and from the working tree — and `scope: { diff: {} }` reports it where 3.18.0 found no file to scan. In
+  `.guardian/baseline.json` both copies match the same entry.
+- **A file your `.gitattributes` mark `binary` or `-diff` is now read by the weakened-tests and suppressions steps.**
+  A generated bundle in a language the suppressions step reads (`dist/** -diff`, `*.min.js -diff`) can report the
+  directives it copies from its dependencies, at `--fail-on medium`, and a bundle over 2 MiB whose diff holds one is a
+  `coverage_notes` line ("… over 2 MiB or unreadable were not read for suppressions"). It also costs time: the step
+  now diffs such a bundle as text — on dev-guardian's own release ranges a suppressions pass takes 2 to 3.9 times as
+  long, +0.2 to +1.7 s (Changed, below). To leave a committed `dist/` out, list it in `.guardianignore`: the
+  suppressions step skips every path it lists (in `review_pr` and `scan_sast` too); the weakened-tests step reads test
+  files only. dev-guardian's own `mcp/dist/` stays read (no line added).
+- **On the working tree, a file under a lossy `filter` (Git LFS, git-crypt) or `ident` is read as its bytes.** A
+  test file whose base commit already holds the LFS pointer reads every line as added there, its existing skips and
+  focuses included (louder: a finding to answer, never a hidden one). On the index and commit targets the stored file
+  (the pointer) is read, as before.
+- **A Semgrep finding below a lone carriage return in its file** (a CR not followed by LF; CR CR LF line endings too)
+  **is now keyed on its own line: it may be reported as new once.** Every other tool's identities are unchanged.
+- **A test file whose diff git cannot give** (a timeout, a refusal) **now makes `guardian-test-integrity` a gap**
+  (exit 2), the step's other findings kept; it read as an unchanged file before.
+- **A test file over 2 MiB is now named in the weakened-tests step's reason** ("… is over 2 MiB: its texts were not
+  compared (no assertion count)"), where 3.18.0 said nothing; the bound itself is 3.18.0's (on the index and commit
+  targets, 2 Mi characters of the file's UTF-8 reading; on the working tree, 2 MiB of bytes).
+- **A `working-tree-encoding=UTF-16LE` test file with no byte-order mark is still read as its bytes in UTF-8, as in
+  3.18.0**, and can read as "assertions dropped from N to 0" where nothing dropped: dev-guardian never decodes a
+  declared encoding (a change can declare UTF-16 for a UTF-8 file its runner still reads as UTF-8). With its
+  byte-order mark (`working-tree-encoding=UTF-16`, or `UTF-16LE-BOM`) it is read decoded as well, on the working tree
+  beside the same reading as 3.18.0's (next line): the drop can still read there.
+- **A file that starts with a UTF-16 byte-order mark is read decoded and as 3.18.0 read it (its bytes as UTF-8) —
+  and, when the change's new side carries the mark, as its two sides' UTF-8 texts compared line by line — and the
+  weakened-tests and suppressions steps report what any reading finds** (the same finding on the same line once; the
+  suppressions step's reason counts each directive once, as the loudest reading judged it). Nothing 3.18.0 found is
+  lost, in any language, whatever its tools make of the mark (C# and `tsc` decode it, PHP prints the bytes before its
+  open tag and runs the UTF-8 code after them, a shell runs on past it), and a skip or a directive in the UTF-8 code
+  after a mark and a UTF-16 lead line is read. 3.18.0's misreadings stay with it: a UTF-8 test file re-saved in UTF-16
+  (PowerShell 5.1's `Out-File`) reads as "assertions dropped to 0" beside what the decoded reading finds, so does a
+  `working-tree-encoding=UTF-16` test file on the working tree, and one drop the two readings place on two lines is
+  two findings; decoded, a file whose UTF-16 lead spells no assertion reads as dropped to 0 too; in the suppressions
+  step a `working-tree-encoding=UTF-16` file's directive under a reason can read as bare on the working tree. A file
+  re-saved from UTF-16 to UTF-8 reads as unchanged (3.18.0 read nothing on its UTF-16 side) — unless a `diff`
+  attribute makes git read the pair as text: 3.18.0's reading then reads every line of the UTF-8 side as added, its
+  skips and directives included, as 3.18.0 did. The suppressions step reads a file only when git lists it: one in
+  UTF-16 on both sides is not read (git's search cannot match its NUL-interleaved text), as in 3.18.0.
+
+### Changed
+
+- **The working-tree pass names a filter of the repository's own configuration it did not run**
+  (`gitleaks-working-tree`'s reason): "the repository's own filter `<driver>` was not run: the files it transforms are
+  read as on disk" — only a driver with no command of your own configuration on the way in (your `process`, or, with
+  no `process` set, your `clean`, as git chooses): a `git lfs install --local` beside your own Git LFS, or your own
+  `filter-process` beside the repository's clean and smudge, is not named. On a whole-project scan and on
+  `scope: { diff: {} }`.
+- **`/guardian-status` says its MCP fallback is not read-only**: `risk_score` asks CISA KEV and FIRST EPSS about the
+  project's CVEs (at most once a day each while both answer — per CVE, and for the KEV catalog; a failed fetch asks
+  again on the next call; `GUARDIAN_OFFLINE=1` skips it). The CLI screen it prefers makes no request.
+- **`/guardian-fix`: `--verify` and a suppression each run on the user's own yes** — the re-scan may reach the network
+  and run the project's own code, a suppression takes a finding out of every report and gate —, and its `sast`
+  re-scan keeps the `local_only` the original scan recorded, as `create_fix_pr`'s does: a registry run compared with a
+  local-only one read every registry rule's finding as new.
+- **`guardian-test-integrity`: a test file whose diff git cannot give is counted as the 500-file bound counts** — the
+  run stays `ok` with every finding, its reason names the file (three named, the rest counted), the step is a gap.
+- **The two steps' git calls and cost.** The suppressions step: +1 `--numstat` listing on every target (+1 `-G
+  --text` listing per 100 binary-judged files of a read language, only when there are any); on the working tree, +1
+  `ls-files` and one `check-attr` per 100 changed files of a read language. Test-integrity on the working tree: +1
+  `ls-files`, one `check-attr` per 100 changed test files. A change with a file that starts with a UTF-16 mark is
+  judged a second time (3.18.0's reading) and, its new side marked, a third (its UTF-8 sides line by line), with no
+  git call more. The real cost is a committed bundle marked `-diff` in
+  a read language: it is now diffed as text, and on dev-guardian's own release ranges (Linux, git 2.39.5, medians of
+  7, two runs on two loads) a suppressions pass takes 2 to 3.9 times as long, +0.2 to +1.7 s: `v3.17.0..v3.18.0`
+  141–257 → 356–919 ms on a commit (236–465 → 597–1,161 ms on the working tree), `v3.16.1..v3.17.0` 619–1,102 →
+  1,207–2,397 ms (519–838 → 1,259–2,563 ms), this release's own range from `v3.18.0` 153–239 → 540–898 ms (189–325 →
+  699–1,253 ms) — and a 2 MiB note on a range whose bundle diff holds a token. The weakened-tests step moves by ±70 ms
+  there. A change without such a file barely moves (a 20 MB random binary and a 1.9 MB NUL file: 90 → 151 ms on a
+  commit, 121 → 249 ms on the working tree; the weakened-tests step unchanged on a commit, 56 → 86 ms on the working
+  tree). 500 `ident` files from an imported history, unchanged: each worktree pass reads and hashes them, no `git
+  show` — Linux 86 → 151 ms (weakened tests) and 25 → 147 ms (suppressions), Windows about 0.6 → 1.5 s and 0.4 → 1.6 s.
+
+### Fixed
+
+- **The weakened-tests and suppressions steps read every changed file as text, whatever git's attributes make it
+  judge it.** A test file marked `binary` or `-diff` (from the change's `.gitattributes`, the base's, a nested one,
+  `$GIT_DIR/info/attributes` or `core.attributesFile`), a diff driver's `binary = true`, a macro that sets `binary`, or
+  a NUL byte was "Binary files differ": its added `.only` was never read, and the suppressions step never listed such
+  a file at all (it still lists none in UTF-16 on both sides: Upgrading). Measured on git 2.34, 2.39 and 2.56: every
+  source, every target where git applies it.
+  - Test-integrity's per-file diff is `--text` (but where a UTF-16 side's decoded comparison replaces git's lines:
+    there it is 3.18.0's diff, which 3.18.0's reading of the pair judges). The suppressions step adds one `--numstat`
+    listing (no `-G`, no `--text`, no pathspec) that picks the files git reports binary, and only when it finds one, a
+    `-G --text` listing of those paths alone. A directive such a file loses carries only its own file's added
+    directives: a `-diff` file modified so its directive goes no longer makes the same directive added in another file
+    read as moved.
+  - On the working tree, a file git converts on its way in with `ident` or a `filter` (Git LFS) is also read as its
+    bytes, compared with the base and merged by count into git's lines: an edit inside an `$Id:…$` span (which git
+    does not even list, found by `ls-files -s ':(attr:ident)'`) and a line an LFS-like clean hides are read. Such
+    `ident` files are their own bound — at most 500 read a run, a note past it, never one of the step's 500 changed
+    files — and one whose bytes are what git stores, up to a checkout's own `$Id$` and CRLF line ends, is no edit (an
+    imported history's `$Id:` spans from another versioning system: hashed, never shown). `working-tree-encoding` is
+    not read as bytes (git's conversion loses nothing).
+  - A file in UTF-16 with its byte-order mark is read decoded on every target — and as 3.18.0 read it too, every
+    reading's findings reported (Upgrading above), never a list of languages —, and when a side of the change is
+    UTF-16 the two decoded texts are compared in place of git's lines, which are that side's bytes: a C# test file
+    Visual Studio saved in UTF-16 gains `[Ignore]` and is reported once, and a file re-saved from UTF-16 to UTF-8 reads
+    as unchanged, its `[Ignore]` and `#pragma warning disable` already there not reported again (the other way round,
+    3.18.0's "dropped to 0" is reported too; under a `diff` attribute, 3.18.0's lines: Upgrading). UTF-16 is
+    never guessed from NUL bytes: a UTF-8 test file led by a comment of NUL-interleaved text keeps reading as UTF-8,
+    its assertions counted as Node counts them.
+  - A line where git's diff and the text read from disk disagree (a Latin-1 `working-tree-encoding` file's
+    non-ASCII line) is judged by itself — no reason from the lines above — instead of skipped.
+- **A comment that ends on its line no longer hides the code after it** (`guardian-test-integrity`): `/* x */
+  it.only(…)`, a JSDoc line's `* end */ it.only(…)`, a leading `*/`, and each piece after a lone carriage return,
+  U+2028, U+2029 or NEL were never read; a `.todo` replacing a test behind such a comment is read too. Each such piece
+  is read as a line of its own in every language: louder wherever the language's own line ends do not include that
+  character — Go and Ruby (none of the four end a comment), Python, the JVM languages and PHP (only a lone carriage
+  return does), JavaScript (NEL does not). A fixture line inside a template string is read as code, after a closed
+  comment too (`/* fixture */ it.only(…)` in a linter rule's test reads as a focus; no such finding in 4,434 real test
+  files measured). The assertion count keeps reading comment lines as comments.
+- **A Semgrep finding keyed on the wrong line.** Semgrep numbers lines by LF alone; the identity split every file on
+  CR too, so a Semgrep finding on or below a lone CR was keyed on another line's text. Semgrep alone moves to the LF
+  split (measured: Bandit and Roslyn count the CR and keep today's), marked so no new key equals an old one.
+- **`scan_secrets`, `security_scan_full`, `review_pr` (head checked out), `scan_wordpress` and `init_project` read a
+  file transformed by a filter dev-guardian never runs (one whose command only the repository's own configuration
+  gives) on every run of the same tree.** The working-tree pass listed it through the index's stat cache, which a
+  `git status`, a `touch`, an editor's save or a fresh clone changes: git-crypt's plaintext was read on one run and
+  not on the next — the same bytes gave skipped / 0, then ok / 1 high. Such a file is now compared with HEAD by its
+  bytes (`git hash-object --no-filters`: no filter of any kind runs, nothing is written; a directory, a submodule or a
+  link it maps is never read or followed). Every other file is listed as in 3.18.0 (git's own diff), and so is a
+  scoped scan of every uncommitted change (`scope: { diff: {} }`), which uses the same listing. The added work, only
+  when the repository's configuration names a filter dev-guardian does not run: one `git ls-files` (git's own
+  attribute lookup) and one `git ls-tree -r`, and one `git hash-object` per command line of the files such a filter
+  maps, which reads each of them; no git call is added otherwise.
+- (maintainers) guardian-review's reader test (`reviewCleanPass.test.ts`) refuses a command line of the skill that is
+  more than one simple command — a pipe, a list, `$(…)`, a backtick, a redirection or a heredoc, a quote, a brace
+  group — whatever its placeholders; none of the skill's 14 live command lines is refused. `devSpecNames.test.ts`
+  checks every dev-guardian name dev-spec-driven's `/spec-garden` backticks — tool, argument, enum value, resource,
+  command, flag, CLI line — against dev-guardian's own (the live row runs where a dev-spec-driven with that command is
+  installed or checked out beside this one); its comment names the shapes it does not read (a one-word name, a call
+  with nested braces or text after it, a name with a dev-spec-driven tool prefix).
+
 ## [3.18.0] - 2026-11-27
 
 The "everything" round, shared with dev-spec-driven 1.42.0: the 3.17 backlog, what other spec-driven and review

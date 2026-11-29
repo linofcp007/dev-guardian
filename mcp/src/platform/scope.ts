@@ -27,7 +27,11 @@
  * one that names no commit is `target_not_found`, never an empty diff, and a
  * ref spelt like an option is only ever a ref. Every listing is `-z` (no path
  * quoting) and `--relative` (paths relative to the PROJECT, which may be a
- * subdirectory of its repository).
+ * subdirectory of its repository). `diff` without `base` or `staged` lists
+ * the tracked files as the working-tree pass does (3.19.0,
+ * `runners/git.ts#trackedChangedFromHead`: git's diff, plus the files a
+ * filter of the repository's own configuration maps, by their bytes); its
+ * `deleted` listing and a staged scope's keep git's own diff.
  *
  * A scoped scan is persisted with `meta.scope` (see `history/scanRoles.ts`
  * `isScopedScan`): it never answers for the project's open findings, never
@@ -40,7 +44,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { entryKindAnywhere, hashProjectFile, projectEntryKind } from './projectFs.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import { changedFiles, git, repoState, resolveCommit, splitNul } from '../runners/git.js';
+import { changedFiles, git, repoState, resolveCommit, splitNul, trackedChangedFromHead, type TrackedChanges } from '../runners/git.js';
 import { listProjectFiles, SCANNED_WALK_EXCLUDE } from '../runners/projectFiles.js';
 import { isGuardianOutput } from './guardianOutput.js';
 import { compileGlob, hasGlobMagic, type GlobMatcher } from './glob.js';
@@ -130,6 +134,13 @@ export interface ResolvedScope {
    */
   notAsStaged: string[];
   /**
+   * `diff` without `base` or `staged`: the filter keys of the repository's
+   * own configuration the listing ran nothing for
+   * (`runners/git.ts#TrackedChanges.filtersNotRun` — the files those drivers
+   * map were compared with HEAD as they are on disk). Empty otherwise.
+   */
+  filtersNotRun: readonly string[];
+  /**
    * The change a diff-reading check compares (`testintegrity/`): from a
    * base commit to the working tree or the index. Null for `paths`, for a
    * `since` date (no single base commit), and before the first commit.
@@ -192,6 +203,7 @@ export async function resolveScope(
   let history: ScopeHistory | null = null;
   let contentFiles: string[];
   let notAsStaged: string[] = [];
+  let filtersNotRun: readonly string[] = [];
   let changes: ScopeChanges | null = null;
   const meta: Record<string, unknown> = {};
 
@@ -202,6 +214,7 @@ export async function resolveScope(
     files = change.files.filter(inPaths);
     contentFiles = change.contentFiles.filter(inPaths);
     notAsStaged = (change.notAsStaged ?? []).filter(inPaths);
+    filtersNotRun = change.filtersNotRun ?? [];
     touched = new Set([...change.touched, ...change.files].filter(inPaths));
     history = change.history;
     changes = change.changes;
@@ -257,7 +270,7 @@ export async function resolveScope(
       )
       .digest('hex'),
   };
-  return { kind, files, member, history, contentFiles, meta: describedMeta, cacheState, excludedByIgnore, notAsStaged, changes };
+  return { kind, files, member, history, contentFiles, meta: describedMeta, cacheState, excludedByIgnore, notAsStaged, filtersNotRun, changes };
 }
 
 // ---- paths ------------------------------------------------------------
@@ -442,6 +455,8 @@ interface ChangeSet {
   history: ScopeHistory | null;
   /** `staged` only: see `ResolvedScope.notAsStaged`. */
   notAsStaged?: string[];
+  /** See `ResolvedScope.filtersNotRun`. */
+  filtersNotRun?: readonly string[];
   /** See `ResolvedScope.changes`. */
   changes: ScopeChanges | null;
   meta: Record<string, unknown>;
@@ -565,6 +580,7 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
   const headSha = hasCommits ? await resolveCommit(projectPath, 'HEAD') : null;
   let tracked: string[];
   let notAsStaged: string[] = [];
+  let filtersNotRun: readonly string[] = [];
   if (diff.staged === true) {
     tracked = hasCommits
       ? await listZ(projectPath, ['diff', '-z', '--name-only', '--relative', '--cached', '--diff-filter=ACMR', '--no-renames', 'HEAD', '--'])
@@ -577,24 +593,25 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
       await listZ(projectPath, ['diff', '-z', '--name-only', '--relative', '--no-renames', '--ignore-submodules=dirty', '--']),
     );
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
+  } else if (hasCommits) {
+    // The working-tree pass's own listing (3.19.0,
+    // `runners/git.ts#trackedChangedFromHead`): `git diff HEAD`, plus the
+    // files a filter of the repository's own configuration maps, compared
+    // with HEAD by their bytes. `--ignore-submodules=dirty` there: git does
+    // not go into a submodule's work tree (where the submodule's own drivers
+    // would run — they are also neutralised, platform/gitSafety.ts); a moved
+    // submodule commit is still listed. Either way only regular files become
+    // targets (`onDisk`).
+    let changed: TrackedChanges;
+    try {
+      changed = await trackedChangedFromHead(projectPath);
+    } catch (e) {
+      throw new ScopeError(e instanceof Error ? e.message : String(e), 'not_a_git_repo');
+    }
+    tracked = changed.files.map(normaliseRelPath);
+    filtersNotRun = changed.filtersNotRun;
   } else {
-    // `--ignore-submodules=dirty`: git does not go into a submodule's work
-    // tree (where the submodule's own drivers would run — they are also
-    // neutralised, platform/gitSafety.ts); a moved submodule commit is still
-    // listed. Either way only regular files become targets (`onDisk`).
-    tracked = hasCommits
-      ? await listZ(projectPath, [
-          'diff',
-          '-z',
-          '--name-only',
-          '--relative',
-          '--diff-filter=d',
-          '--no-renames',
-          '--ignore-submodules=dirty',
-          'HEAD',
-          '--',
-        ])
-      : await listZ(projectPath, ['ls-files', '-z', '--cached']);
+    tracked = await listZ(projectPath, ['ls-files', '-z', '--cached']);
   }
   const extra = includeUntracked ? onDisk(projectPath, await untracked(projectPath), true) : [];
   const files = [...new Set([...onDisk(projectPath, tracked), ...extra])].sort();
@@ -620,6 +637,7 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
     contentFiles: files,
     history: null,
     notAsStaged,
+    filtersNotRun,
     changes:
       hasCommits && headSha !== null
         ? { base: headSha, target: diff.staged === true ? 'index' : 'worktree', untracked: includeUntracked }

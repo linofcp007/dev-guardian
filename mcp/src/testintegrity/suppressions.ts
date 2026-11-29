@@ -1256,6 +1256,13 @@ export interface SuppressionFile {
   path: string;
   added: DiffLine[];
   removed: DiffLine[];
+  /**
+   * Removed lines that carry only this file's own added ones: the lines a reading beyond git's own `-G` listing
+   * brought in (a file git judges binary; the bytes of a file git converts on its way in). Change-wide, a directive
+   * such a reading finds removed would make one added in ANY file read as moved — quieter than before the reading
+   * existed; within its own file it still tells a directive edited in place from a new one.
+   */
+  removedOwn?: DiffLine[];
   /** The file after the change; null when it was not read (its added lines are not judged). */
   after: string | null;
 }
@@ -1370,23 +1377,42 @@ function packageDocOf(lines: readonly LineRead[], raw: readonly string[], firstC
   return { from, to: firstCode };
 }
 
-/** Every finding and count of one change's files (see the module comment). */
-export function detectSuppressions(files: readonly SuppressionFile[]): { findings: Finding[]; counts: SuppressionCounts } {
+/** Each directive `removed` holds, by its text ({@link keyOf}), counted into `into`: each carries one added directive. */
+function countRemoved(removed: readonly DiffLine[], lang: SuppressionLang, into: Map<string, number>): void {
+  for (const r of removed) {
+    const crlf = r.text.endsWith('\r') ? r.text.slice(0, -1) : r.text;
+    // As on the added side: git's diff keeps a byte-order mark on line 1, and it is no part of the line.
+    const text = r.line === 1 ? withoutBom(crlf) : crlf;
+    const lexed = readLine(text, LEXERS[lang], CODE).read;
+    for (const h of hitsOn(text, lexed, lang)) into.set(keyOf(h, text), (into.get(keyOf(h, text)) ?? 0) + 1);
+  }
+}
+
+/** How one reading judged one directive, from the quietest to the loudest. */
+export const DIRECTIVE_OUTCOMES = ['carried', 'reasoned', 'named', 'reported'] as const;
+export type DirectiveOutcome = (typeof DIRECTIVE_OUTCOMES)[number];
+
+/**
+ * A directive's key across readings of one change: its kind, file and line — a finding's own identity (one hit per row
+ * on a line, the kind its row). Two readings of one file count the directive they place on the same line once.
+ */
+const directiveKey = (kind: string, path: string, line: number): string => `${kind}\0${path}\0${String(line)}`;
+
+/** Every finding and count of one change's files (see the module comment), and how each directive was judged. */
+export function detectSuppressions(files: readonly SuppressionFile[]): {
+  findings: Finding[];
+  counts: SuppressionCounts;
+  outcomes: Map<string, DirectiveOutcome>;
+} {
   const counts: SuppressionCounts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings: Finding[] = [];
+  const outcomes = new Map<string, DirectiveOutcome>();
   const read = files.filter((f) => !NOT_TESTS.test(f.path));
   // Every removed directive of the change, by its text: each carries one added directive.
   const carried = new Map<string, number>();
   for (const f of read) {
     const lang = suppressionLanguageOf(f.path);
-    if (lang === null) continue;
-    for (const r of f.removed) {
-      const crlf = r.text.endsWith('\r') ? r.text.slice(0, -1) : r.text;
-      // As on the added side: git's diff keeps a byte-order mark on line 1, and it is no part of the line.
-      const text = r.line === 1 ? withoutBom(crlf) : crlf;
-      const lexed = readLine(text, LEXERS[lang], CODE).read;
-      for (const h of hitsOn(text, lexed, lang)) carried.set(keyOf(h, text), (carried.get(keyOf(h, text)) ?? 0) + 1);
-    }
+    if (lang !== null) countRemoved(f.removed, lang, carried);
   }
   for (const f of read) {
     const lang = suppressionLanguageOf(f.path);
@@ -1403,6 +1429,9 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
     const leadingUntil = firstSubstance(lines, raw);
     const doc = packageDocOf(lines, raw, leadingUntil);
     const testFile = isTestFile(f.path);
+    // The removed directives that carry this file's own added ones only (`removedOwn`), spent before the change's.
+    const own = new Map<string, number>();
+    countRemoved(f.removedOwn ?? [], lang, own);
     for (const a of f.added) {
       const idx = a.line - 1;
       const text = raw[idx];
@@ -1410,20 +1439,33 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
       const crlf = a.text.endsWith('\r') ? a.text.slice(0, -1) : a.text;
       // A byte-order mark is no part of line 1: git's diff keeps it, a read of the working tree drops it.
       const addedText = a.line === 1 ? withoutBom(crlf) : crlf;
-      // The diff and the text disagree on this line: a doubt, not read.
-      if (text === undefined || lexed === undefined || text !== addedText) continue;
-      const hits = hitsOn(text, lexed, lang);
+      // The diff and the text disagree on this line (git read a conversion of the file — a Latin-1 one, say — or it
+      // changed between the two reads): the diff's line is judged by itself, lexed from code as a removed line is,
+      // with no leading scope and no reason from the lines above. Never skipped: the line is what the change adds.
+      const agree = text !== undefined && lexed !== undefined && text === addedText;
+      const lineText = agree ? text : addedText;
+      const lineLexed = agree ? lexed : readLine(addedText, LEXERS[lang], CODE).read;
+      const hits = hitsOn(lineText, lineLexed, lang);
       for (const h of hits) {
-        const what = readHit(h, text, { leading: idx < leadingUntil, packageDoc: doc !== null && idx >= doc.from && idx < doc.to }, testFile);
+        const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
-        const key = keyOf(h, text);
+        const key = keyOf(h, lineText);
+        const directive = directiveKey(kindOf(h.row), f.path, a.line);
+        const mine = own.get(key) ?? 0;
+        if (mine > 0) {
+          own.set(key, mine - 1);
+          counts.carried += 1;
+          outcomes.set(directive, 'carried');
+          continue;
+        }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
           counts.carried += 1;
+          outcomes.set(directive, 'carried');
           continue;
         }
-        const reasoned = sameLineReason(text, lexed, hits, h) || aboveReason(lines, raw, idx, lang);
+        const reasoned = sameLineReason(lineText, lineLexed, hits, h) || (agree && aboveReason(lines, raw, idx, lang));
         const outcome = what.doubt && !reasoned ? 'named' : outcomeOf(h.row.cls, what.names, what.file, reasoned);
         counts.added += 1;
         if (outcome === 'named') counts.named += 1;
@@ -1432,8 +1474,9 @@ export function detectSuppressions(files: readonly SuppressionFile[]): { finding
           counts.reported += 1;
           findings.push(finding(h, f.path, a.line, outcome, what.names, what.file));
         }
+        outcomes.set(directive, outcome === 'named' || outcome === 'reasoned' ? outcome : 'reported');
       }
     }
   }
-  return { findings, counts };
+  return { findings, counts, outcomes };
 }

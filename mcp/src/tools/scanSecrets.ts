@@ -125,7 +125,7 @@ const scanSecrets = makeScanTool({
       // validation as a caller's log_opts before gitleaks hands it to git.
       const history =
         h === null ? null : 'base' in h ? h : { logOpts: (await resolveLogOpts(ctx.projectPath, h.logOpts)) ?? h.logOpts };
-      scope = { kind: 'scoped', history, files: ctx.scope.contentFiles };
+      scope = { kind: 'scoped', history, files: ctx.scope.contentFiles, filtersNotRun: ctx.scope.filtersNotRun };
     }
     // A log_opts that narrows the history (anything but `--all`, which is the
     // whole walk) is a scoped run, recorded as `scope.since` is: its silence

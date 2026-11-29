@@ -16,7 +16,7 @@
 const SAMPLE = 4096;
 
 /** UTF-16 in either byte order: big-endian is swapped to little-endian first. */
-function decodeUtf16(bytes: Uint8Array, order: 'le' | 'be'): string {
+export function decodeUtf16(bytes: Uint8Array, order: 'le' | 'be'): string {
   const even = bytes.length - (bytes.length % 2);
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, even);
   const le = order === 'le' ? buf : Buffer.from(buf).swap16();

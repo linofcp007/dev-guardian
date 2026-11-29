@@ -20,6 +20,11 @@
  *   | a commit range (review)   | exactly that range         | uncommitted files, when asked       |
  *   | a scoped scan             | the scope's range/--since  | exactly the scope's files           |
  *
+ * The uncommitted files are git's diff against HEAD, plus (3.19.0) the files
+ * a filter driver of the repository's own configuration maps, which
+ * dev-guardian never runs, compared with HEAD by their bytes
+ * (`runners/git.ts#trackedChangedFromHead`).
+ *
  * **A scoped scan** (`platform/scope.ts`) reads only what its scope names:
  * `scope.diff.base` / `scope.since` are commit ranges (or `--since=<date>`)
  * for the history pass, and the scope's files — `paths`, or the staged /
@@ -137,6 +142,8 @@ export type SecretScanScope =
       kind: 'scoped';
       history: { base: string; head: string } | { logOpts: string } | null;
       files: readonly string[];
+      /** `ResolvedScope.filtersNotRun`: the working-tree pass names a filter the listing did not run. */
+      filtersNotRun?: readonly string[];
     };
 
 export interface GitleaksScanOptions {
@@ -379,6 +386,30 @@ async function scopedScan(
     none: 'the scope holds no file',
     scanned: (n) => `scope: ${n} file(s) scanned, read from the working tree`,
   });
+  noteFiltersNotRun(result, scope.filtersNotRun ?? []);
+}
+
+/**
+ * The working-tree pass's clause (3.19.0) when a filter driver of the
+ * repository's own configuration ran nothing for the listing
+ * (`runners/git.ts#TrackedChanges.filtersNotRun`: under dev-guardian's
+ * overrides the driver has no command of the user's own on the way in —
+ * `platform/gitSafety.ts#GitSafety.filtersNotRun`): the files it maps were compared
+ * with HEAD, and read, as they are on disk — a git-crypt checkout's plaintext
+ * is then a finding on every scan, which only the user accepts. Only the
+ * `filter.<driver>.*` keys; a submodule's are not this listing's.
+ */
+export function noteFiltersNotRun(result: GitleaksScanResult, keys: readonly string[]): void {
+  const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
+  if (drivers.length === 0) return;
+  const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
+  if (entry === undefined) return;
+  const shown = drivers.slice(0, 6).map((d) => `\`${d}\``).join(', ') + (drivers.length > 6 ? ` and ${drivers.length - 6} more` : '');
+  const note =
+    drivers.length === 1
+      ? `the repository's own filter ${shown} was not run: the files it transforms are read as on disk`
+      : `the repository's own filters ${shown} were not run: the files they transform are read as on disk`;
+  entry.reason = entry.reason !== undefined && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
 
 /** `git rev-list --count <--since=…> HEAD` — `logOpts` is one validated `--since=` option. */
@@ -678,13 +709,17 @@ async function withRemergePaths(projectPath: string, text: string, outFile: stri
  */
 async function workingTreePass(opts: ScanRun, result: GitleaksScanResult, hasCommits: boolean): Promise<void> {
   let files: string[];
+  let filtersNotRun: readonly string[] = [];
   try {
-    files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS);
+    files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
+      filtersNotRun = keys;
+    });
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: 'failed', reason: `working tree: ${message(e)}` });
     return;
   }
   await filesPass(opts, result, files);
+  noteFiltersNotRun(result, filtersNotRun);
 }
 
 /**

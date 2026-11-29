@@ -6,10 +6,15 @@
  * `.only` and a conditional `skipIf` are hard negatives.
  */
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  codeReadings,
   countAssertions,
   detectTestWeakening,
+  isComment,
   isRelevantPath,
   isTestFile,
   TEST_INTEGRITY_TOOL,
@@ -266,5 +271,88 @@ describe('test-script-always-passes', () => {
     expect(rows([{ status: 'added', path: 'apps/web/package.json', added: [], removed: [], before: null, after }])).toEqual([
       'test-script-always-passes apps/web/package.json:4 medium',
     ]);
+  });
+});
+
+// 3.19.0: a line `isComment` calls a comment because it STARTS with one hid the code after a comment that ends on it,
+// and a line break git's diff does not split on (a lone CR, U+2028, U+2029, NEL) ended the comment for the language
+// but not for the reader. `codeReadings` adds those readings to today's and never removes one.
+describe('the code a comment that ends on its line does not hide (codeReadings)', () => {
+  const CR = String.fromCharCode(13);
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+  const NEL = String.fromCharCode(0x85);
+  const one = (path: string, text: string, extra: Partial<ChangedFile> = {}): string[] => rows([addedLines(path, [text], extra)]);
+
+  it('the code after a closed block comment, a JSDoc closer, a leading */: each line is read', () => {
+    expect(one('src/a.test.ts', "/* x */ it.only('a', () => {});")).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', "/* a */ /* b */ it.only('a', () => {});")).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', "/* x */ fit('a', () => {});")).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', " * end */ it.only('a', () => {});")).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', " */ it.only('a', () => {});")).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('tests/test_api.py', '/* x */ @pytest.mark.skip')).toEqual(['test-skipped tests/test_api.py:1 medium']);
+  });
+
+  it('the code after another line break of the language: a lone CR, U+2028, U+2029, NEL', () => {
+    expect(one('src/a.test.ts', `// x${CR}it.only('a', () => {});`)).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', `// x${LS}it.only('a', () => {});`)).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', `// x${PS}it.only('a', () => {});`)).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('tests/test_api.py', `# x${CR}@pytest.mark.skip`)).toEqual(['test-skipped tests/test_api.py:1 medium']);
+    expect(one('Api.Tests/FooTests.cs', `// x${NEL}[Ignore] public void B() {}`)).toEqual(['test-skipped Api.Tests/FooTests.cs:1 medium']);
+    // Louder, stated: a lone CR ends no comment in Go or Ruby, and the piece after it is read all the same.
+    expect(one('pkg/a_test.go', `// x${CR}t.Skip()`)).toEqual(['test-skipped pkg/a_test.go:1 medium']);
+    expect(one('spec/a_spec.rb', `# x${CR}fit 'a' do`)).toEqual(['test-focused spec/a_spec.rb:1 high']);
+  });
+
+  it('a .todo where the change removed a test behind a closed comment', () => {
+    expect(one('src/a.test.ts', "it.todo('a');", { removed: [{ line: 1, text: "/* x */ it('a', () => { expect(1).toBe(1); });" }] })).toEqual([
+      'test-todo-replaced src/a.test.ts:1 medium',
+    ]);
+  });
+
+  it('today reading kept, and the comments still comments', () => {
+    // The line as a whole is code, as before: read, whatever its later piece is.
+    expect(one('src/a.test.ts', `x();${CR}// it.only('a', () => {});`)).toEqual(['test-focused src/a.test.ts:1 high']);
+    expect(one('src/a.test.ts', "const s = '/*'; it.only('a', () => {});")).toEqual(['test-focused src/a.test.ts:1 high']);
+    for (const text of [
+      "/* it.only('a', () => {}) */",
+      " * it.only('a', () => {})",
+      "// it.only('a', () => {});",
+      "/* a */ // it.only('a', () => {});",
+      // A block comment the line opens and does not close: the rest is comment.
+      "/* it.only('a', () => {});",
+      `// x${CR}// it.only('a', () => {});`,
+    ]) {
+      expect(one('src/a.test.ts', text), JSON.stringify(text)).toEqual([]);
+    }
+    expect(one('tests/test_api.py', '# @pytest.mark.skip')).toEqual([]);
+  });
+
+  it('the assertion count keeps the comment rule: an assertion added behind a comment refills no removed one', () => {
+    const before = ['it("a", () => {', '  expect(a).toBe(1);', '  expect(b).toBe(2);', '});'].join('\n');
+    const after = ['it("a", () => {', '  expect(a).toBe(1);', '  /* c */ expect(b).toBe(2);', '});'].join('\n');
+    const f: ChangedFile = {
+      status: 'modified',
+      path: 'src/a.test.ts',
+      added: [{ line: 3, text: '  /* c */ expect(b).toBe(2);' }],
+      removed: [{ line: 3, text: '  expect(b).toBe(2);' }],
+      before,
+      after,
+    };
+    expect(rows([f])).toEqual(['test-assertions-removed src/a.test.ts:3 medium']);
+  });
+
+  it("readings hold today's: every line isComment reads as code is read first, as itself (dev-guardian's own sources)", () => {
+    const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+    const lines = new Set(
+      readdirSync(join(SRC, 'src'), { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile() && e.name.endsWith('.ts'))
+        .flatMap((e) => readFileSync(join(e.parentPath, e.name), 'utf8').split('\n')),
+    );
+    expect(lines.size).toBeGreaterThan(50_000);
+    // isComment has two rules: `#` is a comment in Python, Ruby and PHP only.
+    const lost: string[] = [];
+    for (const t of lines) for (const lang of ['js', 'py'] as const) if (!isComment(t, lang) && codeReadings(t, lang)[0] !== t) lost.push(`${lang}: ${t}`);
+    expect(lost).toEqual([]);
   });
 });

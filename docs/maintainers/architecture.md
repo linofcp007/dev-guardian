@@ -99,7 +99,12 @@ other, and a new rule pack needs a canary (`configs/selftest/README.md`).
 its own `tools_run` name (`history/runNames.ts`):
 
 - `guardian-test-integrity` (`detect.ts`, `gitChanges.ts#runTestIntegrityCheck`): weakened tests. Null when the
-  change touches no test file, `package.json` or Rust source; a change git cannot read is a failed run, a gap.
+  change touches no test file, `package.json` or Rust source; a change git cannot read is a failed run, a gap. A
+  file whose own `-U0` git cannot give (a timeout) is counted as the 500-file bound counts (3.19.0): the run stays
+  `ok` with every finding — the file's texts still compared —, its reason names it, the pass is a gap. The markers
+  read `detect.ts#codeReadings` (3.19.0): the line as `isComment` reads it, plus the code after the comments that
+  close on it and each piece after a lone CR, U+2028, U+2029 or NEL — readings only ever added; `countAssertions`
+  keeps `isComment` (an assertion behind a comment must not refill a removed one's count: two rules, two predicates).
 - `guardian-suppressions` (3.17.0, `suppressions.ts`, `gitChanges.ts#runSuppressionCheck`): the suppressions the
   change adds with no reason. Its own name so a reader of the verdict (dev-spec-driven's finish labels every
   `guardian-test-integrity` finding a weakened test) never takes one for the other. It never gates: no finding is high, a failed listing or
@@ -145,8 +150,69 @@ for a superlinear regex. The cases live under `test/fixtures/` because the pass 
 held a bare `nosemgrep` in a string would be a real Semgrep suppression on dev-guardian's own branches. For the same
 reason the table builds the two directives read on a whole line (gitleaks' allow, Semgrep's blank-led one) instead
 of spelling them, and `suppressions.test.ts` holds every file of `mcp/src` to no token of those rows and no finding.
-A tracked file git diffs as binary or `-diff` — the bundles in `mcp/dist/` (`.gitattributes`) — is never read: `git
-diff -G` does not search it, so it is not listed, and no note says so; an untracked one is read from disk like any.
+A tracked file git judges binary — `binary` / `-diff` from any attributes file, a diff driver's `binary = true`, a NUL
+byte; the bundles in `mcp/dist/` (`.gitattributes`) too — is read (3.19.0). `git diff -G` never searches it, so one
+`--numstat` listing of the range (no `-G`, no `--text`, no pathspec) picks the entries git reports `-\t-` in a read
+language, and only when it found any a `-G --text` listing of those paths alone (`:(literal)`, 100 entries a call)
+gives the ones whose diff holds a token; their `-U0` is `--text`, as test-integrity's always is. git's pickaxe skips a
+pair binary on either side — exactly the pairs `--numstat` reports `-\t-` — so no file is in both listings. Such a
+file's removed lines are its `SuppressionFile.removedOwn`: they carry only its own added directives, spent before the
+change-wide ones. Change-wide, a `-diff` file MODIFIED so its directive goes made the same directive added in any
+other file read as moved (the N2b row of `suppressionsGit.test.ts`, which holds on 3.18.0 and after), while a
+bundle's directive edited in place stays carried in its own file (N3c). On the working tree, a file git converts on
+its way in with a lossy attribute (`gitChanges.ts#LOSSY_ATTRIBUTES`: `ident`, `filter`) is read as its bytes too —
+both passes, one `check-attr -z` per 100 changed files —, the bytes' lines merged by count into git's, the lines only
+the bytes remove in `removedOwn`; an `ident` file git shows unchanged although its bytes changed (an edit inside the
+span: not even listed) is found by `ls-files -s ':(attr:ident)'`, git's own lookup with the id git stores, at most
+500 read a run and a note past it — their own bound, never one of the pass's 500 changed files (an imported
+history's spans filled it: a false gap). Bytes that are the stored blob up to a checkout's own changes (git's smudge
+of `$Id$`, CRLF line ends) are no edit (`storedAs`, the blob id hashed in JS: `hash-object --no-filters` cannot see
+through the checkout). `LOSSY_ATTRIBUTES` is its own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks
+whether a file is what git stores, where any conversion counts): `working-tree-encoding` is not in it — git's
+conversion of it loses nothing, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII lines); the
+same `check-attr` asks for it, only to know that git's lines of such a file are the conversion's. Both passes decode a
+text by its UTF-16 byte-order mark only (`gitChanges.ts#decoded`), blobs read as bytes
+(`gitChanges.ts#GitBytesRunner`: decoded as UTF-8 first, a UTF-16 blob loses its mark) and bounded in 3.18's unit (a
+blob's UTF-8 decoding in code units, the disk in bytes; a file over it named in the reason). Never
+`hooks/textEncoding.ts#decodeText`'s NUL-interleaving guess, right for the secrets hooks (a misguess is louder there)
+and wrong here, where it decides a count a gate compares: a UTF-8 test file led by a NUL-interleaved `//` comment read
+as UTF-16, its assertions the comment's. Never a declared `working-tree-encoding` either (a change can declare UTF-16
+for a UTF-8 file its runner reads as UTF-8). A mark is no proof of what the file's tools read (C# decodes it, PHP prints
+the bytes before its open tag and runs the UTF-8 after them), so a file decoded by it is read twice and its findings are
+both readings': 3.18.0's (the bytes in UTF-8 on both sides, git's lines — 3.18.0's diff, no `--text`, where the decoded
+comparison replaces them, so none for a pair git judges binary; the `--text` diff of a `working-tree-encoding` file,
+git's conversion, or of one whose base was not read; in the suppressions pass only a file 3.18.0's `-G` listing held:
+`Decoded.utf8`, the `asUtf8` sets) and the decoded one, a finding of the same rule, kind, file and line once
+(`gitChanges.ts#beyond`), a reading's assertion count compared with its own other side only. 3.18.0's reading is the
+floor in every language, by construction, never a list of languages; it brings back 3.18.0's false drops too (a UTF-8
+file re-saved in UTF-16, a `working-tree-encoding=UTF-16` file on the working tree). Neither holds the UTF-8 code after a
+mark and a UTF-16 lead line (what PHP and a shell run) in a pair git judges binary, so a file whose AFTER side carries
+the mark is read a third time (3.19.0 fix round 3, the `asUtf8Lines` sets): its two `Decoded.utf8` texts compared line
+by line (`lineChanges`, `numbered` for a file new to git), no git call — lines only in test integrity (its texts are
+`asUtf8`'s, counted there: a second count would place 3.18.0's `:-` drop on line 1 too), in the suppressions pass where
+the base was read early, the lines it removes own-only. Never for a mark on the base alone: a re-save from UTF-16 to
+UTF-8 would read every line of its UTF-8 side as added. The suppressions reason counts each directive once across the
+readings (`gitChanges.ts#mergedCounts`): its key the finding's own identity (kind, file, line), its outcome the loudest
+reading's (reported, a rule named, a reason, carried); `files` and `unread` are the decoded reading's, every other
+reading reading a subset of its files. For a pair with a UTF-16 side git does not convert,
+git's lines are that side's bytes: the decoded texts' `lineChanges` replace them (removed lines at line 1, own-only in
+the suppressions pass, which reads a candidate's texts early only when git's diff shows line 1 changed with a U+FFFD —
+a mark's two bytes to UTF-8). A line where git's diff and the text disagree is judged by itself (lexed from code, no
+leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
+to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
+untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
+two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,
+which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes; a driver is
+not run, decided per driver in git's order, when it has neither a `process` of the user's own nor, with no `process`
+set anywhere, a `clean` of the user's own: `platform/gitSafety.ts#GitSafety.filtersNotRun`); M4 of the 3.19
+round, cut, reopens with a listing of the whole tree by content, which must first answer the four findings that
+reverted 3.19.0's temporary-index design (the helper's comment lists them).
+
+A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
+`fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below
+a lone CR is keyed on the LF split's line, marked `text-lf` only where that text differs from the universal split's —
+no key computed so equals one computed the old way. Every other tool keeps the universal split (measured for Bandit
+and Roslyn); a tool joins the table only once measured.
 
 A row's scope says when a directive covers the whole file. Beyond `file`, the leading forms are certain by syntax
 only before the file's first code: `leading` (mypy's `# type: ignore`), `leading-only` (`@ts-nocheck`),

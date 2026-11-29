@@ -27,8 +27,8 @@ Load the `guardian-bugfix` skill (Skill tool, `dev-guardian:guardian-bugfix`) an
 ## `<fingerprint>` — fix one finding
 
 1. `suggest_fix { project_path: "<project>", finding_fingerprint: "<fingerprint>", context_lines: 30 }` returns the snippet, the surrounding code, the rule's metadata and prior suppressions of the same rule. It never calls an LLM — you write the patch from it.
-2. Propose the patch with the reasoning, apply it after approval, then run `--verify` on that fingerprint.
-3. A false positive is not fixed, it is suppressed: `suppress_finding { finding_fingerprint: "<fingerprint>", reason: "<why>" }`, with `expires_at` for a temporary snooze.
+2. Propose the patch with the reasoning and apply it after approval. Then `--verify` that fingerprint, on its own yes: its re-scan runs the scanner fresh (see `--verify`).
+3. A false positive is not fixed, it is suppressed — on the user's own yes for that suppression, never a batch's: it takes the finding out of every report and gate. `suppress_finding { finding_fingerprint: "<fingerprint>", reason: "<why>" }`, with `expires_at` for a temporary snooze.
 
 ## `--pr` — scanner-produced fixes as pull requests
 
@@ -40,12 +40,14 @@ Load the `guardian-bugfix` skill (Skill tool, `dev-guardian:guardian-bugfix`) an
 
 ## `--verify` — prove the fix
 
+Ask before the re-scan, its own yes: it runs the scanner fresh over the whole project, which may reach the network (the Semgrep registry, Trivy's database, npm / PyPI / NuGet) and run the project's own code (its ESLint, a .NET restore / build, pip-audit's virtualenv). Say which before asking.
+
 1. Identify the finding(s): the fingerprint, or the description matched against `guardian://findings/open`. Note the scan type that reported each one.
 2. Re-run the tool that found it, fresh, over the whole project (a scoped scan can never become a baseline):
 
    | Scan type | Re-run |
    | --- | --- |
-   | `sast` | `scan_sast { project_path: "<project>", force: true }` |
+   | `sast` | `scan_sast { project_path: "<project>", local_only: <as the original>, force: true }` |
    | `bugs` | `bug_hunt { project_path: "<project>", force: true }` |
    | `secrets` | `scan_secrets { project_path: "<project>", force: true }` |
    | `deps` | `scan_deps { project_path: "<project>", force: true }` |
@@ -56,6 +58,8 @@ Load the `guardian-bugfix` skill (Skill tool, `dev-guardian:guardian-bugfix`) an
    | `wordpress` | `scan_wordpress { project_path: "<project>", force: true }` |
    | `wp_vuln_check_source` | `wp_vuln_check { mode: "source", project_path: "<install root>", force: true }` |
    | `security_full` | `security_scan_full { project_path: "<project>", force: true }` |
+
+   `scan_sast` keeps the `local_only` the original scan recorded — its `meta.local_only`, read from `guardian://scans/{scan_id}` with the finding's own `scan_id` (absent: `false`) —, as `create_fix_pr` re-scans: a registry run compared with a local-only one reads every registry rule's finding as new.
 
    `scan_containers` must be re-run with the same `dockerfile_path` and/or `image` the original scan used (pass only the ones it had) — a different target is a different scan, and its silence says nothing about the original finding.
 

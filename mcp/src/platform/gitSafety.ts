@@ -96,6 +96,24 @@ export interface GitSafety {
    * caller to name. Sorted, unique.
    */
   readonly notApplied: readonly string[];
+  /**
+   * Of {@link notApplied}, the `filter.<driver>.clean|smudge|process` keys of
+   * the repository the caller named (never a submodule's) whose driver runs
+   * nothing here — decided per driver, as git decides: under these overrides
+   * the driver has no command on the way in, neither a `process` of the
+   * user's own (which wins over any `clean`) nor, with no `process` set
+   * anywhere, a `clean` of the user's own (an empty value is none). Sorted,
+   * unique; absent when there is none.
+   */
+  readonly filtersNotRun?: readonly string[];
+  /**
+   * The filter drivers a git run with this environment does run, for the
+   * repository the caller named (never a submodule's): every driver its
+   * configuration, the user's included, defines, but those of
+   * {@link filtersNotRun}. A `filter` attribute naming any other driver —
+   * one defined nowhere too — is passed through. Sorted; absent when none.
+   */
+  readonly filtersRun?: readonly string[];
   /** Why git must not run here, or null. */
   readonly refused: string | null;
 }
@@ -379,7 +397,10 @@ function shellQuote(s: string): string {
 }
 
 /** The overrides one repository's listing calls for. */
-function neutraliseListing(entries: readonly Entry[], env: NodeJS.ProcessEnv): Omit<GitSafety, 'refused'> & { probeSeen: boolean } {
+function neutraliseListing(
+  entries: readonly Entry[],
+  env: NodeJS.ProcessEnv,
+): Omit<GitSafety, 'refused' | 'filtersNotRun' | 'filtersRun'> & { probeSeen: boolean; filtersNotRun: string[]; filtersDefined: string[] } {
   const trusted = entries.filter((e) => TRUSTED_SCOPES.has(e.scope));
   const untrusted = entries.filter((e) => !TRUSTED_SCOPES.has(e.scope) && e.key !== PROBE_KEY);
   const probeSeen = entries.some((e) => e.scope === 'command' && e.key === PROBE_KEY);
@@ -387,6 +408,9 @@ function neutraliseListing(entries: readonly Entry[], env: NodeJS.ProcessEnv): O
   const vars: Record<string, string> = {};
   const notApplied = new Set<string>();
   const drivers = new Set<string>();
+  /** Every `filter.<driver>.clean|smudge|process` key of the repository's, with its driver. */
+  const filterKeys: [key: string, driver: string][] = [];
+  const notRunKeys = new Set<string>();
   const extraHeaders = new Set<string>();
   let credentials = false;
   const trustedValue = (key: string): string | null => {
@@ -434,9 +458,32 @@ function neutraliseListing(entries: readonly Entry[], env: NodeJS.ProcessEnv): O
     const value = mine ?? neutralValue(key, env);
     config.push([key, value]);
     const filter = FILTER_KEY.exec(key);
-    if (filter?.[1] !== undefined && mine === null) drivers.add(filter[1]);
+    if (filter?.[1] !== undefined) {
+      filterKeys.push([key, filter[1]]);
+      if (mine === null) drivers.add(filter[1]);
+    }
   }
   for (const driver of drivers) config.push([`filter.${driver}.required`, 'false']);
+  // Not run is decided per driver, as git decides (convert.c#apply_filter): a `process` set anywhere wins over
+  // `clean` and runs only when it is not empty; with no `process` at all, a `clean` that is not empty runs. Under the
+  // overrides above each is the user's own value, or empty where only the repository sets it — so the user's
+  // `process` runs whatever the repository's clean / smudge say, and the repository's empty-made `process` blocks the
+  // user's `clean`. Every repository key of a driver that runs nothing is named.
+  const applied = (driver: string, name: 'clean' | 'process'): string | null => {
+    const key = `filter.${driver}.${name}`;
+    return trustedValue(key) ?? (untrusted.some((e) => e.key === key) ? '' : null);
+  };
+  const runs = (driver: string): boolean => {
+    const process = applied(driver, 'process');
+    return process !== null ? process !== '' : (applied(driver, 'clean') ?? '') !== '';
+  };
+  for (const [key, driver] of filterKeys) if (!runs(driver)) notRunKeys.add(key);
+  // Every driver a scope defines, the user's own and the repository's (those passed through above among them).
+  const filtersDefined = new Set<string>();
+  for (const { key } of entries) {
+    const driver = FILTER_KEY.exec(key)?.[1];
+    if (driver !== undefined) filtersDefined.add(driver);
+  }
   for (const key of extraHeaders) {
     // An empty value resets the list — under the repository's OWN key: git
     // keeps the most specific match per URL, so a generic reset loses to a
@@ -456,7 +503,14 @@ function neutraliseListing(entries: readonly Entry[], env: NodeJS.ProcessEnv): O
       if (CREDENTIAL_HELPER.test(e.key) && e.value !== null) config.push([e.key, e.value]);
     }
   }
-  return { config, vars, notApplied: [...notApplied].sort(), probeSeen };
+  return {
+    config,
+    vars,
+    notApplied: [...notApplied].sort(),
+    probeSeen,
+    filtersNotRun: [...notRunKeys].sort(),
+    filtersDefined: [...filtersDefined].sort(),
+  };
 }
 
 /** One directory's reading of its repository configuration. */
@@ -540,6 +594,8 @@ function combine(probes: readonly ReadDir[], env: NodeJS.ProcessEnv, platform: N
   const config: ConfigPair[] = [...base.config];
   const vars: Record<string, string> = { ...base.vars };
   const notApplied = new Set<string>();
+  const filtersNotRun = new Set<string>();
+  const filtersRun = new Set<string>();
   const refusals: string[] = [];
   // A pair another repository's reading already added is not added again;
   // within one reading, every pair stands (an empty reset and a replay of the
@@ -574,11 +630,19 @@ function combine(probes: readonly ReadDir[], env: NodeJS.ProcessEnv, platform: N
     }
     Object.assign(vars, n.vars);
     for (const k of n.notApplied) notApplied.add(submodule === undefined ? k : `${k} (submodule ${submodule})`);
+    // A submodule's drivers are its own repository's: a `filter` attribute of the named one never reaches them.
+    if (submodule !== undefined) continue;
+    for (const k of n.filtersNotRun) filtersNotRun.add(k);
+    for (const d of n.filtersDefined) filtersRun.add(d);
   }
+  // Run: defined, and passed through in none of the named repositories.
+  for (const k of filtersNotRun) filtersRun.delete(FILTER_KEY.exec(k)?.[1] ?? '');
   return {
     config,
     vars,
     notApplied: [...notApplied].sort(),
+    ...(filtersNotRun.size > 0 ? { filtersNotRun: [...filtersNotRun].sort() } : {}),
+    ...(filtersRun.size > 0 ? { filtersRun: [...filtersRun].sort() } : {}),
     refused: refusals.length > 0 ? [...new Set(refusals)].join('; ') : null,
   };
 }
@@ -1020,6 +1084,18 @@ export interface GitExecResult<T> {
   failure: { code: GitFailureCode; message: string } | null;
   /** The repository configuration keys this run overrode ({@link GitSafety.notApplied}). */
   notApplied: readonly string[];
+  /** {@link GitSafety.filtersNotRun}, absent when there is none. */
+  filtersNotRun?: readonly string[];
+  /** {@link GitSafety.filtersRun}, absent when there is none. */
+  filtersRun?: readonly string[];
+}
+
+/** A run's {@link GitExecResult.filtersNotRun} and {@link GitExecResult.filtersRun}, from its safety. */
+function filterFields(safety: GitSafety): Pick<GitExecResult<unknown>, 'filtersNotRun' | 'filtersRun'> {
+  return {
+    ...(safety.filtersNotRun !== undefined ? { filtersNotRun: safety.filtersNotRun } : {}),
+    ...(safety.filtersRun !== undefined ? { filtersRun: safety.filtersRun } : {}),
+  };
 }
 
 const DEFAULT_MAX_BUFFER = 100_000_000;
@@ -1048,6 +1124,7 @@ export async function execGitBuffer(dir: string, args: readonly string[], opts: 
     stderr: r.stderr.toString('utf8'),
     failure: r.error === undefined ? null : execFailure(r.error, timeoutMs, maxBuffer),
     notApplied: safety.notApplied,
+    ...filterFields(safety),
   };
 }
 
@@ -1087,6 +1164,7 @@ export function execGitSync(dir: string, args: readonly string[], opts: GitExecO
     stderr: typeof r.stderr === 'string' ? r.stderr : '',
     failure: r.error === undefined ? null : execFailure(r.error, timeoutMs, maxBuffer),
     notApplied: safety.notApplied,
+    ...filterFields(safety),
   };
 }
 
