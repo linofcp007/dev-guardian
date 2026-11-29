@@ -11,7 +11,9 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { resolveScope } from '../../src/platform/scope.js';
+import { git as realGit, type GitResult } from '../../src/runners/git.js';
 import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
+import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -219,6 +221,90 @@ describe('readChangeSet and the -U0 reader', () => {
     weaken(dir);
     const read = await readChangeSet(dir, git(dir, 'rev-parse', 'main'), { kind: 'worktree', untracked: false }, (p) => p.startsWith('tests/'));
     expect(read.changes.map((c) => c.path)).toEqual(['tests/test_api.py']);
+  });
+});
+
+// 3.19.0: the attribute class. A test file git judges binary — a `binary` or `-diff` attribute from any attributes
+// file, a diff driver's `binary = true`, a macro that sets `binary`, a NUL byte — was "Binary files differ": no line
+// of it read, its `.only` silent. Every row's git is isolated (test/helpers/attributeRepos.ts). On the commit target
+// git reads the CHECKED-OUT tree's attributes (main's here), so the change's own and a nested file hide nothing
+// there: those rows hold on 3.18.0 too; every other one fails on it.
+describe('the attribute class (3.19.0): every changed test file is read as text', () => {
+  const T_BASE = "it('a', () => { expect(1).toBe(1); });\n";
+  const T_ADD = "it.only('n', () => { expect(2).toBe(2); });\n";
+  const NUL = String.fromCharCode(0);
+  const FOCUS = ['test-focused src/a.test.ts:2'];
+  const onAll = <T>(v: T): Record<AttrTarget, T> => ({ worktree: v, index: v, commit: v });
+  interface Row {
+    id: string;
+    line: string;
+    source: AttrSource;
+    config?: [string, string];
+  }
+  const ROWS: Row[] = [
+    ...ATTR_SOURCES.map((source): Row => ({ id: 'binary', line: '*.ts binary\n', source })),
+    ...(
+      [
+        { id: '-diff', line: '*.ts -diff\n' },
+        { id: 'a diff driver whose binary = true', line: '*.ts diff=drv\n', config: ['diff.drv.binary', 'true'] },
+        { id: 'a macro that sets binary', line: '[attr]hide binary\n*.ts hide\n' },
+      ] as Array<Omit<Row, 'source'>>
+    ).flatMap((a) => (['change', 'info'] as const).map((source): Row => ({ ...a, source }))),
+  ];
+  it.each(ROWS)('$id from $source: the focus is read on every target', async (r) => {
+    const got = await inIsolatedRepo(async (row) => {
+      if (r.config !== undefined) row.sh('config', ...r.config);
+      attributedChange(row, r.source, r.line, [{ path: 'src/a.test.ts', base: T_BASE, next: T_BASE + T_ADD }]);
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    expect(got).toEqual(onAll(FOCUS));
+  });
+
+  it('a NUL byte in the file, no attribute: the focus is read on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', `// ${NUL}\n${T_BASE}`);
+      row.branch();
+      row.put('src/a.test.ts', `// ${NUL}\n${T_BASE}${T_ADD}`);
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+    expect(got).toEqual(onAll(['test-focused src/a.test.ts:3']));
+  });
+});
+
+// 3.19.0: a test file's diff git could not give (a timeout, a refusal, an output over the cap) read as no change,
+// `ok`, with no word of it. Counted as the 500-file bound counts: the run keeps every finding, its reason names the
+// file, the pass is a gap.
+describe('a diff git could not give (3.19.0): counted, a gap, every finding kept', () => {
+  const failing = (paths: readonly string[]) => async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+    args.includes('-U0') && paths.some((p) => args.includes(p)) ? { exitCode: 124, stdout: '', stderr: 'git was stopped after 60000 ms\n' } : realGit(cwd, args);
+
+  it("a.test.ts's diff fails: b.test.ts's focus is still reported, a.test.ts's texts still compared, the gap set", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', "it('a', () => { expect(1).toBe(1); expect(2).toBe(2); });\n");
+      row.put('src/b.test.ts', "it('b', () => { expect(1).toBe(1); });\n");
+      row.branch();
+      row.put('src/a.test.ts', "it('a', () => { expect(1).toBe(1); });\n");
+      row.put('src/b.test.ts', "it.only('b', () => { expect(1).toBe(1); });\n");
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failing(['src/a.test.ts']) });
+    });
+    expect(rows(r?.findings ?? [])).toEqual(['test-assertions-removed src/a.test.ts:- medium', 'test-focused src/b.test.ts:1 high']);
+    expect(r?.toolRun.status).toBe('ok');
+    expect(r?.toolRun.reason).toContain('git diff could not read src/a.test.ts: git was stopped after 60000 ms');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+
+  it('past three such files the reason names three and counts the rest', async () => {
+    const names = ['a', 'b', 'c', 'd'].map((n) => `src/${n}.test.ts`);
+    const r = await inIsolatedRepo(async (row) => {
+      for (const p of names) row.put(p, "it('x', () => {});\n");
+      row.branch();
+      for (const p of names) row.put(p, "it('x', () => { expect(1).toBe(1); });\n");
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failing(names) });
+    });
+    const reason = r?.toolRun.reason ?? '';
+    expect(names.filter((p) => reason.includes(`git diff could not read ${p}:`))).toHaveLength(3);
+    expect(reason).toContain('git diff could not read 1 more changed test file(s)');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
   });
 });
 

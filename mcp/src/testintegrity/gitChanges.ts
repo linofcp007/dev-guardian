@@ -126,44 +126,56 @@ interface ChangeSetRead {
   skipped: number;
   /** What the read left out, said in the run's reason. */
   notes: string[];
+  /** Relevant files whose diff git could not give (a timeout, a refusal): their lines were not read — a gap. */
+  unread: string[];
 }
+
+/** How many of the files whose diff git could not give the reason names; the rest are counted. */
+const UNREAD_NAMED = 3;
 
 /**
  * The change set from `base` (a commit id) to `target`, its relevant files
  * read. `member`, when given, keeps only the paths a scope covers. Throws
- * with git's message when the listing fails.
+ * with git's message when the listing fails. Every file's diff is read as
+ * text (`--text`), whatever git's attributes or a NUL byte make it judge the
+ * file: a test file marked `binary` or `-diff` from any attributes file was
+ * "Binary files differ", no line of it read. A file whose diff git cannot
+ * give is counted (`unread`), its texts still compared; `run`: a test's
+ * runner.
  */
 export async function readChangeSet(
   cwd: string,
   base: string,
   target: ChangeTarget,
   member?: (path: string) => boolean,
+  run: GitRunner = git,
 ): Promise<ChangeSetRead> {
-  const r = await git(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', ...diffRange(base, target), '--']);
+  const r = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', ...diffRange(base, target), '--']);
   if (r.exitCode !== 0) {
-    throw new Error(`git diff could not list the changes: ${r.stderr.split(/\r?\n/).find((l) => l.trim() !== '') ?? `exit ${r.exitCode}`}`);
+    throw new Error(`git diff could not list the changes: ${firstLineOf(r)}`);
   }
   const listed: Listed[] = parseNameStatus(r.stdout);
   if (target.kind === 'worktree' && target.untracked) {
-    const u = await git(cwd, ['ls-files', '-z', '--others', '--exclude-standard']);
+    const u = await run(cwd, ['ls-files', '-z', '--others', '--exclude-standard']);
     if (u.exitCode === 0) for (const path of splitNul(u.stdout)) listed.push({ status: 'added', path, untracked: true });
   }
   const notes: string[] = [];
   if (target.kind === 'worktree' && target.untracked) {
-    const cut = await pairUntrackedMoves(cwd, base, listed);
+    const cut = await pairUntrackedMoves(cwd, base, listed, run);
     if (cut !== null) notes.push(cut);
   }
   const relevant = listed.filter(
     (l) => (isRelevantPath(l.path) || (l.oldPath !== undefined && isRelevantPath(l.oldPath))) && (member === undefined || member(l.path) || (l.oldPath !== undefined && member(l.oldPath))),
   );
   const changes: ChangedFile[] = [];
+  const unread: string[] = [];
   for (const l of relevant.slice(0, MAX_FILES)) {
-    const before = l.status === 'added' ? null : await showAt(cwd, base, l.oldPath ?? l.path);
+    const before = l.status === 'added' ? null : await showAt(cwd, base, l.oldPath ?? l.path, run);
     if (l.status === 'deleted') {
       changes.push({ status: 'deleted', path: l.path, added: [], removed: [], before, after: null });
       continue;
     }
-    const after = await textAfter(cwd, target, l.path);
+    const after = await textAfter(cwd, target, l.path, run);
     let lines: { added: DiffLine[]; removed: DiffLine[] };
     if (l.untracked === true && after !== null) {
       // Untracked: in no diff. Every line is new — or, for a file moved from a
@@ -171,7 +183,9 @@ export async function readChangeSet(
       lines = l.oldPath !== undefined && before !== null ? lineChanges(before, after) : { added: numbered(after), removed: [] };
     } else {
       const paths = l.oldPath !== undefined ? [l.oldPath, l.path] : [l.path];
-      const d = await git(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--relative', ...diffRange(base, target), '--', ...paths]);
+      const d = await run(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-M', '--relative', ...diffRange(base, target), '--', ...paths]);
+      // A diff git could not give is no empty change: counted, a gap — the texts are still compared below.
+      if (d.exitCode !== 0) unread.push(`git diff could not read ${l.path}: ${firstLineOf(d)}`);
       lines = d.exitCode === 0 ? parseUnifiedZero(d.stdout) : { added: [], removed: [] };
     }
     changes.push({
@@ -183,7 +197,7 @@ export async function readChangeSet(
       after,
     });
   }
-  return { changes, skipped: Math.max(0, relevant.length - MAX_FILES), notes };
+  return { changes, skipped: Math.max(0, relevant.length - MAX_FILES), notes, unread };
 }
 
 /** Every line of `text`, numbered from 1. */
@@ -332,13 +346,13 @@ export function pairMoves(
  * becomes one `renamed` entry, in place of both. At most {@link MAX_FILES}
  * of each side are read. Returns the note to give when the pairing was cut.
  */
-async function pairUntrackedMoves(cwd: string, base: string, listed: Listed[]): Promise<string | null> {
+async function pairUntrackedMoves(cwd: string, base: string, listed: Listed[], run: GitRunner): Promise<string | null> {
   const deleted = listed.filter((l) => l.status === 'deleted' && isRelevantPath(l.path)).slice(0, MAX_FILES);
   const fresh = listed.filter((l) => l.untracked === true && isRelevantPath(l.path)).slice(0, MAX_FILES);
   if (deleted.length === 0 || fresh.length === 0) return null;
   const oldTexts = new Map<string, string>();
   for (const d of deleted) {
-    const text = await showAt(cwd, base, d.path);
+    const text = await showAt(cwd, base, d.path, run);
     if (text !== null) oldTexts.set(d.path, text);
   }
   const freshTexts: Array<{ path: string; text: string }> = [];
@@ -377,19 +391,23 @@ interface TestIntegrityResult {
  * does not apply. When the two share no history git can see (a shallow clone
  * that fetched the base alone) the run is `skipped` with the reason, never
  * judged against the base's tip, and no gap. A base that names no commit, or
- * a change set git cannot list, is a failed run, never a clean one.
+ * a change set git cannot list, is a failed run, never a clean one. A file
+ * whose diff git cannot give is counted as the {@link MAX_FILES} bound counts
+ * the files past it: the run stays `ok` with every finding, its reason names
+ * the file, and the pass is a gap. `git`: a test's runner.
  */
 export async function runTestIntegrityCheck(
   cwd: string,
-  opts: { base: string; head?: string; target: ChangeTarget; member?: (path: string) => boolean; label?: string },
+  opts: { base: string; head?: string; target: ChangeTarget; member?: (path: string) => boolean; label?: string; git?: GitRunner },
 ): Promise<TestIntegrityResult | null> {
+  const run = opts.git ?? git;
   const fail = (reason: string): TestIntegrityResult => ({
     toolRun: { name: TEST_INTEGRITY_TOOL, status: 'failed', reason },
     missing: [TEST_INTEGRITY_TOOL],
     findings: [],
   });
   const label = opts.label ?? opts.base;
-  const from = await mergeBase(cwd, opts.base, opts.head ?? 'HEAD');
+  const from = await mergeBase(cwd, opts.base, opts.head ?? 'HEAD', run);
   if (from === null) {
     if ((await resolveCommit(cwd, opts.base)) === null) return fail(`${label} names no commit: the change could not be read`);
     // A shallow clone that fetched the base alone: compared with the base's
@@ -408,7 +426,7 @@ export async function runTestIntegrityCheck(
   }
   let read: ChangeSetRead;
   try {
-    read = await readChangeSet(cwd, from, opts.target, opts.member);
+    read = await readChangeSet(cwd, from, opts.target, opts.member, run);
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }
@@ -416,9 +434,12 @@ export async function runTestIntegrityCheck(
   const findings = detectTestWeakening(read.changes);
   const where =
     opts.target.kind === 'index' ? 'the staged changes' : opts.target.kind === 'commit' ? opts.target.sha.slice(0, 12) : 'the working tree';
+  const unreadMore = read.unread.length - UNREAD_NAMED;
   const notes = [
     ...read.notes,
     ...(read.skipped > 0 ? [`${read.skipped} more changed test file(s) past the first ${MAX_FILES} were not read`] : []),
+    ...read.unread.slice(0, UNREAD_NAMED),
+    ...(unreadMore > 0 ? [`git diff could not read ${unreadMore} more changed test file(s)`] : []),
   ];
   return {
     toolRun: {
@@ -426,7 +447,7 @@ export async function runTestIntegrityCheck(
       status: 'ok',
       reason: [`compared ${read.changes.length} changed test file(s) and manifest(s) from ${from.slice(0, 12)} to ${where}`, ...notes].join('; '),
     },
-    missing: read.skipped > 0 ? [TEST_INTEGRITY_TOOL] : [],
+    missing: read.skipped > 0 || read.unread.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings,
   };
 }
@@ -446,19 +467,101 @@ interface SuppressionRead {
   notes: string[];
 }
 
-function firstLineOf(r: GitResult): string {
+function firstLineOf(r: Pick<GitResult, 'exitCode' | 'stderr'>): string {
   return r.stderr.split(/\r?\n/).find((l) => l.trim() !== '') ?? `exit ${r.exitCode}`;
+}
+
+/** One entry of a `--numstat -z` listing ({@link parseNumstat}). */
+interface NumstatEntry {
+  /** `-\t-`: git judged the file binary (an attribute from any attributes file, a diff driver's `binary`, a NUL byte). */
+  binary: boolean;
+  path: string;
+  /** A rename's old path. */
+  oldPath?: string;
+}
+
+/**
+ * `--numstat -z` output: `<added>\t<removed>\t<path>\0`, a rename `<added>\t<removed>\t\0<old>\0<new>\0` — the
+ * entries a `--name-status -z` listing of the same range gives (`runners/git.ts#parseNameStatus`), in its order.
+ */
+export function parseNumstat(stdout: string): NumstatEntry[] {
+  const parts = stdout.split('\0');
+  const out: NumstatEntry[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(parts[i] ?? '');
+    if (m === null) continue;
+    const binary = m[1] === '-' && m[2] === '-';
+    if (m[3] === '') {
+      out.push({ binary, oldPath: parts[i + 1] ?? '', path: parts[i + 2] ?? '' });
+      i += 2;
+    } else {
+      out.push({ binary, path: m[3] ?? '' });
+    }
+  }
+  return out;
+}
+
+/** How many entries one `check-attr` or one listing restricted to named paths takes: a bounded command line. */
+const BATCH = 100;
+
+/** A suppressions-pass candidate: a listed change, and whether only a reading beyond git's own listing brought it in. */
+interface SuppressionCandidate extends NameStatusEntry {
+  /** Its removed lines carry only its own added ones ({@link SuppressionFile.removedOwn}). */
+  ownCarry?: true;
+}
+
+/**
+ * The changed files of the pass's languages git judges binary — a `binary` or `-diff` attribute from any
+ * attributes file, a diff driver's `binary`, a NUL byte — which the `-G` listing never searches. One `--numstat`
+ * listing of the range (no `-G`, no `--text`: nothing is diffed as text to find them) picks the entries git reports
+ * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, {@link BATCH}
+ * entries a call) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
+ * Each comes back with `ownCarry`: its removed lines carry only its own added lines, never a directive added in
+ * another file.
+ */
+async function binaryJudged(
+  cwd: string,
+  range: readonly string[],
+  wanted: (p: string) => boolean,
+  run: GitRunner,
+  notes: string[],
+): Promise<SuppressionCandidate[]> {
+  const failed = (r: GitResult, left: string): void => {
+    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
+  };
+  const numstat = await run(cwd, ['diff', '-z', '--numstat', '-M', '--relative', '--no-ext-diff', '--no-textconv', ...range, '--']);
+  if (numstat.exitCode !== 0) {
+    failed(numstat, 'none of them was read');
+    return [];
+  }
+  // Never a path the `-G` listing holds: git's pickaxe skips a pair either side of which it judges binary — exactly
+  // the pairs `--numstat` reports `-\t-` — so the two listings never share one.
+  const picked = parseNumstat(numstat.stdout).filter((e) => e.binary && wanted(e.path));
+  const out: SuppressionCandidate[] = [];
+  for (let i = 0; i < picked.length; i += BATCH) {
+    const specs = picked.slice(i, i + BATCH).flatMap((e) => (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path])).map((p) => `:(literal)${p}`);
+    const asText = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '--text', '-G', PICKAXE_ERE, ...range, '--', ...specs]);
+    if (asText.exitCode !== 0) {
+      failed(asText, i === 0 ? 'none of them was read' : `${picked.length - i} of them were not read`);
+      break;
+    }
+    // Only the picked paths are listed: never one the first listing holds. A deletion adds nothing to judge, and its
+    // removed lines would carry nothing (they are its own): not diffed.
+    for (const e of parseNameStatus(asText.stdout)) if (e.status !== 'deleted') out.push({ ...e, ownCarry: true });
+  }
+  return out;
 }
 
 /**
  * The change's files that may add a suppression: one `git diff -G` listing
  * of the files whose added or removed lines hold a token (`PICKAXE_ERE` —
  * the same work as one `-U0` diff of the range: git diffs every pair once),
- * a deletion included (its removed directives carry the added ones), then
- * one `-U0` diff per candidate and its text after the change — read only
- * when an added line holds a token. Untracked files (a worktree target that
- * asks for them) are read from disk and kept when they hold one. At most
- * `cap` of each are read; past that, a note.
+ * a deletion included (its removed directives carry the added ones), and the
+ * files git judges binary, which `-G` never searches ({@link binaryJudged}),
+ * then one `-U0 --text` diff per candidate and its text after the change —
+ * read only when an added line holds a token. Untracked files (a worktree
+ * target that asks for them) are read from disk and kept when they hold one.
+ * At most `cap` of each are read; past that, a note.
  */
 async function readSuppressionChanges(
   cwd: string,
@@ -472,13 +575,14 @@ async function readSuppressionChanges(
   const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', PICKAXE_ERE, ...range, '--']);
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
   const wanted = (p: string): boolean => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p) && (member === undefined || member(p));
-  const listed = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
-  const files: SuppressionFile[] = [];
+  const listed: SuppressionCandidate[] = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
   const notes: string[] = [];
+  listed.push(...(await binaryJudged(cwd, range, wanted, run, notes)));
+  const files: SuppressionFile[] = [];
   let unread = 0;
   for (const l of listed.slice(0, cap)) {
     const paths = l.oldPath !== undefined ? [l.oldPath, l.path] : [l.path];
-    const d = await run(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--relative', ...range, '--', ...paths]);
+    const d = await run(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-M', '--relative', ...range, '--', ...paths]);
     if (d.exitCode !== 0) {
       unread += 1;
       continue;
@@ -487,7 +591,12 @@ async function readSuppressionChanges(
     // A file whose added lines hold no token adds nothing to judge: its text is not read (its removals still carry).
     const judged = l.status !== 'deleted' && lines.added.some((a) => mayHoldSuppression(a.text));
     const after = judged ? await textAfter(cwd, target, l.path, run) : null;
-    files.push({ path: l.path, added: judged ? lines.added : [], removed: lines.removed, after });
+    files.push({
+      path: l.path,
+      added: judged ? lines.added : [],
+      ...(l.ownCarry === true ? { removed: [], removedOwn: lines.removed } : { removed: lines.removed }),
+      after,
+    });
   }
   if (listed.length > cap) notes.push(`${listed.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
   let fresh = 0;

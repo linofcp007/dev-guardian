@@ -196,6 +196,26 @@ describe('the findings', () => {
     expect(r.counts).toMatchObject({ carried: 1, added: 0, files: 2, unread: 0 });
   });
 
+  // 3.19.0: lines only a reading beyond git's own listing brought in (a file git judges binary, the bytes of a file
+  // git converts) carry their own file's added directives, never another's — and they are spent first, so a
+  // directive edited in place there leaves the change's own carries to the files that moved one.
+  it('removedOwn carries its own file only, and before the change-wide carries', () => {
+    const blanket = byName('ESLint: the whole file, every rule').lines[0] ?? '';
+    const added = (path: string): SuppressionFile => ({ path, added: [{ line: 1, text: blanket }], removed: [], after: `${blanket}\n` });
+    // Its own: carried. Another file's: not.
+    expect(detectSuppressions([{ ...added('dist/a.js'), removedOwn: [{ line: 1, text: blanket }] }]).counts).toMatchObject({ carried: 1, added: 0 });
+    const other = detectSuppressions([{ path: 'dist/a.js', added: [], removed: [], removedOwn: [{ line: 1, text: blanket }], after: null }, added('src/b.ts')]);
+    expect(other.findings.map((f) => f.file_path)).toEqual(['src/b.ts']);
+    // An own edit in place and a move between two text files, together: both carried.
+    const both = detectSuppressions([
+      { ...added('dist/a.js'), removedOwn: [{ line: 1, text: blanket }] },
+      { path: 'src/old.ts', added: [], removed: [{ line: 1, text: blanket }], after: null },
+      added('src/new.ts'),
+    ]);
+    expect(both.findings).toEqual([]);
+    expect(both.counts).toMatchObject({ carried: 2, added: 0 });
+  });
+
   // Review 1 of 3.17.0, R1-DG-D-7: a byte-order mark opening the file is no part of line 1 — git's diff keeps it, a
   // read of the working tree drops it (platform/projectFs.ts), and a grammar anchored at the line's start (C#'s
   // #pragma) misses it. Stripped from line 1 on both sides before they are compared; on any other line it is the

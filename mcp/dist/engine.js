@@ -22271,9 +22271,9 @@ function isScannedTarget(rel2, exclusions) {
 }
 async function sizesOver(root, rels, limit) {
   const out = [];
-  const BATCH2 = 64;
-  for (let i = 0; i < rels.length; i += BATCH2) {
-    const batch = rels.slice(i, i + BATCH2);
+  const BATCH3 = 64;
+  for (let i = 0; i < rels.length; i += BATCH3) {
+    const batch = rels.slice(i, i + BATCH3);
     const sizes = await Promise.all(
       batch.map(async (rel2) => {
         try {
@@ -23487,6 +23487,14 @@ function packageDocOf(lines, raw, firstCode) {
   if (first === void 0 || first.start !== first.marker.length) return null;
   return { from, to: firstCode };
 }
+function countRemoved(removed, lang, into) {
+  for (const r of removed) {
+    const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
+    const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
+    const lexed = readLine(text3, LEXERS[lang], CODE).read;
+    for (const h of hitsOn(text3, lexed, lang)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
+  }
+}
 function detectSuppressions(files) {
   const counts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings = [];
@@ -23494,13 +23502,7 @@ function detectSuppressions(files) {
   const carried = /* @__PURE__ */ new Map();
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
-    if (lang === null) continue;
-    for (const r of f.removed) {
-      const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
-      const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
-      const lexed = readLine(text3, LEXERS[lang], CODE).read;
-      for (const h of hitsOn(text3, lexed, lang)) carried.set(keyOf(h, text3), (carried.get(keyOf(h, text3)) ?? 0) + 1);
-    }
+    if (lang !== null) countRemoved(f.removed, lang, carried);
   }
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
@@ -23517,6 +23519,8 @@ function detectSuppressions(files) {
     const leadingUntil = firstSubstance(lines, raw);
     const doc = packageDocOf(lines, raw, leadingUntil);
     const testFile = isTestFile(f.path);
+    const own2 = /* @__PURE__ */ new Map();
+    countRemoved(f.removedOwn ?? [], lang, own2);
     for (const a of f.added) {
       const idx = a.line - 1;
       const text3 = raw[idx];
@@ -23529,6 +23533,12 @@ function detectSuppressions(files) {
         const what = readHit(h, text3, { leading: idx < leadingUntil, packageDoc: doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
         const key = keyOf(h, text3);
+        const mine = own2.get(key) ?? 0;
+        if (mine > 0) {
+          own2.set(key, mine - 1);
+          counts.carried += 1;
+          continue;
+        }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
@@ -56229,38 +56239,40 @@ async function textAfter(cwd, target, path3, run2 = git) {
   const r = readProjectText(cwd, path3, MAX_TEXT_BYTES);
   return r.status === "ok" ? r.text : null;
 }
-async function readChangeSet(cwd, base2, target, member) {
-  const r = await git(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", ...diffRange(base2, target), "--"]);
+async function readChangeSet(cwd, base2, target, member, run2 = git) {
+  const r = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", ...diffRange(base2, target), "--"]);
   if (r.exitCode !== 0) {
-    throw new Error(`git diff could not list the changes: ${r.stderr.split(/\r?\n/).find((l) => l.trim() !== "") ?? `exit ${r.exitCode}`}`);
+    throw new Error(`git diff could not list the changes: ${firstLineOf(r)}`);
   }
   const listed2 = parseNameStatus(r.stdout);
   if (target.kind === "worktree" && target.untracked) {
-    const u = await git(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]);
+    const u = await run2(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]);
     if (u.exitCode === 0) for (const path3 of splitNul(u.stdout)) listed2.push({ status: "added", path: path3, untracked: true });
   }
   const notes = [];
   if (target.kind === "worktree" && target.untracked) {
-    const cut = await pairUntrackedMoves(cwd, base2, listed2);
+    const cut = await pairUntrackedMoves(cwd, base2, listed2, run2);
     if (cut !== null) notes.push(cut);
   }
   const relevant = listed2.filter(
     (l) => (isRelevantPath(l.path) || l.oldPath !== void 0 && isRelevantPath(l.oldPath)) && (member === void 0 || member(l.path) || l.oldPath !== void 0 && member(l.oldPath))
   );
   const changes = [];
+  const unread = [];
   for (const l of relevant.slice(0, MAX_FILES)) {
-    const before = l.status === "added" ? null : await showAt(cwd, base2, l.oldPath ?? l.path);
+    const before = l.status === "added" ? null : await showAt(cwd, base2, l.oldPath ?? l.path, run2);
     if (l.status === "deleted") {
       changes.push({ status: "deleted", path: l.path, added: [], removed: [], before, after: null });
       continue;
     }
-    const after2 = await textAfter(cwd, target, l.path);
+    const after2 = await textAfter(cwd, target, l.path, run2);
     let lines;
     if (l.untracked === true && after2 !== null) {
       lines = l.oldPath !== void 0 && before !== null ? lineChanges(before, after2) : { added: numbered(after2), removed: [] };
     } else {
       const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
-      const d = await git(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--relative", ...diffRange(base2, target), "--", ...paths]);
+      const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-M", "--relative", ...diffRange(base2, target), "--", ...paths]);
+      if (d.exitCode !== 0) unread.push(`git diff could not read ${l.path}: ${firstLineOf(d)}`);
       lines = d.exitCode === 0 ? parseUnifiedZero(d.stdout) : { added: [], removed: [] };
     }
     changes.push({
@@ -56272,7 +56284,7 @@ async function readChangeSet(cwd, base2, target, member) {
       after: after2
     });
   }
-  return { changes, skipped: Math.max(0, relevant.length - MAX_FILES), notes };
+  return { changes, skipped: Math.max(0, relevant.length - MAX_FILES), notes, unread };
 }
 function numbered(text3) {
   return text3.split(/\r?\n/).map((line, i) => ({ line: i + 1, text: line }));
@@ -56359,13 +56371,13 @@ function pairMoves(oldTexts, fresh) {
   for (const f of news) if (!pairs.has(f.path)) search2(f, old, f.name);
   return { pairs, capped: cut.size };
 }
-async function pairUntrackedMoves(cwd, base2, listed2) {
+async function pairUntrackedMoves(cwd, base2, listed2, run2) {
   const deleted = listed2.filter((l) => l.status === "deleted" && isRelevantPath(l.path)).slice(0, MAX_FILES);
   const fresh = listed2.filter((l) => l.untracked === true && isRelevantPath(l.path)).slice(0, MAX_FILES);
   if (deleted.length === 0 || fresh.length === 0) return null;
   const oldTexts = /* @__PURE__ */ new Map();
   for (const d of deleted) {
-    const text3 = await showAt(cwd, base2, d.path);
+    const text3 = await showAt(cwd, base2, d.path, run2);
     if (text3 !== null) oldTexts.set(d.path, text3);
   }
   const freshTexts = [];
@@ -56388,13 +56400,14 @@ async function pairUntrackedMoves(cwd, base2, listed2) {
   return capped > 0 ? `the search for moved test files stopped after ${MAX_PAIR_COMPARISONS} comparisons: ${capped} untracked file(s) were not compared with every deleted one (a file moved unchanged is still paired)` : null;
 }
 async function runTestIntegrityCheck(cwd, opts) {
+  const run2 = opts.git ?? git;
   const fail6 = (reason) => ({
     toolRun: { name: TEST_INTEGRITY_TOOL, status: "failed", reason },
     missing: [TEST_INTEGRITY_TOOL],
     findings: []
   });
   const label2 = opts.label ?? opts.base;
-  const from = await mergeBase(cwd, opts.base, opts.head ?? "HEAD");
+  const from = await mergeBase(cwd, opts.base, opts.head ?? "HEAD", run2);
   if (from === null) {
     if (await resolveCommit(cwd, opts.base) === null) return fail6(`${label2} names no commit: the change could not be read`);
     return {
@@ -56409,16 +56422,19 @@ async function runTestIntegrityCheck(cwd, opts) {
   }
   let read3;
   try {
-    read3 = await readChangeSet(cwd, from, opts.target, opts.member);
+    read3 = await readChangeSet(cwd, from, opts.target, opts.member, run2);
   } catch (e) {
     return fail6(e instanceof Error ? e.message : String(e));
   }
   if (read3.changes.length === 0) return null;
   const findings = detectTestWeakening(read3.changes);
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
+  const unreadMore = read3.unread.length - UNREAD_NAMED;
   const notes = [
     ...read3.notes,
-    ...read3.skipped > 0 ? [`${read3.skipped} more changed test file(s) past the first ${MAX_FILES} were not read`] : []
+    ...read3.skipped > 0 ? [`${read3.skipped} more changed test file(s) past the first ${MAX_FILES} were not read`] : [],
+    ...read3.unread.slice(0, UNREAD_NAMED),
+    ...unreadMore > 0 ? [`git diff could not read ${unreadMore} more changed test file(s)`] : []
   ];
   return {
     toolRun: {
@@ -56426,12 +56442,50 @@ async function runTestIntegrityCheck(cwd, opts) {
       status: "ok",
       reason: [`compared ${read3.changes.length} changed test file(s) and manifest(s) from ${from.slice(0, 12)} to ${where}`, ...notes].join("; ")
     },
-    missing: read3.skipped > 0 ? [TEST_INTEGRITY_TOOL] : [],
+    missing: read3.skipped > 0 || read3.unread.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings
   };
 }
 function firstLineOf(r) {
   return r.stderr.split(/\r?\n/).find((l) => l.trim() !== "") ?? `exit ${r.exitCode}`;
+}
+function parseNumstat(stdout) {
+  const parts = stdout.split("\0");
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(parts[i] ?? "");
+    if (m === null) continue;
+    const binary = m[1] === "-" && m[2] === "-";
+    if (m[3] === "") {
+      out.push({ binary, oldPath: parts[i + 1] ?? "", path: parts[i + 2] ?? "" });
+      i += 2;
+    } else {
+      out.push({ binary, path: m[3] ?? "" });
+    }
+  }
+  return out;
+}
+async function binaryJudged(cwd, range, wanted, run2, notes) {
+  const failed = (r, left) => {
+    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
+  };
+  const numstat = await run2(cwd, ["diff", "-z", "--numstat", "-M", "--relative", "--no-ext-diff", "--no-textconv", ...range, "--"]);
+  if (numstat.exitCode !== 0) {
+    failed(numstat, "none of them was read");
+    return [];
+  }
+  const picked = parseNumstat(numstat.stdout).filter((e) => e.binary && wanted(e.path));
+  const out = [];
+  for (let i = 0; i < picked.length; i += BATCH2) {
+    const specs = picked.slice(i, i + BATCH2).flatMap((e) => e.oldPath !== void 0 ? [e.oldPath, e.path] : [e.path]).map((p) => `:(literal)${p}`);
+    const asText = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", "--no-textconv", "--text", "-G", PICKAXE_ERE, ...range, "--", ...specs]);
+    if (asText.exitCode !== 0) {
+      failed(asText, i === 0 ? "none of them was read" : `${picked.length - i} of them were not read`);
+      break;
+    }
+    for (const e of parseNameStatus(asText.stdout)) if (e.status !== "deleted") out.push({ ...e, ownCarry: true });
+  }
+  return out;
 }
 async function readSuppressionChanges(cwd, from, target, member, run2, cap) {
   const range = diffRange(from, target);
@@ -56439,12 +56493,13 @@ async function readSuppressionChanges(cwd, from, target, member, run2, cap) {
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
   const wanted = (p) => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p) && (member === void 0 || member(p));
   const listed2 = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || l.oldPath !== void 0 && wanted(l.oldPath));
-  const files = [];
   const notes = [];
+  listed2.push(...await binaryJudged(cwd, range, wanted, run2, notes));
+  const files = [];
   let unread = 0;
   for (const l of listed2.slice(0, cap)) {
     const paths = l.oldPath !== void 0 ? [l.oldPath, l.path] : [l.path];
-    const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--relative", ...range, "--", ...paths]);
+    const d = await run2(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-M", "--relative", ...range, "--", ...paths]);
     if (d.exitCode !== 0) {
       unread += 1;
       continue;
@@ -56452,7 +56507,12 @@ async function readSuppressionChanges(cwd, from, target, member, run2, cap) {
     const lines = parseUnifiedZero(d.stdout);
     const judged = l.status !== "deleted" && lines.added.some((a) => mayHoldSuppression(a.text));
     const after2 = judged ? await textAfter(cwd, target, l.path, run2) : null;
-    files.push({ path: l.path, added: judged ? lines.added : [], removed: lines.removed, after: after2 });
+    files.push({
+      path: l.path,
+      added: judged ? lines.added : [],
+      ...l.ownCarry === true ? { removed: [], removedOwn: lines.removed } : { removed: lines.removed },
+      after: after2
+    });
   }
   if (listed2.length > cap) notes.push(`${listed2.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
   let fresh = 0;
@@ -56518,7 +56578,7 @@ async function runSuppressionCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, MAX_PAIR_COMPARISONS, baseName;
+var MAX_FILES, MAX_TEXT_BYTES, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -56528,8 +56588,10 @@ var init_gitChanges = __esm({
     init_suppressions();
     MAX_FILES = 500;
     MAX_TEXT_BYTES = 2 * 1024 * 1024;
+    UNREAD_NAMED = 3;
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
+    BATCH2 = 100;
   }
 });
 

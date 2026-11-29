@@ -16,9 +16,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { runSuppressionCheck } from '../../src/testintegrity/gitChanges.js';
+import { parseNameStatus, git as realGit, type GitResult } from '../../src/runners/git.js';
+import { parseNumstat, runSuppressionCheck } from '../../src/testintegrity/gitChanges.js';
 import { mayHoldSuppression } from '../../src/testintegrity/suppressions.js';
+import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget } from '../helpers/attributeRepos.js';
 import { caseText, SUPPRESSION_CASES, suppressionCase, type SuppressionCase } from '../helpers/suppressionCases.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -318,21 +319,23 @@ describe('runSuppressionCheck: its git calls, counted', () => {
   const kinds = (calls: readonly string[][]): Record<string, number> => {
     const out: Record<string, number> = {};
     for (const a of calls) {
-      const k = a[0] === 'diff' ? (a.includes('-G') ? 'listing' : 'diff') : (a[0] ?? '');
+      const listing = a.includes('-G') ? (a.includes('--text') ? 'binary listing' : 'listing') : 'diff';
+      const k = a[0] === 'diff' ? (a.includes('--numstat') ? 'numstat' : listing) : (a[0] ?? '');
       out[k] = (out[k] ?? 0) + 1;
     }
     return out;
   };
 
-  it('a commit target: the merge base, one listing, and per candidate a diff — and its text only when an added line holds a token', async () => {
+  // 3.19.0, on purpose: one --numstat listing (the files git judges binary: none here, so no -G --text listing).
+  it('a commit target: the merge base, one listing, one --numstat, and per candidate a diff — and its text only when an added line holds a token', async () => {
     const dir = costRepo();
     git(dir, 'commit', '-qm', 'change');
     const head = git(dir, 'rev-parse', 'HEAD');
     const { run, calls } = counting();
     const r = await runSuppressionCheck(dir, { base: 'main', head, target: { kind: 'commit', sha: head }, git: run });
     expect(r?.findings.map((f) => f.file_path).sort()).toEqual(['src/f000.ts', 'src/f001.ts']);
-    expect(kinds(calls)).toEqual({ 'merge-base': 1, listing: 1, diff: 3, show: 2 });
-    const named = calls.filter((a) => a[0] === 'diff' && !a.includes('-G')).map((a) => a[a.length - 1]);
+    expect(kinds(calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, show: 2 });
+    const named = calls.filter((a) => a.includes('-U0')).map((a) => a[a.length - 1]);
     expect(named.sort()).toEqual(['src/f000.ts', 'src/f001.ts', 'src/gone.ts']);
   });
 
@@ -340,10 +343,10 @@ describe('runSuppressionCheck: its git calls, counted', () => {
     const dir = costRepo();
     const tracked = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: false }, git: tracked.run });
-    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, diff: 3 });
+    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3 });
     const all = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true }, git: all.run });
-    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, diff: 3, 'ls-files': 1 });
+    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1 });
   });
 });
 
@@ -405,6 +408,250 @@ describe('runSuppressionCheck: bounds and failures are notes, never a gap', () =
     const r = await runSuppressionCheck(dir, { base: 'no-such-ref', target: { kind: 'worktree', untracked: true } });
     expect(r?.toolRun).toMatchObject({ status: 'skipped', reason: 'no-such-ref names no commit: the change was not read for suppressions' });
     expect(r?.notes).toEqual([]);
+  });
+});
+
+// 3.19.0: the attribute class. A file of the pass's languages git judges binary — `binary` / `-diff` from any
+// attributes file, a driver's `binary = true`, a macro, a NUL byte — was never listed (`-G` does not search it): its
+// directive was silent. One `--numstat` listing picks those files (`-\t-`), a `-G --text` listing of their paths alone
+// lists the ones whose diff holds a token, and their removed lines carry only their own added ones (`removedOwn`).
+// Every row's git is isolated (test/helpers/attributeRepos.ts). The commit target's change / nested rows hold on
+// 3.18.0 too (git reads the checked-out tree's attributes there); every other one fails on it.
+describe('the attribute class (3.19.0): a file git judges binary is read', () => {
+  const BLANKET = suppressionCase('ESLint: the whole file, every rule');
+  const S_BASE = 'export const b = 1;\n';
+  const ADDED = ['suppression-added src/b.ts:1'];
+  const NUL = String.fromCharCode(0);
+  const onAll = <T>(v: T): Record<AttrTarget, T> => ({ worktree: v, index: v, commit: v });
+  interface Row {
+    id: string;
+    line: string;
+    source: AttrSource;
+    config?: [string, string];
+  }
+  const ROWS: Row[] = [
+    ...ATTR_SOURCES.map((source): Row => ({ id: 'binary', line: '*.ts binary\n', source })),
+    ...(
+      [
+        { id: '-diff', line: '*.ts -diff\n' },
+        { id: 'a diff driver whose binary = true', line: '*.ts diff=drv\n', config: ['diff.drv.binary', 'true'] },
+        { id: 'a macro that sets binary', line: '[attr]hide binary\n*.ts hide\n' },
+      ] as Array<Omit<Row, 'source'>>
+    ).flatMap((a) => (['change', 'info'] as const).map((source): Row => ({ ...a, source }))),
+  ];
+  it.each(ROWS)('$id from $source: the directive is read on every target', async (r) => {
+    const got = await inIsolatedRepo(async (row) => {
+      if (r.config !== undefined) row.sh('config', ...r.config);
+      attributedChange(row, r.source, r.line, [{ path: 'src/b.ts', base: S_BASE, next: caseText(BLANKET) + S_BASE }]);
+      return onEachTarget(row, async (o) => findingRows(await runSuppressionCheck(row.dir, o)));
+    });
+    expect(got).toEqual(onAll(ADDED));
+  });
+
+  it('a NUL byte in the file, no attribute: the directive is read on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', `// ${NUL}\n${S_BASE}`);
+      row.branch();
+      row.put('src/b.ts', `${caseText(BLANKET)}// ${NUL}\n${S_BASE}`);
+      return onEachTarget(row, async (o) => findingRows(await runSuppressionCheck(row.dir, o)));
+    });
+    expect(got).toEqual(onAll(ADDED));
+  });
+
+  // git's -G skips a pair binary on EITHER side — exactly the pairs --numstat reports `-\t-` — so no file is listed
+  // by both: a text file the change makes binary is read once.
+  it('a NUL byte added to a text file with a directive: read once', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/b.ts', `${caseText(BLANKET)}// ${NUL}\n${S_BASE}`);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(ADDED);
+  });
+
+  it('a binary-judged file renamed with a directive added: only the added line is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/gen/** binary\n');
+      row.put('src/gen/old.ts', `${caseText(suppressionCase('ESLint: the whole file, one rule'))}${'export const x = 1;\n'.repeat(20)}`);
+      row.branch();
+      row.sh('mv', 'src/gen/old.ts', 'src/gen/new.ts');
+      row.put('src/gen/new.ts', `${caseText(suppressionCase('ESLint: the whole file, one rule'))}${'export const x = 1;\n'.repeat(20)}${caseText(BLANKET)}`);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['suppression-added src/gen/new.ts:22']);
+  });
+
+  // The namesakes: carries the new reading must never bring in, and the carries of its own file it keeps.
+  it("N1: a directive renamed out of the languages, the same one added elsewhere: still reported (holds on 3.18.0)", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.sh('mv', 'src/a.ts', 'src/a.txt');
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(ADDED);
+  });
+
+  it('N2: a -diff file holding a directive deleted, the same one added elsewhere: still reported, the deleted file never diffed', async () => {
+    const { run, calls } = counting();
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/gen/** -diff\n');
+      row.put('src/gen/x.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.sh('rm', '-q', 'src/gen/x.ts');
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      return findingRows(await runSuppressionCheck(row.dir, { ...row.at('worktree'), git: run }));
+    });
+    expect(got).toEqual(ADDED);
+    expect(calls.filter((a) => a.includes('-U0')).map((a) => a[a.length - 1])).toEqual(['src/b.ts']);
+  });
+
+  for (const target of ['worktree', 'commit'] as const) {
+    it(`N2b: a -diff file MODIFIED so its directive goes, the same one added in a text file, ${target}: still reported (holds on 3.18.0)`, async () => {
+      const got = await inIsolatedRepo(async (row) => {
+        row.put('.gitattributes', 'src/gen/** -diff\n');
+        row.put('src/gen/x.ts', caseText(BLANKET) + S_BASE);
+        row.put('src/b.ts', S_BASE);
+        row.branch();
+        row.put('src/gen/x.ts', 'export const b = 2;\n');
+        row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+        return findingRows(await runSuppressionCheck(row.dir, row.at(target)));
+      });
+      expect(got).toEqual(ADDED);
+    });
+
+    it(`N3c: a -diff bundle rebuilt, a line holding a vendor directive edited in place, ${target}: carried in its own file`, async () => {
+      const r = await inIsolatedRepo(async (row) => {
+        row.put('.gitattributes', 'dist/** -diff\n');
+        row.put('dist/bundle.js', `var a = 1;\n${BLANKET.lines.join('')} var v = 1;\nvar b = 1;\n`);
+        row.branch();
+        row.put('dist/bundle.js', `var a = 2;\n${BLANKET.lines.join('')} var v = 2;\nvar b = 2;\n`);
+        return runSuppressionCheck(row.dir, row.at(target));
+      });
+      expect(r?.findings).toEqual([]);
+      expect(r?.toolRun.reason).toMatch(/no suppression added; 1 kept or moved from a removed line/);
+    });
+  }
+
+  it('N2c (louder, stated): both files binary-judged, the directive moved between them: reported — a move across two such files is not recognised', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts binary\n');
+      row.put('src/x.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/x.ts', 'export const b = 2;\n');
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(ADDED);
+  });
+
+  it('N3: a generated -diff bundle gains a vendor directive: reported (louder); N3b: its tree left out by member: not', async () => {
+    await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'dist/** -diff linguist-generated=true\n');
+      row.put('dist/bundle.js', 'var v = 1;\n');
+      row.branch();
+      row.put('dist/bundle.js', `${caseText(BLANKET)}var v = 2;\n`);
+      expect(findingRows(await runSuppressionCheck(row.dir, row.at('worktree')))).toEqual(['suppression-added dist/bundle.js:1']);
+      expect(await runSuppressionCheck(row.dir, { ...row.at('worktree'), member: (p) => !p.startsWith('dist/') })).toBeNull();
+    });
+  });
+
+  // The cost guard is a count: the -G --text listing runs only when --numstat found a binary-judged file of a read
+  // language, restricted to those paths.
+  it('a change with no binary-judged file of a read language runs no -G --text listing (a binary asset changed too)', async () => {
+    const { run, calls } = counting();
+    await inIsolatedRepo(async (row) => {
+      row.put('assets/logo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('assets/logo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 4, 5, 6]));
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      await runSuppressionCheck(row.dir, { ...row.at('worktree'), git: run });
+    });
+    expect(calls.filter((a) => a.includes('--numstat'))).toHaveLength(1);
+    expect(calls.filter((a) => a.includes('-G') && a.includes('--text'))).toEqual([]);
+  });
+
+  it('two binary-judged files: one -G --text listing, of their two paths alone (:(literal))', async () => {
+    const { run, calls } = counting();
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/gen/** binary\n');
+      row.put('src/gen/x.ts', S_BASE);
+      row.put('src/gen/y.ts', S_BASE);
+      row.put('src/c.ts', S_BASE);
+      row.branch();
+      row.put('src/gen/x.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/gen/y.ts', 'export const b = 2;\n');
+      row.put('src/c.ts', 'export const b = 2;\n');
+      return findingRows(await runSuppressionCheck(row.dir, { ...row.at('worktree'), git: run }));
+    });
+    expect(got).toEqual(['suppression-added src/gen/x.ts:1']);
+    const asText = calls.filter((a) => a.includes('-G') && a.includes('--text'));
+    expect(asText).toHaveLength(1);
+    expect(asText[0]?.slice(asText[0].indexOf('--') + 1).sort()).toEqual([':(literal)src/gen/x.ts', ':(literal)src/gen/y.ts']);
+  });
+
+  it('a --numstat listing git refuses: a note, the -G listing still read', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      const refusing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args.includes('--numstat') ? { exitCode: 128, stdout: '', stderr: 'fatal: refused\n' } : realGit(cwd, args);
+      return runSuppressionCheck(row.dir, { ...row.at('worktree'), git: refusing });
+    });
+    expect(findingRows(r)).toEqual(ADDED);
+    expect(r?.notes).toEqual(['the files git reads as binary could not be listed (fatal: refused): none of them was read for suppressions']);
+  });
+
+  it('a -G --text listing git refuses: a note, nothing else lost', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/gen/** binary\n');
+      row.put('src/gen/x.ts', S_BASE);
+      row.put('src/b.ts', S_BASE);
+      row.branch();
+      row.put('src/gen/x.ts', caseText(BLANKET) + S_BASE);
+      row.put('src/b.ts', caseText(BLANKET) + S_BASE);
+      const refusing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args.includes('-G') && args.includes('--text') ? { exitCode: 124, stdout: '', stderr: 'git was stopped after 60000 ms\n' } : realGit(cwd, args);
+      return runSuppressionCheck(row.dir, { ...row.at('worktree'), git: refusing });
+    });
+    expect(findingRows(r)).toEqual(ADDED);
+    expect(r?.notes).toEqual(['the files git reads as binary could not be listed (git was stopped after 60000 ms): none of them was read for suppressions']);
+  });
+
+  // Two readers of one listing (lesson 7): --numstat and --name-status over the same range give the same entries.
+  it('parseNumstat reads a range as parseNameStatus does: the same paths, renames included', async () => {
+    await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/bin/** binary\n');
+      row.put('src/keep.ts', S_BASE);
+      // Every text distinct: git pairs a deletion and an addition of the same text as a rename.
+      row.put('src/gone.ts', 'export const gone = 1;\n');
+      row.put('src/moved.ts', `${'export const m = 1;\n'.repeat(20)}`);
+      row.put('src/bin/moved.ts', `${'export const k = 1;\n'.repeat(20)}`);
+      row.put('src/a name with spaces.ts', S_BASE);
+      row.branch();
+      row.put('src/keep.ts', 'export const b = 2;\n');
+      row.sh('rm', '-q', 'src/gone.ts');
+      row.sh('mv', 'src/moved.ts', 'src/renamed.ts');
+      row.sh('mv', 'src/bin/moved.ts', 'src/bin/renamed.ts');
+      row.put('src/bin/renamed.ts', `${'export const k = 1;\n'.repeat(20)}export const n = 2;\n`);
+      row.put('src/new.ts', 'export const fresh = 1;\n');
+      row.put('src/a name with spaces.ts', 'export const b = 2;\n');
+      row.sh('add', '-A');
+      const range = ['--cached', row.sh('rev-parse', 'main')];
+      const ns = parseNumstat((await realGit(row.dir, ['diff', '-z', '--numstat', '-M', '--relative', ...range, '--'])).stdout);
+      const st = parseNameStatus((await realGit(row.dir, ['diff', '-z', '--name-status', '-M', '--relative', ...range, '--'])).stdout);
+      const shape = (e: { path: string; oldPath?: string }): string => `${e.oldPath ?? ''}>${e.path}`;
+      expect(ns.map(shape)).toEqual(st.map(shape));
+      expect(ns.length).toBe(6);
+      expect(ns.filter((e) => e.binary).map(shape)).toEqual(['src/bin/moved.ts>src/bin/renamed.ts']);
+    });
   });
 });
 
