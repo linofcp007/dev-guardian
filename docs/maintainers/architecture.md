@@ -194,12 +194,20 @@ the base was read early, the lines it removes own-only. Never for a mark on the 
 UTF-8 would read every line of its UTF-8 side as added. The suppressions reason counts each directive once across the
 readings (`gitChanges.ts#mergedCounts`): its key the finding's own identity (kind, file, line), its outcome the loudest
 reading's (reported, a rule named, a reason, carried); `files` and `unread` are the decoded reading's, every other
-reading reading a subset of its files. For a pair with a UTF-16 side git does not convert,
+reading reading a subset of its files. A fourth reading, `suppressions.ts#inPieces` (3.20.0), only for files holding a
+line end git does not split on (a lone CR, U+2028, U+2029, NEL — `detect.ts#LINE_ENDS_BESIDES_LF`, the one set both
+passes split on): each piece a line of its own, its findings and directive keys mapped to git's lines before they are
+built; a line git's diff and the text disagree on is read whole; a directive met twice keeps its loudest judgement,
+and `beyond` keeps each key of a second reading once (two pieces of one git line). Separate, never folded into the
+first reading's loop: there a removed piece would carry a directive the first reading reports. For a pair with a UTF-16 side git does not convert,
 git's lines are that side's bytes: the decoded texts' `lineChanges` replace them (removed lines at line 1, own-only in
 the suppressions pass, which reads a candidate's texts early only when git's diff shows line 1 changed with a U+FFFD —
 a mark's two bytes to UTF-8). A line where git's diff and the text disagree is judged by itself (lexed from code, no
-leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
-to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
+leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its
+diff holds a token. A `.guardianignore` line drops that note and the pass's own reads of the tree — its `-U0` diff,
+its text, and, for a pair git judges binary (dev-guardian's own `mcp/dist/** -diff`), the `-G --text` listing, whose
+`--numstat` picks `member` filters first. git's two whole-change listings (`-G`, `--numstat`) still diff every pair
+they read as text, ignored or not: a committed bundle with no `-diff` costs them its diff on every pass. An
 untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
 two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,
 which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes; a driver is

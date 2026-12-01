@@ -1391,7 +1391,7 @@ function countRemoved(removed: readonly DiffLine[], lang: SuppressionLang, into:
 }
 
 /** How one reading judged one directive, from the quietest to the loudest. */
-export const DIRECTIVE_OUTCOMES = ['carried', 'reasoned', 'named', 'reported'] as const;
+const DIRECTIVE_OUTCOMES = ['carried', 'reasoned', 'named', 'reported'] as const;
 export type DirectiveOutcome = (typeof DIRECTIVE_OUTCOMES)[number];
 
 /** The louder of two judgements of one directive ({@link DIRECTIVE_OUTCOMES}' order); `was` undefined: `now`. */
