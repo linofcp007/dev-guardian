@@ -19,6 +19,7 @@ repos:
       - id: mixed-line-ending
 
   # === Secrets scanning ===
+  # Reads the staged text git stores: a working-tree-encoding over UTF-8 bytes stores another text (CJK); scan_secrets reads such files from the working tree.
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:
