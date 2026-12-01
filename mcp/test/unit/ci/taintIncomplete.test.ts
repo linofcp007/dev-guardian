@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { recordTaintIncomplete, taintIncompleteOf, unchangedTaintIncomplete } from '../../../src/ci/taintIncomplete.js';
 import type { ScanStepResult, TaintIncompleteRecord } from '../../../src/ci/types.js';
 import { git as realGit, type GitRunner } from '../../../src/runners/git.js';
@@ -16,6 +16,13 @@ import { pluginPackRuleIds } from '../../../src/runners/semgrepConfigs.js';
 import { checkSemgrepReport, withPluginPackFixpoint } from '../../../src/runners/semgrepReport.js';
 import type { Finding, ToolRun } from '../../../src/types.js';
 import { cleanupTempDirs, makeTempDir } from '../../helpers/tempDir.js';
+
+/**
+ * Real repositories: the slowest test ("an edit hidden by `ident`…") spawns git ~21 times — 1.2 s alone on an idle
+ * Windows machine, 4.3 s at 30 busy processes, past vitest's 10 s default under three parallel suites (a 3.19 round
+ * flake). A file-level ceiling for a loaded run: a hang still fails, after 60 s. No test here asserts a time.
+ */
+vi.setConfig({ testTimeout: 60_000 });
 
 afterAll(cleanupTempDirs);
 

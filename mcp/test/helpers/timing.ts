@@ -169,24 +169,30 @@ function calibrate(run: () => void): number {
   return Math.max(best, 0.0005);
 }
 
+/** The calls in a chunk of each side, from one call's cost: chunks of equal duration (see the module comment). */
+function chunkCalls(onceA: number, onceB: number): { callsA: number; callsB: number } {
+  const duration = Math.max(MIN_CHUNK_MS, Math.min(MAX_CHUNK_MS, Math.max(onceA, onceB)));
+  return { callsA: Math.max(1, Math.round(duration / onceA)), callsB: Math.max(1, Math.round(duration / onceB)) };
+}
+
+/** Whether a comparison has run enough chunks: {@link CHUNKS}, or 6 past {@link LONG_MS}, or 3 past {@link SLOW_MS}. */
+function enough(c: number, elapsed: number): boolean {
+  return (c >= 6 && elapsed > LONG_MS) || (c >= 3 && elapsed > SLOW_MS);
+}
+
 /**
  * One comparison: the cheapest chunk of each side, per call, the sides
  * alternated in chunks of equal duration; `ms`, how long it took.
  */
 function measure(a: () => void, b: () => void): { a: number; b: number; ms: number } {
   const t0 = performance.now();
-  const onceA = calibrate(a);
-  const onceB = calibrate(b);
-  const duration = Math.max(MIN_CHUNK_MS, Math.min(MAX_CHUNK_MS, Math.max(onceA, onceB)));
-  const callsA = Math.max(1, Math.round(duration / onceA));
-  const callsB = Math.max(1, Math.round(duration / onceB));
+  const { callsA, callsB } = chunkCalls(calibrate(a), calibrate(b));
   collectGarbage();
   let bestA = Number.POSITIVE_INFINITY;
   let bestB = Number.POSITIVE_INFINITY;
   const start = performance.now();
   for (let c = 0; c < CHUNKS; c += 1) {
-    const elapsed = performance.now() - start;
-    if ((c >= 6 && elapsed > LONG_MS) || (c >= 3 && elapsed > SLOW_MS)) break;
+    if (enough(c, performance.now() - start)) break;
     bestA = Math.min(bestA, chunk(a, callsA));
     bestB = Math.min(bestB, chunk(b, callsB));
   }
@@ -204,6 +210,57 @@ function compare(a: () => void, b: () => void, bound: number): { a: number; b: n
   const readings: number[] = [];
   for (let i = 0; i < ATTEMPTS; i += 1) {
     const m = measure(a, b);
+    const ratio = m.b / m.a;
+    readings.push(ratio);
+    if (ratio < best.ratio) best = { a: m.a, b: m.b, ratio };
+    if (ratio < bound || m.ms > SLOW_MS) break;
+  }
+  return { ...best, readings };
+}
+
+// ---- The awaited twin, for a cost behind a promise (the pkgvet decisions): the same constants, chunk sizes,
+// alternation, cheapest chunk, re-measure and GC as above, in loops that await each call — never two in flight. Two
+// thin loops over one set of rules ({@link chunkCalls}, {@link enough}), since one shared body would make every sync
+// caller await. Its rows cost what the shape costs: one comparison of an 800-line pkgvet decision is ~7 s idle against
+// ~0.7 s for the paired pair of calls it replaced (T-08), and runs to SLOW_MS under load — inside the rows' timeouts.
+
+/** {@link chunk}, awaited. */
+async function chunkAsync(run: () => Promise<unknown>, calls: number): Promise<number> {
+  const t0 = performance.now();
+  for (let k = 0; k < calls; k += 1) await run();
+  return (performance.now() - t0) / calls;
+}
+
+/** {@link calibrate}, awaited. */
+async function calibrateAsync(run: () => Promise<unknown>): Promise<number> {
+  let best = await chunkAsync(run, 1);
+  for (let i = 1; i < 4 && best * i < 200; i += 1) best = Math.min(best, await chunkAsync(run, 1));
+  return Math.max(best, 0.0005);
+}
+
+/** {@link measure}, awaited. */
+async function measureAsync(a: () => Promise<unknown>, b: () => Promise<unknown>): Promise<{ a: number; b: number; ms: number }> {
+  const t0 = performance.now();
+  const onceA = await calibrateAsync(a);
+  const { callsA, callsB } = chunkCalls(onceA, await calibrateAsync(b));
+  collectGarbage();
+  let bestA = Number.POSITIVE_INFINITY;
+  let bestB = Number.POSITIVE_INFINITY;
+  const start = performance.now();
+  for (let c = 0; c < CHUNKS; c += 1) {
+    if (enough(c, performance.now() - start)) break;
+    bestA = Math.min(bestA, await chunkAsync(a, callsA));
+    bestB = Math.min(bestB, await chunkAsync(b, callsB));
+  }
+  return { a: bestA, b: bestB, ms: performance.now() - t0 };
+}
+
+/** {@link compare}, awaited. */
+async function compareAsync(a: () => Promise<unknown>, b: () => Promise<unknown>, bound: number): Promise<{ a: number; b: number; ratio: number; readings: number[] }> {
+  let best = { a: Number.NaN, b: Number.NaN, ratio: Number.POSITIVE_INFINITY };
+  const readings: number[] = [];
+  for (let i = 0; i < ATTEMPTS; i += 1) {
+    const m = await measureAsync(a, b);
     const ratio = m.b / m.a;
     readings.push(ratio);
     if (ratio < best.ratio) best = { a: m.a, b: m.b, ratio };
@@ -233,10 +290,40 @@ export function expectLinear(
   n: number,
   opts: LinearityOptions = {},
 ): { small: number; large: number; ratio: number } {
+  const { factor, maxRatio } = linearBound(opts);
+  return linearVerdict('linear', label, n, factor, maxRatio, compare(() => run(n), () => run(n * factor), maxRatio));
+}
+
+/**
+ * {@link expectLinear} for an async `run` — each call awaited, never two in flight, measured by the same rules (the
+ * awaited twin above). For a cost that is CPU behind a promise, where a count cannot see the shape.
+ */
+export async function expectLinearAsync(
+  label: string,
+  run: (size: number) => Promise<unknown>,
+  n: number,
+  opts: LinearityOptions = {},
+): Promise<{ small: number; large: number; ratio: number }> {
+  const { factor, maxRatio } = linearBound(opts);
+  return linearVerdict('linear-async', label, n, factor, maxRatio, await compareAsync(() => run(n), () => run(n * factor), maxRatio));
+}
+
+function linearBound(opts: LinearityOptions): { factor: number; maxRatio: number } {
   const factor = opts.factor ?? 8;
-  const maxRatio = opts.maxRatio ?? factor ** 1.5;
-  const { a: small, b: large, ratio, readings } = compare(() => run(n), () => run(n * factor), maxRatio);
-  record({ kind: 'linear', label, n, factor, small, large, ratio, readings, bound: maxRatio });
+  return { factor, maxRatio: opts.maxRatio ?? factor ** 1.5 };
+}
+
+/** Records a comparison and asserts its ratio under the bound. */
+function linearVerdict(
+  kind: string,
+  label: string,
+  n: number,
+  factor: number,
+  maxRatio: number,
+  c: { a: number; b: number; ratio: number; readings: number[] },
+): { small: number; large: number; ratio: number } {
+  const { a: small, b: large, ratio, readings } = c;
+  record({ kind, label, n, factor, small, large, ratio, readings, bound: maxRatio });
   expect(
     ratio,
     `${label}: ${String(factor)}x the input cost ${ms(large)} ms a call against ${ms(small)} ms — ` +
