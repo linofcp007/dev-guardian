@@ -193,7 +193,10 @@ suite keeps Semgrep's settings, log and version cache out of your home
 directory (`test/setup/semgrepHome.ts`). Timing tests assert a shape, not a
 number of milliseconds (`test/helpers/timing.ts`): a ratio of 8x the input,
 and — where a 16 KB cap keeps a slow rule's total linear — a ceiling against
-a benign input of the same size. A new one must fail by its assertion with
+a benign input of the same size. The awaited twin (`expectLinearAsync`, for
+a cost behind a promise) times this process's CPU (`process.cpuUsage()`),
+not the wall clock: another process's load adds wall time to an awaited
+call, never CPU (3.20.0). A new one must fail by its assertion with
 the defect it guards reintroduced in `src/`, and pass under load
 (`GUARDIAN_TEST_TIMING_LOG=<file>` records every reading). A defect that is
 a WAIT rather than a cost — a read blocked on a FIFO or a network path, a
