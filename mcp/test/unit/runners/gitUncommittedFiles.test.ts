@@ -733,6 +733,23 @@ describe("the staged scope's notAsStaged (3.20.0): a staged file whose disk copy
     expect(flagListings(all.calls)).toBe(0);
   });
 
+  // No bound to say: the staged files alone are read, which every scanner of the scope reads whole anyway. A bound of
+  // 500 there would leave the 501st staged file unread with no word of it, on a gap the scope reports.
+  it('no bound: 501 flagged staged files, the last changed again on disk behind the flag — named, each read once', async () => {
+    const { root } = newRepo('git-hidden-staged-many-');
+    write(root, 'README.md', 'r\n');
+    commitAll(root);
+    const files = Array.from({ length: 501 }, (_, i) => `s/f${String(i).padStart(3, '0')}.txt`);
+    for (const f of files) write(root, f, `${f}\n`);
+    g(root, ['add', 's']);
+    g(root, ['update-index', '--assume-unchanged', '--', ...files]);
+    write(root, 's/f500.txt', 'changed again behind the flag\n');
+    bytesRead.length = 0;
+    const r = await resolveScope(root, { diff: { staged: true } }, { exclusions: null });
+    expect(r.notAsStaged).toEqual(['s/f500.txt']);
+    expect(bytesRead.filter((p) => p.startsWith('s/')).length).toBe(501);
+  });
+
   it('git cannot list the flags: the staged scope is refused (a ScopeError), never a shorter notAsStaged', async () => {
     const root = stagedBehindFlag('git-hidden-staged-fail-');
     const refused = await recordGit(() => resolveScope(root, { diff: { staged: true } }, { exclusions: null }), (a) => a[0] === 'ls-files' && a.includes('-v')).catch(

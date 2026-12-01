@@ -1122,6 +1122,56 @@ describe('3.20.0: a test file an index flag hides, on the working tree', () => {
     expect(r?.missing).toEqual(['guardian-test-integrity']);
   });
 
+  // The flagged files' attributes are asked in batches of their own: git failing there is the flags step's gap, and
+  // the changed files' readings — an ident file's bytes, a working-tree-encoding file's (3.20.0) — are all still made.
+  it("git cannot read the flagged files' attributes: a gap of its own, every changed file's reading still made", async () => {
+    const even = (s: string): Buffer => {
+      const b = Buffer.from(s, 'utf8');
+      return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+    };
+    const B2 = "it('b2', () => { expect(2).toBe(2); });\n";
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.put('src/b.test.ts', t('b') + B2);
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('.gitattributes', 'src/id.test.ts ident\nsrc/b.test.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/b.test.ts', even(t('b') + B2 + t('n', true)));
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n// edited\n");
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', t('a', true));
+      const failing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args[0] === 'check-attr' && args.includes('src/a.test.ts') ? { exitCode: 128, stdout: '', stderr: 'fatal: attributes unreadable\n' } : realGit(cwd, args);
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failing });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/b.test.ts:3', 'test-focused src/id.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(
+      "git could not read the attributes of the files the index's flags hide (fatal: attributes unreadable): a file git is told to assume unchanged or to skip was read as git shows it",
+    );
+    expect(r?.toolRun.reason).not.toContain('could not list the files it converts');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+
+  // A flagged `ident` file whose span edit the `ident` lookup already reads is not asked of git's attributes again (a
+  // count: the property is a count).
+  it('a flagged ident file the ident lookup reads: found, and no check-attr call made for it', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/id.test.ts');
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n");
+      let attrs = 0;
+      const counted = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+        if (args[0] === 'check-attr') attrs += 1;
+        return realGit(cwd, args);
+      };
+      return { f: findingRows(await runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: counted })), attrs };
+    });
+    expect(got).toEqual({ f: ['test-focused src/id.test.ts:1'], attrs: 0 });
+  });
+
   it('the bound, a note (never a gap): 3 flagged edited test files at maxFiles 2 — two read and reported, the third counted', async () => {
     const r = await inIsolatedRepo(async (row) => {
       for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, t(n));

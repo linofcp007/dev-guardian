@@ -56640,17 +56640,27 @@ async function worktreeBytes(cwd, changed, inPass, run2, cap) {
   } catch (e) {
     out.flagsError = e instanceof Error ? e.message : String(e);
   }
-  const asked = [...changed, ...hidden.filter((p) => !listed2.has(p) && !out.read.has(p))];
+  const extra = hidden.filter((p) => !listed2.has(p) && !out.read.has(p));
   const converted = /* @__PURE__ */ new Set();
-  for (let i = 0; i < asked.length; i += BATCH2) {
-    const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "working-tree-encoding", "--", ...asked.slice(i, i + BATCH2)]);
-    if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
-    const f = r.stdout.split("\0");
-    for (let j = 0; j + 2 < f.length; j += 3) {
-      if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
-      const p = f[j] ?? "";
-      if (f[j + 1] !== "ident") converted.add(p);
-      if (listed2.has(p)) (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(p);
+  for (const [paths, flagged] of [
+    [changed, false],
+    [extra, true]
+  ]) {
+    for (let i = 0; i < paths.length; i += BATCH2) {
+      const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "working-tree-encoding", "--", ...paths.slice(i, i + BATCH2)]);
+      if (r.exitCode !== 0 && !flagged) return { ...out, error: firstLineOf(r) };
+      if (r.exitCode !== 0) {
+        out.flagsError = `git could not read the attributes of the files the index's flags hide (${firstLineOf(r)})`;
+        for (const p of paths.slice(i)) converted.add(p);
+        break;
+      }
+      const f = r.stdout.split("\0");
+      for (let j = 0; j + 2 < f.length; j += 3) {
+        if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
+        const p = f[j] ?? "";
+        if (f[j + 1] !== "ident") converted.add(p);
+        if (listed2.has(p)) (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(p);
+      }
     }
   }
   for (const p of hidden) {

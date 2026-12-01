@@ -347,8 +347,9 @@ interface WorktreeBytes {
   /** git could not list them (its first line): none was read as its bytes. */
   error: string | null;
   /**
-   * The files an index flag hides could not be listed (`runners/git.ts#hiddenTracked`'s message, 3.20.0): each was
-   * read as git shows it. Its own field, never `error`: every other reading above is still made.
+   * The files an index flag hides could not be listed (`runners/git.ts#hiddenTracked`'s message, 3.20.0), or their
+   * attributes read (their own `check-attr` batches): each was read as git shows it. Its own field, never `error`:
+   * every other reading above is still made.
    */
   flagsError: string | null;
   /** Flagged files the pass reads past {@link hiddenTracked}'s bound: not read — a note in both passes, never a gap. */
@@ -378,9 +379,10 @@ const flagsUnreadNote = (n: number, cap: number, pass: string): string =>
  * And the files an index flag hides from git's diff (3.20.0, `runners/git.ts#hiddenTracked`: `assume-unchanged`,
  * `skip-worktree`, every file under `core.ignoreStat`) that `inPass` reads and whose bytes are not the blob the index
  * holds — at most `cap` read, past which `flagsUnread` counts them: one git lists goes to `read` (merged by count, as
- * a converted file's), any other to `unlisted` (read as its bytes alone). Asked of git's attributes in the same
- * `check-attr`: one git converts on its way in (`filter`, Git LFS, `working-tree-encoding` — never its blob) is read as
- * git shows it, 3.19.0's answer. Its own step: a failure is `flagsError`, never `error`, and cuts no reading short.
+ * a converted file's), any other to `unlisted` (read as its bytes alone). Asked of git's attributes (`check-attr`,
+ * their own batches after the changed files'): one git converts on its way in (`filter`, Git LFS,
+ * `working-tree-encoding` — never its blob) is read as git shows it, 3.19.0's answer. Its own step: a failure of its
+ * listing or of its batches is `flagsError`, never `error`, and cuts no other reading short.
  */
 async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p: string) => boolean, run: GitRunner, cap: number): Promise<WorktreeBytes> {
   const out: WorktreeBytes = { read: new Set(), unlisted: [], encoded: new Set(), encodedOver: [], notes: [], error: null, flagsError: null, flagsUnread: 0 };
@@ -408,19 +410,31 @@ async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p
   } catch (e) {
     out.flagsError = e instanceof Error ? e.message : String(e);
   }
-  // Asked with the changed files: those git does not list (an `ident` one the lookup above reads is not asked again).
-  const asked = [...changed, ...hidden.filter((p) => !listed.has(p) && !out.read.has(p))];
+  // The changed files' attributes, then — their own batches — those of the flagged files git does not list (an
+  // `ident` one the lookup above reads is not asked again): a failure there is the flags step's, and only they are left
+  // as git shows them.
+  const extra = hidden.filter((p) => !listed.has(p) && !out.read.has(p));
   const converted = new Set<string>();
-  for (let i = 0; i < asked.length; i += BATCH) {
-    const r = await run(cwd, ['check-attr', '-z', ...LOSSY_ATTRIBUTES, 'working-tree-encoding', '--', ...asked.slice(i, i + BATCH)]);
-    if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
-    // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
-    const f = r.stdout.split('\0');
-    for (let j = 0; j + 2 < f.length; j += 3) {
-      if (f[j + 2] === 'unspecified' || f[j + 2] === 'unset') continue;
-      const p = f[j] ?? '';
-      if (f[j + 1] !== 'ident') converted.add(p);
-      if (listed.has(p)) (f[j + 1] === 'working-tree-encoding' ? out.encoded : out.read).add(p);
+  for (const [paths, flagged] of [
+    [changed, false],
+    [extra, true],
+  ] as const) {
+    for (let i = 0; i < paths.length; i += BATCH) {
+      const r = await run(cwd, ['check-attr', '-z', ...LOSSY_ATTRIBUTES, 'working-tree-encoding', '--', ...paths.slice(i, i + BATCH)]);
+      if (r.exitCode !== 0 && !flagged) return { ...out, error: firstLineOf(r) };
+      if (r.exitCode !== 0) {
+        out.flagsError = `git could not read the attributes of the files the index's flags hide (${firstLineOf(r)})`;
+        for (const p of paths.slice(i)) converted.add(p);
+        break;
+      }
+      // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
+      const f = r.stdout.split('\0');
+      for (let j = 0; j + 2 < f.length; j += 3) {
+        if (f[j + 2] === 'unspecified' || f[j + 2] === 'unset') continue;
+        const p = f[j] ?? '';
+        if (f[j + 1] !== 'ident') converted.add(p);
+        if (listed.has(p)) (f[j + 1] === 'working-tree-encoding' ? out.encoded : out.read).add(p);
+      }
     }
   }
   // A flagged file git converts on its way in is never its blob (LFS: every one, unedited): read as git shows it.
