@@ -409,7 +409,9 @@ describe("the working tree's bytes (3.19.0): ident and filter, read as their byt
     expect(got).toEqual(['test-focused src/a.test.ts:5']);
   });
 
-  it('ISO-8859-1 working-tree-encoding, a skip already there on a non-ASCII line, a plain test added: nothing (never read as bytes)', async () => {
+  // Changed on purpose (fix round 1 of 3.20.0, R1-ENC-02): a working-tree-encoding file is read as its bytes too,
+  // whatever they are, so its non-ASCII line — its two texts apart — reads as added: louder, stated (3.19.0: nothing).
+  it('ISO-8859-1 working-tree-encoding, a skip already there on a non-ASCII line, a plain test added: the skip reads as added (louder, stated)', async () => {
     const got = await inIsolatedRepo(async (row) => {
       row.put('.gitattributes', '*.ts working-tree-encoding=ISO-8859-1\n');
       row.put('src/a.test.ts', Buffer.from(`it.skip('caf${String.fromCharCode(0xe9)}', () => {});\n${T_BASE}`, 'latin1'));
@@ -417,7 +419,19 @@ describe("the working tree's bytes (3.19.0): ident and filter, read as their byt
       row.put('src/a.test.ts', Buffer.from(`it.skip('caf${String.fromCharCode(0xe9)}', () => {});\n${T_BASE}it('b', () => {});\n`, 'latin1'));
       return worktree(row);
     });
-    expect(got).toEqual([]);
+    expect(got).toEqual(['test-skipped src/a.test.ts:1']);
+  });
+
+  // Both texts of one non-ASCII line hold the marker (git's conversion and the bytes): reported once (3.20.0).
+  it('ISO-8859-1 working-tree-encoding, a .only added on a non-ASCII line: reported once', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts working-tree-encoding=ISO-8859-1\n');
+      row.put('src/a.test.ts', Buffer.from(T_BASE, 'latin1'));
+      row.branch();
+      row.put('src/a.test.ts', Buffer.from(`${T_BASE}it.only('caf${String.fromCharCode(0xe9)}', () => { expect(2).toBe(2); });\n`, 'latin1'));
+      return worktree(row);
+    });
+    expect(got).toEqual(['test-focused src/a.test.ts:2']);
   });
 
   it('the bound: at most maxFiles ident files git shows unchanged read as their bytes, the rest in a note — never a gap', async () => {
@@ -530,9 +544,10 @@ describe('UTF-16 (3.19.0): read decoded', () => {
   // Changed on purpose (review 1 of 3.19.0, R1-ATTR-01): a working-tree-encoding file with no mark is read as 3.18.0
   // read it, its bytes as UTF-8 — a change can declare UTF-16 for a UTF-8 file its runner still reads as UTF-8 (the
   // declared row below), so the declaration is never what the count trusts. 3.18.0's "dropped from N to 0" is back
-  // where nothing dropped: louder, never quieter.
+  // where nothing dropped: louder, never quieter. (Fix round 1 of 3.20.0: the file's bytes are read too, whatever they
+  // are, so the first twin's drop is placed on the line its bytes remove — `:1`, where it was `:-`; the same finding.)
   it.each([
-    [TWINS[0], ['test-assertions-removed src/a.test.ts:-', 'test-focused src/a.test.ts:2']],
+    [TWINS[0], ['test-assertions-removed src/a.test.ts:1', 'test-focused src/a.test.ts:2']],
     [TWINS[1], ['test-assertions-removed src/a.test.ts:1']],
     [TWINS[2], ['test-assertions-removed src/a.test.ts:2']],
     [TWINS[3], ['test-assertions-removed src/a.test.ts:2', 'test-focused src/a.test.ts:2']],
@@ -916,9 +931,10 @@ describe('scope.changes — what a diff-scoped scan reads for the check', () => 
 // `.gitattributes` line in the change, `.git/info/attributes`, or a base-held declaration and a file re-saved as UTF-8 —
 // made git store and diff its bytes read as UTF-16 (CJK), while a checkout writes them back: its `.only` ran, read by no
 // pass on the working tree (CI's `scan --diff-base` included). On the working tree a changed file with a
-// working-tree-encoding whose bytes are well-formed UTF-8 with no NUL is now read as its bytes too, merged by count into
-// git's lines (louder only). The index and commit targets read what git stores: pinned to 3.19.0's reading — a medium
-// "dropped to 0", or nothing for a file with no assertion — the stated limit.
+// working-tree-encoding is now read as its bytes too, whatever they are (fix round 1 of 3.20.0 took the byte filter out:
+// a stray byte, a Windows-1252 comment, a NUL pair hid the `.only` again — T17–T19), merged by count into git's lines
+// (louder only; never the assertion count). The index and commit targets read what git stores: pinned to 3.19.0's
+// reading — a medium "dropped to 0", or nothing for a file with no assertion — the stated limit.
 describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree', () => {
   const A1 = "it('a', () => { expect(1).toBe(1); });\n";
   const A2 = "it('b', () => { expect(2).toBe(2); });\n";
@@ -989,10 +1005,12 @@ describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree'
     expect(got).toEqual({ worktree: once, index: once, commit: once });
   });
 
-  it("T11 control: a genuine base-held UTF-16LE file (NULs: not read as its bytes) gains a .only: 3.19.0's reading", async () => {
+  // Its bytes are read too (fix round 1 of 3.20.0): 3.19.0's false drop is placed on the line they remove (`:1`, where
+  // it was `:-`) — the same finding, the `.only` once.
+  it("T11 control: a genuine base-held UTF-16LE file (NULs) gains a .only: 3.19.0's reading, its drop placed on line 1", async () => {
     const got = await targets('base', '*.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', LE(A1), LE(A1 + ONLY));
     const focused = ['test-focused src/a.test.ts:2'];
-    expect(got).toEqual({ worktree: ['test-assertions-removed src/a.test.ts:-', ...focused], index: focused, commit: focused });
+    expect(got).toEqual({ worktree: ['test-assertions-removed src/a.test.ts:1', ...focused], index: focused, commit: focused });
   });
 
   it('T12 control: an odd-length UTF-8 rewrite under a base-held UTF-16LE (git diffs the raw bytes): once', async () => {
@@ -1009,15 +1027,44 @@ describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree'
     expect(got).toEqual({ worktree: DROP, index: DROP, commit: DROP });
   });
 
-  // The 2 MiB bound would hide the file again: git's lines of it are CJK and its texts are not compared. A gap.
-  it('T16 a test file over 2 MiB under such a declaration: not read as its bytes, a gap that names it', async () => {
+  // R1-ENC-08 (the owner's ruling): the 2 MiB bound is a note, as the pass's other 2 MiB bound — never a gap.
+  it('T16 a test file over 2 MiB under such a declaration: not read as its bytes, a note that names it (no gap)', async () => {
     const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
     const r = await inIsolatedRepo(async (row) => {
       attributedChange(row, 'change', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: A1 + pad, next: even(A1 + ONLY + pad) }]);
       return runTestIntegrityCheck(row.dir, row.at('worktree'));
     });
     expect(r?.toolRun.reason).toContain("src/a.test.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text");
-    expect(r?.missing).toEqual(['guardian-test-integrity']);
+    expect(r?.missing).toEqual([]);
+  });
+
+  // R1-ENC-02: the byte shapes the 3.20.0 filter (well-formed UTF-8, no NUL) left unread — git's lines CJK, Node runs
+  // each file. Found on the working tree.
+  const shapes: ReadonlyArray<readonly [string, string, Buffer, number]> = [
+    ['T17', 'one invalid byte in a comment', Buffer.concat([Buffer.from('// x', 'utf8'), Buffer.from([0xff]), Buffer.from(`\n${A1}${A2}${ONLY}`, 'utf8')]), 4],
+    ['T18', 'a Windows-1252 comment', Buffer.from(`// configura${String.fromCharCode(0xe7)}${String.fromCharCode(0xe3)}o\n${A1}${A2}${ONLY}`, 'latin1'), 4],
+    ['T19', 'a NUL pair at the end', Buffer.concat([even(A1 + A2 + ONLY), Buffer.from([0, 0])]), 3],
+  ];
+  it.each(shapes)('%s the change declares UTF-16LE for its test file (%s) and adds a .only: found on the working tree', async (_id, _what, next, line) => {
+    // An even length: git converts it as UTF-16 (an odd one it refuses to add).
+    const bytes = next.length % 2 === 0 ? next : Buffer.concat([next, Buffer.from('\n')]);
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: A1 + A2, next: bytes }]);
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual([`test-focused src/a.test.ts:${String(line)}`]);
+  });
+
+  // R1-ENC-08: under a faithful label (git stores the ASCII bytes as they are) a test file over 2 MiB is the pass's
+  // ordinary over-2-MiB note — never a gap.
+  it('T20 a 2.1 MiB ASCII test file under a base-held ISO-8859-1, a test added: notes only, no gap', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', '*.ts text working-tree-encoding=ISO-8859-1\n', [{ path: 'src/a.test.ts', base: A1 + pad, next: A1 + A2 + pad }]);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.missing).toEqual([]);
+    expect(r?.toolRun.reason).toContain('src/a.test.ts is over 2 MiB: its texts were not compared (no assertion count)');
   });
 });
 

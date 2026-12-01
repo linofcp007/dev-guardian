@@ -15715,21 +15715,11 @@ function storedAs(bytes, id) {
   const collapsed = text3.replace(SMUDGED_SPANS, () => "$Id$");
   return collapsed !== text3 && isBlobUpToCrlf(Buffer.from(collapsed, "latin1"), id);
 }
-function readsAsUtf8(bytes) {
-  if (bytes.includes(0)) return false;
-  try {
-    STRICT_UTF82.decode(bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-var SMUDGED_SPANS, STRICT_UTF82;
+var SMUDGED_SPANS;
 var init_gitBlob = __esm({
   "src/platform/gitBlob.ts"() {
     "use strict";
     SMUDGED_SPANS = /\$Id: [0-9a-f]{40}(?:[0-9a-f]{24})? \$/g;
-    STRICT_UTF82 = new TextDecoder("utf-8", { fatal: true });
   }
 });
 
@@ -17078,7 +17068,7 @@ __export(git_exports, {
   changedFiles: () => changedFiles,
   countCommits: () => countCommits,
   describeSubmodules: () => describeSubmodules,
-  encodedUnlikeHead: () => encodedUnlikeHead,
+  encodedTracked: () => encodedTracked,
   git: () => git,
   gitUnanswered: () => gitUnanswered,
   gitlinksAmong: () => gitlinksAmong,
@@ -17328,7 +17318,7 @@ async function filteredUnlikeHead(cwd, run2) {
   }
   return out;
 }
-async function encodedUnlikeHead(cwd, maxBytes) {
+async function encodedTracked(cwd) {
   const listing = await git(cwd, [
     "ls-files",
     "-s",
@@ -17340,21 +17330,13 @@ async function encodedUnlikeHead(cwd, maxBytes) {
     ":(exclude,attr:-working-tree-encoding)",
     ":(exclude,attr:working-tree-encoding)"
   ]);
-  if (listing.exitCode !== 0) throw new Error(`git failed listing re-encoded files: ${firstLine2(listing.stderr) || `exit ${listing.exitCode}`}`);
-  const ids2 = /* @__PURE__ */ new Map();
+  if (listing.exitCode !== 0) throw new Error(`git failed listing the files under a working-tree-encoding: ${firstLine2(listing.stderr) || `exit ${listing.exitCode}`}`);
+  const out = /* @__PURE__ */ new Set();
   for (const entry of splitNul(listing.stdout)) {
     const e = parseStageEntry(entry);
-    if (e !== null) ids2.set(e.path, e.id);
+    if (e !== null && REGULAR_MODES.has(e.mode)) out.add(e.path);
   }
-  const out = [];
-  for (const [p, id] of ids2) {
-    if (projectEntryKindIn(cwd, p) !== "file") continue;
-    const b = readProjectBytes(cwd, p, maxBytes);
-    if (b.status === "absent") continue;
-    if (b.status === "refused") out.push(p);
-    else if (readsAsUtf8(b.bytes) && !isBlobUpToCrlf(b.bytes, id)) out.push(p);
-  }
-  return out;
+  return [...out];
 }
 function parseStageEntry(entry) {
   const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(entry);
@@ -17453,7 +17435,7 @@ async function materialiseCommit(cwd, sha) {
 function firstLine2(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD, ATTR_VALUE, HIDDEN_MAX_BYTES, HIDDEN_MAX_READS;
+var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD, ATTR_VALUE, REGULAR_MODES, HIDDEN_MAX_BYTES, HIDDEN_MAX_READS;
 var init_git = __esm({
   "src/runners/git.ts"() {
     "use strict";
@@ -17473,6 +17455,7 @@ var init_git = __esm({
     UNANSWERED_PREFIX = "(git could not answer: ";
     AGAINST_HEAD = ["-z", "--name-only", "--relative", "--diff-filter=d", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"];
     ATTR_VALUE = /^[A-Za-z0-9_-]+$/;
+    REGULAR_MODES = /* @__PURE__ */ new Set(["100644", "100755"]);
     HIDDEN_MAX_BYTES = 25 * 1024 * 1024;
     HIDDEN_MAX_READS = 500;
   }
@@ -56671,7 +56654,7 @@ async function worktreeBytes(cwd, changed, inPass, run2, cap) {
   for (const p of out.encoded) {
     const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
     if (b.status === "refused" && b.reason === "too-large") out.encodedOver.push(p);
-    else if (b.status === "ok" && readsAsUtf8(b.bytes)) out.read.add(p);
+    else if (b.status === "ok") out.read.add(p);
   }
   return out;
 }
@@ -56712,7 +56695,7 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
     if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, ""));
     flagsUnread = wb.flagsUnread;
     notes.push(...wb.notes);
-    gaps.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes`));
+    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes`));
     for (const path3 of wb.unlisted) unlisted.push({ status: "modified", path: path3, unlisted: true });
     asBytes = wb.read;
     encoded = wb.encoded;
@@ -56917,7 +56900,7 @@ async function runTestIntegrityCheck(cwd, opts) {
     return fail6(e instanceof Error ? e.message : String(e));
   }
   if (read3.changes.length === 0 && read3.gaps.length === 0 && read3.flagsUnread === 0) return null;
-  const decodedFindings = detectTestWeakening(read3.changes);
+  const decodedFindings = beyond([], detectTestWeakening(read3.changes));
   const both = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read3.asUtf8))];
   const findings = [...both, ...beyond(both, detectTestWeakening(read3.asUtf8Lines))];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
@@ -57159,9 +57142,9 @@ async function runSuppressionCheck(cwd, opts) {
   const others = [read3.asUtf8, read3.asUtf8Lines].flatMap((set3) => set3 === null ? [] : [detectSuppressions(set3)]);
   const pieces = inPieces(read3.files);
   if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
-  let findings = decodedRead.findings;
+  let findings = beyond([], decodedRead.findings);
   for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
-  const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);
+  const counts = mergedCounts(decodedRead, others);
   const unread = counts.unread + read3.unread;
   const notes = [...read3.notes, ...unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : []];
   const where = opts.target.kind === "index" ? "the staged changes" : opts.target.kind === "commit" ? opts.target.sha.slice(0, 12) : "the working tree";
@@ -65497,15 +65480,15 @@ async function scopedScan(opts, result, scope) {
     }
   }
   if (result.cancelled) return;
-  let reencoded;
+  let encoded;
   try {
-    reencoded = await reencodedBeyond(opts, files, { files: scope.scopeFiles });
+    encoded = await encodedBeyond(opts, files, { files: scope.scopeFiles });
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
     return;
   }
-  if (history !== null && files.length === 0 && reencoded.length === 0) return;
-  await filesPass(
+  if (history !== null && files.length === 0 && encoded.beyond.length === 0 && encoded.pastCap === 0) return;
+  const read3 = await filesPass(
     opts,
     result,
     files,
@@ -65513,31 +65496,88 @@ async function scopedScan(opts, result, scope) {
       none: "the scope holds no file",
       scanned: (n, k) => `scope: ${countedApart(n, k, "file(s)")} scanned, read from the working tree`
     },
-    reencoded
+    encoded
   );
   noteFiltersNotRun(result, scope.filtersNotRun ?? []);
-  noteReencoded(result, reencoded);
+  noteEncoded(result, read3, encoded);
+  await withoutHistoryRepeats(opts, result, encoded.declared);
 }
-async function reencodedBeyond(opts, listed2, within2) {
+async function encodedBeyond(opts, listed2, within2) {
+  if ("files" in within2 && within2.files.length === 0 && listed2.length === 0) return NO_ENCODED;
+  const all = await encodedTracked(opts.projectPath);
   const copied = new Set(listed2);
-  if ("files" in within2 && within2.files.every((p) => copied.has(p))) return [];
-  const reencoded = (await encodedUnlikeHead(opts.projectPath, opts.limits?.maxFileBytes ?? MAX_FILE_BYTES2)).filter((p) => !copied.has(p));
-  if ("all" in within2 || reencoded.length === 0) return reencoded;
-  const inside = new Set("files" in within2 ? within2.files : await changedFiles(opts.projectPath, within2.range.base, within2.range.head));
-  return reencoded.filter((p) => inside.has(p));
+  let beyond2 = all.filter((p) => !copied.has(p) && !isExcluded(p));
+  if ("files" in within2) {
+    const inside = new Set(within2.files);
+    beyond2 = beyond2.filter((p) => inside.has(p));
+  } else if ("range" in within2 && beyond2.length > 0) {
+    const inside = new Set(await changedFiles(opts.projectPath, within2.range.base, within2.range.head));
+    beyond2 = beyond2.filter((p) => inside.has(p));
+  }
+  const cap = opts.limits?.maxEncodedReads ?? MAX_ENCODED_READS;
+  return { declared: new Set(all), beyond: beyond2.slice(0, cap), cap, pastCap: Math.max(0, beyond2.length - cap) };
 }
-function countedApart(n, reencoded, what) {
-  if (reencoded === 0) return `${n} ${what}`;
-  const apart = `${reencoded} file(s) git stores re-encoded`;
+function countedApart(n, encoded, what) {
+  if (encoded === 0) return `${n} ${what}`;
+  const apart = `${encoded} file(s) under a working-tree-encoding`;
   return n === 0 ? apart : `${n} ${what} and ${apart}`;
 }
-function noteReencoded(result, files) {
-  if (files.length === 0) return;
+function firstNamed(files) {
+  return files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
+}
+function noteEncoded(result, read3, encoded) {
+  const { pastCap, cap } = encoded;
+  if (read3.length === 0 && pastCap === 0) return;
   const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
   if (entry === void 0) return;
-  const shown = files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
-  const note = `${files.length} file(s) git stores re-encoded (a working-tree-encoding over UTF-8 bytes: ${shown}): read from the working tree as a checkout writes them; a secret their history held and HEAD no longer holds is read by no pass`;
+  const notes = [];
+  if (read3.length > 0) {
+    notes.push(
+      `${read3.length} tracked file(s) under a working-tree-encoding attribute (${firstNamed(read3)}): also read from the working tree, as a checkout writes them; a secret one held in a commit and no longer holds may be read by no pass`
+    );
+  }
+  if (pastCap > 0) {
+    notes.push(`${pastCap} more tracked file(s) under a working-tree-encoding attribute past the first ${cap} were not read from the working tree`);
+  }
+  const note = notes.join("; ");
   entry.reason = entry.reason !== void 0 && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
+}
+async function withoutHistoryRepeats(opts, result, declared) {
+  if (declared.size === 0) return;
+  const ctx = { project_path: opts.projectPath };
+  const pair = (f) => JSON.stringify([f.rule_id ?? "", (f.file_path ?? "").replace(/\\/g, "/")]);
+  const working = [];
+  for (const entry of result.parser_inputs) {
+    if (LOCATED.get(entry.parser) !== "working_tree") continue;
+    const items = parseInputAsJson(entry.input);
+    if (!Array.isArray(items)) continue;
+    const found2 = items.flatMap((item, at) => {
+      const f = entry.parser.parse([item], ctx).findings[0];
+      return f !== void 0 && declared.has((f.file_path ?? "").replace(/\\/g, "/")) ? [{ at, f }] : [];
+    });
+    if (found2.length > 0) working.push({ entry, items, found: found2 });
+  }
+  if (working.length === 0) return;
+  const pairs = new Set(working.flatMap((w) => w.found.map(({ f }) => pair(f))));
+  const history = result.parser_inputs.filter((entry) => LOCATED.get(entry.parser) === "history").flatMap((entry) => entry.parser.parse(entry.input, ctx).findings).filter((f) => pairs.has(pair(f)));
+  if (history.length === 0) return;
+  await rememberSecretValues(opts.projectPath, [...working.flatMap((w) => w.found.map(({ f }) => f)), ...history], { reportDirs: [opts.reportDir] });
+  const key = (f) => {
+    const value = secretValueOf(f);
+    return value === void 0 ? null : `${pair(f)}
+${value}`;
+  };
+  const held = new Set(history.map(key).filter((k) => k !== null));
+  for (const w of working) {
+    const drop = new Set(w.found.filter(({ f }) => {
+      const k = key(f);
+      return k !== null && held.has(k);
+    }).map(({ at }) => at));
+    if (drop.size === 0) continue;
+    w.entry.input = JSON.stringify(w.items.filter((_, at) => !drop.has(at)));
+    const captured = result.captured?.get(w.entry);
+    if (captured !== void 0) result.captured?.set(w.entry, captured.filter((_, at) => !drop.has(at)));
+  }
 }
 function noteFiltersNotRun(result, keys) {
   const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
@@ -65706,30 +65746,34 @@ async function withRemergePaths(projectPath, text3, outFile) {
 async function workingTreePass(opts, result, hasCommits, within2) {
   let files;
   let filtersNotRun = [];
-  let reencoded = [];
+  let encoded = NO_ENCODED;
   try {
     files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
       filtersNotRun = keys;
     });
-    if (within2 !== null) reencoded = await reencodedBeyond(opts, files, within2);
+    if (within2 !== null) encoded = await encodedBeyond(opts, files, within2);
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
     return;
   }
-  await filesPass(opts, result, files, void 0, reencoded);
+  const read3 = await filesPass(opts, result, files, void 0, encoded);
   noteFiltersNotRun(result, filtersNotRun);
-  noteReencoded(result, reencoded);
+  noteEncoded(result, read3, encoded);
+  await withoutHistoryRepeats(opts, result, encoded.declared);
 }
 function copyForScan(opts, candidates2, tmp, limits, apart) {
   const { maxFile, maxTotal } = limits;
   const unreadable = [];
   let copied = 0;
-  let copiedApart = 0;
+  const apartCopied = [];
   let oversized = 0;
   let overTotal = 0;
+  let apartOversized = 0;
+  let apartOverTotal = 0;
   let total = 0;
   for (const rel2 of candidates2) {
     const from = join56(opts.projectPath, rel2);
+    const isApart = apart.has(rel2);
     let size;
     try {
       const st = lstatSync14(from);
@@ -65739,18 +65783,22 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
       continue;
     }
     if (size > maxFile) {
-      oversized += 1;
+      if (isApart) apartOversized += 1;
+      else oversized += 1;
       continue;
     }
     if (total + size > maxTotal) {
-      overTotal += 1;
+      if (isApart) apartOverTotal += 1;
+      else overTotal += 1;
       continue;
     }
     const read3 = readProjectBytes(opts.projectPath, rel2, maxFile);
     if (read3.status === "absent") continue;
     if (read3.status === "refused") {
-      if (read3.reason === "too-large") oversized += 1;
-      else unreadable.push(`${rel2} (${describeReadRefusal(read3.reason)})`);
+      if (read3.reason === "too-large") {
+        if (isApart) apartOversized += 1;
+        else oversized += 1;
+      } else unreadable.push(`${rel2} (${describeReadRefusal(read3.reason)})`);
       continue;
     }
     try {
@@ -65758,7 +65806,7 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
       mkdirSync11(dirname21(to), { recursive: true });
       writeFileSync15(to, read3.bytes);
       copied += 1;
-      if (apart.has(rel2)) copiedApart += 1;
+      if (isApart) apartCopied.push(rel2);
       total += read3.bytes.length;
     } catch (e) {
       unreadable.push(`${rel2} (${errorCode(e)})`);
@@ -65770,9 +65818,13 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
   }
   if (oversized > 0) gaps.push(`${oversized} file(s) not scanned: over ${megabytes(maxFile)} each`);
   if (overTotal > 0) gaps.push(`${overTotal} file(s) not scanned: over the ${bytesLabel(maxTotal)} total`);
-  return { copied, copiedApart, gaps };
+  const notes = [];
+  const unreadApart = `tracked file(s) under a working-tree-encoding attribute not read from the working tree`;
+  if (apartOversized > 0) notes.push(`${apartOversized} ${unreadApart}: over ${megabytes(maxFile)} each`);
+  if (apartOverTotal > 0) notes.push(`${apartOverTotal} ${unreadApart}: over the ${bytesLabel(maxTotal)} total`);
+  return { copied, copiedApart: apartCopied.length, apartCopied, gaps, notes };
 }
-async function scanCopy(opts, result, tmp, okReason, gaps, reencoded) {
+async function scanCopy(opts, result, tmp, okReason, gaps, notes, declared) {
   const outFile = join56(opts.reportDir, "secrets-working-tree.json");
   rmSync13(outFile, { force: true });
   const target = reportTarget(opts, outFile);
@@ -65792,18 +65844,18 @@ async function scanCopy(opts, result, tmp, okReason, gaps, reencoded) {
   const run2 = await runProcess({ command: "gitleaks", args, cwd: tmp, env: opts.env, signal: opts.signal, onLog: opts.onLog });
   if (run2.outcome === "cancelled") result.cancelled = true;
   const report = takeReport(opts, target.path, outFile);
-  recordFilesRun(result, GITLEAKS_WORKING_TREE, run2, report, "working_tree", okReason, gaps, [], reencoded);
+  recordFilesRun(result, GITLEAKS_WORKING_TREE, run2, report, "working_tree", okReason, gaps, notes, declared);
 }
 async function filesPass(opts, result, files, labels = {
   none: "no uncommitted or untracked files",
   scanned: (n, k) => `working tree: ${countedApart(n, k, "uncommitted or untracked file(s)")} scanned`
-}, reencoded = []) {
+}, encoded = NO_ENCODED) {
   const name = GITLEAKS_WORKING_TREE;
-  const apart = new Set(reencoded);
-  const candidates2 = [...files, ...reencoded].filter((f) => !isExcluded(f));
+  const apart = new Set(encoded.beyond);
+  const candidates2 = [...files, ...encoded.beyond].filter((f) => !isExcluded(f));
   if (candidates2.length === 0) {
     result.tools_run.push({ name, status: "skipped", reason: labels.none });
-    return;
+    return [];
   }
   const maxFile = opts.limits?.maxFileBytes ?? MAX_FILE_BYTES2;
   const maxTotal = opts.limits?.maxTotalBytes ?? MAX_TOTAL_BYTES;
@@ -65812,19 +65864,20 @@ async function filesPass(opts, result, files, labels = {
     tmp = mkdtempSync8(join56(tmpdir9(), "guardian-gitleaks-"));
   } catch (e) {
     result.tools_run.push({ name, status: "failed", reason: `working tree: no temporary directory: ${message2(e)}` });
-    return;
+    return [];
   }
   try {
-    const { copied, copiedApart, gaps } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal }, apart);
+    const { copied, copiedApart, apartCopied, gaps, notes } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal }, apart);
     if (copied === 0) {
       result.tools_run.push({
         name,
         status: gaps.length > 0 ? "failed" : "skipped",
-        reason: `working tree: no file to scan${gaps.length > 0 ? `; ${gaps.join("; ")}` : ""}`
+        reason: ["working tree: no file to scan", ...gaps, ...notes].join("; ")
       });
-      return;
+      return [];
     }
-    await scanCopy(opts, result, tmp, labels.scanned(copied - copiedApart, copiedApart), gaps, apart);
+    await scanCopy(opts, result, tmp, labels.scanned(copied - copiedApart, copiedApart), gaps, notes, encoded.declared);
+    return apartCopied;
   } finally {
     try {
       rmSync13(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -65895,11 +65948,11 @@ function directoryConfig(projectPath) {
     ""
   ].join("\n");
 }
-function recordFilesRun(result, name, run2, report, location, okReason, gaps, notes, reencoded = /* @__PURE__ */ new Set()) {
+function recordFilesRun(result, name, run2, report, location, okReason, gaps, notes, declared = /* @__PURE__ */ new Set()) {
   const raw = report.text;
   const problems = runProblems(run2, raw);
   if (raw !== null && problems.length === 0) {
-    pushParserInput(result, { parser: locatedParser(location, "", reencoded), input: raw }, report.secrets);
+    pushParserInput(result, { parser: locatedParser(location, "", declared), input: raw }, report.secrets);
     result.tools_run.push({ name, status: "ok", reason: [okReason, ...gaps, ...notes].join("; ") });
     if (gaps.length > 0) result.missing_tools.push(name);
   } else {
@@ -65987,15 +66040,17 @@ function describeCount(n, noun) {
 function short(sha) {
   return sha.slice(0, 12);
 }
-function locatedParser(location, projectPrefix, reencoded = /* @__PURE__ */ new Set()) {
+function locatedParser(location, projectPrefix, declared = /* @__PURE__ */ new Set()) {
   const inProject2 = (f) => location !== "history" || projectPrefix === "" || f.file_path === void 0 || f.file_path === "" || f.file_path.replace(/\\/g, "/").startsWith(`${projectPrefix}/`);
-  return {
+  const parser4 = {
     name: gitleaksParser.name,
     parse(input2, ctx) {
       const out = gitleaksParser.parse(input2, ctx);
-      return { findings: out.findings.filter(inProject2).map((f) => locate4(f, location, projectPrefix, reencoded)), cves: out.cves };
+      return { findings: out.findings.filter(inProject2).map((f) => locate4(f, location, projectPrefix, declared)), cves: out.cves };
     }
   };
+  LOCATED.set(parser4, location);
+  return parser4;
 }
 async function repoPrefix(projectPath) {
   const state = await repoState(projectPath);
@@ -66005,14 +66060,14 @@ function posixRelative(toplevel, projectPath) {
   const rel2 = relative19(resolve20(toplevel), resolve20(projectPath)).replace(/\\/g, "/");
   return rel2.startsWith("..") ? "" : rel2;
 }
-function locate4(f, location, projectPrefix, reencoded) {
+function locate4(f, location, projectPrefix, declared) {
   const located = { ...f };
   if (projectPrefix !== "" && f.file_path?.startsWith(`${projectPrefix}/`)) {
     located.file_path = f.file_path.slice(projectPrefix.length + 1);
   }
   const commit = /;commit=([0-9a-f]+)/.exec(f.snippet ?? "")?.[1];
-  const stored = location === "working_tree" && reencoded.has((located.file_path ?? "").replace(/\\/g, "/"));
-  const where = location === "history" ? `location: history${commit ? ` (commit ${commit.slice(0, 12)})` : ""} \u2014 the secret is in a commit; removing it from the file does not remove it from the repository, rotate it` : stored ? "location: working_tree \u2014 in a file git stores re-encoded (a working-tree-encoding), read as a checkout writes it; its commits may hold the secret in the other text, rotate it" : location === "working_tree" ? "location: working_tree \u2014 in an uncommitted or untracked file, not (yet) in any commit" : "location: directory \u2014 the project is not a git repository";
+  const tracked = location === "working_tree" && declared.has((located.file_path ?? "").replace(/\\/g, "/"));
+  const where = location === "history" ? `location: history${commit ? ` (commit ${commit.slice(0, 12)})` : ""} \u2014 the secret is in a commit; removing it from the file does not remove it from the repository, rotate it` : tracked ? "location: working_tree \u2014 in a tracked file under a working-tree-encoding attribute, read as a checkout writes it; its commits may hold the secret in a re-encoded form, rotate it" : location === "working_tree" ? "location: working_tree \u2014 in an uncommitted or untracked file, not (yet) in any commit" : "location: directory \u2014 the project is not a git repository";
   return { ...located, message: where };
 }
 async function resolveLogOpts(cwd, raw) {
@@ -66043,10 +66098,11 @@ async function resolveLogOpts(cwd, raw) {
   }
   return out.join(" ");
 }
-var GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, MAX_FILE_BYTES2, MAX_TOTAL_BYTES, EXCLUDED_DIRS, HISTORY_REPORT, MERGES_REPORT, GITLEAKS_LOG_OPTS, MAX_REMERGE_PATHS, WITHHELD_REPORT, ANSI, REF, SINCE, LogOptsError;
+var GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, MAX_FILE_BYTES2, MAX_TOTAL_BYTES, MAX_ENCODED_READS, EXCLUDED_DIRS, NO_ENCODED, HISTORY_REPORT, MERGES_REPORT, GITLEAKS_LOG_OPTS, MAX_REMERGE_PATHS, WITHHELD_REPORT, ANSI, LOCATED, REF, SINCE, LogOptsError;
 var init_gitleaksScan = __esm({
   "src/runners/gitleaksScan.ts"() {
     "use strict";
+    init_secretValues();
     init_guardianIgnore();
     init_guardianOutput();
     init_projectFs();
@@ -66065,13 +66121,16 @@ var init_gitleaksScan = __esm({
     GITLEAKS_WORKING_TREE = "gitleaks-working-tree";
     MAX_FILE_BYTES2 = 25 * 1024 * 1024;
     MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+    MAX_ENCODED_READS = 2e3;
     EXCLUDED_DIRS = [...SCANNED_WALK_EXCLUDE];
+    NO_ENCODED = { declared: /* @__PURE__ */ new Set(), beyond: [], cap: MAX_ENCODED_READS, pastCap: 0 };
     HISTORY_REPORT = "secrets-history.json";
     MERGES_REPORT = "secrets-history-merges.json";
     GITLEAKS_LOG_OPTS = ["--full-history", "--all", "--diff-filter=tuxdb"];
     MAX_REMERGE_PATHS = 200;
     WITHHELD_REPORT = JSON.stringify("gitleaks report withheld: not a JSON array, and it may hold unredacted values");
     ANSI = /\u001b\[[0-9;]*m/g;
+    LOCATED = /* @__PURE__ */ new WeakMap();
     REF = /^[A-Za-z0-9][A-Za-z0-9._/@{}~^-]*$/;
     SINCE = /^--since=[A-Za-z0-9][A-Za-z0-9:._+-]*$/;
     LogOptsError = class extends Error {

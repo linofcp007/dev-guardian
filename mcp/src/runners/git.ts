@@ -29,7 +29,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, parse } from 'node:path';
 import { readSmallText } from '../hooks/configFile.js';
-import { isBlobUpToCrlf, readsAsUtf8, storedAs } from '../platform/gitBlob.js';
+import { storedAs } from '../platform/gitBlob.js';
 import { ROOT_OUTPUT_PATHS } from '../platform/guardianOutput.js';
 import { listProjectDir, projectEntryKindIn, readProjectBytes } from '../platform/projectFs.js';
 import { textLines } from '../platform/textLines.js';
@@ -555,28 +555,23 @@ async function filteredUnlikeHead(cwd: string, run: readonly string[]): Promise<
   return out;
 }
 
+/** The index modes of a regular file (git records no other). */
+const REGULAR_MODES: ReadonlySet<string> = new Set(['100644', '100755']);
+
 /**
- * The tracked files under `cwd` that git stores re-encoded from their bytes (3.20.0): the files whose
- * `working-tree-encoding` is set to a value, present as regular files, whose bytes are well-formed UTF-8 with no NUL
- * (`platform/gitBlob.ts#readsAsUtf8`) and are not their staged blob up to CRLF line ends
- * (`platform/gitBlob.ts#isBlobUpToCrlf`). Under a UTF-16 or an EBCDIC declaration git converts such bytes into another
- * text — CJK, symbols — which every reader of what git stores reads (the history pass's `git log -p`, a commit range,
- * gitleaks' own pre-commit hook), while a checkout writes the UTF-8 bytes back: a key in them was read by no pass. The
- * secrets pass reads them from the working tree (`runners/gitleaksScan.ts#reencodedBeyond`).
+ * The tracked files under `cwd` that have a `working-tree-encoding` attribute (3.20.0): every index entry whose
+ * attribute is set to a value, with a regular file's mode — paths relative to `cwd`, in git's order, each once (an
+ * unmerged path is listed once per stage). git converts such a file on its way in and back out, so what every reader
+ * of what git stores reads — the history pass's `git log -p`, a commit range, gitleaks' own pre-commit hook — can be
+ * another text than the one a checkout writes; the secrets pass also reads them from the working tree
+ * (`runners/gitleaksScan.ts#encodedBeyond`, which bounds how many).
  *
  * One `ls-files -s` with git's own attribute lookup (every attributes file, `info/attributes` and macros included — no
- * second reader of the format, no list of labels), as {@link filteredUnlikeHead} spells it; the ids it gives are
- * compared in Node, no per-file git call. Not `hash-object --no-filters`: a checkout's CRLF line ends would make every
- * ASCII file of a Latin-1 declaration read twice (its history and its working tree).
- *
- * What it leaves out: a genuine UTF-16 file (NULs, or a mark: git's stored text is its real one), a Latin-1 file with
- * a non-ASCII byte (not UTF-8; git stores its real text too), a file whose bytes are what git stores (an ASCII file
- * under a Latin-1 declaration, a no-op `UTF-8` one), a link, a directory, a deleted file. A file over `maxBytes`, or
- * one it cannot read, is listed unread: the copy names it as a gap. A key such a file held in a commit and no longer
- * holds on disk is read by no pass; it is named while the file is listed. git's failure throws (a `failed` pass,
- * never a shorter list).
+ * second reader of the format, no list of labels), as {@link filteredUnlikeHead} spells it. Nothing is read from
+ * disk: whether a file is still there is the copy's to see. A link (`120000`) and a submodule (`160000`) hold no text
+ * git converts. git's failure throws (a `failed` pass, never a shorter list).
  */
-export async function encodedUnlikeHead(cwd: string, maxBytes: number): Promise<string[]> {
+export async function encodedTracked(cwd: string): Promise<string[]> {
   const listing = await git(cwd, [
     'ls-files',
     '-s',
@@ -588,27 +583,18 @@ export async function encodedUnlikeHead(cwd: string, maxBytes: number): Promise<
     ':(exclude,attr:-working-tree-encoding)',
     ':(exclude,attr:working-tree-encoding)',
   ]);
-  if (listing.exitCode !== 0) throw new Error(`git failed listing re-encoded files: ${firstLine(listing.stderr) || `exit ${listing.exitCode}`}`);
-  const ids = new Map<string, string>();
+  if (listing.exitCode !== 0) throw new Error(`git failed listing the files under a working-tree-encoding: ${firstLine(listing.stderr) || `exit ${listing.exitCode}`}`);
+  const out = new Set<string>();
   for (const entry of splitNul(listing.stdout)) {
-    // An unmerged path, once per stage (its last kept).
     const e = parseStageEntry(entry);
-    if (e !== null) ids.set(e.path, e.id);
+    if (e !== null && REGULAR_MODES.has(e.mode)) out.add(e.path);
   }
-  const out: string[] = [];
-  for (const [p, id] of ids) {
-    if (projectEntryKindIn(cwd, p) !== 'file') continue;
-    const b = readProjectBytes(cwd, p, maxBytes);
-    if (b.status === 'absent') continue;
-    if (b.status === 'refused') out.push(p);
-    else if (readsAsUtf8(b.bytes) && !isBlobUpToCrlf(b.bytes, id)) out.push(p);
-  }
-  return out;
+  return [...out];
 }
 
 /**
  * One `ls-files -s -z` entry, `<mode> SP <object> SP <stage> TAB <path>`, or null — the one reader of the format
- * ({@link encodedUnlikeHead}, {@link hiddenTracked} after its `-v` tag, `testintegrity/gitChanges.ts`'s `ident` lookup).
+ * ({@link encodedTracked}, {@link hiddenTracked} after its `-v` tag, `testintegrity/gitChanges.ts`'s `ident` lookup).
  */
 export function parseStageEntry(entry: string): { mode: string; id: string; stage: string; path: string } | null {
   const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(entry);

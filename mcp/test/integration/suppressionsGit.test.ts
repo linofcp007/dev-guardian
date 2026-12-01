@@ -716,6 +716,19 @@ describe("the working tree's bytes and the text's encoding (3.19.0)", () => {
     expect(got).toEqual(['suppression-added src/b.ts:2']);
   });
 
+  // 3.20.0 (fix round 1): such a file's bytes are read too, whatever they are — both texts of that line hold the
+  // directive; the step's reason counts it once, as it reports it once.
+  it('ISO-8859-1 working-tree-encoding, a directive added on a non-ASCII line: counted once in the reason', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts working-tree-encoding=ISO-8859-1\n');
+      row.put('src/b.ts', Buffer.from(S_BASE, 'latin1'));
+      row.branch();
+      row.put('src/b.ts', Buffer.from(`${S_BASE}${BLANKET.lines.join('')} // caf${String.fromCharCode(0xe9)}\n`, 'latin1'));
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.toolRun.reason).toMatch(/: 1 suppression\(s\) added — 1 with no reason reported/);
+  });
+
   // Changed on purpose (review 1 of 3.19.0, R1-ATTR-01): a working-tree-encoding file with no byte-order mark is read
   // as 3.18.0 read it, its bytes as UTF-8 (a declaration a change can make for a UTF-8 file is never decoded). git's
   // lines are its conversion's, so each directive is judged by itself (M7): the reason above b.ts's is not read — louder.
@@ -1141,7 +1154,7 @@ describe('the pieces reading (3.20.0): each piece after a lone CR read as a line
 
 // 3.20.0 (DGENC): a UTF-16 `working-tree-encoding` over a UTF-8 file made git store and diff it as CJK — no token in
 // any `-G` listing — while a checkout writes the bytes back: a directive added there was read by no pass. On the working
-// tree such a file is read as its bytes too; its bytes add lines only (a stateful label — ISO-2022-JP's redundant
+// tree such a file is read as its bytes too, whatever they are (fix round 1: U8); its bytes add lines only (a stateful label — ISO-2022-JP's redundant
 // escape, UTF-7's `+ACo-` — makes git's line a directive its bytes are not: such a line removed must carry nothing). The
 // index and commit targets read the stored text: null, pinned (the stated limit).
 describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree', () => {
@@ -1192,6 +1205,21 @@ describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree'
       return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
     });
     expect(got).toEqual(['suppression-added src/b.ts:3']);
+  });
+
+  // R1-ENC-02: the byte shapes the 3.20.0 filter (well-formed UTF-8, no NUL) left unread — read as its bytes too now.
+  it.each([
+    ['one invalid byte in a comment', Buffer.concat([Buffer.from('// x', 'utf8'), Buffer.from([0xff]), Buffer.from(`\nexport const a = 1;\n${D}\nexport const b = 2;\n`, 'utf8')]), 3],
+    ['a Windows-1252 comment', Buffer.from(`// configura${String.fromCharCode(0xe7)}${String.fromCharCode(0xe3)}o\nexport const a = 1;\n${D}\nexport const b = 2;\n`, 'latin1'), 3],
+    ['a NUL pair at the end', Buffer.concat([even(`export const a = 1;\n${D}\nexport const b = 2;\n`), Buffer.from([0, 0])]), 2],
+  ] as const)('U8 the change declares UTF-16LE for b.ts (%s) and adds a bare directive: reported on the working tree', async (_what, next, line) => {
+    // An even length: git converts it as UTF-16 (an odd one it refuses to add).
+    const bytes = next.length % 2 === 0 ? next : Buffer.concat([next, Buffer.from('\n')]);
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', 'src/b.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/b.ts', base: 'export const a = 1;\n', next: bytes }]);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual([`suppression-added src/b.ts:${String(line)}`]);
   });
 
   it('U7 a file over 2 MiB under such a declaration: not read as its bytes, named in a note (this pass never gates)', async () => {
