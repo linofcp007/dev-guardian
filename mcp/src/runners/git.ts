@@ -29,8 +29,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, parse } from 'node:path';
 import { readSmallText } from '../hooks/configFile.js';
+import { isBlobUpToCrlf, readsAsUtf8 } from '../platform/gitBlob.js';
 import { ROOT_OUTPUT_PATHS } from '../platform/guardianOutput.js';
-import { listProjectDir, projectEntryKindIn } from '../platform/projectFs.js';
+import { listProjectDir, projectEntryKindIn, readProjectBytes } from '../platform/projectFs.js';
 import { textLines } from '../platform/textLines.js';
 import { execGit } from '../platform/gitSafety.js';
 import { batchArgs } from './argBatches.js';
@@ -542,6 +543,57 @@ async function filteredUnlikeHead(cwd: string, run: readonly string[]): Promise<
     batch.forEach((p, i) => {
       if (hashed.exitCode !== 0 || ids[i] !== inHead.get(p)) out.push(p);
     });
+  }
+  return out;
+}
+
+/**
+ * The tracked files under `cwd` that git stores re-encoded from their bytes (3.20.0): the files whose
+ * `working-tree-encoding` is set to a value, present as regular files, whose bytes are well-formed UTF-8 with no NUL
+ * (`platform/gitBlob.ts#readsAsUtf8`) and are not their staged blob up to CRLF line ends
+ * (`platform/gitBlob.ts#isBlobUpToCrlf`). Under a UTF-16 or an EBCDIC declaration git converts such bytes into another
+ * text — CJK, symbols — which every reader of what git stores reads (the history pass's `git log -p`, a commit range,
+ * gitleaks' own pre-commit hook), while a checkout writes the UTF-8 bytes back: a key in them was read by no pass. The
+ * secrets pass reads them from the working tree (`runners/gitleaksScan.ts#reencodedBeyond`).
+ *
+ * One `ls-files -s` with git's own attribute lookup (every attributes file, `info/attributes` and macros included — no
+ * second reader of the format, no list of labels), as {@link filteredUnlikeHead} spells it; the ids it gives are
+ * compared in Node, no per-file git call. Not `hash-object --no-filters`: a checkout's CRLF line ends would make every
+ * ASCII file of a Latin-1 declaration read twice (its history and its working tree).
+ *
+ * What it leaves out: a genuine UTF-16 file (NULs, or a mark: git's stored text is its real one), a Latin-1 file with
+ * a non-ASCII byte (not UTF-8; git stores its real text too), a file whose bytes are what git stores (an ASCII file
+ * under a Latin-1 declaration, a no-op `UTF-8` one), a link, a directory, a deleted file. A file over `maxBytes`, or
+ * one it cannot read, is listed unread: the copy names it as a gap. A key such a file held in a commit and no longer
+ * holds on disk is read by no pass; it is named while the file is listed. git's failure throws (a `failed` pass,
+ * never a shorter list).
+ */
+export async function encodedUnlikeHead(cwd: string, maxBytes: number): Promise<string[]> {
+  const listing = await git(cwd, [
+    'ls-files',
+    '-s',
+    '-z',
+    '--',
+    '.',
+    // `working-tree-encoding` unspecified, unset, or set with no value: no conversion.
+    ':(exclude,attr:!working-tree-encoding)',
+    ':(exclude,attr:-working-tree-encoding)',
+    ':(exclude,attr:working-tree-encoding)',
+  ]);
+  if (listing.exitCode !== 0) throw new Error(`git failed listing re-encoded files: ${firstLine(listing.stderr) || `exit ${listing.exitCode}`}`);
+  const ids = new Map<string, string>();
+  for (const entry of splitNul(listing.stdout)) {
+    // `<mode> <id> <stage>\t<path>`; an unmerged path, once per stage (its last kept).
+    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
+    if (m !== null) ids.set(m[2] ?? '', m[1] ?? '');
+  }
+  const out: string[] = [];
+  for (const [p, id] of ids) {
+    if (projectEntryKindIn(cwd, p) !== 'file') continue;
+    const b = readProjectBytes(cwd, p, maxBytes);
+    if (b.status === 'absent') continue;
+    if (b.status === 'refused') out.push(p);
+    else if (readsAsUtf8(b.bytes) && !isBlobUpToCrlf(b.bytes, id)) out.push(p);
   }
   return out;
 }

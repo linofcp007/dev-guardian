@@ -1138,6 +1138,71 @@ describe('the pieces reading (3.20.0): each piece after a lone CR read as a line
   });
 });
 
+// 3.20.0 (DGENC): a UTF-16 `working-tree-encoding` over a UTF-8 file made git store and diff it as CJK — no token in
+// any `-G` listing — while a checkout writes the bytes back: a directive added there was read by no pass. On the working
+// tree such a file is read as its bytes too; its bytes add lines only (a stateful label — ISO-2022-JP's redundant
+// escape, UTF-7's `+ACo-` — makes git's line a directive its bytes are not: such a line removed must carry nothing). The
+// index and commit targets read the stored text: null, pinned (the stated limit).
+describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree', () => {
+  const BLANKET = suppressionCase('ESLint: the whole file, every rule');
+  const D = BLANKET.lines[0] ?? '';
+  const even = (s: string): Buffer => {
+    const b = Buffer.from(s, 'utf8');
+    return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+  };
+  const LE = (s: string): Buffer => Buffer.from(s, 'utf16le');
+  const onTargets = (row: GitRow): Promise<Record<AttrTarget, string[] | null>> => onEachTarget(row, async (o) => findingRows(await runSuppressionCheck(row.dir, o)));
+
+  it('U1 the change declares UTF-16LE for b.ts and adds a bare directive: reported on the working tree; null on index and commit', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', 'src/b.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/b.ts', base: 'export const a = 1;\n', next: even(`export const a = 1;\n${D}\nexport const b = 2;\n`) }]);
+      return onTargets(row);
+    });
+    expect(got).toEqual({ worktree: ['suppression-added src/b.ts:2'], index: null, commit: null });
+  });
+
+  it('U2 a base-held UTF-16LE b.ts rewritten in UTF-8 with a bare directive: reported on the working tree', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/b.ts', base: LE('export const a = 1;\n'), next: even(`export const a = 1;\n${D}\nexport const b = 2;\n`) }]);
+      return onTargets(row);
+    });
+    expect(got).toEqual({ worktree: ['suppression-added src/b.ts:2'], index: null, commit: null });
+  });
+
+  it('U3 control: a genuine base-held UTF-16LE b.ts holding the directive, the same directive added again: reported on every target', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/b.ts', base: LE(`${D}\nexport const a = 1;\n`), next: LE(`${D}\nexport const a = 1;\n${D}\nexport const b = 2;\n`) }]);
+      return onTargets(row);
+    });
+    const added = ['suppression-added src/b.ts:3'];
+    expect(got).toEqual({ worktree: added, index: added, commit: added });
+  });
+
+  // Holds on 3.19.0: its bytes read besides must not make it quieter. git reads each escaped line as the directive (two
+  // in the base it stores), the runner reads none of them; the change adds one real directive on top.
+  it.each([
+    ['ISO-2022-JP', D.replace('disable', `dis${String.fromCharCode(0x1b)}(Bable`)],
+    ['UTF-7', D.replace(/\*/g, '+ACo-')],
+  ])('U5 a stateful label (%s): the directive the change adds is reported, never carried by a line only its bytes remove', async (label, escaped) => {
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', `src/b.ts working-tree-encoding=${label}\n`, [
+        { path: 'src/b.ts', base: `${escaped}\n${escaped}\nexport const a = 1;\n`, next: `${D}\n${escaped}\n${escaped}\nexport const a = 1;\n` },
+      ]);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['suppression-added src/b.ts:3']);
+  });
+
+  it('U7 a file over 2 MiB under such a declaration: not read as its bytes, named in a note (this pass never gates)', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/b.ts', base: `export const a = 1;\n${pad}`, next: even(`export const a = 1;\n${D}\n${pad}`) }]);
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.notes).toContain('src/b.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions');
+  });
+});
+
 describe('runSuppressionCheck: a carried directive across files', () => {
   it.each(SUPPRESSION_CASES.filter((c) => (c.removed ?? []).length > 0).map((c) => [c.name, c] as const))('%s', async (_name, c) => {
     const dir = newRepo('suppressions-carry-');

@@ -15700,6 +15700,32 @@ var init_scanSettings = __esm({
   }
 });
 
+// src/platform/gitBlob.ts
+import { createHash as createHash5 } from "node:crypto";
+function blobIdOf(bytes, like) {
+  return createHash5(like.length === 64 ? "sha256" : "sha1").update(`blob ${String(bytes.length)}\0`).update(bytes).digest("hex");
+}
+function isBlobUpToCrlf(bytes, id) {
+  if (blobIdOf(bytes, id) === id) return true;
+  return blobIdOf(Buffer.from(bytes.toString("latin1").replace(/\r\n/g, "\n"), "latin1"), id) === id;
+}
+function readsAsUtf8(bytes) {
+  if (bytes.includes(0)) return false;
+  try {
+    STRICT_UTF82.decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var STRICT_UTF82;
+var init_gitBlob = __esm({
+  "src/platform/gitBlob.ts"() {
+    "use strict";
+    STRICT_UTF82 = new TextDecoder("utf-8", { fatal: true });
+  }
+});
+
 // src/platform/guardianOutput.ts
 import { join as join17 } from "node:path";
 function isGuardianOutput(rel2) {
@@ -17045,6 +17071,7 @@ __export(git_exports, {
   changedFiles: () => changedFiles,
   countCommits: () => countCommits,
   describeSubmodules: () => describeSubmodules,
+  encodedUnlikeHead: () => encodedUnlikeHead,
   git: () => git,
   gitUnanswered: () => gitUnanswered,
   gitlinksAmong: () => gitlinksAmong,
@@ -17065,7 +17092,7 @@ __export(git_exports, {
   uncommittedFiles: () => uncommittedFiles,
   withoutTreeAttributes: () => withoutTreeAttributes
 });
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import { existsSync as existsSync9, mkdtempSync, rmSync as rmSync4 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { isAbsolute as isAbsolute7, join as join20, parse as parse5 } from "node:path";
@@ -17292,12 +17319,40 @@ async function filteredUnlikeHead(cwd, run2) {
   }
   return out;
 }
+async function encodedUnlikeHead(cwd, maxBytes) {
+  const listing = await git(cwd, [
+    "ls-files",
+    "-s",
+    "-z",
+    "--",
+    ".",
+    // `working-tree-encoding` unspecified, unset, or set with no value: no conversion.
+    ":(exclude,attr:!working-tree-encoding)",
+    ":(exclude,attr:-working-tree-encoding)",
+    ":(exclude,attr:working-tree-encoding)"
+  ]);
+  if (listing.exitCode !== 0) throw new Error(`git failed listing re-encoded files: ${firstLine2(listing.stderr) || `exit ${listing.exitCode}`}`);
+  const ids2 = /* @__PURE__ */ new Map();
+  for (const entry of splitNul(listing.stdout)) {
+    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
+    if (m !== null) ids2.set(m[2] ?? "", m[1] ?? "");
+  }
+  const out = [];
+  for (const [p, id] of ids2) {
+    if (projectEntryKindIn(cwd, p) !== "file") continue;
+    const b = readProjectBytes(cwd, p, maxBytes);
+    if (b.status === "absent") continue;
+    if (b.status === "refused") out.push(p);
+    else if (readsAsUtf8(b.bytes) && !isBlobUpToCrlf(b.bytes, id)) out.push(p);
+  }
+  return out;
+}
 async function historyState(cwd) {
   const head = await resolveCommit(cwd, "HEAD");
   if (head === null) return {};
   const refs = await git(cwd, ["for-each-ref", "--format=%(objectname) %(refname)"]);
   if (refs.exitCode !== 0) throw new Error(`git for-each-ref failed: ${firstLine2(refs.stderr)}`);
-  return { head, refs: createHash5("sha256").update(refs.stdout).digest("hex") };
+  return { head, refs: createHash6("sha256").update(refs.stdout).digest("hex") };
 }
 async function withoutTreeAttributes(cwd, env) {
   const r = await git(cwd, ["rev-parse", "--show-object-format"]);
@@ -17352,6 +17407,7 @@ var init_git = __esm({
   "src/runners/git.ts"() {
     "use strict";
     init_configFile();
+    init_gitBlob();
     init_guardianOutput();
     init_projectFs();
     init_textLines();
@@ -18150,14 +18206,14 @@ var init_glob = __esm({
 });
 
 // src/treeHash/computeTreeHash.ts
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import { join as join24, relative as relative7, resolve as resolve12, sep as sep5 } from "node:path";
 async function computeTreeHash(projectPath, options = {}) {
   const root = resolve12(projectPath);
   const files = options.forceFilesystemWalk ? await walkFiles(root) : await tryGitListFiles(root) ?? await walkFiles(root);
   files.sort();
-  const hash2 = createHash6("sha256");
+  const hash2 = createHash7("sha256");
   for (const rel2 of files) {
     const contentHash = await hashProjectFile(root, rel2);
     hash2.update(`${rel2}:${contentHash}
@@ -20879,7 +20935,7 @@ var init_semgrepReport = __esm({
 });
 
 // src/platform/guardianIgnore.ts
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 import { dirname as dirname12, join as join30, posix as posix3, resolve as resolve14, sep as sep7 } from "node:path";
 function compileIgnore(text3) {
   const refuse = (why) => ({ patterns: 0, refused: why, overBudget: 0, ignores: () => false });
@@ -21153,7 +21209,7 @@ async function loadProjectExclusions(projectPath, configRoot = projectPath) {
   }
   return {
     file: file2,
-    hash: createHash7("sha256").update(text3).digest("hex"),
+    hash: createHash8("sha256").update(text3).digest("hex"),
     patterns: matcher.patterns,
     ignores: (relPath, isDir) => matcher.ignores(relPath, isDir),
     ...classified,
@@ -56383,7 +56439,7 @@ var init_historyHunks = __esm({
 });
 
 // src/testintegrity/gitChanges.ts
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 function diffRange(base2, target) {
   if (target.kind === "index") return ["--cached", base2];
   if (target.kind === "commit") return [base2, target.sha];
@@ -56498,12 +56554,8 @@ function holdsIdentEdit(bytes) {
   for (const m of bytes.toString("latin1").matchAll(IDENT_SPAN)) if (!SMUDGED.test(m[1] ?? "")) return true;
   return false;
 }
-function blobIdOf(bytes, like) {
-  return createHash8(like.length === 64 ? "sha256" : "sha1").update(`blob ${String(bytes.length)}\0`).update(bytes).digest("hex");
-}
 function storedAs(bytes, id) {
-  const plain = bytes.toString("latin1").replace(SMUDGED_SPANS, () => "$Id$");
-  return [plain, plain.replace(/\r\n/g, "\n")].some((t) => blobIdOf(Buffer.from(t, "latin1"), id) === id);
+  return isBlobUpToCrlf(Buffer.from(bytes.toString("latin1").replace(SMUDGED_SPANS, () => "$Id$"), "latin1"), id);
 }
 function stagedIds(stdout) {
   const out = /* @__PURE__ */ new Map();
@@ -56514,7 +56566,7 @@ function stagedIds(stdout) {
   return out;
 }
 async function worktreeBytes(cwd, changed, inPass, run2, cap) {
-  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], encoded: /* @__PURE__ */ new Set(), notes: [], error: null };
+  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], encoded: /* @__PURE__ */ new Set(), encodedOver: [], notes: [], error: null };
   const idents = await run2(cwd, ["ls-files", "-s", "-z", "--", ":(attr:ident)"]);
   if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
   const listed2 = new Set(changed);
@@ -56538,6 +56590,11 @@ async function worktreeBytes(cwd, changed, inPass, run2, cap) {
       if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
       (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(f[j] ?? "");
     }
+  }
+  for (const p of out.encoded) {
+    const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
+    if (b.status === "refused" && b.reason === "too-large") out.encodedOver.push(p);
+    else if (b.status === "ok" && readsAsUtf8(b.bytes)) out.read.add(p);
   }
   return out;
 }
@@ -56574,6 +56631,7 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
     const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === void 0 || member(p)), run2, cap);
     if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
     notes.push(...wb.notes);
+    gaps.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes`));
     for (const path3 of wb.unlisted) unlisted.push({ status: "modified", path: path3, unlisted: true });
     asBytes = wb.read;
     encoded = wb.encoded;
@@ -56662,7 +56720,7 @@ function lineChanges(before, after2) {
 }
 function lineCounts(text3) {
   const counts = /* @__PURE__ */ new Map();
-  const digest2 = createHash8("sha256");
+  const digest2 = createHash9("sha256");
   let total = 0;
   for (const raw of text3.split(/\r?\n/)) {
     const l = raw.trim();
@@ -56863,6 +56921,7 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     }
     if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
     notes.push(...wb.notes);
+    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions`));
     asBytes = wb.read;
     const inListing = new Set(listed2.map((l) => l.path));
     const identOnly = new Set(wb.unlisted);
@@ -56906,7 +56965,7 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
           removed = [];
           own2 = raw.removed;
         } else if (asBytes.has(l.path)) {
-          own2 = [...own2, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
+          if (!encoded.has(l.path)) own2 = [...own2, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
           lines = { added: mergeByCount(lines.added, raw.added), removed: lines.removed };
         }
       }
@@ -57034,6 +57093,7 @@ var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
     init_textEncoding();
+    init_gitBlob();
     init_gitSafety();
     init_projectFs();
     init_git();
@@ -57456,14 +57516,14 @@ var init_header = __esm({
 });
 
 // src/configdrift/hash.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 function canonicaliseConfig(text3) {
   const withoutBom2 = text3.charCodeAt(0) === 65279 ? text3.slice(1) : text3;
   const lf = withoutBom2.replace(/\r\n?/g, "\n");
   return stripProvenanceHeader(lf).replace(/\n+$/, "");
 }
 function hashConfigText(text3) {
-  return createHash9("sha256").update(canonicaliseConfig(text3), "utf8").digest("hex");
+  return createHash10("sha256").update(canonicaliseConfig(text3), "utf8").digest("hex");
 }
 function hashConfigFile(root, rel2) {
   const r = readProjectText(root, rel2, MAX_CONFIG_FILE_BYTES);
@@ -57519,7 +57579,7 @@ var init_detect2 = __esm({
 });
 
 // src/platform/scope.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { lstatSync as lstatSync10, realpathSync as realpathSync5 } from "node:fs";
 import { dirname as dirname14, isAbsolute as isAbsolute11, join as join39, relative as relative10, resolve as resolve15 } from "node:path";
 function suggestScopeForFile(filePath) {
@@ -57594,13 +57654,13 @@ async function resolveScope(projectPath, scope, opts) {
     files: files.length,
     ...excludedByIgnore > 0 ? { files_excluded_by_guardianignore: excludedByIgnore } : {}
   };
-  const content = createHash10("sha256");
+  const content = createHash11("sha256");
   for (const rel2 of [.../* @__PURE__ */ new Set([...files, ...contentFiles])].sort()) {
     content.update(`${rel2}:${await hashProjectFile(projectPath, rel2)}
 `);
   }
   const cacheState = {
-    scope: createHash10("sha256").update(
+    scope: createHash11("sha256").update(
       JSON.stringify({
         files,
         touched: touched === null ? null : [...touched].sort(),
@@ -58298,11 +58358,11 @@ var init_filter = __esm({
 });
 
 // src/treeHash/cacheKey.ts
-import { createHash as createHash11 } from "node:crypto";
+import { createHash as createHash12 } from "node:crypto";
 import { readdirSync as readdirSync10, statSync as statSync9 } from "node:fs";
 import { join as join41, relative as relative11, sep as sep9 } from "node:path";
 function sha2563(text3) {
-  return createHash11("sha256").update(text3).digest("hex");
+  return createHash12("sha256").update(text3).digest("hex");
 }
 function stableStringify(value) {
   if (value === null || typeof value !== "object") {
@@ -58421,7 +58481,7 @@ var init_gitState = __esm({
 });
 
 // src/tools/scanHelpers.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 import { lstatSync as lstatSync11, mkdtempSync as mkdtempSync3, readdirSync as readdirSync11, rmSync as rmSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { homedir as homedir6, tmpdir as tmpdir4, userInfo } from "node:os";
 import { dirname as dirname15, join as join42 } from "node:path";
@@ -58481,7 +58541,7 @@ function accountToken() {
     user = userInfo().username;
   } catch {
   }
-  return createHash12("sha256").update(`dev-guardian-owner
+  return createHash13("sha256").update(`dev-guardian-owner
 ${user}
 ${homedir6()}`).digest("hex");
 }
@@ -63734,7 +63794,7 @@ var init_supabaseRls = __esm({
 });
 
 // src/clienttrust/clientTrustPass.ts
-import { createHash as createHash13 } from "node:crypto";
+import { createHash as createHash14 } from "node:crypto";
 async function listEnvFiles(root) {
   const keep = (rel2) => isEnvFileName(basenameOf(rel2)) && !excludedDir(rel2) && !isGuardianOutput(rel2);
   const visible = await git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
@@ -63880,7 +63940,7 @@ async function runClientTrustChecks(root, opts = {}) {
 }
 async function envFilesState(root) {
   const listing = await listEnvFiles(root);
-  const h = createHash13("sha256");
+  const h = createHash14("sha256");
   for (const rel2 of listing.files.slice(0, MAX_ENV_FILES)) h.update(`${rel2}:${await hashProjectFile(root, rel2)}
 `);
   return h.digest("hex");
@@ -65273,7 +65333,9 @@ async function scan(opts, result) {
     } else {
       await historyPass(opts, result, range, commits, await repoPrefix(opts.projectPath));
     }
-    if (opts.scope.workingTree === true && !result.cancelled) await workingTreePass(opts, result, true);
+    if (opts.scope.workingTree === true && !result.cancelled) {
+      await workingTreePass(opts, result, true, { range: { base: opts.scope.base, head: opts.scope.head } });
+    }
     await noteSubmodules(opts.projectPath, result, { base: opts.scope.base, head: opts.scope.head }, opts.guardianIgnoreFrom);
     return;
   }
@@ -65281,7 +65343,7 @@ async function scan(opts, result) {
   switch (state.kind) {
     case "has_commits":
       await historyPass(opts, result, opts.scope.logOpts, null, posixRelative(state.toplevel, opts.projectPath));
-      if (!result.cancelled) await workingTreePass(opts, result, true);
+      if (!result.cancelled) await workingTreePass(opts, result, true, { all: true });
       await noteSubmodules(opts.projectPath, result, void 0, opts.guardianIgnoreFrom);
       return;
     case "no_commits":
@@ -65290,7 +65352,7 @@ async function scan(opts, result) {
         status: "skipped",
         reason: "the repository has no commits yet \u2014 no history to scan"
       });
-      await workingTreePass(opts, result, false);
+      await workingTreePass(opts, result, false, null);
       await noteSubmodules(opts.projectPath, result, void 0, opts.guardianIgnoreFrom);
       return;
     case "error":
@@ -65343,12 +65405,47 @@ async function scopedScan(opts, result, scope) {
     }
   }
   if (result.cancelled) return;
-  if (history !== null && files.length === 0) return;
-  await filesPass(opts, result, files, {
-    none: "the scope holds no file",
-    scanned: (n) => `scope: ${n} file(s) scanned, read from the working tree`
-  });
+  let reencoded;
+  try {
+    reencoded = await reencodedBeyond(opts, files, { files: scope.scopeFiles });
+  } catch (e) {
+    result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
+    return;
+  }
+  if (history !== null && files.length === 0 && reencoded.length === 0) return;
+  await filesPass(
+    opts,
+    result,
+    files,
+    {
+      none: "the scope holds no file",
+      scanned: (n, k) => `scope: ${countedApart(n, k, "file(s)")} scanned, read from the working tree`
+    },
+    reencoded
+  );
   noteFiltersNotRun(result, scope.filtersNotRun ?? []);
+  noteReencoded(result, reencoded);
+}
+async function reencodedBeyond(opts, listed2, within2) {
+  const copied = new Set(listed2);
+  if ("files" in within2 && within2.files.every((p) => copied.has(p))) return [];
+  const reencoded = (await encodedUnlikeHead(opts.projectPath, opts.limits?.maxFileBytes ?? MAX_FILE_BYTES2)).filter((p) => !copied.has(p));
+  if ("all" in within2 || reencoded.length === 0) return reencoded;
+  const inside = new Set("files" in within2 ? within2.files : await changedFiles(opts.projectPath, within2.range.base, within2.range.head));
+  return reencoded.filter((p) => inside.has(p));
+}
+function countedApart(n, reencoded, what) {
+  if (reencoded === 0) return `${n} ${what}`;
+  const apart = `${reencoded} file(s) git stores re-encoded`;
+  return n === 0 ? apart : `${n} ${what} and ${apart}`;
+}
+function noteReencoded(result, files) {
+  if (files.length === 0) return;
+  const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
+  if (entry === void 0) return;
+  const shown = files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
+  const note = `${files.length} file(s) git stores re-encoded (a working-tree-encoding over UTF-8 bytes: ${shown}): read from the working tree as a checkout writes them; a secret their history held and HEAD no longer holds is read by no pass`;
+  entry.reason = entry.reason !== void 0 && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
 function noteFiltersNotRun(result, keys) {
   const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
@@ -65514,24 +65611,28 @@ async function withRemergePaths(projectPath, text3, outFile) {
   }
   return fixed;
 }
-async function workingTreePass(opts, result, hasCommits) {
+async function workingTreePass(opts, result, hasCommits, within2) {
   let files;
   let filtersNotRun = [];
+  let reencoded = [];
   try {
     files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
       filtersNotRun = keys;
     });
+    if (within2 !== null) reencoded = await reencodedBeyond(opts, files, within2);
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
     return;
   }
-  await filesPass(opts, result, files);
+  await filesPass(opts, result, files, void 0, reencoded);
   noteFiltersNotRun(result, filtersNotRun);
+  noteReencoded(result, reencoded);
 }
-function copyForScan(opts, candidates2, tmp, limits) {
+function copyForScan(opts, candidates2, tmp, limits, apart) {
   const { maxFile, maxTotal } = limits;
   const unreadable = [];
   let copied = 0;
+  let copiedApart = 0;
   let oversized = 0;
   let overTotal = 0;
   let total = 0;
@@ -65565,6 +65666,7 @@ function copyForScan(opts, candidates2, tmp, limits) {
       mkdirSync11(dirname21(to), { recursive: true });
       writeFileSync15(to, read3.bytes);
       copied += 1;
+      if (apart.has(rel2)) copiedApart += 1;
       total += read3.bytes.length;
     } catch (e) {
       unreadable.push(`${rel2} (${errorCode(e)})`);
@@ -65576,9 +65678,9 @@ function copyForScan(opts, candidates2, tmp, limits) {
   }
   if (oversized > 0) gaps.push(`${oversized} file(s) not scanned: over ${megabytes(maxFile)} each`);
   if (overTotal > 0) gaps.push(`${overTotal} file(s) not scanned: over the ${bytesLabel(maxTotal)} total`);
-  return { copied, gaps };
+  return { copied, copiedApart, gaps };
 }
-async function scanCopy(opts, result, tmp, okReason, gaps) {
+async function scanCopy(opts, result, tmp, okReason, gaps, reencoded) {
   const outFile = join56(opts.reportDir, "secrets-working-tree.json");
   rmSync13(outFile, { force: true });
   const target = reportTarget(opts, outFile);
@@ -65598,14 +65700,15 @@ async function scanCopy(opts, result, tmp, okReason, gaps) {
   const run2 = await runProcess({ command: "gitleaks", args, cwd: tmp, env: opts.env, signal: opts.signal, onLog: opts.onLog });
   if (run2.outcome === "cancelled") result.cancelled = true;
   const report = takeReport(opts, target.path, outFile);
-  recordFilesRun(result, GITLEAKS_WORKING_TREE, run2, report, "working_tree", okReason, gaps, []);
+  recordFilesRun(result, GITLEAKS_WORKING_TREE, run2, report, "working_tree", okReason, gaps, [], reencoded);
 }
 async function filesPass(opts, result, files, labels = {
   none: "no uncommitted or untracked files",
-  scanned: (n) => `working tree: ${n} uncommitted or untracked file(s) scanned`
-}) {
+  scanned: (n, k) => `working tree: ${countedApart(n, k, "uncommitted or untracked file(s)")} scanned`
+}, reencoded = []) {
   const name = GITLEAKS_WORKING_TREE;
-  const candidates2 = files.filter((f) => !isExcluded(f));
+  const apart = new Set(reencoded);
+  const candidates2 = [...files, ...reencoded].filter((f) => !isExcluded(f));
   if (candidates2.length === 0) {
     result.tools_run.push({ name, status: "skipped", reason: labels.none });
     return;
@@ -65620,7 +65723,7 @@ async function filesPass(opts, result, files, labels = {
     return;
   }
   try {
-    const { copied, gaps } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal });
+    const { copied, copiedApart, gaps } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal }, apart);
     if (copied === 0) {
       result.tools_run.push({
         name,
@@ -65629,7 +65732,7 @@ async function filesPass(opts, result, files, labels = {
       });
       return;
     }
-    await scanCopy(opts, result, tmp, labels.scanned(copied), gaps);
+    await scanCopy(opts, result, tmp, labels.scanned(copied - copiedApart, copiedApart), gaps, apart);
   } finally {
     try {
       rmSync13(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -65700,11 +65803,11 @@ function directoryConfig(projectPath) {
     ""
   ].join("\n");
 }
-function recordFilesRun(result, name, run2, report, location, okReason, gaps, notes) {
+function recordFilesRun(result, name, run2, report, location, okReason, gaps, notes, reencoded = /* @__PURE__ */ new Set()) {
   const raw = report.text;
   const problems = runProblems(run2, raw);
   if (raw !== null && problems.length === 0) {
-    pushParserInput(result, { parser: locatedParser(location, ""), input: raw }, report.secrets);
+    pushParserInput(result, { parser: locatedParser(location, "", reencoded), input: raw }, report.secrets);
     result.tools_run.push({ name, status: "ok", reason: [okReason, ...gaps, ...notes].join("; ") });
     if (gaps.length > 0) result.missing_tools.push(name);
   } else {
@@ -65792,13 +65895,13 @@ function describeCount(n, noun) {
 function short(sha) {
   return sha.slice(0, 12);
 }
-function locatedParser(location, projectPrefix) {
+function locatedParser(location, projectPrefix, reencoded = /* @__PURE__ */ new Set()) {
   const inProject2 = (f) => location !== "history" || projectPrefix === "" || f.file_path === void 0 || f.file_path === "" || f.file_path.replace(/\\/g, "/").startsWith(`${projectPrefix}/`);
   return {
     name: gitleaksParser.name,
     parse(input2, ctx) {
       const out = gitleaksParser.parse(input2, ctx);
-      return { findings: out.findings.filter(inProject2).map((f) => locate4(f, location, projectPrefix)), cves: out.cves };
+      return { findings: out.findings.filter(inProject2).map((f) => locate4(f, location, projectPrefix, reencoded)), cves: out.cves };
     }
   };
 }
@@ -65810,13 +65913,14 @@ function posixRelative(toplevel, projectPath) {
   const rel2 = relative19(resolve20(toplevel), resolve20(projectPath)).replace(/\\/g, "/");
   return rel2.startsWith("..") ? "" : rel2;
 }
-function locate4(f, location, projectPrefix) {
+function locate4(f, location, projectPrefix, reencoded) {
   const located = { ...f };
   if (projectPrefix !== "" && f.file_path?.startsWith(`${projectPrefix}/`)) {
     located.file_path = f.file_path.slice(projectPrefix.length + 1);
   }
   const commit = /;commit=([0-9a-f]+)/.exec(f.snippet ?? "")?.[1];
-  const where = location === "history" ? `location: history${commit ? ` (commit ${commit.slice(0, 12)})` : ""} \u2014 the secret is in a commit; removing it from the file does not remove it from the repository, rotate it` : location === "working_tree" ? "location: working_tree \u2014 in an uncommitted or untracked file, not (yet) in any commit" : "location: directory \u2014 the project is not a git repository";
+  const stored = location === "working_tree" && reencoded.has((located.file_path ?? "").replace(/\\/g, "/"));
+  const where = location === "history" ? `location: history${commit ? ` (commit ${commit.slice(0, 12)})` : ""} \u2014 the secret is in a commit; removing it from the file does not remove it from the repository, rotate it` : stored ? "location: working_tree \u2014 in a file git stores re-encoded (a working-tree-encoding), read as a checkout writes it; its commits may hold the secret in the other text, rotate it" : location === "working_tree" ? "location: working_tree \u2014 in an uncommitted or untracked file, not (yet) in any commit" : "location: directory \u2014 the project is not a git repository";
   return { ...located, message: where };
 }
 async function resolveLogOpts(cwd, raw) {
@@ -66541,7 +66645,7 @@ var init_scanSecrets = __esm({
         if (ctx.scope !== null) {
           const h = ctx.scope.history;
           const history = h === null ? null : "base" in h ? h : { logOpts: await resolveLogOpts(ctx.projectPath, h.logOpts) ?? h.logOpts };
-          scope = { kind: "scoped", history, files: ctx.scope.contentFiles, filtersNotRun: ctx.scope.filtersNotRun };
+          scope = { kind: "scoped", history, files: ctx.scope.contentFiles, filtersNotRun: ctx.scope.filtersNotRun, scopeFiles: ctx.scope.files };
         }
         const narrowed = logOpts !== void 0 && ctx.scope === null && logOpts.split(" ").some((t) => t !== "--all");
         const scoped = narrowed ? {
@@ -77666,7 +77770,7 @@ public static class Metrics
 });
 
 // src/metrics/perfSeries.ts
-import { createHash as createHash14 } from "node:crypto";
+import { createHash as createHash15 } from "node:crypto";
 function ruleFor(name) {
   return PERF_RULES.find((r) => r.match.test(name))?.rule ?? null;
 }
@@ -77697,7 +77801,7 @@ function k6Samples(summary2) {
   return out;
 }
 function digest(parts) {
-  return createHash14("sha256").update(JSON.stringify(parts)).digest("hex");
+  return createHash15("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 function lighthouseSeries(url2, lighthouseVersion, categories) {
   const page = new URL(url2);
@@ -77852,7 +77956,7 @@ var init_perfSeries = __esm({
 });
 
 // src/metrics/k6Inputs.ts
-import { createHash as createHash15 } from "node:crypto";
+import { createHash as createHash16 } from "node:crypto";
 function k6Specifiers(text3) {
   const specifiers = [];
   for (const re of [FROM, IMPORT_BARE]) {
@@ -77929,7 +78033,7 @@ var init_k6Inputs = __esm({
     CALL = /\b(?:import|require)\s*\(/g;
     CALL_LITERAL = new RegExp(String.raw`(?:import|require)\s*\(\s*(['"\x60])(${SPEC2})\1\s*[,)]`, "y");
     dirOf4 = (rel2) => rel2.includes("/") ? rel2.slice(0, rel2.lastIndexOf("/")) : "";
-    sha2564 = (bytes) => createHash15("sha256").update(bytes).digest("hex");
+    sha2564 = (bytes) => createHash16("sha256").update(bytes).digest("hex");
     decoder = new TextDecoder("utf-8");
   }
 });
@@ -85258,7 +85362,7 @@ var init_registerCustomRules = __esm({
 });
 
 // src/hooks/heartbeat.ts
-import { createHash as createHash16, randomBytes as randomBytes7 } from "node:crypto";
+import { createHash as createHash17, randomBytes as randomBytes7 } from "node:crypto";
 import { accessSync as accessSync2, constants as constants6, readdirSync as readdirSync16, realpathSync as realpathSync6, statSync as statSync13 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
 import { dirname as dirname26, join as join83, parse as parse10, resolve as resolve26 } from "node:path";
@@ -85269,7 +85373,7 @@ function comparablePath(path3, platform) {
   return platform === "win32" || platform === "darwin" ? p.toLowerCase() : p;
 }
 function projectKey(root, platform = process.platform) {
-  return createHash16("sha256").update(comparablePath(root, platform)).digest("hex").slice(0, 16);
+  return createHash17("sha256").update(comparablePath(root, platform)).digest("hex").slice(0, 16);
 }
 function hostPidsOf(env, ppid) {
   const given = env["CLAUDE_PID"]?.trim() ?? "";
@@ -96686,7 +96790,7 @@ var init_reportExport = __esm({
 });
 
 // src/sarif/importSarif.ts
-import { createHash as createHash17 } from "node:crypto";
+import { createHash as createHash18 } from "node:crypto";
 import { isAbsolute as isAbsolute17, relative as relative27, resolve as resolve27 } from "node:path";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
 function importSarif(text3, ctx) {
@@ -96786,7 +96890,7 @@ function separateSharedFingerprints(findings, keys) {
   for (const f of findings) uses.set(f.fingerprint, (uses.get(f.fingerprint) ?? 0) + 1);
   findings.forEach((f, i) => {
     if ((uses.get(f.fingerprint) ?? 0) < 2) return;
-    f.fingerprint = createHash17("sha256").update(JSON.stringify(["sarif-fp-v1", f.fingerprint, keys[i] ?? ""])).digest("hex");
+    f.fingerprint = createHash18("sha256").update(JSON.stringify(["sarif-fp-v1", f.fingerprint, keys[i] ?? ""])).digest("hex");
   });
 }
 function resolveRule(result, rc) {
@@ -96932,7 +97036,7 @@ function identityOf(result, tool54, ruleId) {
   let key = usableFingerprints(partial3);
   if (key.length === 0) key = usableFingerprints(getProp(result, "fingerprints"));
   if (key.length === 0) return void 0;
-  return createHash17("sha256").update(JSON.stringify(["sarif-v1", tool54, ruleId ?? "", key])).digest("hex");
+  return createHash18("sha256").update(JSON.stringify(["sarif-v1", tool54, ruleId ?? "", key])).digest("hex");
 }
 function locate5(result, rc) {
   const physical = getProp(asArray(getProp(result, "locations"))[0], "physicalLocation");
@@ -99103,7 +99207,7 @@ var init_vulnFeed = __esm({
 
 // src/tools/wpVulnCheck.ts
 import { existsSync as existsSync21, mkdirSync as mkdirSync15, readdirSync as readdirSync17, readFileSync as readFileSync14, rmSync as rmSync18, writeFileSync as writeFileSync26 } from "node:fs";
-import { createHash as createHash18, randomUUID as randomUUID10 } from "node:crypto";
+import { createHash as createHash19, randomUUID as randomUUID10 } from "node:crypto";
 import { dirname as dirname30, join as join91 } from "node:path";
 async function handler27(inp, ctx) {
   if (!inp.target_url && !inp.wp_install_path) {
@@ -99274,7 +99378,7 @@ function urlReportsDir(url2) {
     host = new URL(key).host.replace(/[^A-Za-z0-9.-]/g, "_") || "site";
   } catch {
   }
-  const hash2 = createHash18("sha256").update(key).digest("hex").slice(0, 12);
+  const hash2 = createHash19("sha256").update(key).digest("hex").slice(0, 12);
   return join91(defaultWordfenceCacheDir(), "wp-vuln-check", `${host}-${hash2}`);
 }
 function pruneUrlReports(siteDir, current) {
@@ -105320,7 +105424,7 @@ var init_ingest = __esm({
 });
 
 // src/tools/scanSkill.ts
-import { createHash as createHash19, randomUUID as randomUUID17 } from "node:crypto";
+import { createHash as createHash20, randomUUID as randomUUID17 } from "node:crypto";
 import { writeFileSync as writeFileSync28 } from "node:fs";
 import { join as join99 } from "node:path";
 async function handler39(inp, ctx, callMeta) {
@@ -105508,7 +105612,7 @@ function nonZeroBreakdown(breakdown) {
   return out.sort((a, b) => b.count - a.count);
 }
 function hashFiles(parts) {
-  const h = createHash19("sha256");
+  const h = createHash20("sha256");
   for (const p of [...parts].sort()) h.update(p).update("\n");
   return h.digest("hex").slice(0, 32);
 }
@@ -108584,7 +108688,7 @@ var init_normalizeNuclei = __esm({
 });
 
 // src/dast/probe.ts
-import { createHash as createHash20 } from "node:crypto";
+import { createHash as createHash21 } from "node:crypto";
 async function executeProbe(req, opts) {
   const started = Date.now();
   const controller = new AbortController();
@@ -108617,7 +108721,7 @@ async function executeProbe(req, opts) {
       status: res.status,
       headers,
       body_prefix: text3.slice(0, BODY_PREFIX_BYTES),
-      body_hash: createHash20("sha256").update(text3).digest("hex"),
+      body_hash: createHash21("sha256").update(text3).digest("hex"),
       elapsed_ms: Date.now() - started,
       error: null
     };
@@ -110098,7 +110202,7 @@ var init_apply2 = __esm({
 });
 
 // src/fixpr/candidates.ts
-import { createHash as createHash21 } from "node:crypto";
+import { createHash as createHash22 } from "node:crypto";
 function buildGroups(input2) {
   const rescannable = input2.rescannable ?? (() => true);
   const eligible = input2.findings.filter(
@@ -110236,7 +110340,7 @@ function makeGroup(source, key, candidates2) {
     if (SEVERITY_ORDER[candidate.severity] > SEVERITY_ORDER[severity]) severity = candidate.severity;
   }
   const fingerprints = candidates2.flatMap((candidate) => candidate.fingerprints);
-  const hash2 = createHash21("sha256").update([...fingerprints].sort().join("\n")).digest("hex").slice(0, 12);
+  const hash2 = createHash22("sha256").update([...fingerprints].sort().join("\n")).digest("hex").slice(0, 12);
   return { source, key, candidates: candidates2, severity, hash: hash2 };
 }
 function countFingerprints(group) {
@@ -112451,7 +112555,7 @@ var init_configSources = __esm({
 });
 
 // src/agentaudit/hash.ts
-import { createHash as createHash22 } from "node:crypto";
+import { createHash as createHash23 } from "node:crypto";
 function omitted(v) {
   return v === void 0 || typeof v === "function" || typeof v === "symbol";
 }
@@ -112492,7 +112596,7 @@ function stableStringify2(value) {
   return parts.join("");
 }
 function hashConfigValue(value) {
-  return createHash22("sha256").update(stableStringify2(value)).digest("hex");
+  return createHash23("sha256").update(stableStringify2(value)).digest("hex");
 }
 var Literal;
 var init_hash2 = __esm({
@@ -123042,7 +123146,7 @@ var init_planRecord = __esm({
 });
 
 // src/llmscan/service.ts
-import { createHash as createHash23, randomUUID as randomUUID22 } from "node:crypto";
+import { createHash as createHash24, randomUUID as randomUUID22 } from "node:crypto";
 import { posix as posix7, relative as relative40, isAbsolute as isAbsolute27 } from "node:path";
 function listed(items) {
   return { items: items.slice(0, MAX_LISTED2), total: items.length };
@@ -123053,7 +123157,7 @@ function relPosix(project, file2) {
 }
 function fileHash(project, rel2) {
   const read3 = readProjectBytes(project, rel2);
-  return read3.status === "ok" ? createHash23("sha256").update(read3.bytes).digest("hex") : "unreadable";
+  return read3.status === "ok" ? createHash24("sha256").update(read3.bytes).digest("hex") : "unreadable";
 }
 function isStale(project, task) {
   return Object.entries(task.file_hashes).some(([file2, hash2]) => fileHash(project, file2) !== hash2);

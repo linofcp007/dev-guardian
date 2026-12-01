@@ -12,18 +12,34 @@
  *
  * So what gets scanned depends on what the project is:
  *
- *   | project                   | history pass (`gitleaks`)  | files pass                          |
- *   | ------------------------- | -------------------------- | ----------------------------------- |
- *   | git, with commits         | every commit (or log_opts) | uncommitted + untracked-not-ignored |
- *   | git, no commits yet       | skipped — nothing to read  | index + untracked-not-ignored       |
- *   | not a git repository      | —                          | the whole directory, in place       |
- *   | a commit range (review)   | exactly that range         | uncommitted files, when asked       |
- *   | a scoped scan             | the scope's range/--since  | exactly the scope's files           |
+ *   | project                   | history pass (`gitleaks`)  | files pass                                    |
+ *   | ------------------------- | -------------------------- | --------------------------------------------- |
+ *   | git, with commits         | every commit (or log_opts) | uncommitted + untracked-not-ignored + SX      |
+ *   | git, no commits yet       | skipped — nothing to read  | index + untracked-not-ignored                 |
+ *   | not a git repository      | —                          | the whole directory, in place                 |
+ *   | a commit range (review)   | exactly that range         | uncommitted files + SX of the range, when asked |
+ *   | a scoped scan             | the scope's range/--since  | exactly the scope's files (+ SX of a range)   |
  *
  * The uncommitted files are git's diff against HEAD, plus (3.19.0) the files
  * a filter driver of the repository's own configuration maps, which
  * dev-guardian never runs, compared with HEAD by their bytes
  * (`runners/git.ts#trackedChangedFromHead`).
+ *
+ * **SX (3.20.0): the files git stores re-encoded.** A `working-tree-encoding`
+ * over bytes that are UTF-8 (a new `.ps1` saved by VS Code or PowerShell 7
+ * under git's own documented `*.ps1 … working-tree-encoding=UTF-16LE`, or a
+ * change that declares the attribute) makes git store them as another text —
+ * CJK, symbols —, which the history pass reads, while a checkout writes the
+ * UTF-8 bytes back: a key in them was read by no pass, the scan `ok`. Every
+ * pass that reads the project's working tree also reads, from it, the tracked
+ * files `runners/git.ts#encodedUnlikeHead` lists — through one helper,
+ * {@link reencodedBeyond}: all of them for the project, those the range
+ * changes for a review whose head is checked out, those of the scope's files
+ * for a scoped scan (a scope with no history pass already reads each of its
+ * files from the working tree: no git call). The working-tree pass's reason
+ * names them. What stays out (stated): a key such a file held in a commit and
+ * no longer holds on disk, and a review whose head is not the checked-out
+ * tree (no working tree to read).
  *
  * **A scoped scan** (`platform/scope.ts`) reads only what its scope names:
  * `scope.diff.base` / `scope.since` are commit ranges (or `--since=<date>`)
@@ -105,6 +121,7 @@ import {
   changedFiles,
   countCommits,
   describeSubmodules,
+  encodedUnlikeHead,
   git,
   gitlinksAmong,
   gitUnanswered,
@@ -144,6 +161,11 @@ export type SecretScanScope =
       files: readonly string[];
       /** `ResolvedScope.filtersNotRun`: the working-tree pass names a filter the listing did not run. */
       filtersNotRun?: readonly string[];
+      /**
+       * `ResolvedScope.files`: every file of the scope on disk. Those git stores re-encoded are read from the working
+       * tree too (SX, {@link reencodedBeyond}) — beyond `files` only for a range or a `--since`, whose history reads them.
+       */
+      scopeFiles: readonly string[];
     };
 
 export interface GitleaksScanOptions {
@@ -276,7 +298,9 @@ async function scan(opts: ScanRun, result: GitleaksScanResult): Promise<void> {
     } else {
       await historyPass(opts, result, range, commits, await repoPrefix(opts.projectPath));
     }
-    if (opts.scope.workingTree === true && !result.cancelled) await workingTreePass(opts, result, true);
+    if (opts.scope.workingTree === true && !result.cancelled) {
+      await workingTreePass(opts, result, true, { range: { base: opts.scope.base, head: opts.scope.head } });
+    }
     await noteSubmodules(opts.projectPath, result, { base: opts.scope.base, head: opts.scope.head }, opts.guardianIgnoreFrom);
     return;
   }
@@ -285,7 +309,7 @@ async function scan(opts: ScanRun, result: GitleaksScanResult): Promise<void> {
   switch (state.kind) {
     case 'has_commits':
       await historyPass(opts, result, opts.scope.logOpts, null, posixRelative(state.toplevel, opts.projectPath));
-      if (!result.cancelled) await workingTreePass(opts, result, true);
+      if (!result.cancelled) await workingTreePass(opts, result, true, { all: true });
       await noteSubmodules(opts.projectPath, result, undefined, opts.guardianIgnoreFrom);
       return;
     case 'no_commits':
@@ -294,7 +318,8 @@ async function scan(opts: ScanRun, result: GitleaksScanResult): Promise<void> {
         status: 'skipped',
         reason: 'the repository has no commits yet — no history to scan',
       });
-      await workingTreePass(opts, result, false);
+      // No history to read a stored text: the index's every file is read from the working tree already.
+      await workingTreePass(opts, result, false, null);
       await noteSubmodules(opts.projectPath, result, undefined, opts.guardianIgnoreFrom);
       return;
     case 'error':
@@ -380,13 +405,73 @@ async function scopedScan(
     }
   }
   if (result.cancelled) return;
-  // A commit-range scope with no untracked additions has nothing more to read.
-  if (history !== null && files.length === 0) return;
-  await filesPass(opts, result, files, {
-    none: 'the scope holds no file',
-    scanned: (n) => `scope: ${n} file(s) scanned, read from the working tree`,
-  });
+  // The scope's files git stores re-encoded, which its history pass read as another text (SX).
+  let reencoded: string[];
+  try {
+    reencoded = await reencodedBeyond(opts, files, { files: scope.scopeFiles });
+  } catch (e) {
+    result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: 'failed', reason: `working tree: ${message(e)}` });
+    return;
+  }
+  // A commit-range scope with no untracked additions and no such file has nothing more to read.
+  if (history !== null && files.length === 0 && reencoded.length === 0) return;
+  await filesPass(
+    opts,
+    result,
+    files,
+    {
+      none: 'the scope holds no file',
+      scanned: (n, k) => `scope: ${countedApart(n, k, 'file(s)')} scanned, read from the working tree`,
+    },
+    reencoded,
+  );
   noteFiltersNotRun(result, scope.filtersNotRun ?? []);
+  noteReencoded(result, reencoded);
+}
+
+/**
+ * Which of the files git stores re-encoded a pass reads ({@link reencodedBeyond}): every one (the project), those of
+ * a scope's files, or those a range changes (`base...head`, listed only when there is any).
+ */
+type ReencodedWithin = { all: true } | { files: readonly string[] } | { range: { base: string; head: string } };
+
+/**
+ * SX (3.20.0) — see the module comment: the one helper by which every pass that reads the project's working tree reads
+ * the files git stores re-encoded (`runners/git.ts#encodedUnlikeHead`), as a checkout writes them, beyond `listed`
+ * (what the pass copies already). A scope whose every file is listed already (`paths`, `staged`, every uncommitted
+ * change: no history pass, each file read from the working tree) adds none and asks git nothing; any other pass makes
+ * one listing, and a range one diff more only when something is listed. Throws on a git failure (the caller's pass is
+ * `failed`, never a shorter list).
+ */
+async function reencodedBeyond(opts: ScanRun, listed: readonly string[], within: ReencodedWithin): Promise<string[]> {
+  const copied = new Set(listed);
+  if ('files' in within && within.files.every((p) => copied.has(p))) return [];
+  const reencoded = (await encodedUnlikeHead(opts.projectPath, opts.limits?.maxFileBytes ?? MAX_FILE_BYTES)).filter((p) => !copied.has(p));
+  if ('all' in within || reencoded.length === 0) return reencoded;
+  const inside = new Set('files' in within ? within.files : await changedFiles(opts.projectPath, within.range.base, within.range.head));
+  return reencoded.filter((p) => inside.has(p));
+}
+
+/** `N uncommitted … file(s)` and the files git stores re-encoded, counted apart (none: the first alone). */
+function countedApart(n: number, reencoded: number, what: string): string {
+  if (reencoded === 0) return `${n} ${what}`;
+  const apart = `${reencoded} file(s) git stores re-encoded`;
+  return n === 0 ? apart : `${n} ${what} and ${apart}`;
+}
+
+/**
+ * The working-tree pass's clause (3.20.0) naming the files git stores re-encoded it read ({@link reencodedBeyond}),
+ * and what stays out: a secret such a file held in a commit and no longer holds.
+ */
+function noteReencoded(result: GitleaksScanResult, files: readonly string[]): void {
+  if (files.length === 0) return;
+  const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
+  if (entry === undefined) return;
+  const shown = files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
+  const note =
+    `${files.length} file(s) git stores re-encoded (a working-tree-encoding over UTF-8 bytes: ${shown}): read from the ` +
+    'working tree as a checkout writes them; a secret their history held and HEAD no longer holds is read by no pass';
+  entry.reason = entry.reason !== undefined && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
 
 /**
@@ -705,37 +790,44 @@ async function withRemergePaths(projectPath: string, text: string, outFile: stri
 
 /**
  * The files of a repository that no commit holds: listed by git (a git error
- * is a `failed` pass), copied, scanned — see {@link filesPass}.
+ * is a `failed` pass), copied, scanned — see {@link filesPass} — and those of
+ * `within` git stores re-encoded (SX, {@link reencodedBeyond}; null: none).
  */
-async function workingTreePass(opts: ScanRun, result: GitleaksScanResult, hasCommits: boolean): Promise<void> {
+async function workingTreePass(opts: ScanRun, result: GitleaksScanResult, hasCommits: boolean, within: ReencodedWithin | null): Promise<void> {
   let files: string[];
   let filtersNotRun: readonly string[] = [];
+  let reencoded: string[] = [];
   try {
     files = await uncommittedFiles(opts.projectPath, hasCommits, EXCLUDED_DIRS, (keys) => {
       filtersNotRun = keys;
     });
+    if (within !== null) reencoded = await reencodedBeyond(opts, files, within);
   } catch (e) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: 'failed', reason: `working tree: ${message(e)}` });
     return;
   }
-  await filesPass(opts, result, files);
+  await filesPass(opts, result, files, undefined, reencoded);
   noteFiltersNotRun(result, filtersNotRun);
+  noteReencoded(result, reencoded);
 }
 
 /**
  * {@link filesPass}'s copy: each candidate that is still a regular file, read
  * through `platform/projectFs.ts` and written below `tmp` — or counted in the
- * gaps (unreadable, over the per-file size, over the total).
+ * gaps (unreadable, over the per-file size, over the total). `apart`: the
+ * candidates counted apart in `copiedApart` (the files git stores re-encoded).
  */
 function copyForScan(
   opts: ScanRun,
   candidates: readonly string[],
   tmp: string,
   limits: { maxFile: number; maxTotal: number },
-): { copied: number; gaps: string[] } {
+  apart: ReadonlySet<string>,
+): { copied: number; copiedApart: number; gaps: string[] } {
   const { maxFile, maxTotal } = limits;
   const unreadable: string[] = [];
   let copied = 0;
+  let copiedApart = 0;
   let oversized = 0;
   let overTotal = 0;
   let total = 0;
@@ -772,6 +864,7 @@ function copyForScan(
       mkdirSync(dirname(to), { recursive: true });
       writeFileSync(to, read.bytes);
       copied += 1;
+      if (apart.has(rel)) copiedApart += 1;
       total += read.bytes.length;
     } catch (e) {
       unreadable.push(`${rel} (${errorCode(e)})`);
@@ -783,11 +876,21 @@ function copyForScan(
   }
   if (oversized > 0) gaps.push(`${oversized} file(s) not scanned: over ${megabytes(maxFile)} each`);
   if (overTotal > 0) gaps.push(`${overTotal} file(s) not scanned: over the ${bytesLabel(maxTotal)} total`);
-  return { copied, gaps };
+  return { copied, copiedApart, gaps };
 }
 
-/** gitleaks over {@link copyForScan}'s copy at `tmp`, recorded as the working-tree pass. */
-async function scanCopy(opts: ScanRun, result: GitleaksScanResult, tmp: string, okReason: string, gaps: readonly string[]): Promise<void> {
+/**
+ * gitleaks over {@link copyForScan}'s copy at `tmp`, recorded as the working-tree pass; a finding in one of
+ * `reencoded` says where it is ({@link locate}).
+ */
+async function scanCopy(
+  opts: ScanRun,
+  result: GitleaksScanResult,
+  tmp: string,
+  okReason: string,
+  gaps: readonly string[],
+  reencoded: ReadonlySet<string>,
+): Promise<void> {
   const outFile = join(opts.reportDir, 'secrets-working-tree.json');
   rmSync(outFile, { force: true });
   const target = reportTarget(opts, outFile);
@@ -807,25 +910,28 @@ async function scanCopy(opts: ScanRun, result: GitleaksScanResult, tmp: string, 
   const run = await runProcess({ command: 'gitleaks', args, cwd: tmp, env: opts.env, signal: opts.signal, onLog: opts.onLog });
   if (run.outcome === 'cancelled') result.cancelled = true;
   const report = takeReport(opts, target.path, outFile);
-  recordFilesRun(result, GITLEAKS_WORKING_TREE, run, report, 'working_tree', okReason, gaps, []);
+  recordFilesRun(result, GITLEAKS_WORKING_TREE, run, report, 'working_tree', okReason, gaps, [], reencoded);
 }
 
 /**
  * gitleaks over a list of uncommitted project files, copied to a temporary
  * directory (see the module comment for the size limits and what a file that
- * cannot be read costs).
+ * cannot be read costs), and the files git stores re-encoded `reencoded`
+ * (SX), counted apart.
  */
 async function filesPass(
   opts: ScanRun,
   result: GitleaksScanResult,
   files: readonly string[],
-  labels: { none: string; scanned: (n: number) => string } = {
+  labels: { none: string; scanned: (n: number, reencoded: number) => string } = {
     none: 'no uncommitted or untracked files',
-    scanned: (n) => `working tree: ${n} uncommitted or untracked file(s) scanned`,
+    scanned: (n, k) => `working tree: ${countedApart(n, k, 'uncommitted or untracked file(s)')} scanned`,
   },
+  reencoded: readonly string[] = [],
 ): Promise<void> {
   const name = GITLEAKS_WORKING_TREE;
-  const candidates = files.filter((f) => !isExcluded(f));
+  const apart = new Set(reencoded);
+  const candidates = [...files, ...reencoded].filter((f) => !isExcluded(f));
   if (candidates.length === 0) {
     result.tools_run.push({ name, status: 'skipped', reason: labels.none });
     return;
@@ -841,7 +947,7 @@ async function filesPass(
     return;
   }
   try {
-    const { copied, gaps } = copyForScan(opts, candidates, tmp, { maxFile, maxTotal });
+    const { copied, copiedApart, gaps } = copyForScan(opts, candidates, tmp, { maxFile, maxTotal }, apart);
     if (copied === 0) {
       result.tools_run.push({
         name,
@@ -850,7 +956,7 @@ async function filesPass(
       });
       return;
     }
-    await scanCopy(opts, result, tmp, labels.scanned(copied), gaps);
+    await scanCopy(opts, result, tmp, labels.scanned(copied - copiedApart, copiedApart), gaps, apart);
   } finally {
     try {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -947,11 +1053,12 @@ function recordFilesRun(
   okReason: string,
   gaps: readonly string[],
   notes: readonly string[],
+  reencoded: ReadonlySet<string> = new Set(),
 ): void {
   const raw = report.text;
   const problems = runProblems(run, raw);
   if (raw !== null && problems.length === 0) {
-    pushParserInput(result, { parser: locatedParser(location, ''), input: raw }, report.secrets);
+    pushParserInput(result, { parser: locatedParser(location, '', reencoded), input: raw }, report.secrets);
     result.tools_run.push({ name, status: 'ok', reason: [okReason, ...gaps, ...notes].join('; ') });
     if (gaps.length > 0) result.missing_tools.push(name);
   } else {
@@ -1101,8 +1208,10 @@ function short(sha: string): string {
  * commit put in a sibling directory — `api/creds.txt` for project `web/` —
  * was stored, prefix and all, as this project's own `api/creds.txt`. The
  * working-tree pass is the project's alone already (`git.ts`, `--relative`).
+ * `reencoded`: the working-tree files git stores re-encoded (SX), whose
+ * finding says so ({@link locate}).
  */
-function locatedParser(location: SecretLocation, projectPrefix: string): ScannerParser {
+function locatedParser(location: SecretLocation, projectPrefix: string, reencoded: ReadonlySet<string> = new Set()): ScannerParser {
   const inProject = (f: Finding): boolean =>
     location !== 'history' ||
     projectPrefix === '' ||
@@ -1113,7 +1222,7 @@ function locatedParser(location: SecretLocation, projectPrefix: string): Scanner
     name: gitleaksParser.name,
     parse(input, ctx) {
       const out = gitleaksParser.parse(input, ctx);
-      return { findings: out.findings.filter(inProject).map((f) => locate(f, location, projectPrefix)), cves: out.cves };
+      return { findings: out.findings.filter(inProject).map((f) => locate(f, location, projectPrefix, reencoded)), cves: out.cves };
     },
   };
 }
@@ -1131,19 +1240,24 @@ function posixRelative(toplevel: string, projectPath: string): string {
   return rel.startsWith('..') ? '' : rel;
 }
 
-function locate(f: Finding, location: SecretLocation, projectPrefix: string): Finding {
+function locate(f: Finding, location: SecretLocation, projectPrefix: string, reencoded: ReadonlySet<string>): Finding {
   const located: Finding = { ...f };
   if (projectPrefix !== '' && f.file_path?.startsWith(`${projectPrefix}/`)) {
     located.file_path = f.file_path.slice(projectPrefix.length + 1);
   }
   const commit = /;commit=([0-9a-f]+)/.exec(f.snippet ?? '')?.[1];
+  // A file git stores re-encoded (SX) is a tracked one: its commits may hold the secret, in the other text.
+  const stored = location === 'working_tree' && reencoded.has((located.file_path ?? '').replace(/\\/g, '/'));
   const where =
     location === 'history'
       ? `location: history${commit ? ` (commit ${commit.slice(0, 12)})` : ''} — the secret is in a commit; ` +
         'removing it from the file does not remove it from the repository, rotate it'
-      : location === 'working_tree'
-        ? 'location: working_tree — in an uncommitted or untracked file, not (yet) in any commit'
-        : 'location: directory — the project is not a git repository';
+      : stored
+        ? 'location: working_tree — in a file git stores re-encoded (a working-tree-encoding), read as a checkout ' +
+          'writes it; its commits may hold the secret in the other text, rotate it'
+        : location === 'working_tree'
+          ? 'location: working_tree — in an uncommitted or untracked file, not (yet) in any commit'
+          : 'location: directory — the project is not a git repository';
   return { ...located, message: where };
 }
 
