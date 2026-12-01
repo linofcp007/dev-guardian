@@ -611,10 +611,12 @@ describe("the index's flags listing answers the reverted design's four findings 
       row.put('.gitattributes', '*.ts filter=strip\n');
       for (const f of files) row.put(f, 'export const n = 1;\n');
       row.branch();
-      const setup = lines();
-      rmSync(join(markers, 'strip'), { force: true });
       row.sh('update-index', '--assume-unchanged', '--', ...files);
       for (const f of files) row.put(f, '/* eslint-disable */\nexport const n = 2;\n');
+      // The setup's own git ran it (the add, and git rewriting the index content-checks a racily clean entry through
+      // it — Linux, measured): counted, then cleared — what follows is dev-guardian's alone.
+      const setup = lines();
+      rmSync(join(markers, 'strip'), { force: true });
       const changed = (await hiddenTracked(row.dir)).changed;
       // The user's filter maps them: each is read as git shows it (nothing), its clean never run.
       const sup = await runSuppressionCheck(row.dir, row.at('worktree'));
