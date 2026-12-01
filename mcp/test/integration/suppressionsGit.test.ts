@@ -320,7 +320,7 @@ describe('runSuppressionCheck: its git calls, counted', () => {
     const out: Record<string, number> = {};
     for (const a of calls) {
       const listing = a.includes('-G') ? (a.includes('--text') ? 'binary listing' : 'listing') : 'diff';
-      const k = a[0] === 'diff' ? (a.includes('--numstat') ? 'numstat' : listing) : (a[0] ?? '');
+      const k = a[0] === 'diff' ? (a.includes('--numstat') ? 'numstat' : listing) : a[0] === 'ls-files' && a.includes('-v') ? 'flags' : (a[0] ?? '');
       out[k] = (out[k] ?? 0) + 1;
     }
     return out;
@@ -340,15 +340,16 @@ describe('runSuppressionCheck: its git calls, counted', () => {
   });
 
   // 3.19.0, on purpose: on the working tree, one `ls-files ':(attr:ident)'` and one `check-attr` per 100 of the 301
-  // changed files of a read language (the 300 sources and gone.ts; the fixture folder's file is not read).
+  // changed files of a read language (the 300 sources and gone.ts; the fixture folder's file is not read). 3.20.0: and
+  // exactly one `ls-files -z -v -s` (the index's flags; none set here, so nothing more is asked or read).
   it('a worktree target: no show (the text is read from disk); the files git converts, asked of git; untracked files add one listing', async () => {
     const dir = costRepo();
     const tracked = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: false }, git: tracked.run });
-    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1, 'check-attr': 4 });
+    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1, flags: 1, 'check-attr': 4 });
     const all = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true }, git: all.run });
-    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 2, 'check-attr': 4 });
+    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 2, flags: 1, 'check-attr': 4 });
   });
 });
 

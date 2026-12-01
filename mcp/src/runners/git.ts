@@ -29,7 +29,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, parse } from 'node:path';
 import { readSmallText } from '../hooks/configFile.js';
-import { isBlobUpToCrlf, readsAsUtf8 } from '../platform/gitBlob.js';
+import { isBlobUpToCrlf, readsAsUtf8, storedAs } from '../platform/gitBlob.js';
 import { ROOT_OUTPUT_PATHS } from '../platform/guardianOutput.js';
 import { listProjectDir, projectEntryKindIn, readProjectBytes } from '../platform/projectFs.js';
 import { textLines } from '../platform/textLines.js';
@@ -471,20 +471,28 @@ export interface TrackedChanges {
  * letters, digits, `-` and `_`) cannot be left out, and its files are
  * compared by their bytes too.
  *
- * Every other file is 3.18's answer, through the stat cache: an
- * `assume-unchanged` or `skip-worktree` flag, an edit that kept size and
- * mtime, an attribute changed since the add. So are the working tree's
- * other readers, which keep git's own diff (and may refresh the
- * repository's index): the test-integrity and suppressions passes'
- * working-tree target (`testintegrity/gitChanges.ts`),
- * `ci/changedSince.ts#filesChangedFrom`'s `[commit]` side, and `scope.ts`'s
- * `deleted` and `notAsStaged` listings. Backlog: a listing of the whole tree
- * by content (3.19.0's temporary-index design, reverted in its first review)
- * must first answer that review's four findings — a submodule's
- * neutralisation under a temporary `GIT_INDEX_FILE`, a HEAD path git refuses
- * to read into an index (a name NTFS cannot hold, `.GIT/`), a per-file clean
- * filter of the user's own run over every file it maps on every pass, and the
- * staged `.gitattributes` state that still refreshed the index.
+ * Every other file is 3.18's answer, through the stat cache: an edit that
+ * kept size and mtime, an attribute changed since the add — and an
+ * `assume-unchanged` or `skip-worktree` flag (every file under
+ * `core.ignoreStat`), read as git shows it here as an ignored file is: git's
+ * everyday commands commit no such edit (`git add` refuses a `skip-worktree`
+ * file and stages nothing of an `assume-unchanged` one, `add -A` and
+ * `commit -a` leave both out — measured on git 2.39.5 and 2.56.0), and the
+ * user clearing the flag first, an explicit action, makes it a change git
+ * shows. The diff's own passes read past a flag (3.20.0,
+ * {@link hiddenTracked}: what a focused test or a silenced lint changes is
+ * the local evidence, which never ships), and so does `scope.ts`'s
+ * `notAsStaged` (a staged copy the disk no longer holds). The other readers
+ * keep git's own diff (and may refresh the repository's index):
+ * `ci/changedSince.ts#filesChangedFrom`'s `[commit]` side and `scope.ts`'s
+ * `deleted` listing. 3.19.0's temporary-index design (a listing of the whole
+ * tree by content) stays reverted: its first review's four findings — a
+ * submodule's neutralisation under a temporary `GIT_INDEX_FILE`, a HEAD path
+ * git refuses to read into an index (a name NTFS cannot hold, `.GIT/`), a
+ * per-file clean filter of the user's own run over every file it maps on
+ * every pass, and the staged `.gitattributes` state that still refreshed the
+ * index — are why {@link hiddenTracked} builds no index, reads no tree, runs
+ * no filter and writes nothing.
  *
  * `git diff` or the attribute listing git cannot give throws (a `failed`
  * pass, never a shorter list).
@@ -583,9 +591,9 @@ export async function encodedUnlikeHead(cwd: string, maxBytes: number): Promise<
   if (listing.exitCode !== 0) throw new Error(`git failed listing re-encoded files: ${firstLine(listing.stderr) || `exit ${listing.exitCode}`}`);
   const ids = new Map<string, string>();
   for (const entry of splitNul(listing.stdout)) {
-    // `<mode> <id> <stage>\t<path>`; an unmerged path, once per stage (its last kept).
-    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
-    if (m !== null) ids.set(m[2] ?? '', m[1] ?? '');
+    // An unmerged path, once per stage (its last kept).
+    const e = parseStageEntry(entry);
+    if (e !== null) ids.set(e.path, e.id);
   }
   const out: string[] = [];
   for (const [p, id] of ids) {
@@ -594,6 +602,91 @@ export async function encodedUnlikeHead(cwd: string, maxBytes: number): Promise<
     if (b.status === 'absent') continue;
     if (b.status === 'refused') out.push(p);
     else if (readsAsUtf8(b.bytes) && !isBlobUpToCrlf(b.bytes, id)) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * One `ls-files -s -z` entry, `<mode> SP <object> SP <stage> TAB <path>`, or null — the one reader of the format
+ * ({@link encodedUnlikeHead}, {@link hiddenTracked} after its `-v` tag, `testintegrity/gitChanges.ts`'s `ident` lookup).
+ */
+export function parseStageEntry(entry: string): { mode: string; id: string; stage: string; path: string } | null {
+  const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(entry);
+  return m === null ? null : { mode: m[1] ?? '', id: m[2] ?? '', stage: m[3] ?? '', path: m[4] ?? '' };
+}
+
+/** A flagged file is read whole to be compared with its blob; one over this is `changed`, unread (its reader names it). */
+const HIDDEN_MAX_BYTES = 25 * 1024 * 1024;
+/** At most this many flagged files read a call (`core.ignoreStat` flags every file): past it a count the caller says. */
+const HIDDEN_MAX_READS = 500;
+
+/** What git's diff of the working tree does not show because the index's flags say so ({@link hiddenTracked}). */
+export interface HiddenTracked {
+  /** Flagged, present as regular files, whose bytes are not the index's blob — or could not be read: changed, though git shows none. */
+  changed: string[];
+  /** Flagged regular entries the caller reads, under directories on disk, past the bound: counted, never looked at. */
+  unread: number;
+  /** Files read and compared (a count: the cost rows). */
+  read: number;
+  /** Directory lookups (a count: a sparse checkout's out-of-cone trees are looked up once each). */
+  dirLookups: number;
+}
+
+/**
+ * The tracked files under `cwd` whose working-tree content git's diff does not show because the index says not to
+ * look (3.20.0): an `assume-unchanged` or a `skip-worktree` flag — every file `core.ignoreStat` lets git refresh has
+ * the first. One `ls-files -z -v -s`: the index alone, paths relative to `cwd`; git reads no work-tree file, runs no
+ * filter and writes nothing (no temporary index, no `read-tree`: none of the four findings that reverted 3.19.0's
+ * design can happen here). Flagged means a tag `-v` prints in lower case (assume-unchanged) or `S` / `s`
+ * (skip-worktree): git's own flag bits as it prints them. Kept: stage 0 and a regular file's mode (100644, 100755) —
+ * never a gitlink, a link or an unmerged stage —, a path `inPass` keeps, under directories on disk (each looked up
+ * once: a sparse checkout's out-of-cone trees, absent, cost one lookup each), at most `cap` read (past it counted in
+ * `unread`, never looked at), present as a regular file. Each is read (at most 25 MiB) and compared in Node with the
+ * blob the index holds, up to what a checkout writes into it ({@link storedAs}: git's `$Id$` smudge, CRLF line ends);
+ * not that blob, or not read → `changed`. An absent one is skipped: a sparse checkout's file, and a deletion behind
+ * the flag (the stated limit).
+ *
+ * A file git converts on its way in (`filter`, Git LFS, `working-tree-encoding`) is never its blob, so it is `changed`
+ * whenever it is flagged: its callers drop it (they ask git's attributes). What no flag hides is not looked for: an
+ * edit that kept a file's size and put its modification time back (git's stat cache; a read of every tracked file to
+ * find it). git's failure throws (`git could not list the index's flags (…)`).
+ */
+export async function hiddenTracked(cwd: string, opts: { run?: GitRunner; inPass?: (p: string) => boolean; cap?: number } = {}): Promise<HiddenTracked> {
+  const run = opts.run ?? git;
+  const inPass = opts.inPass ?? ((): boolean => true);
+  const cap = opts.cap ?? HIDDEN_MAX_READS;
+  const r = await run(cwd, ['ls-files', '-z', '-v', '-s']);
+  if (r.exitCode !== 0) throw new Error(`git could not list the index's flags (${firstLine(r.stderr) || `exit ${r.exitCode}`})`);
+  const out: HiddenTracked = { changed: [], unread: 0, read: 0, dirLookups: 0 };
+  const dirs = new Map<string, boolean>();
+  const dirsOnDisk = (path: string): boolean => {
+    for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) {
+      const dir = path.slice(0, at);
+      let present = dirs.get(dir);
+      if (present === undefined) {
+        out.dirLookups += 1;
+        present = projectEntryKindIn(cwd, dir) === 'directory';
+        dirs.set(dir, present);
+      }
+      if (!present) return false;
+    }
+    return true;
+  };
+  for (const entry of splitNul(r.stdout)) {
+    // `<tag> SP <mode> SP <object> SP <stage> TAB <path>`.
+    const tag = entry[0] ?? '';
+    const e = entry[1] === ' ' ? parseStageEntry(entry.slice(2)) : null;
+    if (e === null || (tag === tag.toUpperCase() && tag !== 'S')) continue;
+    if (e.stage !== '0' || (e.mode !== '100644' && e.mode !== '100755')) continue;
+    if (!inPass(e.path) || !dirsOnDisk(e.path)) continue;
+    if (out.read >= cap) {
+      out.unread += 1;
+      continue;
+    }
+    if (projectEntryKindIn(cwd, e.path) !== 'file') continue;
+    out.read += 1;
+    const b = readProjectBytes(cwd, e.path, HIDDEN_MAX_BYTES);
+    if (b.status !== 'ok' || !storedAs(b.bytes, e.id)) out.changed.push(e.path);
   }
   return out;
 }

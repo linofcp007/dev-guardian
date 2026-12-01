@@ -44,7 +44,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { entryKindAnywhere, hashProjectFile, projectEntryKind } from './projectFs.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import { changedFiles, git, repoState, resolveCommit, splitNul, trackedChangedFromHead, type TrackedChanges } from '../runners/git.js';
+import { changedFiles, git, hiddenTracked, repoState, resolveCommit, splitNul, trackedChangedFromHead, type TrackedChanges } from '../runners/git.js';
 import { listProjectFiles, SCANNED_WALK_EXCLUDE } from '../runners/projectFiles.js';
 import { isGuardianOutput } from './guardianOutput.js';
 import { compileGlob, hasGlobMagic, type GlobMatcher } from './glob.js';
@@ -128,7 +128,8 @@ export interface ResolvedScope {
   excludedByIgnore: number;
   /**
    * `diff.staged`: the staged files whose working-tree content is not the
-   * staged one (changed or deleted again since `git add`) — every scanner
+   * staged one (changed or deleted again since `git add`, behind an index
+   * flag too — `assume-unchanged`, `skip-worktree`, 3.20.0) — every scanner
    * reads the working tree, so they were not scanned as the commit carries
    * them: a named gap ({@link STAGED_CONTENT_GAP}). Empty otherwise.
    */
@@ -592,6 +593,17 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
     const unstaged = new Set(
       await listZ(projectPath, ['diff', '-z', '--name-only', '--relative', '--no-renames', '--ignore-submodules=dirty', '--']),
     );
+    // And the staged files whose disk copy an index flag hides from that diff (3.20.0, `runners/git.ts#hiddenTracked`:
+    // a key staged, the file flagged, its disk copy put back — the scan would read the clean one). Only the staged
+    // files are read, every one of them: the scanners read each whole anyway, so no bound is needed to say.
+    const staged = new Set(tracked);
+    let hidden: string[];
+    try {
+      hidden = (await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY })).changed;
+    } catch (e) {
+      throw new ScopeError(e instanceof Error ? e.message : String(e), 'not_a_git_repo');
+    }
+    for (const p of hidden) unstaged.add(normaliseRelPath(p));
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
   } else if (hasCommits) {
     // The working-tree pass's own listing (3.19.0,

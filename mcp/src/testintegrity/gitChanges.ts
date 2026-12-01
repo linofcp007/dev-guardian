@@ -20,7 +20,9 @@
  * mark only); on the working tree a file git converts with `ident` or a
  * `filter` — or re-encodes (`working-tree-encoding`) from bytes that are
  * well-formed UTF-8, 3.20.0 — is read as its bytes as well, merged by count
- * into git's lines ({@link worktreeBytes}). git's own diff is set aside for one pair only: one
+ * into git's lines ({@link worktreeBytes}), and so is a file an index flag
+ * hides from git's diff (`assume-unchanged`, `skip-worktree`, 3.20.0) whose
+ * bytes are not the index's blob. git's own diff is set aside for one pair only: one
  * with a UTF-16 side, whose lines git gives as its bytes — the decoded texts'
  * comparison stands in for them. A file decoded by its mark is judged a second
  * time as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines (no
@@ -42,13 +44,15 @@
 
 import { createHash } from 'node:crypto';
 import { decodeUtf16 } from '../hooks/textEncoding.js';
-import { isBlobUpToCrlf, readsAsUtf8 } from '../platform/gitBlob.js';
+import { readsAsUtf8, storedAs } from '../platform/gitBlob.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
 import { readProjectBytes, readProjectText } from '../platform/projectFs.js';
 import {
   git,
+  hiddenTracked,
   mergeBase,
   parseNameStatus,
+  parseStageEntry,
   resolveCommit,
   splitNul,
   type GitResult,
@@ -309,27 +313,15 @@ function holdsIdentEdit(bytes: Buffer): boolean {
   return false;
 }
 
-/** git's own smudge of a span, whole: what its checkout writes for a `$Id$`. */
-const SMUDGED_SPANS = /\$Id: [0-9a-f]{40}(?:[0-9a-f]{24})? \$/g;
-
 /**
- * Whether the bytes of an `ident` file are the blob `id` git stores for it, up to what a checkout writes into it: git's
- * smudge of a `$Id$`, and CRLF line ends (Git for Windows' default `core.autocrlf=true`, an `eol=crlf`). A span from
- * another versioning system that an imported blob already holds (`$Id: x.c 1234 2010-01-01 jdoe $`, which git's
- * smudge leaves alone) is then no edit. Hashed here, no git call (`platform/gitBlob.ts`: git's blob id has one
- * definition): `hash-object --no-filters` hashes the bytes as they are, so it cannot see through the checkout's own
- * changes.
+ * A `ls-files -s -z` listing's paths and the ids git stores for them (`runners/git.ts#parseStageEntry`, the one reader
+ * of its lines); an unmerged path, once per stage, keeps its last.
  */
-export function storedAs(bytes: Buffer, id: string): boolean {
-  return isBlobUpToCrlf(Buffer.from(bytes.toString('latin1').replace(SMUDGED_SPANS, () => '$Id$'), 'latin1'), id);
-}
-
-/** A `ls-files -s -z` listing's paths and the ids git stores for them (`<mode> <id> <stage>\t<path>`). */
 function stagedIds(stdout: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const entry of splitNul(stdout)) {
-    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
-    if (m !== null) out.set(m[2] ?? '', m[1] ?? '');
+    const e = parseStageEntry(entry);
+    if (e !== null) out.set(e.path, e.id);
   }
   return out;
 }
@@ -354,7 +346,21 @@ interface WorktreeBytes {
   notes: string[];
   /** git could not list them (its first line): none was read as its bytes. */
   error: string | null;
+  /**
+   * The files an index flag hides could not be listed (`runners/git.ts#hiddenTracked`'s message, 3.20.0): each was
+   * read as git shows it. Its own field, never `error`: every other reading above is still made.
+   */
+  flagsError: string | null;
+  /** Flagged files the pass reads past {@link hiddenTracked}'s bound: not read — a note in both passes, never a gap. */
+  flagsUnread: number;
 }
+
+/** The two passes' sentence for {@link WorktreeBytes.flagsError} (`pass`: '' or ' for suppressions'). */
+const flagsErrorLine = (error: string, pass: string): string => `${error}: a file git is told to assume unchanged or to skip was read as git shows it${pass}`;
+
+/** The two passes' note for {@link WorktreeBytes.flagsUnread}: a note, never a gap (the bound would gate every `core.ignoreStat` repository's scans). */
+const flagsUnreadNote = (n: number, cap: number, pass: string): string =>
+  `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass}: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
 
 /**
  * On the working tree, the files whose bytes can hold a line git's diff of them does not show: of `changed` (the
@@ -368,9 +374,16 @@ interface WorktreeBytes {
  * reads, which git's conversion can make another text — a change declaring UTF-16LE for its UTF-8 test file made git
  * store and diff it as CJK, its `.only` read by no pass, while a checkout writes those bytes back. One over
  * {@link MAX_TEXT_BYTES} is `encodedOver`.
+ *
+ * And the files an index flag hides from git's diff (3.20.0, `runners/git.ts#hiddenTracked`: `assume-unchanged`,
+ * `skip-worktree`, every file under `core.ignoreStat`) that `inPass` reads and whose bytes are not the blob the index
+ * holds — at most `cap` read, past which `flagsUnread` counts them: one git lists goes to `read` (merged by count, as
+ * a converted file's), any other to `unlisted` (read as its bytes alone). Asked of git's attributes in the same
+ * `check-attr`: one git converts on its way in (`filter`, Git LFS, `working-tree-encoding` — never its blob) is read as
+ * git shows it, 3.19.0's answer. Its own step: a failure is `flagsError`, never `error`, and cuts no reading short.
  */
 async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p: string) => boolean, run: GitRunner, cap: number): Promise<WorktreeBytes> {
-  const out: WorktreeBytes = { read: new Set(), unlisted: [], encoded: new Set(), encodedOver: [], notes: [], error: null };
+  const out: WorktreeBytes = { read: new Set(), unlisted: [], encoded: new Set(), encodedOver: [], notes: [], error: null, flagsError: null, flagsUnread: 0 };
   const idents = await run(cwd, ['ls-files', '-s', '-z', '--', ':(attr:ident)']);
   if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
   const listed = new Set(changed);
@@ -386,15 +399,35 @@ async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p
     out.notes.push(`${unchanged.length - cap} more file(s) with the ident attribute past the first ${cap} were not read as their bytes`);
   }
   for (const p of out.unlisted) out.read.add(p);
-  for (let i = 0; i < changed.length; i += BATCH) {
-    const r = await run(cwd, ['check-attr', '-z', ...LOSSY_ATTRIBUTES, 'working-tree-encoding', '--', ...changed.slice(i, i + BATCH)]);
+  // The flagged files whose bytes are not the index's blob: their own step, after the `ident` lookup, before the attributes.
+  let hidden: string[] = [];
+  try {
+    const h = await hiddenTracked(cwd, { run, inPass, cap });
+    hidden = h.changed;
+    out.flagsUnread = h.unread;
+  } catch (e) {
+    out.flagsError = e instanceof Error ? e.message : String(e);
+  }
+  // Asked with the changed files: those git does not list (an `ident` one the lookup above reads is not asked again).
+  const asked = [...changed, ...hidden.filter((p) => !listed.has(p) && !out.read.has(p))];
+  const converted = new Set<string>();
+  for (let i = 0; i < asked.length; i += BATCH) {
+    const r = await run(cwd, ['check-attr', '-z', ...LOSSY_ATTRIBUTES, 'working-tree-encoding', '--', ...asked.slice(i, i + BATCH)]);
     if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
     // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
     const f = r.stdout.split('\0');
     for (let j = 0; j + 2 < f.length; j += 3) {
       if (f[j + 2] === 'unspecified' || f[j + 2] === 'unset') continue;
-      (f[j + 1] === 'working-tree-encoding' ? out.encoded : out.read).add(f[j] ?? '');
+      const p = f[j] ?? '';
+      if (f[j + 1] !== 'ident') converted.add(p);
+      if (listed.has(p)) (f[j + 1] === 'working-tree-encoding' ? out.encoded : out.read).add(p);
     }
+  }
+  // A flagged file git converts on its way in is never its blob (LFS: every one, unedited): read as git shows it.
+  for (const p of hidden) {
+    if (converted.has(p)) continue;
+    if (!listed.has(p) && !out.read.has(p)) out.unlisted.push(p);
+    out.read.add(p);
   }
   for (const p of out.encoded) {
     const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
@@ -430,6 +463,8 @@ interface ChangeSetRead {
   unread: string[];
   /** What else git could not answer, a gap too: the files it converts could not be listed. */
   gaps: string[];
+  /** Test files an index flag hides left unread past the bound (in `notes`): the run is said even with no change read. */
+  flagsUnread: number;
 }
 
 /** How many of the files whose diff git could not give the reason names; the rest are counted. */
@@ -492,10 +527,15 @@ export async function readChangeSet(
   // The `ident` files git shows unchanged although their bytes changed: their own bound (worktreeBytes'), never one of
   // the `cap` changed files — an imported history's spans read as edits filled it and made the pass a gap.
   const unlisted: Listed[] = [];
+  let flagsUnread = 0;
   if (target.kind === 'worktree') {
     const changed = relevant.filter((l) => l.status !== 'deleted' && l.untracked !== true).map((l) => l.path);
     const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === undefined || member(p)), run, cap);
     if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
+    // The index's flags could not be listed: a failure, a gap. Past the bound: a note, never a gap (3.20.0).
+    if (wb.flagsError !== null) gaps.push(flagsErrorLine(wb.flagsError, ''));
+    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, ''));
+    flagsUnread = wb.flagsUnread;
     notes.push(...wb.notes);
     // Not read as its bytes, git's lines of it may be another text (CJK): a bound that would hide the file is a gap.
     gaps.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes`));
@@ -567,7 +607,7 @@ export async function readChangeSet(
     }
   }
   notes.push(...named(over, (p) => `${p} is over 2 MiB: its texts were not compared (no assertion count)`, (n) => `${n} more changed test file(s) over 2 MiB were not compared`));
-  return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
+  return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps, flagsUnread };
 }
 
 /**
@@ -819,7 +859,8 @@ export async function runTestIntegrityCheck(
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }
-  if (read.changes.length === 0 && read.gaps.length === 0) return null;
+  // Test files an index flag hides left unread: whether the change touches one is not known, so the run is said.
+  if (read.changes.length === 0 && read.gaps.length === 0 && read.flagsUnread === 0) return null;
   // A file decoded by its UTF-16 mark: the decoded reading's findings, 3.18.0's reading's and, when its after side
   // carries the mark, its UTF-8 sides' line by line — the same one once.
   const decodedFindings = detectTestWeakening(read.changes);
@@ -1002,15 +1043,18 @@ async function readSuppressionChanges(
       notes.push('the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions');
     }
     if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
+    if (wb.flagsError !== null) notes.push(flagsErrorLine(wb.flagsError, ' for suppressions'));
+    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, ' for suppressions'));
     notes.push(...wb.notes);
     notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions`));
     asBytes = wb.read;
     const inListing = new Set(listed.map((l) => l.path));
-    const identOnly = new Set(wb.unlisted);
-    for (const path of asBytes) if (!inListing.has(path) && !identOnly.has(path)) listed.push({ status: 'modified', path, unlisted: true });
-    // The `ident` files git shows unchanged although their bytes changed: their own bound (worktreeBytes'), never one
-    // of the `cap` files with a token — an imported history's spans read as edits filled it with a false note.
-    for (const path of identOnly) unlisted.push({ status: 'modified', path, unlisted: true });
+    const bytesOnly = new Set(wb.unlisted);
+    for (const path of asBytes) if (!inListing.has(path) && !bytesOnly.has(path)) listed.push({ status: 'modified', path, unlisted: true });
+    // The `ident` files git shows unchanged although their bytes changed, and the files an index flag hides: their own
+    // bounds (worktreeBytes'), never one of the `cap` files with a token — an imported history's spans read as edits
+    // filled it with a false note.
+    for (const path of bytesOnly) unlisted.push({ status: 'modified', path, unlisted: true });
   }
   const files: SuppressionFile[] = [];
   const asUtf8: SuppressionFile[] = [];

@@ -10,9 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { storedAs } from '../../src/platform/gitBlob.js';
 import { resolveScope } from '../../src/platform/scope.js';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck, storedAs } from '../../src/testintegrity/gitChanges.js';
+import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget, type GitRow } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
