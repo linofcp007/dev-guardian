@@ -589,6 +589,16 @@ describe('the pieces reading: a line end git does not split on (3.20.0)', () => 
       }
     });
 
+    // XA5's row: the kept file spends its own reserved carry, never the change-wide pool, so a directive removed in a
+    // third file still carries the new one a later file adds (the line reading carries it too: nothing reported).
+    it('the reservation is spent before the change-wide pool: a removal in a third file still carries a later file\'s new directive', () => {
+      const b = edited('src/b.ts', mac('let x = 1;', TS_IGNORE, "const y: number = 's';"), mac('let x = 2;', TS_IGNORE, "const y: number = 's';"));
+      const c: SuppressionFile = { path: 'src/c.ts', added: [], removed: [{ line: 2, text: TS_IGNORE }], after: 'x();\nfoo();\n' };
+      const z = newFile('src/z.ts', `x();\n${TS_IGNORE}\nfoo();\n`);
+      expect(placed([b, c, z])).toEqual([]);
+      expect(piecesOf([b, c, z])?.counts).toMatchObject({ reported: 0, carried: 2 });
+    });
+
     it('removedOwn is spent before the reservation: a file keeping its one directive through removedOwn leaves its split piece change-wide (moved into another file)', () => {
       const other = newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`);
       const after = mac('let x = 2;', TS_IGNORE, 'y();');

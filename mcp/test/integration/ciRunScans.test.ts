@@ -696,6 +696,8 @@ describe('runScans', () => {
     const result = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
     const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
     expect(step).toMatchObject({ ran: true, missing_tools: [] });
+    // No flagged file past the bound: no notes key (3.20.0 — the step's notes are its flags note alone).
+    expect(step?.notes).toBeUndefined();
     expect(step?.tools_run[0]).toMatchObject({ name: 'guardian-test-integrity', status: 'ok' });
     const weakened = result.findings.filter((f) => f.tool === 'guardian-test-integrity');
     expect(weakened.map((f) => `${f.rule_id} ${f.file_path}:${f.line_start} ${f.severity}`).sort()).toEqual([
