@@ -18,12 +18,15 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   detectSuppressions,
+  inPieces,
+  louderOutcome,
   mayHoldSuppression,
   PICKAXE_ERE,
   readLines,
   SUPPRESSION_ROWS,
   SUPPRESSIONS_TOOL,
   suppressionLanguageOf,
+  type DirectiveOutcome,
   type SuppressionFile,
 } from '../../../src/testintegrity/suppressions.js';
 import { SUPPRESSION_CASES as CASES, SUPPRESSION_FIXTURES as FIXTURES, suppressionCase, type SuppressionCase as Case } from '../../helpers/suppressionCases.js';
@@ -296,6 +299,213 @@ describe('the languages read, and the lexer', () => {
     const [l] = readLines('foo("a // b", `c`); // d', 'js');
     expect(l?.code).toBe('foo(        ,    );     ');
     expect(l?.comments.map((c) => c.start)).toEqual([22]);
+  });
+});
+
+/**
+ * 3.20.0: a comment ends at a lone CR, U+2028, U+2029 or NEL for tsc, Roslyn, ESLint and CPython, so
+ * `// x<CR>// @ts-expect-error` is obeyed — and the line's own reading read it as one comment. `inPieces` reads each
+ * piece as a line of its own, a SEPARATE reading merged as `runSuppressionCheck` merges its others (`merged` below
+ * mirrors it; `suppressionsGit.test.ts` holds the real merge): findings a union, each directive's loudest judgement.
+ * Every row but the parity ones (the CRLF file, the union, the CRCRLF shape) fails on 3.19.0, which has no `inPieces`.
+ */
+describe('the pieces reading: a line end git does not split on (3.20.0)', () => {
+  const CR = String.fromCharCode(0x0d);
+  const LS = String.fromCharCode(0x2028);
+  const NEL = String.fromCharCode(0x85);
+  const FFFD = String.fromCharCode(0xfffd);
+  const first = (name: string): string => suppressionCase(name).lines[0] ?? '';
+  /** A case line's comment, from its marker on. */
+  const from = (line: string, marker: string): string => line.slice(line.indexOf(marker));
+  const TS_IGNORE = first('TypeScript: @ts-ignore');
+  const TS_IGNORE_WHY = first('TypeScript: @ts-ignore and a reason');
+  const TS_EXPECT = first('TypeScript: @ts-expect-error outside a test');
+  const TS_NOCHECK = first('TypeScript: @ts-nocheck at the top');
+  const ESLINT_FILE = first('ESLint: the whole file, every rule');
+  const ESLINT_LINE = from(first('ESLint: a line, every rule'), '//');
+  const NAMED_NEXT = first('ESLint: the next line, a rule');
+  const ESLINT_NEXT = NAMED_NEXT.slice(0, NAMED_NEXT.indexOf(' no-console'));
+  const PRAGMA = first('C# pragma: bare');
+  const NOLINT_C = first('clang-tidy: bare');
+  const NOLINT_GO = from(first('nolint: every linter'), '//');
+  const NOQA = from(first('noqa: every code'), '#');
+
+  /** Every added line of a new file as git's -U0 gives it: split on LF, one trailing CR dropped. */
+  const newFile = (path: string, after: string): SuppressionFile => ({
+    path,
+    added: after
+      .split('\n')
+      .map((t, i) => ({ line: i + 1, text: t.endsWith(CR) ? t.slice(0, -1) : t }))
+      .filter((l, i, all) => !(i === all.length - 1 && l.text === '')),
+    removed: [],
+    after,
+  });
+  const key = (f: { rule_id?: string; subcategory?: string; file_path?: string; line_start?: number }): string =>
+    `${f.rule_id ?? ''}:${(f.subcategory ?? '').replace('suppression:', '')}@${String(f.line_start)}`;
+  const rows = (r: { findings: ReadonlyArray<Parameters<typeof key>[0]> }): string[] => r.findings.map(key);
+  /** The pieces reading alone, its lines mapped to git's. */
+  const piecesOf = (files: SuppressionFile[]): ReturnType<typeof detectSuppressions> | null => {
+    const p = inPieces(files);
+    return p === null ? null : detectSuppressions(p.files, { lineOf: p.lineOf });
+  };
+  /** The line's own reading and the pieces reading, merged as runSuppressionCheck merges them (beyond: rule, kind, file, line). */
+  const merged = (files: SuppressionFile[]): { rows: string[]; outcomes: Map<string, DirectiveOutcome> } => {
+    const main = detectSuppressions(files);
+    const pieces = piecesOf(files);
+    const held = new Map(main.findings.map((f) => [`${f.file_path ?? ''} ${key(f)}`, key(f)]));
+    for (const f of pieces?.findings ?? []) if (!held.has(`${f.file_path ?? ''} ${key(f)}`)) held.set(`${f.file_path ?? ''} ${key(f)}`, key(f));
+    const outcomes = new Map(main.outcomes);
+    for (const [k, o] of pieces?.outcomes ?? []) outcomes.set(k, louderOutcome(outcomes.get(k), o));
+    return { rows: [...held.values()], outcomes };
+  };
+  const one = (path: string, after: string): string[] => merged([newFile(path, after)]).rows;
+
+  it('a directive after a lone CR in a comment is read on its git line: TypeScript, ESLint, C#, clang-tidy', () => {
+    expect(rows(detectSuppressions([newFile('src/a.ts', `const a = 1;\n// x${CR}${TS_EXPECT}\nconst b: string = 2;\n`)]))).toEqual([]);
+    expect(one('src/a.ts', `const a = 1;\n// x${CR}${TS_EXPECT}\nconst b: string = 2;\n`)).toEqual(['suppression-added:ts-ignore@2']);
+    expect(one('src/a.ts', `const a = 1;\n// x${CR}${TS_IGNORE}\nfoo(bar);\n`)).toEqual(['suppression-added:ts-ignore@2']);
+    expect(one('src/a.ts', `// x${CR}${TS_NOCHECK}\nexport const x = 1;\n`)).toEqual(['suppression-added:ts-nocheck@1']);
+    expect(one('src/a.js', `a();\n// x${CR}${ESLINT_FILE}\n`)).toEqual(['suppression-added:eslint-disable@2']);
+    expect(one('src/A.cs', `class A {\n// x${CR}${PRAGMA}\n}\n`)).toEqual(['scanner-suppression-added:cs-pragma-warning@2']);
+    // clang-tidy's NOLINT: the line's own reading counts it reasoned (the comment's words), the pieces reading reports it.
+    const c = `int a;\n// x${CR}${NOLINT_C}\n`;
+    expect(detectSuppressions([newFile('src/a.c', c)]).counts).toMatchObject({ reasoned: 1, reported: 0 });
+    expect(one('src/a.c', c)).toEqual(['suppression-added:nolint-c@2']);
+  });
+
+  it('after U+2028: read the same way', () => {
+    expect(one('src/a.ts', `const a = 1;\n// x${LS}${TS_EXPECT}\nconst b: string = 2;\n`)).toEqual(['suppression-added:ts-ignore@2']);
+    expect(one('src/a.js', `a();\n// x${LS}${ESLINT_NEXT}\nconsole.log(1);\n`)).toEqual(['suppression-added:eslint-disable-line@2']);
+  });
+
+  it('louder where the character ends no line of the language (stated): a Go //nolint after a lone CR', () => {
+    expect(one('pkg/a.go', `package a\n// x${CR}${NOLINT_GO}\n`)).toEqual(['suppression-added:nolint@2']);
+  });
+
+  it('louder, stated: a piece that starts inside a one-line string is read as code (U+2028 in a JavaScript string)', () => {
+    expect(one('src/a.js', `var s = "a${LS}${ESLINT_LINE}";\n`)).toEqual(['suppression-added:eslint-disable-line@1']);
+  });
+
+  it('the union (parity): a directive the line reading reports and the pieces reading reads inside a block comment is still reported', () => {
+    const file: SuppressionFile = { path: 'src/a.js', added: [{ line: 3, text: ESLINT_NEXT }], removed: [], after: ['x();', `// a${CR}/* b`, ESLINT_NEXT, '*/', ''].join('\n') };
+    expect(rows(detectSuppressions([file]))).toEqual(['suppression-added:eslint-disable-line@3']);
+    expect(rows(piecesOf([file]) ?? { findings: [] })).toEqual([]);
+    expect(merged([file]).rows).toEqual(['suppression-added:eslint-disable-line@3']);
+  });
+
+  it('a CRLF file (parity): no piece at all — inPieces is null, the findings are the line reading\'s', () => {
+    const crlf = newFile('src/a.ts', [`const a = 1;`, TS_IGNORE, '// reason: the fixture is generated', NAMED_NEXT, ''].join(`${CR}\n`));
+    expect(inPieces([crlf])).toBeNull();
+    expect(merged([crlf]).rows).toEqual(rows(detectSuppressions([crlf])));
+  });
+
+  it("a CRCRLF file (a CRLF text saved in text mode, parity): a reason two lines up is no reason — the tools see a blank line", () => {
+    const why = "// false positive: the console is the CLI's output";
+    const f = newFile('src/a.js', ['a();', why, ESLINT_NEXT, 'console.log(1);', ''].join(`${CR}${CR}\n`));
+    expect(rows(detectSuppressions([f]))).toEqual(['suppression-added:eslint-disable-line@3']);
+    expect(merged([f]).rows).toEqual(['suppression-added:eslint-disable-line@3']);
+  });
+
+  it('a classic-Mac file (one git line) edited around a directive it keeps: only the new one is reported', () => {
+    const before = ['a();', ESLINT_NEXT, 'b();'].join(CR);
+    const after = ['a();', ESLINT_NEXT, 'b();', TS_IGNORE, 'c();'].join(CR);
+    const file: SuppressionFile = { path: 'src/a.ts', added: [{ line: 1, text: after }], removed: [{ line: 1, text: before }], after };
+    expect(rows(detectSuppressions([file]))).toEqual([]);
+    expect(merged([file]).rows).toEqual(['suppression-added:ts-ignore@1']);
+    // The same through removedOwn (a reading beyond git's listing brought the removed line in).
+    expect(merged([{ ...file, removed: [], removedOwn: [{ line: 1, text: before }] }]).rows).toEqual(['suppression-added:ts-ignore@1']);
+  });
+
+  it('a directive moved from a deleted classic-Mac file into a new one: carried by the deleted file\'s removed piece', () => {
+    const gone: SuppressionFile = { path: 'src/old.ts', added: [], removed: [{ line: 1, text: ['x();', TS_IGNORE, 'y();'].join(CR) }], after: null };
+    const after = ['a();', TS_IGNORE, 'foo_bar();'].join(CR);
+    const moved: SuppressionFile = { path: 'src/new.ts', added: [{ line: 1, text: after }], removed: [], after };
+    expect(merged([gone, moved]).rows).toEqual([]);
+  });
+
+  it('a reason above on a line holding a lone CR: the piece above the directive is code, so it is reported', () => {
+    const f: SuppressionFile = { path: 'src/a.ts', added: [{ line: 2, text: TS_IGNORE }], removed: [], after: [`// the reason${CR}x = 1;`, TS_IGNORE, 'foo(bar);', ''].join('\n') };
+    expect(rows(detectSuppressions([f]))).toEqual([]);
+    expect(merged([f]).rows).toEqual(['suppression-added:ts-ignore@2']);
+  });
+
+  it('a reason in the piece directly above, in a CRLF file: reasoned, nothing reported', () => {
+    const f = newFile('src/a.ts', ['a();', 'b();', `// the type is wrong upstream${CR}${TS_IGNORE}`, 'foo(bar);', ''].join(`${CR}\n`));
+    const m = merged([f]);
+    expect(m.rows).toEqual([]);
+    expect([...m.outcomes]).toEqual([['suppression:ts-ignore\0src/a.ts\x003', 'reasoned']]);
+  });
+
+  it("a piece's finding and its directive key are its git line's: a break above shifts nothing", () => {
+    const f: SuppressionFile = { path: 'src/a.ts', added: [{ line: 2, text: TS_IGNORE }], removed: [], after: [`// a${CR}b();`, TS_IGNORE, ''].join('\n') };
+    const main = detectSuppressions([f]);
+    const pieces = piecesOf([f]);
+    expect(rows(pieces ?? { findings: [] })).toEqual(rows(main));
+    expect([...(pieces?.outcomes.keys() ?? [])]).toEqual([...main.outcomes.keys()]);
+    expect(merged([f]).rows).toEqual(['suppression-added:ts-ignore@2']);
+  });
+
+  it('two directives of one row in two pieces of one git line: one directive key, its outcome reported', () => {
+    const c4 = newFile('src/a.ts', `a();\n// x${CR}${TS_IGNORE}${CR}${TS_IGNORE}\nb();\n`);
+    const c5 = newFile('src/b.ts', ['a();', TS_IGNORE, 'b();', TS_IGNORE, 'c();', ''].join(CR));
+    for (const [f, at] of [[c4, 2], [c5, 1]] as const) {
+      const p = piecesOf([f]);
+      // The pieces reading holds the finding twice (runSuppressionCheck's beyond keeps it once: suppressionsGit.test.ts).
+      expect(rows(p ?? { findings: [] })).toEqual([`suppression-added:ts-ignore@${String(at)}`, `suppression-added:ts-ignore@${String(at)}`]);
+      expect([...(p?.outcomes ?? [])]).toEqual([[`suppression:ts-ignore\0${f.path}\0${String(at)}`, 'reported']]);
+    }
+  });
+
+  it("a directive key met twice in one reading keeps its LOUDEST judgement, whatever the order", () => {
+    const keyOf = (path: string): string => `suppression:eslint-disable-line\0${path}\x002`;
+    // Bare, then the same directive with a reason, in two pieces of one git line.
+    const bareFirst = newFile('src/a.ts', `a();\n// x${CR}${ESLINT_NEXT}${CR}${ESLINT_NEXT} -- the generated code is checked upstream\nb();\n`);
+    expect(piecesOf([bareFirst])?.outcomes.get(keyOf('src/a.ts'))).toBe('reported');
+    const reasonFirst = newFile('src/a.ts', `a();\n// x${CR}${ESLINT_NEXT} -- the generated code is checked upstream${CR}${ESLINT_NEXT}\nb();\n`);
+    expect(piecesOf([reasonFirst])?.outcomes.get(keyOf('src/a.ts'))).toBe('reported');
+    // Bare, then a twin a removed line carries.
+    const carriedLast = newFile('src/b.ts', `a();\n// x${CR}${TS_IGNORE}${CR}${TS_IGNORE_WHY}\nb();\n`);
+    const removal: SuppressionFile = { path: 'src/c.ts', added: [], removed: [{ line: 1, text: TS_IGNORE_WHY }], after: null };
+    expect(piecesOf([carriedLast, removal])?.outcomes.get(`suppression:ts-ignore\0src/b.ts\x002`)).toBe('reported');
+  });
+
+  it('a line git and the text disagree on (a Latin-1 0x85: NEL in git\'s text, U+FFFD on disk) is judged whole, at its line', () => {
+    const f: SuppressionFile = {
+      path: 'src/a.py',
+      added: [
+        { line: 2, text: `x = 1  # n${NEL}${NOQA}` },
+        { line: 3, text: `b = 2${CR}c = 3` },
+      ],
+      removed: [],
+      after: ['a = 0', `x = 1  # n${FFFD}${NOQA}`, `b = 2${CR}c = 3`, ''].join('\n'),
+    };
+    expect(rows(detectSuppressions([f]))).toEqual(['suppression-added:noqa@2']);
+    expect(merged([f]).rows).toEqual(['suppression-added:noqa@2']);
+  });
+
+  it('an added line past the text\'s end (it changed between the two reads): judged at its own line', () => {
+    const f: SuppressionFile = { path: 'src/a.ts', added: [{ line: 5, text: TS_IGNORE }], removed: [], after: `x();${CR}y();\nz();\n` };
+    expect(rows(detectSuppressions([f]))).toEqual(['suppression-added:ts-ignore@5']);
+    expect(merged([f]).rows).toEqual(['suppression-added:ts-ignore@5']);
+  });
+
+  it('never touches its input: frozen files read alike, a file with no break passed as it is', () => {
+    const deepFreeze = <T>(o: T): T => {
+      for (const v of Object.values(o as object)) if (typeof v === 'object' && v !== null) deepFreeze(v);
+      return Object.freeze(o);
+    };
+    const build = (): SuppressionFile[] => [
+      newFile('src/a.ts', `const a = 1;\n// x${CR}${TS_EXPECT}\nconst b: string = 2;\n`),
+      { path: 'src/m.ts', added: [{ line: 1, text: ['a();', TS_IGNORE].join(CR) }], removed: [{ line: 1, text: ['a();', ESLINT_NEXT].join(CR) }], after: ['a();', TS_IGNORE].join(CR) },
+      newFile('src/plain.ts', `${TS_IGNORE}\nfoo(bar);\n`),
+    ];
+    const frozen = deepFreeze(build());
+    const p = inPieces(frozen);
+    expect(p?.files[2]).toBe(frozen[2]);
+    expect(rows(piecesOf(frozen) ?? { findings: [] })).toEqual(rows(piecesOf(build()) ?? { findings: [] }));
+    expect(merged(frozen).rows).toEqual(merged(build()).rows);
+    // m.ts's comment starts after the CR: the line reading reads it too. plain.ts has no break; a.ts only the pieces.
+    expect(merged(frozen).rows).toEqual(['suppression-added:ts-ignore@1', 'suppression-added:ts-ignore@1', 'suppression-added:ts-ignore@2']);
   });
 });
 
