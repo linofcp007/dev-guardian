@@ -1,0 +1,9 @@
+panic: runtime error: index out of range [3] with length 3
+
+goroutine 1 [running]:
+github.com/aquasecurity/trivy/pkg/iac/scan.(*Result).getAllLines(0x3fa6682b10f8, {{0x3fa667937be8, 0x8}, 0x9, 0xc, {0x0, 0x0}, 0x0, {0x7ff7bbc026e0, 0x3fa6677af6f8}, ...}, ...)
+	/home/runner/work/trivy/trivy/pkg/iac/scan/code.go:281 +0x6be
+github.com/aquasecurity/trivy/pkg/iac/scan.(*Result).GetCode(0x3fa6682b10f8, {0x0, 0x0, 0x3fa66324a300?})
+	/home/runner/work/trivy/trivy/pkg/iac/scan/code.go:181 +0xa25
+github.com/aquasecurity/trivy/pkg/misconf.NewCauseWithCode({{{0x3fa665a1b610, 0x8}, 0x0, {0x0, 0x0}, {0x3fa6654a3b40, 0x4, 0x4}, {0x3fa6656b7800, 0x1e}, ...}, ...}, ...)
+	/home/runner/work/trivy/trivy/pkg/misconf/scanner.go:578 +0x3a9

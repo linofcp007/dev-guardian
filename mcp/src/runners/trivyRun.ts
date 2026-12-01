@@ -406,17 +406,32 @@ export async function runTrivy(inv: TrivyInvocation): Promise<TrivyRunResult> {
 /** How much of Trivy's error line a reason carries. */
 const ERROR_LINE_MAX = 300;
 
+/** Go's own crash header, at column 0 — every Go binary's runtime prints it; Trivy's log lines start with a time. */
+const GO_CRASH = /^(?:panic|fatal error): /;
+
 /**
- * Trivy's own error, from its log: the message of the first `FATAL` line, else
- * of the first `ERROR` line, with the indented lines that continue it (the
- * `* Get "https://…"` of a failed DB download); null when it logged none.
- * Trivy 0.74.0 writes `<time>\tFATAL\tFatal error\trun error: …` (measured
- * 2026-10-25).
+ * Trivy's own error, from its log: the message of the first `FATAL` line;
+ * else Go's crash header (`panic: …`, `fatal error: …`), that line only; else
+ * the message of the first `ERROR` line, with the indented lines that continue
+ * it (the `* Get "https://…"` of a failed DB download); null when it logged
+ * none. Trivy 0.74.0 writes `<time>\tFATAL\tFatal error\trun error: …`
+ * (measured 2026-10-25).
+ *
+ * A FATAL and a panic each end the process, so either is the run's terminal
+ * cause; an ERROR is logged and the run goes on. Offline, the pinned 0.76.2
+ * logs "Falling back to embedded checks" as an ERROR, then panics on a YAML
+ * manifest holding a lone CR (measured 2026-12-01): the panic outranks it. One
+ * line, never what follows: the runtime prints a multi-line panic value's later
+ * lines tab-indented, and such a value can quote what was scanned.
  */
 export function trivyErrorLine(stderr: string): string | null {
   const lines = stderr.split(/\r?\n/);
+  const clip = (text: string): string => (text.length > ERROR_LINE_MAX ? `${text.slice(0, ERROR_LINE_MAX - 1)}…` : text);
   const at = (level: string): number => lines.findIndex((l) => l.includes(`\t${level}\t`));
-  const i = at('FATAL') >= 0 ? at('FATAL') : at('ERROR');
+  const fatal = at('FATAL');
+  const crash = fatal < 0 ? lines.find((l) => GO_CRASH.test(l)) : undefined;
+  if (crash !== undefined) return clip(crash.trimEnd());
+  const i = fatal >= 0 ? fatal : at('ERROR');
   if (i < 0) return null;
   const fields = (lines[i] ?? '').split('\t').slice(2);
   if (fields[0] === 'Fatal error') fields.shift();
@@ -427,7 +442,7 @@ export function trivyErrorLine(stderr: string): string | null {
   }
   const text = [fields.join(' ').trim(), ...continued].filter((s) => s.length > 0).join(' ');
   if (text.length === 0) return null;
-  return text.length > ERROR_LINE_MAX ? `${text.slice(0, ERROR_LINE_MAX - 1)}…` : text;
+  return clip(text);
 }
 
 /** The reason of a Trivy run that did not complete: its outcome, and Trivy's own error when it logged one. */

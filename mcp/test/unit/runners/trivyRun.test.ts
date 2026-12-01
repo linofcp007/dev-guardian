@@ -22,6 +22,7 @@ vi.mock('../../../src/runners/spawn.js', async () => {
 import { ROOT_OUTPUT_PATHS } from '../../../src/platform/guardianOutput.js';
 import { captureOutput } from '../../../src/runners/spawn.js';
 import { runProcess } from '../../../src/runners/processRunner.js';
+import { judgeTrivyConfig } from '../../../src/runners/trivyConfig.js';
 import {
   honouredNote,
   judgeTrivyFs,
@@ -439,6 +440,8 @@ describe("what the repository's .trivyignore suppressed", () => {
 // ---------------------------------------------------------------- the whole tree
 
 const SRC = fileURLToPath(new URL('../../../src/', import.meta.url));
+/** Captured Trivy stderrs (the panic the 3.20.0 rows read). */
+const FIXTURES = fileURLToPath(new URL('../../fixtures/scanners/', import.meta.url));
 
 function tsFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -543,6 +546,56 @@ describe("a failed run says Trivy's own error", () => {
       exclusions: null,
     });
     expect(j.toolRun).toMatchObject({ name: 'trivy', status: 'failed', reason: expect.stringContaining('failed to download vulnerability DB') });
+  });
+});
+
+// 3.20.0: Trivy (0.74.0, and the pinned 0.76.2) panics on a Kubernetes / CloudFormation YAML file holding a lone CR
+// above a flagged node — no report, exit 2. A Go crash writes no FATAL or ERROR line, so the reason said only
+// "failed (exit 2)". The order is FATAL, then Go's crash header, then ERROR: a FATAL and a panic both end the process
+// (the terminal cause), an ERROR is logged and the run goes on — offline, 0.76.2 logs the checks-download ERROR first.
+describe("a Trivy crash: the reason quotes Go's crash header, its first line only", () => {
+  const capture = (name: string): string => readFileSync(join(FIXTURES, name), 'utf8');
+  const PANIC = 'panic: runtime error: index out of range [3] with length 3';
+
+  it('Trivy 0.74.0 on a lone-CR pod.yaml (captured): the panic line', () => {
+    expect(trivyErrorLine(capture('trivy-panic-0.74.0.stderr.txt'))).toBe(PANIC);
+    expect(trivyFailureReason({ outcome: 'failed', exitCode: 2, stderr: capture('trivy-panic-0.74.0.stderr.txt') })).toBe(`failed (exit 2): ${PANIC}`);
+  });
+
+  it('the pinned 0.76.2 offline (captured, --network none): the panic outranks the checks-download ERROR logged before it', () => {
+    const offline = capture('trivy-panic-offline-0.76.2.stderr.txt');
+    expect(offline).toMatch(/\tERROR\t\[misconfig\] Falling back to embedded checks/);
+    expect(trivyFailureReason({ outcome: 'failed', exitCode: 2, stderr: offline })).toBe(`failed (exit 2): ${PANIC}`);
+  });
+
+  it('a FATAL line still wins over a later crash header', () => {
+    const stderr = ['t\tFATAL\tFatal error\trun error: init error: the DB is locked', 'panic: runtime error: invalid memory address', ''].join('\n');
+    expect(trivyErrorLine(stderr)).toBe('run error: init error: the DB is locked');
+  });
+
+  it('"panic: " inside a log line is no crash header: column 0 only', () => {
+    expect(trivyErrorLine('2026-12-01T00:00:00Z\tINFO\t[misconfig] a check named panic: none\n')).toBeNull();
+    expect(trivyErrorLine('t\tINFO\tdone\n  panic: indented\n')).toBeNull();
+  });
+
+  it('a Go runtime "fatal error:" header is one too', () => {
+    expect(trivyErrorLine('t\tINFO\tscanning\nfatal error: concurrent map writes\n\ngoroutine 22 [running]:\n')).toBe('fatal error: concurrent map writes');
+  });
+
+  it("a multi-line panic value: its first line only — the runtime tab-indents the rest, which can quote what was scanned", () => {
+    const stderr = ['panic: yaml: unmarshal errors:', '\tline 3: cannot unmarshal !!str `fixture-value-quoted-from-the-file` into int', '', 'goroutine 1 [running]:', ''].join('\n');
+    expect(trivyErrorLine(stderr)).toBe('panic: yaml: unmarshal errors:');
+    expect(trivyFailureReason({ outcome: 'failed', exitCode: 2, stderr })).not.toContain('fixture-value-quoted-from-the-file');
+  });
+
+  it('a crash header is clipped like any reason', () => {
+    expect(trivyErrorLine(`panic: ${'x'.repeat(400)}\n`)).toHaveLength(300);
+  });
+
+  it("trivy-config's failed step carries it", () => {
+    const run = { outcome: 'failed' as const, exitCode: 2, stdout: '', stderr: capture('trivy-panic-0.74.0.stderr.txt'), truncated: false, honoured: [] };
+    const j = judgeTrivyConfig({ name: 'trivy-config', run, raw: null, iacFiles: ['k8s/pod.yaml'] });
+    expect(j.toolRun).toMatchObject({ name: 'trivy-config', status: 'failed', reason: `failed (exit 2): ${PANIC}` });
   });
 });
 

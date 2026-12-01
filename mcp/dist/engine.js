@@ -20301,8 +20301,12 @@ async function runTrivy(inv) {
 }
 function trivyErrorLine(stderr) {
   const lines = stderr.split(/\r?\n/);
+  const clip5 = (text4) => text4.length > ERROR_LINE_MAX ? `${text4.slice(0, ERROR_LINE_MAX - 1)}\u2026` : text4;
   const at = (level) => lines.findIndex((l) => l.includes(`	${level}	`));
-  const i = at("FATAL") >= 0 ? at("FATAL") : at("ERROR");
+  const fatal = at("FATAL");
+  const crash = fatal < 0 ? lines.find((l) => GO_CRASH.test(l)) : void 0;
+  if (crash !== void 0) return clip5(crash.trimEnd());
+  const i = fatal >= 0 ? fatal : at("ERROR");
   if (i < 0) return null;
   const fields = (lines[i] ?? "").split("	").slice(2);
   if (fields[0] === "Fatal error") fields.shift();
@@ -20313,7 +20317,7 @@ function trivyErrorLine(stderr) {
   }
   const text3 = [fields.join(" ").trim(), ...continued].filter((s) => s.length > 0).join(" ");
   if (text3.length === 0) return null;
-  return text3.length > ERROR_LINE_MAX ? `${text3.slice(0, ERROR_LINE_MAX - 1)}\u2026` : text3;
+  return clip5(text3);
 }
 function trivyFailureReason(run2) {
   const said = trivyErrorLine(run2.stderr);
@@ -20379,7 +20383,7 @@ function judgeTrivyFs(args) {
   }
   return { toolRun: withNote2({ name: "trivy", status: "ok" }), missing: [...walkGap, ...mavenGap], gaps: [] };
 }
-var PROJECT_TRIVYIGNORE, NEUTRAL_TRIVY_CONFIG, NEUTRAL_CONFIG_TEXT, OFFLINE_SCAN_SUBCOMMANDS, TREE_SCAN_SUBCOMMANDS, SHOW_SUPPRESSED_SINCE, SHOW_SUPPRESSED_COMMANDS, MAX_SUPPRESSED_IDS, MAX_SUPPRESSED_FINDINGS, NOTE_IDS, FINDING_ARRAY, TRIVY_NO_PHONE_HOME_ENV, NO_PHONE_HOME_FLAGS, NO_PHONE_HOME_FLAGS_SINCE, versionProbe, ERROR_LINE_MAX, TRIVY_MANIFEST_WALK_GAP, TRIVY_MAVEN_OFFLINE_GAP;
+var PROJECT_TRIVYIGNORE, NEUTRAL_TRIVY_CONFIG, NEUTRAL_CONFIG_TEXT, OFFLINE_SCAN_SUBCOMMANDS, TREE_SCAN_SUBCOMMANDS, SHOW_SUPPRESSED_SINCE, SHOW_SUPPRESSED_COMMANDS, MAX_SUPPRESSED_IDS, MAX_SUPPRESSED_FINDINGS, NOTE_IDS, FINDING_ARRAY, TRIVY_NO_PHONE_HOME_ENV, NO_PHONE_HOME_FLAGS, NO_PHONE_HOME_FLAGS_SINCE, versionProbe, ERROR_LINE_MAX, GO_CRASH, TRIVY_MANIFEST_WALK_GAP, TRIVY_MAVEN_OFFLINE_GAP;
 var init_trivyRun = __esm({
   "src/runners/trivyRun.ts"() {
     "use strict";
@@ -20427,6 +20431,7 @@ var init_trivyRun = __esm({
     NO_PHONE_HOME_FLAGS_SINCE = "0.63.0";
     versionProbe = null;
     ERROR_LINE_MAX = 300;
+    GO_CRASH = /^(?:panic|fatal error): /;
     TRIVY_MANIFEST_WALK_GAP = "trivy:manifest-walk";
     TRIVY_MAVEN_OFFLINE_GAP = "trivy:maven-offline";
   }

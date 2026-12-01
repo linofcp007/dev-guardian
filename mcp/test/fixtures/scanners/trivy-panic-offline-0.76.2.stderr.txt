@@ -1,0 +1,13 @@
+2026-12-01T15:54:14Z	INFO	[misconfig] Misconfiguration scanning is enabled
+2026-12-01T15:54:14Z	INFO	[checks-client] Need to update the checks bundle
+2026-12-01T15:54:14Z	INFO	[checks-client] Downloading the checks bundle...
+2026-12-01T15:54:19Z	ERROR	[misconfig] Falling back to embedded checks	err="failed to download checks bundle: download error: OCI repository error: 1 error occurred:\n\t* Get \"https://mirror.gcr.io/v2/\": dial tcp: lookup mirror.gcr.io on 192.168.65.7:53: dial udp 192.168.65.7:53: connect: network is unreachable\n\n"
+panic: runtime error: index out of range [3] with length 3
+
+goroutine 1 [running]:
+github.com/aquasecurity/trivy/pkg/iac/scan.(*Result).getAllLines(0x3a33c2633320, {{0x3a33c3f073c0, 0xc}, 0x9, 0xc, {0x0, 0x0}, 0x0, {0xa83dfd0, 0x3a33c2600b10}, ...}, ...)
+	/home/runner/work/trivy/trivy/pkg/iac/scan/code.go:281 +0x30a
+github.com/aquasecurity/trivy/pkg/iac/scan.(*Result).GetCode(0x3a33c2633320, {0x0, 0x0, 0x0?})
+	/home/runner/work/trivy/trivy/pkg/iac/scan/code.go:181 +0x7ee
+github.com/aquasecurity/trivy/pkg/misconf.NewCauseWithCode({{{0x3a33c0b65e40, 0x8}, 0x0, {0x0, 0x0}, {0x3a33c0d8ad80, 0x4, 0x4}, {0x3a33c004f3f8, 0x17}, ...}, ...}, ...)
+	/home/runner/work/trivy/trivy/pkg/misconf/scanner.go:577 +0x348
