@@ -16,11 +16,14 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ResolvedRef } from '../../src/ci/refConfig.js';
 import { runScans } from '../../src/ci/runScans.js';
+import { forgetGitConfigReads } from '../../src/platform/gitSafety.js';
 import { resolveProjectPath } from '../../src/platform/projectPath.js';
+import { runGitleaksScan } from '../../src/runners/gitleaksScan.js';
 import { TEXT_LIMIT_BYTES, unspecifiedDiff } from '../../src/runners/historyView.js';
 import { TOOLS, type ToolModule } from '../../src/tools/index.js';
 import type { Finding } from '../../src/types.js';
@@ -270,6 +273,144 @@ describe.skipIf(!GITLEAKS)('a push run: the history pass reads what `git log -p`
     } finally {
       lock(0o755);
     }
+  });
+});
+
+// SX (3.20.0): under git's own documented `*.ps1 text working-tree-encoding=UTF-16LE eol=CRLF`, a new `.ps1` saved
+// as UTF-8 (VS Code's and PowerShell 7's default) is stored as CJK, and so is any UTF-8 file a UTF-16 or EBCDIC
+// declaration covers: the history pass read no key in it, the push gate exit 0, the PR gate dropped one on line 1 (read
+// "in a hunk"), while a checkout writes the key back. The working-tree pass now reads such files as a checkout writes
+// them (`runners/git.ts#encodedUnlikeHead`; the copies each pass makes: `integration/secretsReencoded.test.ts`). git
+// is isolated in every row (an empty global configuration, no system one, HOME in the row's folder, no inherited GIT_*).
+describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
+  const ALNUM = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  /** A generic API token from a seed: 32 of a mixed alphabet (no provider's prefix). */
+  const token = (seed: string): string => {
+    const d = createHash('sha256').update(`reencoded-${seed}`).digest();
+    return Array.from({ length: 32 }, (_, i) => ALNUM[(d[i] ?? 0) % ALNUM.length]).join('');
+  };
+  const DOC = '*.ps1 text working-tree-encoding=UTF-16LE eol=CRLF\n';
+  const even = (s: string): Buffer => {
+    const b = Buffer.from(s, 'utf8');
+    return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from(' ')]);
+  };
+  const script = (seed: string, onLine1 = false): Buffer =>
+    even(onLine1 ? `$apiToken = "${token(seed)}"\nWrite-Host "deploy"\n` : `# deploy script\n$apiToken = "${token(seed)}"\nWrite-Host "deploy"\n`);
+  const put = (dir: string, rel: string, data: string | Buffer): void => {
+    mkdirSync(join(dir, rel, '..'), { recursive: true });
+    writeFileSync(join(dir, rel), data);
+  };
+
+  beforeEach(() => {
+    const home = makeTempDir('secret-reencoded-home-');
+    const global = join(home, 'global.gitconfig');
+    writeFileSync(global, '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+    forgetGitConfigReads();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** The gate (`runScans`, the secrets scan real), and the working-tree pass's entry. */
+  async function gate(dir: string, changedSince?: ResolvedRef): Promise<{ findings: Finding[]; working: string }> {
+    const secrets = TOOLS.find((t) => t.name === 'scan_secrets')?.handler;
+    if (secrets === undefined) throw new Error('scan_secrets is not registered');
+    for (const name of ['detect_stack', 'license_compatibility', 'map_attack_surface', 'validate_finding']) stub(name, async () => ({ ok: true }));
+    stub('security_scan_full', async (_input, ctx) => secrets({ project_path: dir, force: true }, ctx));
+    const result = await runScans({ projectPath: dir, ...(changedSince !== undefined ? { changedSince } : {}) });
+    const failed = result.steps.filter((s) => !s.ran || s.tools_run.some((t) => t.status === 'failed'));
+    expect(failed).toEqual([]);
+    const working = result.steps.flatMap((s) => s.tools_run).find((t) => t.name === 'gitleaks-working-tree');
+    return { findings: result.findings, working: `${working?.status ?? ''}: ${working?.reason ?? ''}` };
+  }
+
+  /** git's documented `.ps1` line with a genuine UTF-16LE script in the base, then `files` committed. */
+  function documented(files: Record<string, string | Buffer>): { dir: string; base: string } {
+    const dir = repo();
+    put(dir, '.gitattributes', DOC);
+    put(dir, 'old.ps1', Buffer.from('Write-Host "old"\r\n', 'utf16le'));
+    commit(dir, 'the documented line');
+    const base = git(dir, 'rev-parse', 'HEAD');
+    for (const [p, b] of Object.entries(files)) put(dir, p, b);
+    commit(dir, 'change');
+    return { dir, base };
+  }
+
+  const NOTE = (files: string): string =>
+    `file(s) git stores re-encoded (a working-tree-encoding over UTF-8 bytes: ${files}): read from the working tree as a checkout writes them; ` +
+    'a secret their history held and HEAD no longer holds is read by no pass';
+
+  it('X1 a new deploy.ps1 saved as UTF-8, its key on line 2: found on a push, from the working tree, and the run says so', async () => {
+    const { dir } = documented({ 'deploy.ps1': script('x1') });
+    const { findings, working } = await gate(dir);
+    expect(where(findings)).toEqual([['generic-api-key', 'deploy.ps1', 2, null]]);
+    expect(findings[0]?.message).toMatch(/^location: working_tree — in a file git stores re-encoded \(a working-tree-encoding\)/);
+    expect(working).toBe(`ok: working tree: 1 file(s) git stores re-encoded scanned; 1 ${NOTE('deploy.ps1')}`);
+  });
+
+  it('X2 its key on line 1, under --baseline-ref: found once (the full-content step had dropped it as read in a hunk)', async () => {
+    const { dir, base } = documented({ 'deploy.ps1': script('x2', true) });
+    const { findings } = await gate(dir, { ref: 'BASE', commit: base, prefix: '' });
+    expect(where(findings)).toEqual([['generic-api-key', 'deploy.ps1', 1, null]]);
+  });
+
+  it('X3 a change that adds config/*.env working-tree-encoding=UTF-16BE beside a UTF-8 .env: found', async () => {
+    const dir = repo();
+    put(dir, '.gitattributes', 'config/*.env working-tree-encoding=UTF-16BE\n');
+    put(dir, 'config/prod.env', even(`# prod\nAPI_TOKEN="${token('x3')}"\n`));
+    commit(dir, 'change');
+    expect(where((await gate(dir)).findings)).toEqual([['generic-api-key', 'config/prod.env', 2, null]]);
+  });
+
+  it('X4 (the stated limit) the key removed by a later commit: read by no pass, and the run names the file', async () => {
+    const { dir } = documented({ 'deploy.ps1': script('x4') });
+    put(dir, 'deploy.ps1', even('# deploy script\nWrite-Host "deploy"\n'));
+    commit(dir, 'remove the key');
+    const { findings, working } = await gate(dir);
+    expect(where(findings)).toEqual([]);
+    expect(working).toBe(`ok: working tree: 1 file(s) git stores re-encoded scanned; 1 ${NOTE('deploy.ps1')}`);
+  });
+
+  it('X5 control: a key in a genuine UTF-16LE deploy.ps1 is the history\'s, once; nothing re-encoded to read', async () => {
+    const { dir } = documented({ 'deploy.ps1': Buffer.from(`# deploy script\r\n$apiToken = "${token('x5')}"\r\n`, 'utf16le') });
+    const { findings, working } = await gate(dir);
+    expect(where(findings)).toEqual([['generic-api-key', 'deploy.ps1', 2, git(dir, 'rev-parse', 'HEAD').slice(0, 12)]]);
+    expect(working).toBe('skipped: no uncommitted or untracked files');
+  });
+
+  it.each([
+    ['X6', '*.cfg text working-tree-encoding=ISO-8859-1\n', true],
+    ['X7', '*.cfg working-tree-encoding=UTF-8\n', false],
+  ] as const)('%s control: an ASCII key under %j (CRLF on disk: %s) is the history\'s alone, no working-tree duplicate', async (id, line, crlf) => {
+    const dir = repo();
+    put(dir, '.gitattributes', line);
+    const text = `# app\nAPI_TOKEN="${token(id)}"\n`;
+    put(dir, 'app.cfg', text);
+    commit(dir, 'change');
+    // A checkout's CRLF line ends (core.autocrlf=true, Git for Windows' default).
+    if (crlf) put(dir, 'app.cfg', text.replace(/\n/g, '\r\n'));
+    const { findings, working } = await gate(dir);
+    expect(where(findings)).toEqual([['generic-api-key', 'app.cfg', 2, git(dir, 'rev-parse', 'HEAD').slice(0, 12)]]);
+    expect(working).toBe('skipped: no uncommitted or untracked files');
+  });
+
+  it('X8 a change that adds *.env working-tree-encoding=IBM037 (EBCDIC) beside a UTF-8 .env: found', async () => {
+    const dir = repo();
+    put(dir, '.gitattributes', '*.env working-tree-encoding=IBM037\n');
+    put(dir, 'prod.env', `# prod\nAPI_TOKEN="${token('x8')}"\n`);
+    commit(dir, 'change');
+    expect(where((await gate(dir)).findings)).toEqual([['generic-api-key', 'prod.env', 2, null]]);
+  });
+
+  it('X10 review_pr with its head checked out: the key the range added is found', async () => {
+    const { dir, base } = documented({ 'deploy.ps1': script('x10') });
+    const reportDir = makeTempDir('secret-reencoded-review-');
+    const head = git(dir, 'rev-parse', 'HEAD');
+    const r = await runGitleaksScan({ projectPath: dir, reportDir, scope: { kind: 'range', base, head, workingTree: true }, env: process.env, signal: new AbortController().signal });
+    const found = r.parser_inputs.flatMap((p) => p.parser.parse(p.input, { project_path: dir }).findings);
+    expect(where(found)).toEqual([['generic-api-key', 'deploy.ps1', 2, null]]);
   });
 });
 

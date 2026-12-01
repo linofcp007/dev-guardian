@@ -9,8 +9,11 @@
 
 import { createHash } from 'node:crypto';
 
-/** The id git gives `bytes` as a blob (`blob <length> NUL` and the bytes, hashed): SHA-1, or SHA-256 beside a 64-digit id. */
-export function blobIdOf(bytes: Buffer, like: string): string {
+/**
+ * The id git gives `bytes` as a blob (`blob <length> NUL` and the bytes, hashed): SHA-1, or SHA-256 beside a 64-digit
+ * id. Not exported while no other module needs it (`scripts/unusedExports.mjs`): export it here, never copy it.
+ */
+function blobIdOf(bytes: Buffer, like: string): string {
   return createHash(like.length === 64 ? 'sha256' : 'sha1')
     .update(`blob ${String(bytes.length)}\0`)
     .update(bytes)
