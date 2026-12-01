@@ -384,6 +384,55 @@ describe.skipIf(!GITLEAKS)('scan_secrets with real gitleaks', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  /**
+   * 3.20.0, a parity pin (holds on 3.19.0): a local config kept out of the commits with `--skip-worktree` (the
+   * documented way to keep a developer's key in a tracked file) is read as git shows it, as an ignored `.env` is — git's
+   * everyday commands commit no such edit (`git add` refuses it, `add -A` and `commit -a` leave it out). Only the
+   * diff's own passes read past an index flag (`testIntegrityGit.test.ts`, `suppressionsGit.test.ts`). Isolated as above.
+   */
+  it('a skip-worktree local config holding a key is read as git shows it: no working_tree finding, whole-project or scoped', async () => {
+    const base = makeTempDir('secrets-skipworktree-');
+    const home = join(base, 'home');
+    mkdirSync(home);
+    writeFileSync(join(base, 'empty.gitconfig'), '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(base, 'empty.gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'));
+    try {
+      const dir = join(base, 'repo');
+      mkdirSync(join(dir, 'config'), { recursive: true });
+      await git(dir, 'init', '-q');
+      await git(dir, 'config', 'user.email', 'guardian-test@example.com');
+      await git(dir, 'config', 'user.name', 'Guardian Test');
+      await git(dir, 'config', 'core.autocrlf', 'false');
+      writeFileSync(join(dir, 'config', 'settings.ini'), 'name = fixture\n');
+      await git(dir, 'add', '-A');
+      await git(dir, 'commit', '-q', '-m', 'settings');
+      await git(dir, 'update-index', '--skip-worktree', 'config/settings.ini');
+      writeFileSync(join(dir, 'config', 'settings.ini'), `name = fixture\n${GENERIC_LINE}`);
+      expect(await git(dir, 'status', '--porcelain')).toBe('');
+      const passes: Array<Array<[string, string, string | undefined]>> = [];
+      for (const input of [{}, { scope: { diff: {} } }]) {
+        const { r, p } = await scan(dir, input);
+        const res = r as unknown as SecretsResult;
+        expect(findings(p, res.scan_id)).toEqual([]);
+        passes.push(res.tools_run.map((t) => [t.name, t.status, t.reason]));
+      }
+      expect(passes).toEqual([
+        [
+          ['gitleaks', 'ok', 'history: 1 commit(s) scanned'],
+          ['gitleaks-working-tree', 'skipped', 'no uncommitted or untracked files'],
+        ],
+        [['gitleaks-working-tree', 'skipped', 'the scope holds no file']],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('scan_secrets log_opts validation', () => {
