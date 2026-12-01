@@ -1099,6 +1099,7 @@ describe('fix round 3 of 3.19.0: a file whose after side carries the mark is rea
 // judgement. All five fail on 3.19.0 but d.js, the union row (it holds there: the line reading reports it).
 describe('the pieces reading (3.20.0): each piece after a lone CR read as a line of its own, on every target', () => {
   const CR = String.fromCharCode(0x0d);
+  const LS = String.fromCharCode(0x2028);
   const first = (name: string): string => suppressionCase(name).lines[0] ?? '';
   const TS_IGNORE = first('TypeScript: @ts-ignore');
   const TS_EXPECT = first('TypeScript: @ts-expect-error outside a test');
@@ -1136,6 +1137,64 @@ describe('the pieces reading (3.20.0): each piece after a lone CR read as a line
         reason: 'read 5 changed file(s) with a suppression token from <base> to <target>: 6 suppression(s) added — 5 with no reason reported, 1 with a reason',
       }),
     );
+  });
+
+  // Review 1 of 3.20.0, R1-DGX-01: a new directive in an earlier-sorted file took the removed piece a kept one of the
+  // same text needed, so the merge reported both (the line reading the new one, the pieces reading the kept one) and
+  // the reason lost "kept or moved" — on all three targets; with a module-wide `# type: ignore` kept, a medium where
+  // 3.19.0 passes `--fail-on medium`. The split's carries go to the file's own pieces first: one finding, in both
+  // path orders. The mirror (a kept BLOCK comment, the same key whole and split) keeps the line reading's attribution:
+  // one finding, where the line reading puts it.
+  const MYPY_LINE = (suppressionCase('mypy: # type: ignore on a line').lines[1] ?? '').replace('foo.bar', 'os.f');
+  const MYPY_MODULE = suppressionCase('mypy: # type: ignore before any code (the whole module)').lines[0] ?? '';
+  const ESLINT_FILE_ONE = first('ESLint: the whole file, one rule');
+  const mac = (...lines: string[]): string => lines.join(CR);
+  const KEPT_REASON = 'read 2 changed file(s) with a suppression token from <base> to <target>: 1 suppression(s) added — 1 with no reason reported; 1 kept or moved from a removed line (not new)';
+  const stealShapes: ReadonlyArray<readonly [string, string, string, string, [string, string], string]> = [
+    ['steal', 'ts', `x();\n${TS_IGNORE}\nfoo();\n`, 'x();\n', [mac('let x = 1;', TS_IGNORE, "const y: number = 's';"), mac('let x = 2;', TS_IGNORE, "const y: number = 's';")], 'new'],
+    ['stealLS', 'ts', `x();\n${TS_IGNORE}\nfoo();\n`, 'x();\n', [`const y = f(); // note${LS}${TS_IGNORE}\nz();\n`, `const y = f(1); // note${LS}${TS_IGNORE}\nz();\n`], 'new'],
+    ['stealSev', 'py', `import os\n${MYPY_LINE}\n`, 'import os\n', [mac('#!/usr/bin/env python', MYPY_MODULE, 'import os', ''), mac('#!/usr/bin/env python3', MYPY_MODULE, 'import os', '')], 'new'],
+    ['the mirror', 'ts', `x();\n${ESLINT_FILE_ONE}\nfoo();\n`, 'x();\n', [mac('let x = 1;', ESLINT_FILE_ONE, 'console.log(x);'), mac('let x = 2;', ESLINT_FILE_ONE, 'console.log(x);')], 'first'],
+  ];
+  const stealCases = stealShapes.flatMap(([shape, ext, addedText, addedBase, kept, where]) =>
+    (['a', 'z'] as const).map((order) => ({ name: `${shape}, the new directive in src/${order}.${ext} (b.${ext} keeps one)`, ext, addedText, addedBase, kept, where, order })),
+  );
+  it.each(stealCases)(
+    '$name: one finding, the kept directive kept or moved, on every target',
+    async ({ ext, addedText, addedBase, kept: [keptBase, keptNext], where, order }) => {
+      const newPath = `src/${order}.${ext}`;
+      const keptPath = `src/b.${ext}`;
+      const got = await inIsolatedRepo(async (row) => {
+        row.put(newPath, addedBase);
+        row.put(keptPath, keptBase);
+        row.branch();
+        row.put(newPath, addedText);
+        row.put(keptPath, keptNext);
+        return onEachTarget(row, async (o) => {
+          const r = await runSuppressionCheck(row.dir, o);
+          return { rows: findingRows(r), sev: (r?.findings ?? []).map((f) => f.severity), reason: (r?.toolRun.reason ?? '').replace(/from \w+ to [^:]+:/, 'from <base> to <target>:') };
+        });
+      });
+      // The new one, or — the mirror — whichever the line reading reports: the first file in path order takes the carry.
+      const at = where === 'new' || order === 'z' ? `suppression-added ${newPath}:2` : `suppression-added ${keptPath}:1`;
+      expect(got).toEqual(each({ rows: [at], sev: ['low'], reason: KEPT_REASON }));
+    },
+  );
+
+  // Review 1 of 3.20.0, R1-DGMX-06: the three chains composed — a directive after a lone CR in the bytes of a
+  // UTF-16LE-labelled UTF-8 file (ENC's reading) is read by the pieces reading. Holds on 3d0eb94a; 3.19.0 reads neither.
+  it('composed: a directive after a lone CR in a working-tree-encoding file over UTF-8 bytes is reported on the working tree', async () => {
+    const even = (s: string): Buffer => {
+      const b = Buffer.from(s, 'utf8');
+      return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+    };
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', 'src/b.ts working-tree-encoding=UTF-16LE\n', [
+        { path: 'src/b.ts', base: 'export const a = 1;\n', next: even(`export const a = 1;\n// x${CR}${TS_EXPECT}\nconst b: string = 2;\n`) },
+      ]);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['suppression-added src/b.ts:2']);
   });
 });
 

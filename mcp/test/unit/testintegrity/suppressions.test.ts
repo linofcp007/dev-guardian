@@ -343,10 +343,10 @@ describe('the pieces reading: a line end git does not split on (3.20.0)', () => 
   const key = (f: { rule_id?: string; subcategory?: string; file_path?: string; line_start?: number }): string =>
     `${f.rule_id ?? ''}:${(f.subcategory ?? '').replace('suppression:', '')}@${String(f.line_start)}`;
   const rows = (r: { findings: ReadonlyArray<Parameters<typeof key>[0]> }): string[] => r.findings.map(key);
-  /** The pieces reading alone, its lines mapped to git's. */
+  /** The pieces reading alone, its lines mapped to git's, its split carries its files' own first (runSuppressionCheck's call). */
   const piecesOf = (files: SuppressionFile[]): ReturnType<typeof detectSuppressions> | null => {
     const p = inPieces(files);
-    return p === null ? null : detectSuppressions(p.files, { lineOf: p.lineOf });
+    return p === null ? null : detectSuppressions(p.files, { lineOf: p.lineOf, ownFirst: p.ownFirst });
   };
   /** The line's own reading and the pieces reading, merged as runSuppressionCheck merges them (beyond: rule, kind, file, line). */
   const merged = (files: SuppressionFile[]): { rows: string[]; outcomes: Map<string, DirectiveOutcome> } => {
@@ -487,6 +487,107 @@ describe('the pieces reading: a line end git does not split on (3.20.0)', () => 
     const f: SuppressionFile = { path: 'src/a.ts', added: [{ line: 5, text: TS_IGNORE }], removed: [], after: `x();${CR}y();\nz();\n` };
     expect(rows(detectSuppressions([f]))).toEqual(['suppression-added:ts-ignore@5']);
     expect(merged([f]).rows).toEqual(['suppression-added:ts-ignore@5']);
+  });
+
+  // Review 1 of 3.20.0, R1-DGX-01: the pieces reading spent its carries change-wide in path order, so a NEW directive in
+  // an earlier file took the removed piece a KEPT one needed (a classic-Mac file edited before it, or an LF line holding
+  // U+2028 edited before it): the line reading reported the new one, the pieces reading the kept one — two findings for
+  // one directive added, and the reason lost "kept or moved". The carries the split makes go to the file's own added
+  // pieces first. The carries the unsplit line already makes (a kept BLOCK comment is the same key whole and split) stay
+  // change-wide in path order, as the line reading spends them: reserving those too reports the other file's — the
+  // mirror, two findings again. Both orders of every shape; the merge (beyond, loudest outcome) as runSuppressionCheck's.
+  describe('a kept directive and a new one of the same text in another file: one finding, in both orders (R1-DGX-01)', () => {
+    const MYPY_LINE = (suppressionCase('mypy: # type: ignore on a line').lines[1] ?? '').replace('foo.bar', 'os.f');
+    const MYPY_MODULE = suppressionCase('mypy: # type: ignore before any code (the whole module)').lines[0] ?? '';
+    const ESLINT_FILE_ONE = first('ESLint: the whole file, one rule');
+    const edited = (path: string, before: string, after: string): SuppressionFile => ({ path, added: [{ line: 1, text: after }], removed: [{ line: 1, text: before }], after });
+    const at = (fs: readonly { file_path?: string; rule_id?: string; subcategory?: string; line_start?: number; severity?: string }[]): string[] =>
+      fs.map((f) => `${f.file_path ?? ''} ${key(f)}:${f.severity ?? ''}`);
+    /** The line reading's findings, then the pieces reading's beyond them (rule, kind, file, line): runSuppressionCheck's merge. */
+    const placed = (files: SuppressionFile[]): string[] => [...new Set([...at(detectSuppressions(files).findings), ...at(piecesOf(files)?.findings ?? [])])];
+    const mac = (...lines: string[]): string => lines.join(CR);
+    const shapes: ReadonlyArray<readonly [string, SuppressionFile, SuppressionFile, string[] | null]> = [
+      [
+        'steal: a classic-Mac file edited before the @ts-ignore it keeps',
+        newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`),
+        edited('src/b.ts', mac('let x = 1;', TS_IGNORE, "const y: number = 's';"), mac('let x = 2;', TS_IGNORE, "const y: number = 's';")),
+        ['src/a.ts suppression-added:ts-ignore@2:low'],
+      ],
+      [
+        'stealLS: an LF line holding U+2028, edited before the @ts-ignore it keeps',
+        newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`),
+        { path: 'src/b.ts', added: [{ line: 1, text: `const y = f(1); // note${LS}${TS_IGNORE}` }], removed: [{ line: 1, text: `const y = f(); // note${LS}${TS_IGNORE}` }], after: `const y = f(1); // note${LS}${TS_IGNORE}\nz();\n` },
+        ['src/a.ts suppression-added:ts-ignore@2:low'],
+      ],
+      [
+        'stealSev: a classic-Mac script whose shebang is edited keeps its module-wide # type: ignore (medium were it new)',
+        newFile('src/a.py', `import os\n${MYPY_LINE}\n`),
+        edited('src/b.py', mac('#!/usr/bin/env python', MYPY_MODULE, 'import os', ''), mac('#!/usr/bin/env python3', MYPY_MODULE, 'import os', '')),
+        ['src/a.py suppression-added:type-ignore@2:low'],
+      ],
+      [
+        "the mirror: a kept BLOCK comment, its key whole and split alike — the line reading's attribution stands (path order, 3.19.0's)",
+        newFile('src/a.ts', `x();\n${ESLINT_FILE_ONE}\nfoo();\n`),
+        edited('src/b.ts', mac('let x = 1;', ESLINT_FILE_ONE, 'console.log(x);'), mac('let x = 2;', ESLINT_FILE_ONE, 'console.log(x);')),
+        null,
+      ],
+    ];
+    it.each(shapes)('%s', (_shape, added, kept, expected) => {
+      for (const files of [
+        [added, kept],
+        [kept, added],
+      ]) {
+        const line = at(detectSuppressions(files).findings);
+        // The merge reports what the line reading reports: one finding, never the kept one beside it.
+        expect(placed(files)).toEqual(line);
+        expect(line).toHaveLength(1);
+        if (expected !== null) {
+          expect(line).toEqual(expected);
+          // The kept directive: carried in the pieces reading too.
+          expect([...(piecesOf(files)?.outcomes ?? [])].filter(([k]) => k.includes(kept.path)).map(([, o]) => o)).toEqual(['carried']);
+        }
+      }
+    });
+
+    it("a split carry beyond the file's own need stays change-wide: a directive moved out of a classic-Mac file still carries in the pieces reading", () => {
+      const moved = newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`);
+      const out = edited('src/b.ts', mac('let x = 1;', TS_IGNORE, "const y: number = 's';"), mac('let x = 1;', "const y: number = 's';"));
+      for (const files of [
+        [moved, out],
+        [out, moved],
+      ]) {
+        // The line reading reads b.ts's one git line whole (no key of the piece): it reports a.ts, as 3.19.0 does.
+        expect(placed(files)).toEqual(['src/a.ts suppression-added:ts-ignore@2:low']);
+        expect(piecesOf(files)?.outcomes.get('suppression:ts-ignore\0src/a.ts\x002')).toBe('carried');
+      }
+    });
+
+    it("a classic-Mac file keeping a directive and adding a second of its text, beside another file's new one: one its own carry, two reported", () => {
+      const other = newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`);
+      const b = edited('src/b.ts', mac('let x = 1;', TS_IGNORE, "const y: number = 's';"), mac('let x = 2;', TS_IGNORE, "const y: number = 's';", TS_IGNORE, 'bar();'));
+      for (const files of [
+        [other, b],
+        [b, other],
+      ]) {
+        expect([...placed(files)].sort()).toEqual(['src/a.ts suppression-added:ts-ignore@2:low', 'src/b.ts suppression-added:ts-ignore@1:low']);
+        expect(piecesOf(files)?.counts).toMatchObject({ reported: 2, carried: 1 });
+      }
+    });
+
+    it('removedOwn is spent first, then the split carry: two kept directives (one through removedOwn), nothing of them reported', () => {
+      const other = newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`);
+      const before = mac('let x = 1;', TS_IGNORE, "const y: number = 's';");
+      const after = mac('let x = 2;', TS_IGNORE, "const y: number = 's';", TS_IGNORE, 'bar();');
+      // b.ts's second kept directive came from a reading beyond git's listing (removedOwn); its first from the split.
+      const b: SuppressionFile = { path: 'src/b.ts', added: [{ line: 1, text: after }], removed: [{ line: 1, text: before }], removedOwn: [{ line: 1, text: TS_IGNORE }], after };
+      for (const files of [
+        [other, b],
+        [b, other],
+      ]) {
+        expect(piecesOf(files)?.findings.map((f) => f.file_path)).toEqual(['src/a.ts']);
+        expect(piecesOf(files)?.counts).toMatchObject({ reported: 1, carried: 2 });
+      }
+    });
   });
 
   it('never touches its input: frozen files read alike, a file with no break passed as it is', () => {

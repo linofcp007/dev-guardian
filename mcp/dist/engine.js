@@ -22459,7 +22459,7 @@ function* walkPlan(exclusions, maxDirs, maxPeek) {
   const peek = [];
   let visited = 0;
   let stopped = false;
-  const take = (rel2, entries3, skipped2) => {
+  const take2 = (rel2, entries3, skipped2) => {
     for (const entry of entries3) {
       const child = rel2 === "" ? entry.name : `${rel2}/${entry.name}`;
       if (entry.isDirectory()) {
@@ -22484,7 +22484,7 @@ function* walkPlan(exclusions, maxDirs, maxPeek) {
       unreadable.push(next.rel);
       continue;
     }
-    take(next.rel, entries3, false);
+    take2(next.rel, entries3, false);
   }
   let peeked = 0;
   while (peek.length > 0 && peeked < maxPeek && !stopped) {
@@ -22492,7 +22492,7 @@ function* walkPlan(exclusions, maxDirs, maxPeek) {
     if (rel2 === void 0) break;
     peeked += 1;
     const entries3 = yield rel2;
-    if (entries3 !== null) take(rel2, entries3, true);
+    if (entries3 !== null) take2(rel2, entries3, true);
   }
   const incomplete = walkReasons(stopped, maxDirs, unreadable);
   return incomplete !== void 0 ? { files, incomplete } : { files };
@@ -23802,6 +23802,35 @@ function addedTextOf(a) {
 function agreesWith(raw, a) {
   return raw[a.line - 1] === addedTextOf(a);
 }
+function directivesOf(f, after2, lang, lineOf) {
+  const raw = splitLines2(after2);
+  const lines = readLines(after2, lang);
+  const leadingUntil = firstSubstance(lines, raw);
+  const doc = packageDocOf(lines, raw, leadingUntil);
+  const testFile = isTestFile(f.path);
+  const out = [];
+  for (const a of f.added) {
+    const idx = a.line - 1;
+    const lexed = lines[idx];
+    const gitLine = lineOf(f, a.line);
+    const lineText = addedTextOf(a);
+    const agree = lexed !== void 0 && agreesWith(raw, a);
+    const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
+    const hits = hitsOn(lineText, lineLexed, lang);
+    for (const h of hits) {
+      const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
+      if (what === null) continue;
+      out.push({ h, what, key: keyOf(h, lineText), gitLine, reasoned: () => sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang) });
+    }
+  }
+  return out;
+}
+function take(pool, key) {
+  const left = pool?.get(key) ?? 0;
+  if (left <= 0) return false;
+  pool?.set(key, left - 1);
+  return true;
+}
 function detectSuppressions(files, opts = {}) {
   const lineOf = opts.lineOf ?? ((_file2, line) => line);
   const counts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
@@ -23813,6 +23842,21 @@ function detectSuppressions(files, opts = {}) {
     const lang = suppressionLanguageOf(f.path);
     if (lang !== null) countRemoved(f.removed, lang, carried);
   }
+  const judged = /* @__PURE__ */ new Map();
+  const reserved = /* @__PURE__ */ new Map();
+  for (const f of opts.ownFirst === void 0 ? [] : read3) {
+    const first = opts.ownFirst?.(f);
+    const lang = suppressionLanguageOf(f.path);
+    if (first === void 0 || first.size === 0 || lang === null || f.added.length === 0 || f.after === null) continue;
+    const ds = directivesOf(f, withoutBom(f.after), lang, lineOf);
+    judged.set(f, ds);
+    const own2 = /* @__PURE__ */ new Map();
+    countRemoved(f.removedOwn ?? [], lang, own2);
+    const mine = /* @__PURE__ */ new Map();
+    for (const d of ds) if (!take(own2, d.key) && (mine.get(d.key) ?? 0) < (first.get(d.key) ?? 0)) mine.set(d.key, (mine.get(d.key) ?? 0) + 1);
+    for (const [k, n] of mine) carried.set(k, (carried.get(k) ?? 0) - n);
+    reserved.set(f, mine);
+  }
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
     if (lang === null) continue;
@@ -23822,52 +23866,27 @@ function detectSuppressions(files, opts = {}) {
       counts.unread += 1;
       continue;
     }
-    const after2 = withoutBom(f.after);
-    const raw = splitLines2(after2);
-    const lines = readLines(after2, lang);
-    const leadingUntil = firstSubstance(lines, raw);
-    const doc = packageDocOf(lines, raw, leadingUntil);
-    const testFile = isTestFile(f.path);
     const own2 = /* @__PURE__ */ new Map();
     countRemoved(f.removedOwn ?? [], lang, own2);
-    for (const a of f.added) {
-      const idx = a.line - 1;
-      const lexed = lines[idx];
-      const gitLine = lineOf(f, a.line);
-      const lineText = addedTextOf(a);
-      const agree = lexed !== void 0 && agreesWith(raw, a);
-      const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-      const hits = hitsOn(lineText, lineLexed, lang);
-      for (const h of hits) {
-        const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
-        if (what === null) continue;
-        const key = keyOf(h, lineText);
-        const directive = directiveKey(kindOf(h.row), f.path, gitLine);
-        const mine = own2.get(key) ?? 0;
-        if (mine > 0) {
-          own2.set(key, mine - 1);
-          counts.carried += 1;
-          outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
-          continue;
-        }
-        const left = carried.get(key) ?? 0;
-        if (left > 0) {
-          carried.set(key, left - 1);
-          counts.carried += 1;
-          outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
-          continue;
-        }
-        const reasoned = sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang);
-        const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
-        counts.added += 1;
-        if (outcome === "named") counts.named += 1;
-        else if (outcome === "reasoned") counts.reasoned += 1;
-        else {
-          counts.reported += 1;
-          findings.push(finding(h, f.path, gitLine, outcome, what.names, what.file));
-        }
-        outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === "named" || outcome === "reasoned" ? outcome : "reported"));
+    const mine = reserved.get(f);
+    for (const d of judged.get(f) ?? directivesOf(f, withoutBom(f.after), lang, lineOf)) {
+      const { h, what } = d;
+      const directive = directiveKey(kindOf(h.row), f.path, d.gitLine);
+      if (take(own2, d.key) || take(mine, d.key) || take(carried, d.key)) {
+        counts.carried += 1;
+        outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
+        continue;
       }
+      const reasoned = d.reasoned();
+      const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
+      counts.added += 1;
+      if (outcome === "named") counts.named += 1;
+      else if (outcome === "reasoned") counts.reasoned += 1;
+      else {
+        counts.reported += 1;
+        findings.push(finding(h, f.path, d.gitLine, outcome, what.names, what.file));
+      }
+      outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === "named" || outcome === "reasoned" ? outcome : "reported"));
     }
   }
   return { findings, counts, outcomes };
@@ -23876,6 +23895,14 @@ function inPieces(files) {
   const holds = (l) => PIECE_BREAK.test(l.text);
   const split = (ls) => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text3) => ({ line: l.line, text: text3 })));
   const maps = /* @__PURE__ */ new Map();
+  const born = /* @__PURE__ */ new Map();
+  const splitBorn = (whole, pieces, lang) => {
+    const before = /* @__PURE__ */ new Map();
+    const after2 = /* @__PURE__ */ new Map();
+    countRemoved(whole, lang, before);
+    countRemoved(pieces, lang, after2);
+    return new Map([...after2].flatMap(([k, n]) => n > (before.get(k) ?? 0) ? [[k, n - (before.get(k) ?? 0)]] : []));
+  };
   const out = files.map((f) => {
     if (!(f.after !== null && PIECE_BREAK.test(f.after)) && !f.removed.some(holds) && !(f.removedOwn ?? []).some(holds)) return f;
     const removed = { removed: split(f.removed), ...f.removedOwn !== void 0 ? { removedOwn: split(f.removedOwn) } : {} };
@@ -23896,10 +23923,13 @@ function inPieces(files) {
     );
     const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
+    const lang = suppressionLanguageOf(f.path);
+    const mine = lang === null ? /* @__PURE__ */ new Map() : splitBorn(f.removed, removed.removed, lang);
+    if (mine.size > 0) born.set(p, mine);
     return p;
   });
   if (maps.size === 0) return null;
-  return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line };
+  return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
 var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF, PIECE_BREAK;
 var init_suppressions = __esm({
@@ -57177,7 +57207,7 @@ async function runSuppressionCheck(cwd, opts) {
   const decodedRead = detectSuppressions(read3.files);
   const others = [read3.asUtf8, read3.asUtf8Lines].flatMap((set3) => set3 === null ? [] : [detectSuppressions(set3)]);
   const pieces = inPieces(read3.files);
-  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
+  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf, ownFirst: pieces.ownFirst }));
   let findings = decodedRead.findings;
   for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
   const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);
@@ -58391,16 +58421,16 @@ var init_concurrencyLimiter = __esm({
           return;
         }
         await new Promise((resolve39, reject) => {
-          const take = () => {
+          const take2 = () => {
             signal?.removeEventListener("abort", leave);
             resolve39();
           };
           const leave = () => {
-            const at = this.waiting.indexOf(take);
+            const at = this.waiting.indexOf(take2);
             if (at >= 0) this.waiting.splice(at, 1);
             reject(cancelledWaiting());
           };
-          this.waiting.push(take);
+          this.waiting.push(take2);
           signal?.addEventListener("abort", leave, { once: true });
         });
       }
@@ -78182,14 +78212,14 @@ function takePruneBatch(db, pending, maxScans, maxRows = PRUNE_BATCH_ROWS) {
     }
   }
   let total = 0;
-  let take = 0;
+  let take2 = 0;
   for (const id of head) {
     const n = rows2.get(id) ?? 0;
-    if (take > 0 && total + n > maxRows) break;
+    if (take2 > 0 && total + n > maxRows) break;
     total += n;
-    take += 1;
+    take2 += 1;
   }
-  return pending.splice(0, take);
+  return pending.splice(0, take2);
 }
 function resolveRetentionLimit(raw) {
   const value = raw?.trim() ?? "";
@@ -121381,7 +121411,7 @@ function pypiRegistry(name, ctx) {
   const fromEnv = envRegistry("pypi", ctx);
   if (fromEnv !== null) return fromEnv;
   const state = { first: null };
-  const take = (found2) => {
+  const take2 = (found2) => {
     state.first = state.first ?? found2;
     return found2.from === "user" ? { ...state.first, from: "user" } : null;
   };
@@ -121410,7 +121440,7 @@ function pypiRegistry(name, ctx) {
     const text3 = read2(path3, ctx);
     const url2 = text3 === void 0 ? void 0 : fromPipConf(text3);
     if (url2 !== void 0) {
-      const done = take({ kind: "registry", source: path3, url: url2, from: insideProject(path3, ctx) ? "project" : "user" });
+      const done = take2({ kind: "registry", source: path3, url: url2, from: insideProject(path3, ctx) ? "project" : "user" });
       if (done !== null) return done;
     }
   }
@@ -121422,7 +121452,7 @@ function pypiRegistry(name, ctx) {
     const text3 = read2(path3, ctx);
     const url2 = text3 === void 0 ? void 0 : anyIndex(uvTomlEntries(text3));
     if (url2 !== void 0) {
-      const done = take({ kind: "registry", source: path3, url: url2, from: "user" });
+      const done = take2({ kind: "registry", source: path3, url: url2, from: "user" });
       if (done !== null) return done;
     }
   }
@@ -121430,18 +121460,18 @@ function pypiRegistry(name, ctx) {
   if (from !== void 0) {
     const file2 = uvRunProjectFile(from, ctx);
     const url2 = file2 === void 0 ? void 0 : explainingIndex(file2.entries, ctx);
-    if (file2 !== void 0 && url2 !== void 0) take({ kind: "registry", source: file2.source, url: url2, from: "project" });
+    if (file2 !== void 0 && url2 !== void 0) take2({ kind: "registry", source: file2.source, url: url2, from: "project" });
   }
   for (const dir of from === void 0 ? ancestors2(ctx) : []) {
     const uvToml = join114(dir, "uv.toml");
     const uvText = read2(uvToml, ctx);
     const uvUrl = uvText === void 0 ? void 0 : explainingIndex(uvTomlEntries(uvText), ctx);
-    if (uvUrl !== void 0) take({ kind: "registry", source: uvToml, url: uvUrl, from: "project" });
+    if (uvUrl !== void 0) take2({ kind: "registry", source: uvToml, url: uvUrl, from: "project" });
     const pyproject = join114(dir, "pyproject.toml");
     const text3 = read2(pyproject, ctx);
     if (text3 === void 0) continue;
     const url2 = explainingIndex(pyprojectEntries(text3), ctx);
-    if (url2 !== void 0) take({ kind: "registry", source: pyproject, url: url2, from: "project" });
+    if (url2 !== void 0) take2({ kind: "registry", source: pyproject, url: url2, from: "project" });
     break;
   }
   if (state.first !== null) return state.first;
@@ -131430,7 +131460,7 @@ function archiveExtraction(name, words, at) {
   if (name !== "tar" && name !== "bsdtar" && name !== "gtar") return void 0;
   let extract = false;
   const pending = [];
-  const take = (letter, value) => {
+  const take2 = (letter, value) => {
     if (letter === "f") out.archive = value;
     else out.dir = value;
   };
@@ -131442,14 +131472,14 @@ function archiveExtraction(name, words, at) {
     }
     const long = /^--(directory|file)(?:=(.*))?$/.exec(a);
     if (long !== null) {
-      take(long[1] === "file" ? "f" : "C", long[2] ?? args[i += 1]);
+      take2(long[1] === "file" ? "f" : "C", long[2] ?? args[i += 1]);
       continue;
     }
     if (a.startsWith("--")) continue;
     const option = a.startsWith("-") && a !== "-";
     if (!option && i > 0) {
       const letter = pending.shift();
-      if (letter !== void 0) take(letter, a);
+      if (letter !== void 0) take2(letter, a);
       continue;
     }
     const cluster = option ? a.slice(1) : a;
@@ -131459,7 +131489,7 @@ function archiveExtraction(name, words, at) {
       if (letter !== "f" && letter !== "C") continue;
       const rest = cluster.slice(c + 1);
       if (option && rest !== "") {
-        take(letter, rest);
+        take2(letter, rest);
         break;
       }
       pending.push(letter);

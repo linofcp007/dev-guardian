@@ -1296,9 +1296,11 @@ export async function runSuppressionCheck(
   const others = [read.asUtf8, read.asUtf8Lines].flatMap((set) => (set === null ? [] : [detectSuppressions(set)]));
   // A file holding a line end git does not split on (a lone CR, U+2028, U+2029, NEL): each piece after one read as a
   // line of its own too, mapped to git's lines. A SEPARATE reading, merged like the others: folded into the first
-  // reading's own loop, a removed piece would carry a directive the first reading reports — quieter.
+  // reading's own loop, a removed piece would carry a directive the first reading reports — quieter. A file's carries
+  // the split makes go to its own added pieces first (`ownFirst`): spent in path order, an earlier file's new directive
+  // took the piece a kept one needed, and the merge reported both.
   const pieces = inPieces(read.files);
-  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
+  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf, ownFirst: pieces.ownFirst }));
   let findings = decodedRead.findings;
   for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
   const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);
