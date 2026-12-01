@@ -15709,6 +15709,12 @@ function isBlobUpToCrlf(bytes, id) {
   if (blobIdOf(bytes, id) === id) return true;
   return blobIdOf(Buffer.from(bytes.toString("latin1").replace(/\r\n/g, "\n"), "latin1"), id) === id;
 }
+function storedAs(bytes, id) {
+  if (isBlobUpToCrlf(bytes, id)) return true;
+  const text3 = bytes.toString("latin1");
+  const collapsed = text3.replace(SMUDGED_SPANS, () => "$Id$");
+  return collapsed !== text3 && isBlobUpToCrlf(Buffer.from(collapsed, "latin1"), id);
+}
 function readsAsUtf8(bytes) {
   if (bytes.includes(0)) return false;
   try {
@@ -15718,10 +15724,11 @@ function readsAsUtf8(bytes) {
     return false;
   }
 }
-var STRICT_UTF82;
+var SMUDGED_SPANS, STRICT_UTF82;
 var init_gitBlob = __esm({
   "src/platform/gitBlob.ts"() {
     "use strict";
+    SMUDGED_SPANS = /\$Id: [0-9a-f]{40}(?:[0-9a-f]{24})? \$/g;
     STRICT_UTF82 = new TextDecoder("utf-8", { fatal: true });
   }
 });
@@ -17076,12 +17083,14 @@ __export(git_exports, {
   gitUnanswered: () => gitUnanswered,
   gitlinksAmong: () => gitlinksAmong,
   headTopLevel: () => headTopLevel,
+  hiddenTracked: () => hiddenTracked,
   historyState: () => historyState,
   initialisedSubmodules: () => initialisedSubmodules,
   isGitUnanswered: () => isGitUnanswered,
   materialiseCommit: () => materialiseCommit,
   mergeBase: () => mergeBase,
   parseNameStatus: () => parseNameStatus,
+  parseStageEntry: () => parseStageEntry,
   repoState: () => repoState,
   resolveCommit: () => resolveCommit,
   shallowBoundary: () => shallowBoundary,
@@ -17334,8 +17343,8 @@ async function encodedUnlikeHead(cwd, maxBytes) {
   if (listing.exitCode !== 0) throw new Error(`git failed listing re-encoded files: ${firstLine2(listing.stderr) || `exit ${listing.exitCode}`}`);
   const ids2 = /* @__PURE__ */ new Map();
   for (const entry of splitNul(listing.stdout)) {
-    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
-    if (m !== null) ids2.set(m[2] ?? "", m[1] ?? "");
+    const e = parseStageEntry(entry);
+    if (e !== null) ids2.set(e.path, e.id);
   }
   const out = [];
   for (const [p, id] of ids2) {
@@ -17344,6 +17353,48 @@ async function encodedUnlikeHead(cwd, maxBytes) {
     if (b.status === "absent") continue;
     if (b.status === "refused") out.push(p);
     else if (readsAsUtf8(b.bytes) && !isBlobUpToCrlf(b.bytes, id)) out.push(p);
+  }
+  return out;
+}
+function parseStageEntry(entry) {
+  const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(entry);
+  return m === null ? null : { mode: m[1] ?? "", id: m[2] ?? "", stage: m[3] ?? "", path: m[4] ?? "" };
+}
+async function hiddenTracked(cwd, opts = {}) {
+  const run2 = opts.run ?? git;
+  const inPass = opts.inPass ?? (() => true);
+  const cap = opts.cap ?? HIDDEN_MAX_READS;
+  const r = await run2(cwd, ["ls-files", "-z", "-v", "-s"]);
+  if (r.exitCode !== 0) throw new Error(`git could not list the index's flags (${firstLine2(r.stderr) || `exit ${r.exitCode}`})`);
+  const out = { changed: [], unread: 0, read: 0, dirLookups: 0 };
+  const dirs = /* @__PURE__ */ new Map();
+  const dirsOnDisk = (path3) => {
+    for (let at = path3.indexOf("/"); at >= 0; at = path3.indexOf("/", at + 1)) {
+      const dir = path3.slice(0, at);
+      let present5 = dirs.get(dir);
+      if (present5 === void 0) {
+        out.dirLookups += 1;
+        present5 = projectEntryKindIn(cwd, dir) === "directory";
+        dirs.set(dir, present5);
+      }
+      if (!present5) return false;
+    }
+    return true;
+  };
+  for (const entry of splitNul(r.stdout)) {
+    const tag = entry[0] ?? "";
+    const e = entry[1] === " " ? parseStageEntry(entry.slice(2)) : null;
+    if (e === null || tag === tag.toUpperCase() && tag !== "S") continue;
+    if (e.stage !== "0" || e.mode !== "100644" && e.mode !== "100755") continue;
+    if (!inPass(e.path) || !dirsOnDisk(e.path)) continue;
+    if (out.read >= cap) {
+      out.unread += 1;
+      continue;
+    }
+    if (projectEntryKindIn(cwd, e.path) !== "file") continue;
+    out.read += 1;
+    const b = readProjectBytes(cwd, e.path, HIDDEN_MAX_BYTES);
+    if (b.status !== "ok" || !storedAs(b.bytes, e.id)) out.changed.push(e.path);
   }
   return out;
 }
@@ -17402,7 +17453,7 @@ async function materialiseCommit(cwd, sha) {
 function firstLine2(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD, ATTR_VALUE;
+var GIT_TIMEOUT_MS2, CHECKOUT_TIMEOUT_MS, SHALLOW_UNDETERMINED, SHALLOW_QUERY_TIMEOUT_MS, SHALLOW_FILE_MAX_BYTES, UNANSWERED_PREFIX, AGAINST_HEAD, ATTR_VALUE, HIDDEN_MAX_BYTES, HIDDEN_MAX_READS;
 var init_git = __esm({
   "src/runners/git.ts"() {
     "use strict";
@@ -17422,6 +17473,8 @@ var init_git = __esm({
     UNANSWERED_PREFIX = "(git could not answer: ";
     AGAINST_HEAD = ["-z", "--name-only", "--relative", "--diff-filter=d", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"];
     ATTR_VALUE = /^[A-Za-z0-9_-]+$/;
+    HIDDEN_MAX_BYTES = 25 * 1024 * 1024;
+    HIDDEN_MAX_READS = 500;
   }
 });
 
@@ -56554,19 +56607,16 @@ function holdsIdentEdit(bytes) {
   for (const m of bytes.toString("latin1").matchAll(IDENT_SPAN)) if (!SMUDGED.test(m[1] ?? "")) return true;
   return false;
 }
-function storedAs(bytes, id) {
-  return isBlobUpToCrlf(Buffer.from(bytes.toString("latin1").replace(SMUDGED_SPANS, () => "$Id$"), "latin1"), id);
-}
 function stagedIds(stdout) {
   const out = /* @__PURE__ */ new Map();
   for (const entry of splitNul(stdout)) {
-    const m = /^\d+ ([0-9a-f]+) \d\t(.*)$/s.exec(entry);
-    if (m !== null) out.set(m[2] ?? "", m[1] ?? "");
+    const e = parseStageEntry(entry);
+    if (e !== null) out.set(e.path, e.id);
   }
   return out;
 }
 async function worktreeBytes(cwd, changed, inPass, run2, cap) {
-  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], encoded: /* @__PURE__ */ new Set(), encodedOver: [], notes: [], error: null };
+  const out = { read: /* @__PURE__ */ new Set(), unlisted: [], encoded: /* @__PURE__ */ new Set(), encodedOver: [], notes: [], error: null, flagsError: null, flagsUnread: 0 };
   const idents = await run2(cwd, ["ls-files", "-s", "-z", "--", ":(attr:ident)"]);
   if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
   const listed2 = new Set(changed);
@@ -56582,14 +56632,41 @@ async function worktreeBytes(cwd, changed, inPass, run2, cap) {
     out.notes.push(`${unchanged.length - cap} more file(s) with the ident attribute past the first ${cap} were not read as their bytes`);
   }
   for (const p of out.unlisted) out.read.add(p);
-  for (let i = 0; i < changed.length; i += BATCH2) {
-    const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "working-tree-encoding", "--", ...changed.slice(i, i + BATCH2)]);
-    if (r.exitCode !== 0) return { ...out, error: firstLineOf(r) };
-    const f = r.stdout.split("\0");
-    for (let j = 0; j + 2 < f.length; j += 3) {
-      if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
-      (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(f[j] ?? "");
+  let hidden = [];
+  try {
+    const h = await hiddenTracked(cwd, { run: run2, inPass, cap });
+    hidden = h.changed;
+    out.flagsUnread = h.unread;
+  } catch (e) {
+    out.flagsError = e instanceof Error ? e.message : String(e);
+  }
+  const extra = hidden.filter((p) => !listed2.has(p) && !out.read.has(p));
+  const converted = /* @__PURE__ */ new Set();
+  for (const [paths, flagged] of [
+    [changed, false],
+    [extra, true]
+  ]) {
+    for (let i = 0; i < paths.length; i += BATCH2) {
+      const r = await run2(cwd, ["check-attr", "-z", ...LOSSY_ATTRIBUTES, "working-tree-encoding", "--", ...paths.slice(i, i + BATCH2)]);
+      if (r.exitCode !== 0 && !flagged) return { ...out, error: firstLineOf(r) };
+      if (r.exitCode !== 0) {
+        out.flagsError = `git could not read the attributes of the files the index's flags hide (${firstLineOf(r)})`;
+        for (const p of paths.slice(i)) converted.add(p);
+        break;
+      }
+      const f = r.stdout.split("\0");
+      for (let j = 0; j + 2 < f.length; j += 3) {
+        if (f[j + 2] === "unspecified" || f[j + 2] === "unset") continue;
+        const p = f[j] ?? "";
+        if (f[j + 1] !== "ident") converted.add(p);
+        if (listed2.has(p)) (f[j + 1] === "working-tree-encoding" ? out.encoded : out.read).add(p);
+      }
     }
+  }
+  for (const p of hidden) {
+    if (converted.has(p)) continue;
+    if (!listed2.has(p) && !out.read.has(p)) out.unlisted.push(p);
+    out.read.add(p);
   }
   for (const p of out.encoded) {
     const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
@@ -56626,10 +56703,14 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
   let asBytes = /* @__PURE__ */ new Set();
   let encoded = /* @__PURE__ */ new Set();
   const unlisted = [];
+  let flagsUnread = 0;
   if (target.kind === "worktree") {
     const changed = relevant.filter((l) => l.status !== "deleted" && l.untracked !== true).map((l) => l.path);
     const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === void 0 || member(p)), run2, cap);
     if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
+    if (wb.flagsError !== null) gaps.push(flagsErrorLine(wb.flagsError, ""));
+    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, ""));
+    flagsUnread = wb.flagsUnread;
     notes.push(...wb.notes);
     gaps.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes`));
     for (const path3 of wb.unlisted) unlisted.push({ status: "modified", path: path3, unlisted: true });
@@ -56682,7 +56763,7 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
     }
   }
   notes.push(...named(over, (p) => `${p} is over 2 MiB: its texts were not compared (no assertion count)`, (n) => `${n} more changed test file(s) over 2 MiB were not compared`));
-  return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps };
+  return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps, flagsUnread };
 }
 function beyond(first, second) {
   const key = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
@@ -56835,7 +56916,7 @@ async function runTestIntegrityCheck(cwd, opts) {
   } catch (e) {
     return fail6(e instanceof Error ? e.message : String(e));
   }
-  if (read3.changes.length === 0 && read3.gaps.length === 0) return null;
+  if (read3.changes.length === 0 && read3.gaps.length === 0 && read3.flagsUnread === 0) return null;
   const decodedFindings = detectTestWeakening(read3.changes);
   const both = [...decodedFindings, ...beyond(decodedFindings, detectTestWeakening(read3.asUtf8))];
   const findings = [...both, ...beyond(both, detectTestWeakening(read3.asUtf8Lines))];
@@ -56920,13 +57001,15 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
       notes.push("the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions");
     }
     if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
+    if (wb.flagsError !== null) notes.push(flagsErrorLine(wb.flagsError, " for suppressions"));
+    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, " for suppressions"));
     notes.push(...wb.notes);
     notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions`));
     asBytes = wb.read;
     const inListing = new Set(listed2.map((l) => l.path));
-    const identOnly = new Set(wb.unlisted);
-    for (const path3 of asBytes) if (!inListing.has(path3) && !identOnly.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
-    for (const path3 of identOnly) unlisted.push({ status: "modified", path: path3, unlisted: true });
+    const bytesOnly = new Set(wb.unlisted);
+    for (const path3 of asBytes) if (!inListing.has(path3) && !bytesOnly.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
+    for (const path3 of bytesOnly) unlisted.push({ status: "modified", path: path3, unlisted: true });
   }
   const files = [];
   const asUtf8 = [];
@@ -57088,7 +57171,7 @@ async function runSuppressionCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, SMUDGED_SPANS, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
+var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -57114,7 +57197,8 @@ var init_gitChanges = __esm({
     LOSSY_ATTRIBUTES = ["ident", "filter"];
     IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
     SMUDGED = /^ [0-9a-f]{40}(?:[0-9a-f]{24})? $/;
-    SMUDGED_SPANS = /\$Id: [0-9a-f]{40}(?:[0-9a-f]{24})? \$/g;
+    flagsErrorLine = (error62, pass2) => `${error62}: a file git is told to assume unchanged or to skip was read as git shows it${pass2}`;
+    flagsUnreadNote = (n, cap, pass2) => `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass2}: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
     UNREAD_NAMED = 3;
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
@@ -57891,6 +57975,14 @@ async function resolveDiff(projectPath, diff) {
     const unstaged = new Set(
       await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--no-renames", "--ignore-submodules=dirty", "--"])
     );
+    const staged = new Set(tracked);
+    let hidden;
+    try {
+      hidden = (await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY })).changed;
+    } catch (e) {
+      throw new ScopeError(e instanceof Error ? e.message : String(e), "not_a_git_repo");
+    }
+    for (const p of hidden) unstaged.add(normaliseRelPath(p));
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
   } else if (hasCommits) {
     let changed;

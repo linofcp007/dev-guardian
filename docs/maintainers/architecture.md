@@ -215,15 +215,23 @@ diff holds a token. A `.guardianignore` line drops that note and the pass's own 
 its text, and, for a pair git judges binary (dev-guardian's own `mcp/dist/** -diff`), the `-G --text` listing, whose
 `--numstat` picks `member` filters first. git's two whole-change listings (`-G`, `--numstat`) still diff every pair
 they read as text, ignored or not: a committed bundle with no `-diff` costs them its diff on every pass. An
-untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
-two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,
-which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes; a driver is
-not run, decided per driver in git's order, when it has neither a `process` of the user's own nor, with no `process`
-set anywhere, a `clean` of the user's own: `platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that
-reads the working tree also reads the files git stores re-encoded, `runners/git.ts#encodedUnlikeHead` through the one
-helper `gitleaksScan.ts#reencodedBeyond`, 3.20.0); M4 of the 3.19
-round, cut, reopens with a listing of the whole tree by content, which must first answer the four findings that
-reverted 3.19.0's temporary-index design (the helper's comment lists them).
+untracked file is read from disk like any. An index flag (`assume-unchanged`, `skip-worktree`, every file under
+`core.ignoreStat`) is read past (3.20.0): `runners/git.ts#hiddenTracked` — one `ls-files -z -v -s`, the index alone
+(no temporary index, no `read-tree`, no filter, no write: none of the four findings that reverted 3.19.0's design can
+happen) — gives the flagged regular files a pass reads whose bytes are not the index's blob (`gitBlob.ts#storedAs`),
+at most 500 read a pass, past which both passes say how many in a note, never a gap (`core.ignoreStat` flags every
+file); `worktreeBytes` asks their attributes in its `check-attr` batch and reads one git converts (`filter`,
+`working-tree-encoding`: never its blob) as git shows it, and the staged scope's `notAsStaged` reads the staged ones.
+The secrets pass's working-tree listing reads a flagged file as git shows it, as an ignored one: git's everyday
+commands commit no such edit, and read there a developer's `--skip-worktree` local key would be a high on every scan
+(`runners/git.ts#trackedChangedFromHead`, which adds only the files a filter dev-guardian does not run maps, compared
+with HEAD by their bytes; a driver is not run, decided per driver in git's order, when it has neither a `process` of
+the user's own nor, with no `process` set anywhere, a `clean` of the user's own:
+`platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that reads the working tree also reads the files
+git stores re-encoded, `runners/git.ts#encodedUnlikeHead` through the one helper `gitleaksScan.ts#reencodedBeyond`,
+3.20.0). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
+takes a read of every tracked file a pass (measured in the 3.20 round: 1.7–8 s on a 10k-file Windows tree), so it
+stays a stated limit.
 
 A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
 `fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below

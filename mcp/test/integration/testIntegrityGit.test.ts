@@ -10,9 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { storedAs } from '../../src/platform/gitBlob.js';
 import { resolveScope } from '../../src/platform/scope.js';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck, storedAs } from '../../src/testintegrity/gitChanges.js';
+import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget, type GitRow } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -1017,5 +1018,215 @@ describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree'
     });
     expect(r?.toolRun.reason).toContain("src/a.test.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text");
     expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+});
+
+// 3.20.0 (WTA): a test file git is told not to look at — `git update-index --assume-unchanged` / `--skip-worktree`,
+// or every file under `core.ignoreStat` — hid an added `.only` from git's diff, so from this pass (one command; `git
+// status` and the user's review show nothing either). On the working tree such a file is read where its bytes are not
+// the blob the index holds (`runners/git.ts#hiddenTracked`, one `ls-files -z -v -s` a pass); one git converts on its way
+// in (`filter`, `working-tree-encoding`) is read as git shows it; past the bound a note, never a gap (the owner's
+// ruling: `core.ignoreStat` flags every file, a gap would gate every scan of such a repository); a listing git cannot
+// give is a gap of its own that cuts no other reading short.
+describe('3.20.0: a test file an index flag hides, on the working tree', () => {
+  const A = "it('a', () => { expect(1).toBe(1); });\n";
+  /** The test `n` (A's shape), focused or not. */
+  const t = (n: string, only = false): string => A.replace("it('a'", `${only ? 'it.only' : 'it'}('${n}'`);
+  const failingFlags = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+    args[0] === 'ls-files' && args.includes('-v') ? { exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt\n' } : realGit(cwd, args);
+  const NOTE = (n: number, cap: number): string =>
+    `${String(n)} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${String(cap)} were not read: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
+
+  it.each(['--assume-unchanged', '--skip-worktree'])('%s: the .only added is reported, where git status shows nothing', async (flag) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.sh('update-index', flag, '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', t('a', true));
+      return { status: row.sh('status', '--porcelain'), r: await runTestIntegrityCheck(row.dir, row.at('worktree')) };
+    });
+    expect(got.status).toBe('');
+    expect(findingRows(got.r)).toEqual(['test-focused src/a.test.ts:1']);
+    expect(got.r?.missing).toEqual([]);
+  });
+
+  it('core.ignoreStat: every file flagged at the add — the .only added is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'core.ignoreStat', 'true');
+      row.put('src/a.test.ts', t('a'));
+      row.put('src/b.test.ts', t('b'));
+      row.branch();
+      row.put('src/a.test.ts', t('a', true));
+      return { tags: row.sh('ls-files', '-v'), r: await runTestIntegrityCheck(row.dir, row.at('worktree')) };
+    });
+    expect(got.tags).toBe('h src/a.test.ts\nh src/b.test.ts');
+    expect(findingRows(got.r)).toEqual(['test-focused src/a.test.ts:1']);
+  });
+
+  // A flagged file git already lists (staged since the base) with a further edit behind the flag: git's lines (base to
+  // the index) and the bytes' (base to the disk), merged by count — each finding once.
+  it('a flagged file git lists, edited again behind the flag: the staged skip and the hidden .only, each once', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('src/a.test.ts', `${t('a')}it.skip('s', () => {});\n`);
+      row.sh('add', 'src/a.test.ts');
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', `${t('a', true)}it.skip('s', () => {});\n`);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1', 'test-skipped src/a.test.ts:2']);
+  });
+
+  // Holds on 3.19.0 (parity): such a file's bytes are never its blob, unedited — read as its bytes, a UTF-16 one would
+  // read as "assertions dropped to 0" on every scan, a filtered one as every line added.
+  it('parity: a flagged, unedited UTF-16LE test file (no mark) under working-tree-encoding=UTF-16LE gives nothing', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/a.test.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/a.test.ts', Buffer.from(t('a'), 'utf16le'));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r).toBeNull();
+  });
+
+  it("parity: a flagged, unedited test file under the repository's own filter (stored as another text) gives nothing", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'filter.rot.clean', 'tr a-zA-Z n-za-mN-ZA-M');
+      row.sh('config', 'filter.rot.smudge', 'tr a-zA-Z n-za-mN-ZA-M');
+      row.put('.gitattributes', 'src/a.test.ts filter=rot\n');
+      row.put('src/a.test.ts', t('a', true));
+      row.branch();
+      row.sh('update-index', '--skip-worktree', '--', 'src/a.test.ts');
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r).toBeNull();
+  });
+
+  it("git cannot list the flags: a gap of its own, and every other reading still made (an ident file's bytes)", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.branch();
+      // A line git lists beside an edit inside the span git's ident collapses: read as its bytes (after the flags step).
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n// edited\n");
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failingFlags });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(findingRows(r)).toEqual(['test-focused src/id.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(
+      "git could not list the index's flags (fatal: index file corrupt): a file git is told to assume unchanged or to skip was read as git shows it",
+    );
+    expect(r?.toolRun.reason).not.toContain('could not list the files it converts');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+
+  // The flagged files' attributes are asked in batches of their own: git failing there is the flags step's gap, and
+  // the changed files' readings — an ident file's bytes, a working-tree-encoding file's (3.20.0) — are all still made.
+  it("git cannot read the flagged files' attributes: a gap of its own, every changed file's reading still made", async () => {
+    const even = (s: string): Buffer => {
+      const b = Buffer.from(s, 'utf8');
+      return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+    };
+    const B2 = "it('b2', () => { expect(2).toBe(2); });\n";
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.put('src/b.test.ts', t('b') + B2);
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('.gitattributes', 'src/id.test.ts ident\nsrc/b.test.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/b.test.ts', even(t('b') + B2 + t('n', true)));
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n// edited\n");
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', t('a', true));
+      const failing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args[0] === 'check-attr' && args.includes('src/a.test.ts') ? { exitCode: 128, stdout: '', stderr: 'fatal: attributes unreadable\n' } : realGit(cwd, args);
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failing });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/b.test.ts:3', 'test-focused src/id.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(
+      "git could not read the attributes of the files the index's flags hide (fatal: attributes unreadable): a file git is told to assume unchanged or to skip was read as git shows it",
+    );
+    expect(r?.toolRun.reason).not.toContain('could not list the files it converts');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+
+  // A flagged `ident` file whose span edit the `ident` lookup already reads is not asked of git's attributes again (a
+  // count: the property is a count).
+  it('a flagged ident file the ident lookup reads: found, and no check-attr call made for it', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/id.test.ts');
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n");
+      let attrs = 0;
+      const counted = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+        if (args[0] === 'check-attr') attrs += 1;
+        return realGit(cwd, args);
+      };
+      return { f: findingRows(await runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: counted })), attrs };
+    });
+    expect(got).toEqual({ f: ['test-focused src/id.test.ts:1'], attrs: 0 });
+  });
+
+  it('the bound, a note (never a gap): 3 flagged edited test files at maxFiles 2 — two read and reported, the third counted', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, t(n));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts', 'src/b.test.ts', 'src/c.test.ts');
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, t(n, true));
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 2 });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1', 'test-focused src/b.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(NOTE(1, 2));
+    expect(r?.missing).toEqual([]);
+  });
+
+  it('the bound with no change read: the run is said with its note, never null', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'core.ignoreStat', 'true');
+      for (const n of ['a', 'b']) row.put(`src/${n}.test.ts`, t(n));
+      row.branch();
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 1 });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(r?.toolRun.reason).toContain(NOTE(1, 1));
+    expect(findingRows(r)).toEqual([]);
+    expect(r?.missing).toEqual([]);
+  });
+
+  it("the bound counts the pass's files only: a flagged edited source file sorting first never fills it", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.ts', 'export const a = 1;\n');
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'a.ts', 'src/a.test.ts');
+      row.put('a.ts', 'export const a = 2;\n');
+      row.put('src/a.test.ts', t('a', true));
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 1 });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1']);
+    expect(r?.toolRun.reason).not.toContain('git is told to assume unchanged');
+  });
+
+  it('the git calls: exactly one `ls-files -z -v -s` on the working tree, none on the index and commit targets', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('src/a.test.ts', t('a', true));
+      const flags: Record<string, number> = {};
+      const counted =
+        (target: string) =>
+        async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+          if (args[0] === 'ls-files' && args.includes('-v')) flags[target] = (flags[target] ?? 0) + 1;
+          return realGit(cwd, args);
+        };
+      for (const target of ['worktree', 'index', 'commit'] as const) await runTestIntegrityCheck(row.dir, { ...row.at(target), git: counted(target) });
+      return flags;
+    });
+    expect(got).toEqual({ worktree: 1 });
   });
 });

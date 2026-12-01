@@ -17,7 +17,8 @@
  * `GUARDIAN_REQUIRE_SEMGREP=1` turn a missing scanner into a failure.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { dirname, join, resolve } from 'node:path';
@@ -42,13 +43,17 @@ import {
 import { resolveScope } from '../../src/platform/scope.js';
 import {
   changedFiles,
+  hiddenTracked,
   historyState,
   initialisedSubmodules,
   materialiseCommit,
+  git as realGit,
   repoState,
   uncommittedFiles,
+  type GitResult,
 } from '../../src/runners/git.js';
 import { runProcess, type ProcessRunOptions, type ProcessRunResult } from '../../src/runners/processRunner.js';
+import { runSuppressionCheck, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 import { gitIndexAt } from '../../src/storage/dbProvenance.js';
 import { GuardianDatabase as Database } from '../../src/storage/db.js';
 import { Storage } from '../../src/storage/index.js';
@@ -58,6 +63,7 @@ import { isGitRepo, workingTreeState } from '../../src/tools/gitState.js';
 import { TOOLS } from '../../src/tools/index.js';
 import { resetScannerCache } from '../../src/tools/scanHelpers.js';
 import type { ToolRun } from '../../src/types.js';
+import { findingRows, inIsolatedRepo } from '../helpers/attributeRepos.js';
 import { buildHostileRepo, buildHostileSuperproject, shPath, type HostileRepo, type HostileSuperproject } from '../helpers/hostileRepo.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 import { isInstalled } from '../helpers/toolchain.js';
@@ -454,6 +460,32 @@ describe("submodules: each one's OWN drivers — absorbed, nested and in-tree �
       await configDifferences(s.root, at, await copyConfigFromRef(s.root, at, makeTempDir('guardian-rules-ref-sub-')));
     });
 
+    // 3.20.0: the index's flags listing (`hiddenTracked`, one `ls-files -z -v -s` under the caller's own environment)
+    // and the two diff passes that read it — r143 R1-MISC-01's shape (a temporary GIT_INDEX_FILE lost the submodules'
+    // neutralisation), which no temporary index can reach here: the submodules' filters are named, gitlinks are never
+    // read, nothing runs (afterEach), and a flagged edit in the superproject is read.
+    it("the index's flags listing and the two diff passes: the submodules' filters named, nothing run, a flagged edit read", async () => {
+      const a = join(s.root, 'a.txt');
+      expect(s.plainGit(['update-index', '--assume-unchanged', 'a.txt'], s.root).status).toBe(0);
+      writeFileSync(a, 'a, edited behind the flag\n');
+      try {
+        const named: string[] = [];
+        const run = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+          const r = await realGit(cwd, args);
+          if (args[0] === 'ls-files' && args.includes('-v')) named.push(...(r.notApplied ?? []));
+          return r;
+        };
+        expect((await hiddenTracked(s.root, { run })).changed).toEqual(['a.txt']);
+        expect(named).toEqual(expect.arrayContaining(['filter.sm.clean (submodule sub)', 'filter.dp.clean (submodule sub/deep)']));
+        // a.txt is no test file and no read language: both passes read the flags and find nothing to judge.
+        expect(await runTestIntegrityCheck(s.root, { base: 'HEAD', target: { kind: 'worktree', untracked: true } })).toBeNull();
+        expect(await runSuppressionCheck(s.root, { base: 'HEAD', target: { kind: 'worktree', untracked: true } })).toBeNull();
+      } finally {
+        s.plainGit(['update-index', '--no-assume-unchanged', 'a.txt'], s.root);
+        writeFileSync(a, 'a\n');
+      }
+    });
+
     // 3.19.0: the working-tree listing compares a file by its bytes when its `filter` names a driver dev-guardian does
     // not run, once the superproject's own configuration names one (here `top`, mapping nothing).
     it("the listing's byte comparison runs nothing, nor any submodule's filter — and a driver only a submodule defines is passed through in the superproject", async () => {
@@ -519,6 +551,100 @@ describe("submodules: each one's OWN drivers — absorbed, nested and in-tree �
         writeFileSync(s.globalConfig, readFileSync(s.globalConfig, 'utf8').replace('[submodule]\n\trecurse = true\n', ''));
       }
     });
+  });
+});
+
+// ---------------------------------------------------------------- the index's flags listing (3.20.0)
+
+/** Every file under `.git/` with its size and mtime, and the index's digest: what a write there would change. */
+function gitDirSnapshot(dir: string): string {
+  const gitDir = join(dir, '.git');
+  const out: string[] = [];
+  for (const rel of readdirSync(gitDir, { recursive: true, encoding: 'utf8' })) {
+    const st = statSync(join(gitDir, rel));
+    if (st.isFile()) out.push(`${rel} ${String(st.size)} ${String(st.mtimeMs)}`);
+  }
+  out.push(createHash('sha256').update(readFileSync(join(gitDir, 'index'))).digest('hex'));
+  return out.sort().join('\n');
+}
+
+// 3.19.0's temporary-index design (a listing of the whole tree by content) was reverted over four findings of its first
+// review (r143 R1-MISC-01 … 04). The index's flags listing of 3.20.0 (`runners/git.ts#hiddenTracked`) builds no index,
+// reads no tree, runs no filter and writes nothing: each finding's shape, replayed against it and the passes that read
+// it (01, the submodules, is in the block above). Each row isolated (`inIsolatedRepo`).
+describe("the index's flags listing answers the reverted design's four findings by construction (3.20.0)", () => {
+  it("02: names git refuses (.GIT/, git~1/, .git./ in HEAD; aux.c, a:b.json, trail. in the index, flagged) — nothing throws, the flagged edit is read", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      const withInput = (input: string, ...args: string[]): string => {
+        const r = spawnSync('git', args, { cwd: row.dir, env: process.env, input, encoding: 'utf8' });
+        if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+        return r.stdout.trim();
+      };
+      row.put('a.test.ts', "it('a', () => { expect(1).toBe(1); });\n");
+      row.branch();
+      const blob = withInput('x\n', 'hash-object', '-w', '--stdin');
+      const sub = withInput(`100644 blob ${blob}\tx\n`, 'mktree');
+      const names = ['.GIT', 'git~1', '.git.'].map((n) => `040000 tree ${sub}\t${n}`).join('\n');
+      const top = withInput(`${row.sh('ls-tree', 'HEAD')}\n${names}\n`, 'mktree');
+      // HEAD holds them; the index never did (no read-tree: nothing here reads a tree into an index).
+      row.sh('update-ref', 'refs/heads/feature', row.sh('commit-tree', top, '-p', 'HEAD', '-m', 'names git refuses'));
+      for (const p of ['drivers/aux.c', 'data/a:b.json', 'trail.']) row.sh('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${blob},${p}`);
+      row.sh('-c', 'core.protectNTFS=false', 'update-index', '--assume-unchanged', '--', 'a.test.ts', 'drivers/aux.c', 'data/a:b.json', 'trail.');
+      row.put('a.test.ts', "it.only('a', () => { expect(1).toBe(1); });\n");
+      return {
+        changed: (await hiddenTracked(row.dir)).changed,
+        ti: findingRows(await runTestIntegrityCheck(row.dir, { base: 'HEAD', target: { kind: 'worktree', untracked: true } })),
+      };
+    });
+    expect(got).toEqual({ changed: ['a.test.ts'], ti: ['test-focused a.test.ts:1'] });
+  });
+
+  it("03: a clean filter of the user's own over 5 files, flagged and edited — the listing and the passes run it 0 times (the setup ran it)", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      const markers = join(row.root, 'markers');
+      mkdirSync(markers);
+      const script = join(row.root, 'strip.sh');
+      writeFileSync(script, `#!/bin/sh\necho x >> '${shPath(markers)}/strip'\ncat\n`);
+      row.setGlobal(`[filter "strip"]\n\tclean = sh '${shPath(script)}'\n\tsmudge = cat\n`);
+      const lines = (): number => (existsSync(join(markers, 'strip')) ? readFileSync(join(markers, 'strip'), 'utf8').split('\n').filter((l) => l !== '').length : 0);
+      const files = [0, 1, 2, 3, 4].map((i) => `src/n${String(i)}.ts`);
+      row.put('.gitattributes', '*.ts filter=strip\n');
+      for (const f of files) row.put(f, 'export const n = 1;\n');
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', ...files);
+      for (const f of files) row.put(f, '/* eslint-disable */\nexport const n = 2;\n');
+      // The setup's own git ran it (the add, and git rewriting the index content-checks a racily clean entry through
+      // it — Linux, measured): counted, then cleared — what follows is dev-guardian's alone.
+      const setup = lines();
+      rmSync(join(markers, 'strip'), { force: true });
+      const changed = (await hiddenTracked(row.dir)).changed;
+      // The user's filter maps them: each is read as git shows it (nothing), its clean never run.
+      const sup = await runSuppressionCheck(row.dir, row.at('worktree'));
+      await runTestIntegrityCheck(row.dir, row.at('worktree'));
+      await resolveScope(row.dir, { diff: { staged: true } }, { exclusions: null });
+      return { setup: setup > 0, changed, sup, ran: lines() };
+    });
+    expect(got).toEqual({ setup: true, changed: ['src/n0.ts', 'src/n1.ts', 'src/n2.ts', 'src/n3.ts', 'src/n4.ts'], sup: null, ran: 0 });
+  });
+
+  it('04: nothing under .git/ changes around it (a staged .gitattributes, a touched file, a flagged edit); the porcelain diff, as a control, writes the index', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('c.txt', 'c\n');
+      row.put('d.txt', 'd\n');
+      row.branch();
+      row.put('.gitattributes', '*.txt text\n');
+      row.sh('add', '.gitattributes');
+      const later = new Date(Date.now() + 5000);
+      utimesSync(join(row.dir, 'd.txt'), later, later);
+      row.sh('update-index', '--assume-unchanged', 'c.txt');
+      row.put('c.txt', 'c edited\n');
+      const before = gitDirSnapshot(row.dir);
+      const changed = (await hiddenTracked(row.dir)).changed;
+      const same = gitDirSnapshot(row.dir) === before;
+      await realGit(row.dir, ['diff', '--name-only', 'HEAD', '--']);
+      return { changed, same, controlWrote: gitDirSnapshot(row.dir) !== before };
+    });
+    expect(got).toEqual({ changed: ['c.txt'], same: true, controlWrote: true });
   });
 });
 

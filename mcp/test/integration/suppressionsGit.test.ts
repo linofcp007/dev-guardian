@@ -320,7 +320,7 @@ describe('runSuppressionCheck: its git calls, counted', () => {
     const out: Record<string, number> = {};
     for (const a of calls) {
       const listing = a.includes('-G') ? (a.includes('--text') ? 'binary listing' : 'listing') : 'diff';
-      const k = a[0] === 'diff' ? (a.includes('--numstat') ? 'numstat' : listing) : (a[0] ?? '');
+      const k = a[0] === 'diff' ? (a.includes('--numstat') ? 'numstat' : listing) : a[0] === 'ls-files' && a.includes('-v') ? 'flags' : (a[0] ?? '');
       out[k] = (out[k] ?? 0) + 1;
     }
     return out;
@@ -340,15 +340,16 @@ describe('runSuppressionCheck: its git calls, counted', () => {
   });
 
   // 3.19.0, on purpose: on the working tree, one `ls-files ':(attr:ident)'` and one `check-attr` per 100 of the 301
-  // changed files of a read language (the 300 sources and gone.ts; the fixture folder's file is not read).
+  // changed files of a read language (the 300 sources and gone.ts; the fixture folder's file is not read). 3.20.0: and
+  // exactly one `ls-files -z -v -s` (the index's flags; none set here, so nothing more is asked or read).
   it('a worktree target: no show (the text is read from disk); the files git converts, asked of git; untracked files add one listing', async () => {
     const dir = costRepo();
     const tracked = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: false }, git: tracked.run });
-    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1, 'check-attr': 4 });
+    expect(kinds(tracked.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 1, flags: 1, 'check-attr': 4 });
     const all = counting();
     await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true }, git: all.run });
-    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 2, 'check-attr': 4 });
+    expect(kinds(all.calls)).toEqual({ 'merge-base': 1, listing: 1, numstat: 1, diff: 3, 'ls-files': 2, flags: 1, 'check-attr': 4 });
   });
 });
 
@@ -1212,5 +1213,88 @@ describe('runSuppressionCheck: a carried directive across files', () => {
     const r = await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true } });
     expect(letters(r?.findings ?? [])).toBe([...c.out].filter((l) => l === 'M' || l === 'L').sort().join(''));
     rmSync(join(dir, c.path));
+  });
+});
+
+// 3.20.0 (WTA): a source file git is told not to look at (`assume-unchanged`, `skip-worktree`, every file under
+// `core.ignoreStat`) hid an added directive from git's diff, so from this pass. On the working tree such a file is read
+// where its bytes are not the index's blob (`runners/git.ts#hiddenTracked`); the lines only its bytes remove carry only
+// its own (N2b's namesake); one git converts on its way in is read as git shows it; the bound and a failed listing are
+// notes (this pass never gates).
+describe('3.20.0: a source file an index flag hides, on the working tree', () => {
+  const D = suppressionCase('ESLint: the whole file, every rule').lines[0] ?? '';
+  const REASONED = suppressionCase('TypeScript: @ts-ignore and a reason').lines[0] ?? '';
+  const failingFlags = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+    args[0] === 'ls-files' && args.includes('-v') ? { exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt\n' } : realGit(cwd, args);
+
+  it.each(['--assume-unchanged', '--skip-worktree'])('%s: a bare directive added is reported, where git status shows nothing', async (flag) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/c.ts', 'export const c = 1;\n');
+      row.branch();
+      row.sh('update-index', flag, '--', 'src/c.ts');
+      row.put('src/c.ts', `${D}\nexport const c = 1;\n`);
+      return { status: row.sh('status', '--porcelain'), r: findingRows(await runSuppressionCheck(row.dir, row.at('worktree'))) };
+    });
+    expect(got).toEqual({ status: '', r: ['suppression-added src/c.ts:1'] });
+  });
+
+  // Holds on 3.19.0 (it reads d.ts as git shows it): a directive a flagged file's bytes alone remove carries only
+  // that file's own added ones, never b.ts's (d.ts adds a reasoned @ts-ignore, so its text is judged).
+  it("a flagged file's bytes remove a directive another file adds: the other's is reported (never carried across files)", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/d.ts', `${D}\nexport const d = 1;\n`);
+      row.put('src/b.ts', 'export const b = 1;\n');
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/d.ts');
+      row.put('src/d.ts', `${REASONED}\nexport const d = 1;\n`);
+      row.put('src/b.ts', `${D}\nexport const b = 1;\n`);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['suppression-added src/b.ts:1']);
+  });
+
+  // Holds on 3.19.0 (parity): a file the repository's own filter stores as another text is never its blob; read as its
+  // bytes, unedited, its every line would read as added on every scan.
+  it("parity: a flagged, unedited file under the repository's own filter, holding a directive, gives nothing", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'filter.rot.clean', 'tr a-zA-Z n-za-mN-ZA-M');
+      row.sh('config', 'filter.rot.smudge', 'tr a-zA-Z n-za-mN-ZA-M');
+      row.put('.gitattributes', 'src/c.ts filter=rot\n');
+      row.put('src/c.ts', `${D}\nexport const c = 1;\n`);
+      row.branch();
+      row.sh('update-index', '--skip-worktree', '--', 'src/c.ts');
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(got).toBeNull();
+  });
+
+  it("git cannot list the flags: a note of its own, and every other reading still made (an ident file's bytes)", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/c.ts ident\n');
+      row.put('src/c.ts', '/* $Id$ */\nexport const c = 1;\n');
+      row.branch();
+      // A line git lists beside a directive inside the span git's ident collapses: read as its bytes.
+      row.put('src/c.ts', `/* $Id: */ ${D} /* $ */\nexport const c = 1;\n// edited\n`);
+      return runSuppressionCheck(row.dir, { ...row.at('worktree'), git: failingFlags });
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/c.ts:1']);
+    expect(r?.notes).toContain(
+      "git could not list the index's flags (fatal: index file corrupt): a file git is told to assume unchanged or to skip was read as git shows it for suppressions",
+    );
+    expect(r?.notes.join('; ')).not.toContain('could not be listed');
+  });
+
+  it('the bound, a note: 3 flagged files adding a directive at maxFiles 2 — two read and reported, the third counted', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.ts`, `export const ${n} = 1;\n`);
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.ts', 'src/b.ts', 'src/c.ts');
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.ts`, `${D}\nexport const ${n} = 1;\n`);
+      return runSuppressionCheck(row.dir, { ...row.at('worktree'), maxFiles: 2 });
+    });
+    expect(findingRows(r)).toEqual(['suppression-added src/a.ts:1', 'suppression-added src/b.ts:1']);
+    expect(r?.notes).toEqual([
+      '1 more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first 2 were not read for suppressions: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read',
+    ]);
   });
 });
