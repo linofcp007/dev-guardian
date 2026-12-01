@@ -588,6 +588,19 @@ describe('the pieces reading: a line end git does not split on (3.20.0)', () => 
         expect(piecesOf(files)?.counts).toMatchObject({ reported: 1, carried: 2 });
       }
     });
+
+    it('removedOwn is spent before the reservation: a file keeping its one directive through removedOwn leaves its split piece change-wide (moved into another file)', () => {
+      const other = newFile('src/a.ts', `x();\n${TS_IGNORE}\nfoo();\n`);
+      const after = mac('let x = 2;', TS_IGNORE, 'y();');
+      const b: SuppressionFile = { path: 'src/b.ts', added: [{ line: 1, text: after }], removed: [{ line: 1, text: mac('let x = 1;', TS_IGNORE, 'y();') }], removedOwn: [{ line: 1, text: TS_IGNORE }], after };
+      for (const files of [
+        [other, b],
+        [b, other],
+      ]) {
+        expect(piecesOf(files)?.findings).toEqual([]);
+        expect(piecesOf(files)?.counts).toMatchObject({ reported: 0, carried: 2 });
+      }
+    });
   });
 
   it('never touches its input: frozen files read alike, a file with no break passed as it is', () => {
