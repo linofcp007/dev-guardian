@@ -1092,6 +1092,52 @@ describe('fix round 3 of 3.19.0: a file whose after side carries the mark is rea
   });
 });
 
+// 3.20.0: a comment ends at a lone CR (and U+2028, U+2029, NEL) for tsc, Roslyn, ESLint and CPython, while git's diff
+// splits on LF only. The pieces reading is a SEPARATE reading merged as the others: findings a union (beyond keeps each
+// key once, its second reading's too: two pieces of one git line hold one row twice), each directive's loudest
+// judgement. All five fail on 3.19.0 but d.js, the union row (it holds there: the line reading reports it).
+describe('the pieces reading (3.20.0): each piece after a lone CR read as a line of its own, on every target', () => {
+  const CR = String.fromCharCode(0x0d);
+  const first = (name: string): string => suppressionCase(name).lines[0] ?? '';
+  const TS_IGNORE = first('TypeScript: @ts-ignore');
+  const TS_EXPECT = first('TypeScript: @ts-expect-error outside a test');
+  const NAMED_NEXT = first('ESLint: the next line, a rule');
+  const ESLINT_NEXT = NAMED_NEXT.slice(0, NAMED_NEXT.indexOf(' no-console'));
+  const each = <T>(v: T): Record<AttrTarget, T> => ({ worktree: v, index: v, commit: v });
+
+  it('one finding per directive, at its git line; the union keeps what the line reading reports; the reason counts each once', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', 'const a = 1;\nconst b: string = 2;\n');
+      row.put('src/c4.ts', 'a();\nb();\n');
+      row.put('src/d.js', `x();\n// a${CR}/* b\n*/\n`);
+      row.put('src/m.ts', ['a();', ESLINT_NEXT, 'b();'].join(CR));
+      row.branch();
+      // A directive after a lone CR in a comment (tsc obeys it).
+      row.put('src/a.ts', `const a = 1;\n// x${CR}${TS_EXPECT}\nconst b: string = 2;\n`);
+      // Two of one row in two pieces of one git line: one finding.
+      row.put('src/c4.ts', `a();\n// x${CR}${TS_IGNORE}${CR}${TS_IGNORE}\nb();\n`);
+      // A new classic-Mac file (one git line) with two: one finding.
+      row.put('src/c5.ts', ['a();', TS_IGNORE, 'b();', TS_IGNORE, 'c();', ''].join(CR));
+      // The union: the pieces reading reads this directive inside the block `/* b` opens; the line reading reports it.
+      row.put('src/d.js', `x();\n// a${CR}/* b\n${ESLINT_NEXT}\n*/\n`);
+      // A classic-Mac file edited around the directive it keeps: only the new one.
+      row.put('src/m.ts', ['a();', ESLINT_NEXT, 'b();', TS_IGNORE, 'c();'].join(CR));
+      return onEachTarget(row, async (o) => {
+        const r = await runSuppressionCheck(row.dir, o);
+        return { rows: findingRows(r), reason: (r?.toolRun.reason ?? '').replace(/from \w+ to [^:]+:/, 'from <base> to <target>:') };
+      });
+    });
+    expect(got).toEqual(
+      each({
+        rows: ['suppression-added src/a.ts:2', 'suppression-added src/c4.ts:2', 'suppression-added src/c5.ts:1', 'suppression-added src/d.js:3', 'suppression-added src/m.ts:1'],
+        // m.ts's kept directive: the line reading reads the words after it in its one git line as a reason (3.19.0
+        // says the same), the pieces reading carries it — the louder stands.
+        reason: 'read 5 changed file(s) with a suppression token from <base> to <target>: 6 suppression(s) added — 5 with no reason reported, 1 with a reason',
+      }),
+    );
+  });
+});
+
 describe('runSuppressionCheck: a carried directive across files', () => {
   it.each(SUPPRESSION_CASES.filter((c) => (c.removed ?? []).length > 0).map((c) => [c.name, c] as const))('%s', async (_name, c) => {
     const dir = newRepo('suppressions-carry-');

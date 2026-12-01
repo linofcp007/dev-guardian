@@ -20301,8 +20301,12 @@ async function runTrivy(inv) {
 }
 function trivyErrorLine(stderr) {
   const lines = stderr.split(/\r?\n/);
+  const clip5 = (text4) => text4.length > ERROR_LINE_MAX ? `${text4.slice(0, ERROR_LINE_MAX - 1)}\u2026` : text4;
   const at = (level) => lines.findIndex((l) => l.includes(`	${level}	`));
-  const i = at("FATAL") >= 0 ? at("FATAL") : at("ERROR");
+  const fatal = at("FATAL");
+  const crash = fatal < 0 ? lines.find((l) => GO_CRASH.test(l)) : void 0;
+  if (crash !== void 0) return clip5(crash.trimEnd());
+  const i = fatal >= 0 ? fatal : at("ERROR");
   if (i < 0) return null;
   const fields = (lines[i] ?? "").split("	").slice(2);
   if (fields[0] === "Fatal error") fields.shift();
@@ -20313,7 +20317,7 @@ function trivyErrorLine(stderr) {
   }
   const text3 = [fields.join(" ").trim(), ...continued].filter((s) => s.length > 0).join(" ");
   if (text3.length === 0) return null;
-  return text3.length > ERROR_LINE_MAX ? `${text3.slice(0, ERROR_LINE_MAX - 1)}\u2026` : text3;
+  return clip5(text3);
 }
 function trivyFailureReason(run2) {
   const said = trivyErrorLine(run2.stderr);
@@ -20379,7 +20383,7 @@ function judgeTrivyFs(args) {
   }
   return { toolRun: withNote2({ name: "trivy", status: "ok" }), missing: [...walkGap, ...mavenGap], gaps: [] };
 }
-var PROJECT_TRIVYIGNORE, NEUTRAL_TRIVY_CONFIG, NEUTRAL_CONFIG_TEXT, OFFLINE_SCAN_SUBCOMMANDS, TREE_SCAN_SUBCOMMANDS, SHOW_SUPPRESSED_SINCE, SHOW_SUPPRESSED_COMMANDS, MAX_SUPPRESSED_IDS, MAX_SUPPRESSED_FINDINGS, NOTE_IDS, FINDING_ARRAY, TRIVY_NO_PHONE_HOME_ENV, NO_PHONE_HOME_FLAGS, NO_PHONE_HOME_FLAGS_SINCE, versionProbe, ERROR_LINE_MAX, TRIVY_MANIFEST_WALK_GAP, TRIVY_MAVEN_OFFLINE_GAP;
+var PROJECT_TRIVYIGNORE, NEUTRAL_TRIVY_CONFIG, NEUTRAL_CONFIG_TEXT, OFFLINE_SCAN_SUBCOMMANDS, TREE_SCAN_SUBCOMMANDS, SHOW_SUPPRESSED_SINCE, SHOW_SUPPRESSED_COMMANDS, MAX_SUPPRESSED_IDS, MAX_SUPPRESSED_FINDINGS, NOTE_IDS, FINDING_ARRAY, TRIVY_NO_PHONE_HOME_ENV, NO_PHONE_HOME_FLAGS, NO_PHONE_HOME_FLAGS_SINCE, versionProbe, ERROR_LINE_MAX, GO_CRASH, TRIVY_MANIFEST_WALK_GAP, TRIVY_MAVEN_OFFLINE_GAP;
 var init_trivyRun = __esm({
   "src/runners/trivyRun.ts"() {
     "use strict";
@@ -20427,6 +20431,7 @@ var init_trivyRun = __esm({
     NO_PHONE_HOME_FLAGS_SINCE = "0.63.0";
     versionProbe = null;
     ERROR_LINE_MAX = 300;
+    GO_CRASH = /^(?:panic|fatal error): /;
     TRIVY_MANIFEST_WALK_GAP = "trivy:manifest-walk";
     TRIVY_MAVEN_OFFLINE_GAP = "trivy:maven-offline";
   }
@@ -23130,7 +23135,7 @@ function scriptFindings(c) {
   }
   return out;
 }
-var TEST_INTEGRITY_TOOL, NOT_TESTS, JS_CALLEE, NAMED_DECLARATION, MARKERS, ASSERTIONS, JS_TEST_DECL, OTHER_BREAKS, TEST_SCRIPT, ALWAYS_PASSES, NO_OP, ASK;
+var TEST_INTEGRITY_TOOL, NOT_TESTS, JS_CALLEE, NAMED_DECLARATION, MARKERS, ASSERTIONS, JS_TEST_DECL, LINE_ENDS_BESIDES_LF, OTHER_BREAKS, TEST_SCRIPT, ALWAYS_PASSES, NO_OP, ASK;
 var init_detect = __esm({
   "src/testintegrity/detect.ts"() {
     "use strict";
@@ -23186,7 +23191,8 @@ var init_detect = __esm({
       rb: /\bexpect\s*[({]|\.should\b|\bassert\w*\b|\brefute\w*\b/g
     };
     JS_TEST_DECL = /\b(?:it|test)\s*\(/;
-    OTHER_BREAKS = new RegExp(`[${String.fromCharCode(13, 8232, 8233, 133)}]`);
+    LINE_ENDS_BESIDES_LF = String.fromCharCode(13, 8232, 8233, 133);
+    OTHER_BREAKS = new RegExp(`[${LINE_ENDS_BESIDES_LF}]`);
     TEST_SCRIPT = /^(?:tests?|ci|check|verify)(?:[:._-].*)?$|^.*[:._-]tests?(?:[:._-].*)?$/i;
     ALWAYS_PASSES = /--pass-?with-?no-?tests\b|\|\|\s*(?:true\b|exit\s+0\b|:|echo\b)|;\s*exit\s+0\b/i;
     NO_OP = /^\s*(?:echo\b[^|&;]*|exit\s+0|true|:)\s*$/;
@@ -23665,7 +23671,18 @@ function countRemoved(removed, lang, into) {
     for (const h of hitsOn(text3, lexed, lang)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
   }
 }
-function detectSuppressions(files) {
+function louderOutcome(was, now) {
+  return was === void 0 || DIRECTIVE_OUTCOMES.indexOf(now) > DIRECTIVE_OUTCOMES.indexOf(was) ? now : was;
+}
+function addedTextOf(a) {
+  const crlf = a.text.endsWith("\r") ? a.text.slice(0, -1) : a.text;
+  return a.line === 1 ? withoutBom(crlf) : crlf;
+}
+function agreesWith(raw, a) {
+  return raw[a.line - 1] === addedTextOf(a);
+}
+function detectSuppressions(files, opts = {}) {
+  const lineOf = opts.lineOf ?? ((_file2, line) => line);
   const counts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings = [];
   const outcomes = /* @__PURE__ */ new Map();
@@ -23694,31 +23711,29 @@ function detectSuppressions(files) {
     countRemoved(f.removedOwn ?? [], lang, own2);
     for (const a of f.added) {
       const idx = a.line - 1;
-      const text3 = raw[idx];
       const lexed = lines[idx];
-      const crlf = a.text.endsWith("\r") ? a.text.slice(0, -1) : a.text;
-      const addedText = a.line === 1 ? withoutBom(crlf) : crlf;
-      const agree = text3 !== void 0 && lexed !== void 0 && text3 === addedText;
-      const lineText = agree ? text3 : addedText;
-      const lineLexed = agree ? lexed : readLine(addedText, LEXERS[lang], CODE).read;
+      const gitLine = lineOf(f, a.line);
+      const lineText = addedTextOf(a);
+      const agree = lexed !== void 0 && agreesWith(raw, a);
+      const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
       const hits = hitsOn(lineText, lineLexed, lang);
       for (const h of hits) {
         const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
         const key = keyOf(h, lineText);
-        const directive = directiveKey(kindOf(h.row), f.path, a.line);
+        const directive = directiveKey(kindOf(h.row), f.path, gitLine);
         const mine = own2.get(key) ?? 0;
         if (mine > 0) {
           own2.set(key, mine - 1);
           counts.carried += 1;
-          outcomes.set(directive, "carried");
+          outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
           continue;
         }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
           counts.carried += 1;
-          outcomes.set(directive, "carried");
+          outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
           continue;
         }
         const reasoned = sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang);
@@ -23728,15 +23743,44 @@ function detectSuppressions(files) {
         else if (outcome === "reasoned") counts.reasoned += 1;
         else {
           counts.reported += 1;
-          findings.push(finding(h, f.path, a.line, outcome, what.names, what.file));
+          findings.push(finding(h, f.path, gitLine, outcome, what.names, what.file));
         }
-        outcomes.set(directive, outcome === "named" || outcome === "reasoned" ? outcome : "reported");
+        outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === "named" || outcome === "reasoned" ? outcome : "reported"));
       }
     }
   }
   return { findings, counts, outcomes };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey;
+function inPieces(files) {
+  const holds = (l) => PIECE_BREAK.test(l.text);
+  const split = (ls) => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text3) => ({ line: l.line, text: text3 })));
+  const maps = /* @__PURE__ */ new Map();
+  const out = files.map((f) => {
+    if (!(f.after !== null && PIECE_BREAK.test(f.after)) && !f.removed.some(holds) && !(f.removedOwn ?? []).some(holds)) return f;
+    const removed = { removed: split(f.removed), ...f.removedOwn !== void 0 ? { removedOwn: split(f.removedOwn) } : {} };
+    if (f.after === null) return { path: f.path, added: f.added, ...removed, after: null };
+    const gitLines = f.after.split(LF);
+    const startOf = [];
+    const gitOf = [];
+    for (let i = 0; i < gitLines.length; i += 1) {
+      const g = gitLines[i] ?? "";
+      const breaks = g.split(PIECE_BREAK).length - 1 - (i < gitLines.length - 1 && g.endsWith("\r") ? 1 : 0);
+      startOf.push(gitOf.length + 1);
+      for (let k = 0; k <= breaks; k += 1) gitOf.push(i + 1);
+    }
+    const pieceLineOf = (line) => startOf[line - 1] ?? gitOf.length + line - gitLines.length;
+    const raw = splitLines2(withoutBom(f.after));
+    const added = f.added.flatMap(
+      (a) => agreesWith(raw, a) ? addedTextOf(a).split(PIECE_BREAK).map((text3, j) => ({ line: pieceLineOf(a.line) + j, text: text3 })) : [{ line: pieceLineOf(a.line), text: a.text }]
+    );
+    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
+    maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
+    return p;
+  });
+  if (maps.size === 0) return null;
+  return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line };
+}
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24281,6 +24325,8 @@ var init_suppressions = __esm({
     BOM2 = String.fromCharCode(65279);
     DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
     directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
+    LF = "\n";
+    PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => c === "\r" ? "\\r(?!\\n)" : c).join("|"));
   }
 });
 
@@ -56583,7 +56629,12 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
 function beyond(first, second) {
   const key = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
   const held = new Set(first.map(key));
-  return second.filter((f) => !held.has(key(f)));
+  return second.filter((f) => {
+    const k = key(f);
+    if (held.has(k)) return false;
+    held.add(k);
+    return true;
+  });
 }
 function numbered(text3) {
   return text3.split(/\r?\n/).map((line, i) => ({ line: i + 1, text: line }));
@@ -56922,10 +56973,7 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
 function mergedCounts(first, others) {
   const loudest = /* @__PURE__ */ new Map();
   for (const r of [first, ...others]) {
-    for (const [key, o] of r.outcomes) {
-      const was = loudest.get(key);
-      if (was === void 0 || DIRECTIVE_OUTCOMES.indexOf(o) > DIRECTIVE_OUTCOMES.indexOf(was)) loudest.set(key, o);
-    }
+    for (const [key, o] of r.outcomes) loudest.set(key, louderOutcome(loudest.get(key), o));
   }
   const count = (o) => [...loudest.values()].filter((v) => v === o).length;
   const reported = count("reported");
@@ -56967,6 +57015,8 @@ async function runSuppressionCheck(cwd, opts) {
   if (read3.empty) return null;
   const decodedRead = detectSuppressions(read3.files);
   const others = [read3.asUtf8, read3.asUtf8Lines].flatMap((set3) => set3 === null ? [] : [detectSuppressions(set3)]);
+  const pieces = inPieces(read3.files);
+  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
   let findings = decodedRead.findings;
   for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
   const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);
@@ -115175,7 +115225,7 @@ function createParser(config2) {
         const firstCharCode = chunk.charCodeAt(searchIndex);
         if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
           const valueStart = chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5, value = chunk.slice(valueStart, lfIndex);
-          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF) {
+          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF2) {
             onEvent({ id, event: eventType, data: value }), id = void 0, data = "", eventType = void 0, searchIndex = lfIndex + 2, lfIndex = chunk.indexOf(`
 `, searchIndex);
             continue;
@@ -115197,7 +115247,7 @@ ${value}`, dataLines++;
       let lineEnd = -1;
       if (crIndex !== -1 && lfIndex !== -1 ? lineEnd = crIndex < lfIndex ? crIndex : lfIndex : crIndex !== -1 ? crIndex === chunk.length - 1 ? lineEnd = -1 : lineEnd = crIndex : lfIndex !== -1 && (lineEnd = lfIndex), lineEnd === -1)
         break;
-      parseLine2(chunk, searchIndex, lineEnd), searchIndex = lineEnd + 1, chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF && searchIndex++;
+      parseLine2(chunk, searchIndex, lineEnd), searchIndex = lineEnd + 1, chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF2 && searchIndex++;
     }
     return chunk.slice(searchIndex);
   }
@@ -115290,7 +115340,7 @@ function isDataPrefix(chunk, i, firstCharCode) {
 function isEventPrefix(chunk, i, firstCharCode) {
   return firstCharCode === 101 && chunk.charCodeAt(i + 1) === 118 && chunk.charCodeAt(i + 2) === 101 && chunk.charCodeAt(i + 3) === 110 && chunk.charCodeAt(i + 4) === 116 && chunk.charCodeAt(i + 5) === 58;
 }
-var ParseError, LF, CR, SPACE;
+var ParseError, LF2, CR, SPACE;
 var init_dist = __esm({
   "node_modules/eventsource-parser/dist/index.js"() {
     ParseError = class extends Error {
@@ -115298,7 +115348,7 @@ var init_dist = __esm({
         super(message3), this.name = "ParseError", this.type = options.type, this.field = options.field, this.value = options.value, this.line = options.line;
       }
     };
-    LF = 10;
+    LF2 = 10;
     CR = 13;
     SPACE = 32;
   }

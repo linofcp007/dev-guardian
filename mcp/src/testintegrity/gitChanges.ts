@@ -57,7 +57,8 @@ import type { Finding, ToolRun } from '../types.js';
 import { detectTestWeakening, isRelevantPath, NOT_TESTS, TEST_INTEGRITY_TOOL, type ChangedFile, type DiffLine } from './detect.js';
 import {
   detectSuppressions,
-  DIRECTIVE_OUTCOMES,
+  inPieces,
+  louderOutcome,
   mayHoldSuppression,
   PICKAXE_ERE,
   SUPPRESSIONS_TOOL,
@@ -558,13 +559,20 @@ export async function readChangeSet(
 
 /**
  * The findings of `second` that `first` does not already hold: two readings of the same files, the same finding —
- * rule, kind, file and line — reported once. One reading holds each such finding once: a line's one marker (test
- * integrity), a row's one hit on a line (suppressions).
+ * rule, kind, file and line — reported once. A shipped reading holds each such finding once (a line's one marker in
+ * test integrity, a row's one hit on a line in suppressions); the suppressions pass's pieces reading can hold one
+ * twice (two pieces of one git line, each with the row's directive), so `second` keeps each key once too — the first
+ * it holds. `first` is never filtered.
  */
 function beyond(first: readonly Finding[], second: readonly Finding[]): Finding[] {
   const key = (f: Finding): string => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join('\0');
   const held = new Set(first.map(key));
-  return second.filter((f) => !held.has(key(f)));
+  return second.filter((f) => {
+    const k = key(f);
+    if (held.has(k)) return false;
+    held.add(k);
+    return true;
+  });
 }
 
 /** Every line of `text`, numbered from 1. */
@@ -1124,10 +1132,7 @@ type Detected = ReturnType<typeof detectSuppressions>;
 function mergedCounts(first: Detected, others: readonly Detected[]): SuppressionCounts {
   const loudest = new Map<string, DirectiveOutcome>();
   for (const r of [first, ...others]) {
-    for (const [key, o] of r.outcomes) {
-      const was = loudest.get(key);
-      if (was === undefined || DIRECTIVE_OUTCOMES.indexOf(o) > DIRECTIVE_OUTCOMES.indexOf(was)) loudest.set(key, o);
-    }
+    for (const [key, o] of r.outcomes) loudest.set(key, louderOutcome(loudest.get(key), o));
   }
   const count = (o: DirectiveOutcome): number => [...loudest.values()].filter((v) => v === o).length;
   const reported = count('reported');
@@ -1195,6 +1200,11 @@ export async function runSuppressionCheck(
   // A file decoded by its UTF-16 mark is judged as 3.18.0 read it too, and one whose after side carries the mark as its
   // two UTF-8 sides line by line: a finding only such a reading makes is reported, each directive counted once.
   const others = [read.asUtf8, read.asUtf8Lines].flatMap((set) => (set === null ? [] : [detectSuppressions(set)]));
+  // A file holding a line end git does not split on (a lone CR, U+2028, U+2029, NEL): each piece after one read as a
+  // line of its own too, mapped to git's lines. A SEPARATE reading, merged like the others: folded into the first
+  // reading's own loop, a removed piece would carry a directive the first reading reports — quieter.
+  const pieces = inPieces(read.files);
+  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
   let findings = decodedRead.findings;
   for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
   const counts = others.length === 0 ? decodedRead.counts : mergedCounts(decodedRead, others);

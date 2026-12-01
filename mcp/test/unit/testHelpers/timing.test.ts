@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { costOf, expectLinear, expectNearReference } from '../../helpers/timing.js';
+import { costOf, expectLinear, expectLinearAsync, expectNearReference } from '../../helpers/timing.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -78,6 +78,24 @@ describe('expectLinear', () => {
   it('cannot see a quadratic cost capped per window across windows — and sees it inside one', () => {
     expect(expectLinear('across windows', windowedQuadratic, 2 * WINDOW).ratio).toBeLessThan(22.6);
     expect(() => expectLinear('inside a window', windowedQuadratic, WINDOW / 8)).toThrow(/bound 22\.6/);
+  });
+});
+
+// 3.20.0: the awaited twin (T-08 and T-23's pkgvet decisions are async). Each control awaits before its work, so a
+// helper that stopped awaiting its calls would time nothing and read ~1 on both shapes.
+describe('expectLinearAsync', () => {
+  const later = async (work: () => void): Promise<void> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    work();
+  };
+
+  it('passes an awaited linear cost', async () => {
+    const { ratio } = await expectLinearAsync('async linear', (n) => later(() => linear(n)), 4_000);
+    expect(ratio).toBeGreaterThan(4);
+  });
+
+  it('fails an awaited quadratic cost by its assertion', async () => {
+    await expect(expectLinearAsync('async quadratic', (n) => later(() => quadratic(n)), 200)).rejects.toThrow(/ratio \d+\.\d+, bound 22\.6/);
   });
 });
 

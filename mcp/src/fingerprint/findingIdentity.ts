@@ -98,6 +98,10 @@ type SourceReader = (filePath: string) => string | null;
  * Roslyn (C#'s new-line counts a lone CR), and the right default for a language that ends a line at a lone CR
  * (ECMAScript's LineTerminator, Java). A tool joins the table only once it is measured: a default changed for a
  * tool nobody measured re-keys its findings onto the wrong line.
+ * Trivy measured (0.74.0, 0.76.2): Dockerfile, Terraform and JSON (CloudFormation, Kubernetes) count LF; a YAML file
+ * with a lone CR above a flagged node makes it panic (measured) — not added: one tool name covers formats whose
+ * readers differ. gosec and staticcheck (go/token counts LF: `go vet` measured), shellcheck and hadolint: not
+ * measured (no binary available), not added.
  */
 const LF_COUNTED_TOOLS: ReadonlySet<string> = new Set(['semgrep']);
 
