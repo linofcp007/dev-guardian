@@ -18,8 +18,9 @@
  * Whatever git's attributes make it judge a file (3.19.0): every content read
  * is `--text`; a text is decoded ({@link decoded}: UTF-16 by its byte-order
  * mark only); on the working tree a file git converts with `ident` or a
- * `filter` is read as its bytes as well, merged by count into git's lines
- * ({@link worktreeBytes}). git's own diff is set aside for one pair only: one
+ * `filter` — or re-encodes (`working-tree-encoding`) from bytes that are
+ * well-formed UTF-8, 3.20.0 — is read as its bytes as well, merged by count
+ * into git's lines ({@link worktreeBytes}). git's own diff is set aside for one pair only: one
  * with a UTF-16 side, whose lines git gives as its bytes — the decoded texts'
  * comparison stands in for them. A file decoded by its mark is judged a second
  * time as 3.18.0 read it — its bytes in UTF-8 on both sides, git's lines (no
@@ -41,6 +42,7 @@
 
 import { createHash } from 'node:crypto';
 import { decodeUtf16 } from '../hooks/textEncoding.js';
+import { isBlobUpToCrlf, readsAsUtf8 } from '../platform/gitBlob.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
 import { readProjectBytes, readProjectText } from '../platform/projectFs.js';
 import {
@@ -288,9 +290,11 @@ function mergeByCount(gitLines: readonly DiffLine[], bytesLines: readonly DiffLi
  * any `$Id:…$` to `$Id$`, a `filter` (Git LFS, git-crypt) stores what its clean command writes. On the working tree
  * such a file's bytes can hold a line git's diff of it never shows, so it is read as its bytes too. Its own rule, not
  * `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks whether a file is what git stores, where any conversion counts):
- * `working-tree-encoding` is left out on purpose. git's conversion of it is lossless, so its diff already shows every
- * line, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII line read as added: a skip that was
- * already there reported on every change, a directive on such a line reported twice).
+ * `working-tree-encoding` is left out on purpose. Read as its bytes whatever they are, a Latin-1 file's non-ASCII line
+ * would read as added (a skip that was already there reported on every change, a directive on such a line reported
+ * twice). Such a file is read as its bytes by its own rule instead ({@link worktreeBytes}, 3.20.0): only when they are
+ * well-formed UTF-8 with no NUL (`platform/gitBlob.ts#readsAsUtf8`) — git's conversion is lossless, but over UTF-8
+ * bytes a UTF-16 or an EBCDIC declaration makes it another text, while a checkout writes the bytes back.
  */
 const LOSSY_ATTRIBUTES: readonly string[] = ['ident', 'filter'];
 
@@ -307,24 +311,16 @@ function holdsIdentEdit(bytes: Buffer): boolean {
 /** git's own smudge of a span, whole: what its checkout writes for a `$Id$`. */
 const SMUDGED_SPANS = /\$Id: [0-9a-f]{40}(?:[0-9a-f]{24})? \$/g;
 
-/** The id git gives `bytes` as a blob (`blob <length> NUL` and the bytes, hashed): SHA-1, or SHA-256 beside a 64-digit id. */
-function blobIdOf(bytes: Buffer, like: string): string {
-  return createHash(like.length === 64 ? 'sha256' : 'sha1')
-    .update(`blob ${String(bytes.length)}\0`)
-    .update(bytes)
-    .digest('hex');
-}
-
 /**
  * Whether the bytes of an `ident` file are the blob `id` git stores for it, up to what a checkout writes into it: git's
  * smudge of a `$Id$`, and CRLF line ends (Git for Windows' default `core.autocrlf=true`, an `eol=crlf`). A span from
  * another versioning system that an imported blob already holds (`$Id: x.c 1234 2010-01-01 jdoe $`, which git's
- * smudge leaves alone) is then no edit. Hashed here, no git call: `hash-object --no-filters` hashes the bytes as they
- * are, so it cannot see through the checkout's own changes.
+ * smudge leaves alone) is then no edit. Hashed here, no git call (`platform/gitBlob.ts`: git's blob id has one
+ * definition): `hash-object --no-filters` hashes the bytes as they are, so it cannot see through the checkout's own
+ * changes.
  */
 export function storedAs(bytes: Buffer, id: string): boolean {
-  const plain = bytes.toString('latin1').replace(SMUDGED_SPANS, () => '$Id$');
-  return [plain, plain.replace(/\r\n/g, '\n')].some((t) => blobIdOf(Buffer.from(t, 'latin1'), id) === id);
+  return isBlobUpToCrlf(Buffer.from(bytes.toString('latin1').replace(SMUDGED_SPANS, () => '$Id$'), 'latin1'), id);
 }
 
 /** A `ls-files -s -z` listing's paths and the ids git stores for them (`<mode> <id> <stage>\t<path>`). */
@@ -345,9 +341,15 @@ interface WorktreeBytes {
   unlisted: string[];
   /**
    * The changed files git re-encodes on their way in (`working-tree-encoding`): its diff of them is the conversion's
-   * text, never their bytes — a UTF-16 one keeps git's lines. Asked in the same `check-attr`; never read as bytes.
+   * text, never their bytes — a UTF-16 one keeps git's lines. Asked in the same `check-attr`. Those whose bytes are
+   * well-formed UTF-8 with no NUL are in `read` too (3.20.0).
    */
   encoded: Set<string>;
+  /**
+   * Of `encoded`, the ones over {@link MAX_TEXT_BYTES}: not read as their bytes, so git's lines of them — which a UTF-16
+   * declaration over UTF-8 bytes makes CJK — are all that was read. A gap in test integrity, a note in suppressions.
+   */
+  encodedOver: string[];
   notes: string[];
   /** git could not list them (its first line): none was read as its bytes. */
   error: string | null;
@@ -360,10 +362,14 @@ interface WorktreeBytes {
  * `ls-files -s -- ':(attr:ident)'`: git's own lookup, every attributes file, macros expanded, with the id git stores)
  * that `inPass` reads and git shows unchanged, those whose bytes hold an edited span and are not what git stores
  * ({@link storedAs}) — at most `cap` of them read, past which a note says how many were not; one over
- * {@link MAX_TEXT_BYTES} is named. These are their own bound: never counted in a pass's 500 changed files.
+ * {@link MAX_TEXT_BYTES} is named. These are their own bound: never counted in a pass's 500 changed files. And of the
+ * changed `working-tree-encoding` ones, those whose bytes are well-formed UTF-8 with no NUL (3.20.0): what their runner
+ * reads, which git's conversion can make another text — a change declaring UTF-16LE for its UTF-8 test file made git
+ * store and diff it as CJK, its `.only` read by no pass, while a checkout writes those bytes back. One over
+ * {@link MAX_TEXT_BYTES} is `encodedOver`.
  */
 async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p: string) => boolean, run: GitRunner, cap: number): Promise<WorktreeBytes> {
-  const out: WorktreeBytes = { read: new Set(), unlisted: [], encoded: new Set(), notes: [], error: null };
+  const out: WorktreeBytes = { read: new Set(), unlisted: [], encoded: new Set(), encodedOver: [], notes: [], error: null };
   const idents = await run(cwd, ['ls-files', '-s', '-z', '--', ':(attr:ident)']);
   if (idents.exitCode !== 0) return { ...out, error: firstLineOf(idents) };
   const listed = new Set(changed);
@@ -388,6 +394,11 @@ async function worktreeBytes(cwd: string, changed: readonly string[], inPass: (p
       if (f[j + 2] === 'unspecified' || f[j + 2] === 'unset') continue;
       (f[j + 1] === 'working-tree-encoding' ? out.encoded : out.read).add(f[j] ?? '');
     }
+  }
+  for (const p of out.encoded) {
+    const b = readProjectBytes(cwd, p, MAX_TEXT_BYTES);
+    if (b.status === 'refused' && b.reason === 'too-large') out.encodedOver.push(p);
+    else if (b.status === 'ok' && readsAsUtf8(b.bytes)) out.read.add(p);
   }
   return out;
 }
@@ -485,6 +496,8 @@ export async function readChangeSet(
     const wb = await worktreeBytes(cwd, changed, (p) => isRelevantPath(p) && (member === undefined || member(p)), run, cap);
     if (wb.error !== null) gaps.push(`git could not list the files it converts on their way in (${wb.error}): none was read as its bytes`);
     notes.push(...wb.notes);
+    // Not read as its bytes, git's lines of it may be another text (CJK): a bound that would hide the file is a gap.
+    gaps.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes`));
     for (const path of wb.unlisted) unlisted.push({ status: 'modified', path, unlisted: true });
     asBytes = wb.read;
     encoded = wb.encoded;
@@ -982,6 +995,7 @@ async function readSuppressionChanges(
     }
     if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
     notes.push(...wb.notes);
+    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions`));
     asBytes = wb.read;
     const inListing = new Set(listed.map((l) => l.path));
     const identOnly = new Set(wb.unlisted);
@@ -1032,7 +1046,10 @@ async function readSuppressionChanges(
           removed = [];
           own = raw.removed;
         } else if (asBytes.has(l.path)) {
-          own = [...own, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
+          // A `working-tree-encoding` file's bytes add lines only, its bytes-only removals carry nothing (3.20.0): a
+          // stateful label (ISO-2022-JP's redundant escape, UTF-7's `+ACo-`) makes git's line a directive its bytes are
+          // not, and such a removal carried a real directive the change added.
+          if (!encoded.has(l.path)) own = [...own, ...mergeByCount(lines.removed, raw.removed).slice(lines.removed.length)];
           lines = { added: mergeByCount(lines.added, raw.added), removed: lines.removed };
         }
       }
