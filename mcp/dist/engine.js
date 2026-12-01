@@ -17076,6 +17076,7 @@ var git_exports = {};
 __export(git_exports, {
   SHALLOW_UNDETERMINED: () => SHALLOW_UNDETERMINED,
   changedFiles: () => changedFiles,
+  convertedOnTheWayIn: () => convertedOnTheWayIn,
   countCommits: () => countCommits,
   describeSubmodules: () => describeSubmodules,
   encodedUnlikeHead: () => encodedUnlikeHead,
@@ -17366,7 +17367,7 @@ async function hiddenTracked(cwd, opts = {}) {
   const cap = opts.cap ?? HIDDEN_MAX_READS;
   const r = await run2(cwd, ["ls-files", "-z", "-v", "-s"]);
   if (r.exitCode !== 0) throw new Error(`git could not list the index's flags (${firstLine2(r.stderr) || `exit ${r.exitCode}`})`);
-  const out = { changed: [], unread: 0, read: 0, dirLookups: 0 };
+  const out = { changed: [], over: [], unread: 0, read: 0, dirLookups: 0 };
   const dirs = /* @__PURE__ */ new Map();
   const dirsOnDisk = (path3) => {
     for (let at = path3.indexOf("/"); at >= 0; at = path3.indexOf("/", at + 1)) {
@@ -17394,7 +17395,18 @@ async function hiddenTracked(cwd, opts = {}) {
     if (projectEntryKindIn(cwd, e.path) !== "file") continue;
     out.read += 1;
     const b = readProjectBytes(cwd, e.path, HIDDEN_MAX_BYTES);
+    if (b.status === "refused" && b.reason === "too-large") out.over.push(e.path);
     if (b.status !== "ok" || !storedAs(b.bytes, e.id)) out.changed.push(e.path);
+  }
+  return out;
+}
+async function convertedOnTheWayIn(cwd, paths, run2 = git) {
+  const out = /* @__PURE__ */ new Set();
+  for (let i = 0; i < paths.length; i += 100) {
+    const r = await run2(cwd, ["check-attr", "-z", "filter", "working-tree-encoding", "--", ...paths.slice(i, i + 100)]);
+    if (r.exitCode !== 0) throw new Error(`git could not read the attributes of the files the index's flags hide (${firstLine2(r.stderr) || `exit ${r.exitCode}`})`);
+    const f = r.stdout.split("\0");
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] !== "unspecified" && f[j + 2] !== "unset") out.add(f[j] ?? "");
   }
   return out;
 }
@@ -56936,7 +56948,8 @@ async function runTestIntegrityCheck(cwd, opts) {
       reason: [`compared ${read3.changes.length} changed test file(s) and manifest(s) from ${from.slice(0, 12)} to ${where}`, ...notes].join("; ")
     },
     missing: read3.skipped > 0 || read3.unread.length > 0 || read3.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
-    findings
+    findings,
+    ...read3.flagsUnread > 0 ? { notes: [flagsUnreadNote(read3.flagsUnread, cap, "")] } : {}
   };
 }
 function firstLineOf(r) {
@@ -56979,7 +56992,7 @@ async function binaryJudged(cwd, range, wanted, run2, notes) {
     }
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== "deleted") out.push({ ...e, ownCarry: true });
   }
-  return { candidates: out, changed: entries3.map((e) => e.path) };
+  return { candidates: out, changed: entries3 };
 }
 async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   const run2 = pg.run;
@@ -56995,7 +57008,8 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   let encoded = /* @__PURE__ */ new Set();
   const unlisted = [];
   if (target.kind === "worktree") {
-    const wb = await worktreeBytes(cwd, judgedBinary.changed ?? [], wanted, run2, cap);
+    const changed = judgedBinary.changed ?? [];
+    const wb = await worktreeBytes(cwd, changed.map((e) => e.path), wanted, run2, cap);
     encoded = wb.encoded;
     if (judgedBinary.changed === null) {
       notes.push("the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions");
@@ -57008,8 +57022,13 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     asBytes = wb.read;
     const inListing = new Set(listed2.map((l) => l.path));
     const bytesOnly = new Set(wb.unlisted);
-    for (const path3 of asBytes) if (!inListing.has(path3) && !bytesOnly.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
-    for (const path3 of bytesOnly) unlisted.push({ status: "modified", path: path3, unlisted: true });
+    const moved2 = new Map(changed.flatMap((e) => e.oldPath !== void 0 ? [[e.path, e.oldPath]] : []));
+    const asRead = (path3) => {
+      const oldPath = moved2.get(path3);
+      return oldPath !== void 0 ? { status: "renamed", path: path3, oldPath, unlisted: true } : { status: "modified", path: path3, unlisted: true };
+    };
+    for (const path3 of asBytes) if (!inListing.has(path3) && !bytesOnly.has(path3)) listed2.push(asRead(path3));
+    for (const path3 of bytesOnly) unlisted.push(asRead(path3));
   }
   const files = [];
   const asUtf8 = [];
@@ -57198,7 +57217,7 @@ var init_gitChanges = __esm({
     IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
     SMUDGED = /^ [0-9a-f]{40}(?:[0-9a-f]{24})? $/;
     flagsErrorLine = (error62, pass2) => `${error62}: a file git is told to assume unchanged or to skip was read as git shows it${pass2}`;
-    flagsUnreadNote = (n, cap, pass2) => `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass2}: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
+    flagsUnreadNote = (n, cap, pass2) => `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass2}: clear the flags to have them read (git config core.ignoreStat false where it is set \u2014 git flags every file again otherwise \u2014, then git update-index --no-assume-unchanged / --no-skip-worktree)`;
     UNREAD_NAMED = 3;
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
@@ -57696,6 +57715,7 @@ async function resolveScope(projectPath, scope, opts) {
   let history = null;
   let contentFiles;
   let notAsStaged = [];
+  let notCompared = [];
   let filtersNotRun = [];
   let changes = null;
   const meta3 = {};
@@ -57706,6 +57726,7 @@ async function resolveScope(projectPath, scope, opts) {
     files = change.files.filter(inPaths);
     contentFiles = change.contentFiles.filter(inPaths);
     notAsStaged = (change.notAsStaged ?? []).filter(inPaths);
+    notCompared = (change.notCompared ?? []).filter(inPaths);
     filtersNotRun = change.filtersNotRun ?? [];
     touched = new Set([...change.touched, ...change.files].filter(inPaths));
     history = change.history;
@@ -57722,6 +57743,7 @@ async function resolveScope(projectPath, scope, opts) {
   files = files.filter((p) => !ignored(p));
   contentFiles = contentFiles.filter((p) => !ignored(p));
   notAsStaged = notAsStaged.filter((p) => !ignored(p));
+  notCompared = notCompared.filter((p) => !ignored(p));
   const excludedByIgnore = before - files.length;
   const fileSet = new Set(files);
   const touchedSet = touched;
@@ -57736,7 +57758,8 @@ async function resolveScope(projectPath, scope, opts) {
     ...paths !== void 0 ? { paths: [...paths] } : {},
     ...meta3,
     files: files.length,
-    ...excludedByIgnore > 0 ? { files_excluded_by_guardianignore: excludedByIgnore } : {}
+    ...excludedByIgnore > 0 ? { files_excluded_by_guardianignore: excludedByIgnore } : {},
+    ...notCompared.length > 0 ? { staged_not_compared: notCompared.length } : {}
   };
   const content = createHash11("sha256");
   for (const rel2 of [.../* @__PURE__ */ new Set([...files, ...contentFiles])].sort()) {
@@ -57969,6 +57992,7 @@ async function resolveDiff(projectPath, diff) {
   const headSha = hasCommits ? await resolveCommit(projectPath, "HEAD") : null;
   let tracked;
   let notAsStaged = [];
+  const notCompared = [];
   let filtersNotRun = [];
   if (diff.staged === true) {
     tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
@@ -57977,12 +58001,19 @@ async function resolveDiff(projectPath, diff) {
     );
     const staged = new Set(tracked);
     let hidden;
+    let converted;
     try {
-      hidden = (await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY })).changed;
+      hidden = await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY });
+      converted = await convertedOnTheWayIn(projectPath, hidden.changed);
     } catch (e) {
       throw new ScopeError(e instanceof Error ? e.message : String(e), "not_a_git_repo");
     }
-    for (const p of hidden) unstaged.add(normaliseRelPath(p));
+    const over = new Set(hidden.over);
+    for (const p of hidden.changed) {
+      if (converted.has(p)) continue;
+      if (over.has(p)) notCompared.push(normaliseRelPath(p));
+      else unstaged.add(normaliseRelPath(p));
+    }
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
   } else if (hasCommits) {
     let changed;
@@ -58016,6 +58047,7 @@ async function resolveDiff(projectPath, diff) {
     contentFiles: files,
     history: null,
     notAsStaged,
+    notCompared,
     filtersNotRun,
     changes: hasCommits && headSha !== null ? { base: headSha, target: diff.staged === true ? "index" : "worktree", untracked: includeUntracked } : null,
     meta: { diff: { staged: diff.staged === true, include_untracked: includeUntracked } }
@@ -59435,6 +59467,12 @@ function scopeWarnings(scopeMeta) {
   }
   if (ignored > 0) {
     warnings.push(`${ignored} file(s) in the scope are excluded by ${GUARDIAN_IGNORE_FILE} and were not scanned.`);
+  }
+  const notCompared = typeof block["staged_not_compared"] === "number" ? block["staged_not_compared"] : 0;
+  if (notCompared > 0) {
+    warnings.push(
+      `${notCompared} staged file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) are over 25 MiB and were not compared with their staged copy: a change made to them since git add is not named in the staged-content gap.`
+    );
   }
   return warnings;
 }
@@ -124922,8 +124960,15 @@ async function testIntegrityStep(projectPath, ref) {
     label: ref.ref
   });
   if (result === null) return null;
+  const notes = result.notes ?? [];
   return {
-    step: { tool: TEST_INTEGRITY_STEP, ran: true, tools_run: [result.toolRun], missing_tools: result.missing },
+    step: {
+      tool: TEST_INTEGRITY_STEP,
+      ran: true,
+      tools_run: [result.toolRun],
+      missing_tools: result.missing,
+      ...notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}
+    },
     findings: result.findings
   };
 }

@@ -1294,7 +1294,87 @@ describe('3.20.0: a source file an index flag hides, on the working tree', () =>
     });
     expect(findingRows(r)).toEqual(['suppression-added src/a.ts:1', 'suppression-added src/b.ts:1']);
     expect(r?.notes).toEqual([
-      '1 more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first 2 were not read for suppressions: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read',
+      '1 more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first 2 were not read for suppressions: clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)',
     ]);
+  });
+
+  // Review 1 of 3.20.0, R1-WTA-01 / 03: a file renamed on the branch and edited behind a flag — every `git mv` under
+  // core.ignoreStat flags the new entry — or, with no flag, under `ident` (3.19.0 too), was read as its bytes with no old
+  // path: its base read at the new path (absent), every directive it already held reported as added. The `--numstat`
+  // listing's old path is carried: what it held is not reported (git's own view, flags cleared, says nothing either), what
+  // the edit adds is.
+  const TS = suppressionCase('TypeScript: @ts-ignore').lines[0] ?? '';
+  const BODY = `${D}\n${TS}\nexport const z: number = 'x';\n`;
+  const renamed: ReadonlyArray<readonly [string, (row: GitRow) => void]> = [
+    [
+      'core.ignoreStat, the rename staged (git mv flags the new entry)',
+      (row) => {
+        row.sh('config', 'core.ignoreStat', 'true');
+        row.branch();
+        row.sh('mv', 'src/a.ts', 'src/b.ts');
+      },
+    ],
+    ...(['--assume-unchanged', '--skip-worktree'] as const).map(
+      (flag) =>
+        [
+          `${flag} after a committed rename`,
+          (row: GitRow): void => {
+            row.branch();
+            row.sh('mv', 'src/a.ts', 'src/b.ts');
+            row.sh('commit', '-qm', 'rename');
+            row.sh('update-index', flag, '--', 'src/b.ts');
+          },
+        ] as const,
+    ),
+    [
+      'no flag: a renamed ident file (the older half, 3.19.0 too)',
+      (row) => {
+        row.put('.gitattributes', '*.ts ident\n');
+        row.branch();
+        row.sh('mv', 'src/a.ts', 'src/b.ts');
+        row.sh('commit', '-qm', 'rename');
+      },
+    ],
+  ];
+  it.each(renamed)('%s: the directives the renamed file already held are not reported; one the edit adds is', async (_shape, setup) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', BODY);
+      setup(row);
+      row.put('src/b.ts', `${BODY}export const c = 3;\n`);
+      const kept = await runSuppressionCheck(row.dir, row.at('worktree'));
+      row.put('src/b.ts', `${BODY}export const c = 3;\n${D}\n`);
+      return { kept, added: findingRows(await runSuppressionCheck(row.dir, row.at('worktree'))) };
+    });
+    expect(got.kept).toBeNull();
+    expect(got.added).toEqual(['suppression-added src/b.ts:5']);
+  });
+
+  // Review 1 of 3.20.0, R1-DGMX-06: the three chains composed. A directive after a lone CR in the bytes of a file an
+  // index flag hides is read by the pieces reading (holds on 3d0eb94a; 3.19.0 reads no flagged file). A flagged
+  // working-tree-encoding file is read as git shows it — null, the stated limit (its bytes are never its blob).
+  it('composed: a directive after a lone CR behind --assume-unchanged is reported; a flagged working-tree-encoding file is not read (the stated limit)', async () => {
+    const CR = String.fromCharCode(0x0d);
+    const TS_EXPECT = suppressionCase('TypeScript: @ts-expect-error outside a test').lines[0] ?? '';
+    const even = (s: string): Buffer => {
+      const b = Buffer.from(s, 'utf8');
+      return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+    };
+    const pieces = await inIsolatedRepo(async (row) => {
+      row.put('src/c.ts', 'export const a = 1;\nconst b: string = 2;\n');
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/c.ts');
+      row.put('src/c.ts', `export const a = 1;\n// x${CR}${TS_EXPECT}\nconst b: string = 2;\n`);
+      return findingRows(await runSuppressionCheck(row.dir, row.at('worktree')));
+    });
+    expect(pieces).toEqual(['suppression-added src/c.ts:2']);
+    const encoded = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/d.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/d.ts', even('export const a = 1;\n'));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/d.ts');
+      row.put('src/d.ts', even(`export const a = 1;\n${TS_EXPECT}\nconst b: string = 2;\n`));
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(encoded).toBeNull();
   });
 });

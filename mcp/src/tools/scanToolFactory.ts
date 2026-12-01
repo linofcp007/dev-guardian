@@ -649,6 +649,15 @@ function scopeWarnings(scopeMeta: unknown): string[] {
   if (ignored > 0) {
     warnings.push(`${ignored} file(s) in the scope are excluded by ${GUARDIAN_IGNORE_FILE} and were not scanned.`);
   }
+  // 3.20.0: a staged file an index flag hides, over the read bound, was not compared with its staged copy.
+  const notCompared = typeof block['staged_not_compared'] === 'number' ? block['staged_not_compared'] : 0;
+  if (notCompared > 0) {
+    warnings.push(
+      `${notCompared} staged file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, ` +
+        'core.ignoreStat) are over 25 MiB and were not compared with their staged copy: a change made to them since git ' +
+        'add is not named in the staged-content gap.',
+    );
+  }
   return warnings;
 }
 

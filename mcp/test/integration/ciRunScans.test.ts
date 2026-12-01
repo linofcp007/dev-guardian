@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateGate } from '../../src/ci/gate.js';
+import { renderJson } from '../../src/ci/report.js';
 import { runScans, SCAN_SEQUENCE } from '../../src/ci/runScans.js';
 import { CI_EXIT } from '../../src/ci/types.js';
 import { resolveProjectPath } from '../../src/platform/projectPath.js';
@@ -36,6 +37,7 @@ import {
   REPORTED,
   rowOf,
 } from '../helpers/ignoredChange.js';
+import { inIsolatedRepo } from '../helpers/attributeRepos.js';
 import { suppressionCase } from '../helpers/suppressionCases.js';
 import { makeTempDir, cleanupTempDirs } from '../helpers/tempDir.js';
 
@@ -762,6 +764,29 @@ describe('runScans', () => {
     expect(verdict.coverageGaps).toEqual([]);
     expect(verdict.exitCode).toBe(CI_EXIT.PASS);
   });
+
+  // Review 1 of 3.20.0, R1-DGMX-01: past its 500-file bound the weakened-tests step said how many flagged test files it
+  // did not read in its reason alone, which no CLI output prints (the suppressions step's notes are coverage_notes): a
+  // .only in the 501st went unread with no word, in the human report and the JSON alike. The note is one of the step's
+  // notes now — the verdict JSON's coverage_notes —, never a gap (exit 0).
+  it('with diffBase: 501 flagged test files, a .only in the one past the bound — the weakened-tests note is in the JSON coverage_notes, exit 0', async () => {
+    const result = await inIsolatedRepo(async (row) => {
+      const names = Array.from({ length: 501 }, (_, i) => `legacy/t${String(i).padStart(4, '0')}.test.ts`);
+      for (const n of names) row.put(n, "it('a', () => { expect(1).toBe(1); });\n");
+      row.branch();
+      for (let i = 0; i < names.length; i += 200) row.sh('update-index', '--assume-unchanged', '--', ...names.slice(i, i + 200));
+      row.put(names[500] ?? '', "it.only('a', () => { expect(1).toBe(1); });\n");
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'main', commit: row.sh('rev-parse', 'main'), prefix: '' } });
+    });
+    const note =
+      'guardian-test-integrity: 1 more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first 500 were not read: clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)';
+    const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
+    expect(step).toMatchObject({ ran: true, missing_tools: [], notes: [note] });
+    expect(result.findings.filter((f) => f.tool === 'guardian-test-integrity')).toEqual([]);
+    const verdict = evaluateGate({ findings: result.findings, baseline: null, failOn: 'high', steps: result.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+  }, 180_000);
 
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions step skips what the
   // project's .guardianignore lists, as review_pr's and a diff-scoped scan_sast's pass do (reviewPr.test.ts holds
