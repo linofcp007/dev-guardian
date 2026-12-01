@@ -910,3 +910,112 @@ describe('scope.changes — what a diff-scoped scan reads for the check', () => 
     expect((await resolveScope(dir, { since: '2 weeks ago' }, opts)).changes).toBeNull();
   });
 });
+
+// 3.20.0 (DGENC): a `working-tree-encoding` of UTF-16LE / UTF-16BE (or an EBCDIC label) over a UTF-8 test file — one
+// `.gitattributes` line in the change, `.git/info/attributes`, or a base-held declaration and a file re-saved as UTF-8 —
+// made git store and diff its bytes read as UTF-16 (CJK), while a checkout writes them back: its `.only` ran, read by no
+// pass on the working tree (CI's `scan --diff-base` included). On the working tree a changed file with a
+// working-tree-encoding whose bytes are well-formed UTF-8 with no NUL is now read as its bytes too, merged by count into
+// git's lines (louder only). The index and commit targets read what git stores: pinned to 3.19.0's reading — a medium
+// "dropped to 0", or nothing for a file with no assertion — the stated limit.
+describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree', () => {
+  const A1 = "it('a', () => { expect(1).toBe(1); });\n";
+  const A2 = "it('b', () => { expect(2).toBe(2); });\n";
+  const NOA = "it('b', () => {});\n";
+  const ONLY = "it.only('n', () => { expect(3).toBe(3); });\n";
+  const SKIP = "it.skip('old', () => {});\n";
+  /** `s` as UTF-8, padded to an even length: git converts it as UTF-16 (an odd one it refuses to add). */
+  const even = (s: string): Buffer => {
+    const b = Buffer.from(s, 'utf8');
+    return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+  };
+  const LE = (s: string): Buffer => Buffer.from(s, 'utf16le');
+  const DROP = ['test-assertions-removed src/a.test.ts:1'];
+  const cs = (ignore: string): string => `using NUnit.Framework;\npublic class FooTests\n{\n    [Test]${ignore}\n    public void A() { Assert.That(1, Is.EqualTo(1)); }\n}\n`;
+  const targets = async (source: AttrSource, line: string, path: string, base: string | Buffer, next: string | Buffer): Promise<Record<AttrTarget, string[] | null>> =>
+    inIsolatedRepo(async (row) => {
+      attributedChange(row, source, line, [{ path, base, next }]);
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+
+  it('T1 the change declares UTF-16LE for its UTF-8 test file and adds a .only: found on the working tree', async () => {
+    const got = await targets('change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', A1 + A2, even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  it('T2 the same with UTF-16BE, by a pattern', async () => {
+    const got = await targets('change', '*.test.ts working-tree-encoding=UTF-16BE\n', 'src/a.test.ts', A1 + A2, even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  it('T3 the line in .git/info/attributes (in no change at all)', async () => {
+    const got = await targets('info', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', A1 + A2, even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  it('T4 a C# test file under *.cs working-tree-encoding=UTF-16LE gains an [Ignore]', async () => {
+    const got = await targets('change', '*.cs working-tree-encoding=UTF-16LE\n', 'tests/FooTests.cs', cs(''), even(cs('\n    [Ignore("later")]')));
+    const drop = ['test-assertions-removed tests/FooTests.cs:1'];
+    expect(got).toEqual({ worktree: ['test-skipped tests/FooTests.cs:5'], index: drop, commit: drop });
+  });
+
+  it('T5 a test file with no assertion gains an it.skip: found on the working tree; nothing on index and commit (the stated limit)', async () => {
+    const got = await targets('change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', "it('a', () => {});\n", even("it('a', () => {});\nit.skip('b', () => {});\n"));
+    expect(got).toEqual({ worktree: ['test-skipped src/a.test.ts:2'], index: [], commit: [] });
+  });
+
+  it('T6 a base-held UTF-16LE declaration, the file rewritten in UTF-8 (a Write tool) with a .only', async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', LE(A1 + A2), even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  // Louder, stated: an earlier change already stored the UTF-8 file this way (both sides CJK in git), so every line
+  // of its bytes reads as added on the working tree, the it.skip already there with them.
+  it('T7 (louder, stated) both sides already stored as CJK, a plain test added: the skip already there is reported on the working tree', async () => {
+    const got = await targets('base', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', even(A1 + SKIP), even(A1 + SKIP + A2));
+    expect(got).toEqual({ worktree: ['test-skipped src/a.test.ts:2'], index: [], commit: [] });
+  });
+
+  it('T9 control: ISO-8859-1, ASCII only, a .only added: once on every target', async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=ISO-8859-1\n', 'src/a.test.ts', A1, A1 + ONLY);
+    const once = ['test-focused src/a.test.ts:2'];
+    expect(got).toEqual({ worktree: once, index: once, commit: once });
+  });
+
+  it('T10 control: a no-op working-tree-encoding=UTF-8, a .only added: once on every target', async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=UTF-8\n', 'src/a.test.ts', A1, A1 + ONLY);
+    const once = ['test-focused src/a.test.ts:2'];
+    expect(got).toEqual({ worktree: once, index: once, commit: once });
+  });
+
+  it("T11 control: a genuine base-held UTF-16LE file (NULs: not read as its bytes) gains a .only: 3.19.0's reading", async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', LE(A1), LE(A1 + ONLY));
+    const focused = ['test-focused src/a.test.ts:2'];
+    expect(got).toEqual({ worktree: ['test-assertions-removed src/a.test.ts:-', ...focused], index: focused, commit: focused });
+  });
+
+  it('T12 control: an odd-length UTF-8 rewrite under a base-held UTF-16LE (git diffs the raw bytes): once', async () => {
+    const odd = `${A1 + A2 + ONLY}//x\n`.length % 2 === 1 ? `${A1 + A2 + ONLY}//x\n` : `${A1 + A2 + ONLY}//xy\n`;
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: LE(A1 + A2), next: odd }]);
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['test-focused src/a.test.ts:3']);
+  });
+
+  it("T13 control: an assertion removed under the change's UTF-16LE: one drop on every target, no second", async () => {
+    const got = await targets('change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', A1 + A2, even(A1 + NOA));
+    expect(got).toEqual({ worktree: DROP, index: DROP, commit: DROP });
+  });
+
+  // The 2 MiB bound would hide the file again: git's lines of it are CJK and its texts are not compared. A gap.
+  it('T16 a test file over 2 MiB under such a declaration: not read as its bytes, a gap that names it', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: A1 + pad, next: even(A1 + ONLY + pad) }]);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.toolRun.reason).toContain("src/a.test.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text");
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+});
