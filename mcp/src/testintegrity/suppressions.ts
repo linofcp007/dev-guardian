@@ -26,7 +26,9 @@
  * a string included, and not `//nosemgrep` with no blank; Bandit and gosec
  * read comments only, gosec one that STARTS with `#nosec`; gitleaks reads
  * its allow directive anywhere on the line; ESLint reads its file-wide form in a
- * block comment only. A reason is three letters in a row: after the
+ * block comment only. A comment that ends at a lone CR, U+2028, U+2029 or NEL
+ * ends there too: {@link inPieces} reads each piece after one as a line of its
+ * own, a reading added to the line's own. A reason is three letters in a row: after the
  * directive and its arguments in the same comment (the tool's own field —
  * `-- why`, `reason = "why"`, `Justification = "why"` — or free text), or in
  * a whole-line comment directly above that is not itself a directive (nor
@@ -53,7 +55,7 @@
 
 import { makeFinding } from '../runners/scannerParsers/index.js';
 import type { Finding, Severity } from '../types.js';
-import { isTestFile, NOT_TESTS, type DiffLine } from './detect.js';
+import { isTestFile, LINE_ENDS_BESIDES_LF, NOT_TESTS, type DiffLine } from './detect.js';
 
 /** The `tool` of every finding here, and the pass's `tools_run` name. */
 export const SUPPRESSIONS_TOOL = 'guardian-suppressions';
@@ -1392,18 +1394,48 @@ function countRemoved(removed: readonly DiffLine[], lang: SuppressionLang, into:
 export const DIRECTIVE_OUTCOMES = ['carried', 'reasoned', 'named', 'reported'] as const;
 export type DirectiveOutcome = (typeof DIRECTIVE_OUTCOMES)[number];
 
+/** The louder of two judgements of one directive ({@link DIRECTIVE_OUTCOMES}' order); `was` undefined: `now`. */
+export function louderOutcome(was: DirectiveOutcome | undefined, now: DirectiveOutcome): DirectiveOutcome {
+  return was === undefined || DIRECTIVE_OUTCOMES.indexOf(now) > DIRECTIVE_OUTCOMES.indexOf(was) ? now : was;
+}
+
 /**
  * A directive's key across readings of one change: its kind, file and line — a finding's own identity (one hit per row
  * on a line, the kind its row). Two readings of one file count the directive they place on the same line once.
  */
 const directiveKey = (kind: string, path: string, line: number): string => `${kind}\0${path}\0${String(line)}`;
 
-/** Every finding and count of one change's files (see the module comment), and how each directive was judged. */
-export function detectSuppressions(files: readonly SuppressionFile[]): {
+/** An added line's text as the pass compares and reads it: one trailing CR dropped (a CRLF file's), and line 1's mark. */
+function addedTextOf(a: DiffLine): string {
+  const crlf = a.text.endsWith('\r') ? a.text.slice(0, -1) : a.text;
+  // A byte-order mark is no part of line 1: git's diff keeps it, a read of the working tree drops it.
+  return a.line === 1 ? withoutBom(crlf) : crlf;
+}
+
+/**
+ * Whether the text after the change holds the added line at its line — `raw`, that text's lines ({@link splitLines}
+ * of it without its mark). When it does not, git read a conversion of the file (a Latin-1 one, say) or the file
+ * changed between the two reads: the diff's line is then judged by itself.
+ */
+function agreesWith(raw: readonly string[], a: DiffLine): boolean {
+  return raw[a.line - 1] === addedTextOf(a);
+}
+
+/**
+ * Every finding and count of one change's files (see the module comment), and how each directive was judged — the
+ * loudest judgement when a reading meets one directive twice (two pieces of one git line, {@link inPieces}).
+ * `lineOf`: the git line a file's line is ({@link inPieces}' numbering), mapped before a finding or a key is built, so
+ * both are the git line's; the identity when absent.
+ */
+export function detectSuppressions(
+  files: readonly SuppressionFile[],
+  opts: { lineOf?: (file: SuppressionFile, line: number) => number } = {},
+): {
   findings: Finding[];
   counts: SuppressionCounts;
   outcomes: Map<string, DirectiveOutcome>;
 } {
+  const lineOf = opts.lineOf ?? ((_file: SuppressionFile, line: number): number => line);
   const counts: SuppressionCounts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings: Finding[] = [];
   const outcomes = new Map<string, DirectiveOutcome>();
@@ -1434,35 +1466,33 @@ export function detectSuppressions(files: readonly SuppressionFile[]): {
     countRemoved(f.removedOwn ?? [], lang, own);
     for (const a of f.added) {
       const idx = a.line - 1;
-      const text = raw[idx];
       const lexed = lines[idx];
-      const crlf = a.text.endsWith('\r') ? a.text.slice(0, -1) : a.text;
-      // A byte-order mark is no part of line 1: git's diff keeps it, a read of the working tree drops it.
-      const addedText = a.line === 1 ? withoutBom(crlf) : crlf;
+      const gitLine = lineOf(f, a.line);
       // The diff and the text disagree on this line (git read a conversion of the file — a Latin-1 one, say — or it
       // changed between the two reads): the diff's line is judged by itself, lexed from code as a removed line is,
       // with no leading scope and no reason from the lines above. Never skipped: the line is what the change adds.
-      const agree = text !== undefined && lexed !== undefined && text === addedText;
-      const lineText = agree ? text : addedText;
-      const lineLexed = agree ? lexed : readLine(addedText, LEXERS[lang], CODE).read;
+      // When they agree, the added text IS the text's line.
+      const lineText = addedTextOf(a);
+      const agree = lexed !== undefined && agreesWith(raw, a);
+      const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
       const hits = hitsOn(lineText, lineLexed, lang);
       for (const h of hits) {
         const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
         if (what === null) continue;
         const key = keyOf(h, lineText);
-        const directive = directiveKey(kindOf(h.row), f.path, a.line);
+        const directive = directiveKey(kindOf(h.row), f.path, gitLine);
         const mine = own.get(key) ?? 0;
         if (mine > 0) {
           own.set(key, mine - 1);
           counts.carried += 1;
-          outcomes.set(directive, 'carried');
+          outcomes.set(directive, louderOutcome(outcomes.get(directive), 'carried'));
           continue;
         }
         const left = carried.get(key) ?? 0;
         if (left > 0) {
           carried.set(key, left - 1);
           counts.carried += 1;
-          outcomes.set(directive, 'carried');
+          outcomes.set(directive, louderOutcome(outcomes.get(directive), 'carried'));
           continue;
         }
         const reasoned = sameLineReason(lineText, lineLexed, hits, h) || (agree && aboveReason(lines, raw, idx, lang));
@@ -1472,11 +1502,77 @@ export function detectSuppressions(files: readonly SuppressionFile[]): {
         else if (outcome === 'reasoned') counts.reasoned += 1;
         else {
           counts.reported += 1;
-          findings.push(finding(h, f.path, a.line, outcome, what.names, what.file));
+          findings.push(finding(h, f.path, gitLine, outcome, what.names, what.file));
         }
-        outcomes.set(directive, outcome === 'named' || outcome === 'reasoned' ? outcome : 'reported');
+        outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === 'named' || outcome === 'reasoned' ? outcome : 'reported'));
       }
     }
   }
   return { findings, counts, outcomes };
+}
+
+const LF = '\n';
+
+/**
+ * A line end git does not split on, in a TEXT: a lone CR — one LF does not follow (a CRLF is one line end in every
+ * language read) — and U+2028, U+2029, NEL. `detect.ts`'s set ({@link LINE_ENDS_BESIDES_LF}), the one definition,
+ * built into a pattern, never written literally.
+ */
+const PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => (c === '\r' ? '\\r(?!\\n)' : c)).join('|'));
+
+/**
+ * The change's files read with each piece after a line end git does not split on ({@link PIECE_BREAK}) as a line of
+ * its own — what tsc, Roslyn, ESLint and CPython do with a lone CR in a comment (`// x<CR>// @ts-expect-error` is
+ * obeyed) — and `lineOf`, the git line each of their lines is. Null when no file whose text after the change was read
+ * holds one, in that text, a removed line or a `removedOwn` line: the test runs on the text and on the lines exactly
+ * as `parseUnifiedZero` gives them, which drops one trailing CR from every diff line, so a CRLF file holds none (an
+ * added line the text holds at its line is in that text; one it does not hold is judged whole either way). Never
+ * mutates its input; a file with no break passes as it is, its lines its git lines.
+ *
+ * For a file with one: its text with every break turned into an LF, and its git line L starting on line `startOf[L]`
+ * of that text (prefix sums of the breaks, one pass). An added line the text holds at its line ({@link agreesWith}) is
+ * split into its pieces, numbered from there; one it does not hold (git read a conversion: a Latin-1 0x85 is NEL in
+ * git's text and U+FFFD on disk) is passed whole — split, its pieces would take the text's numbering, one of them a
+ * later git line's — and judged by itself, as the line's own reading judges it. Removed lines are split too, each
+ * piece keeping its line: a removed line's pieces carry the added pieces they equal (a classic-Mac file, one git line,
+ * edited around a directive it keeps).
+ *
+ * A reading ADDED to the line's own (`gitChanges.ts#runSuppressionCheck`), never in its place: so it is louder where
+ * the language's own line ends do not include the character (Go, a shell, a lone CR in YAML), and a piece that starts
+ * inside a string is read as code — a one-line string closes at its line's end (`"a<U+2028>// …"`, legal JavaScript
+ * since ES2019).
+ */
+export function inPieces(
+  files: readonly SuppressionFile[],
+): { files: SuppressionFile[]; lineOf: (file: SuppressionFile, line: number) => number } | null {
+  const holds = (l: DiffLine): boolean => PIECE_BREAK.test(l.text);
+  const split = (ls: readonly DiffLine[]): DiffLine[] => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text) => ({ line: l.line, text })));
+  const maps = new Map<SuppressionFile, (line: number) => number>();
+  const out = files.map((f): SuppressionFile => {
+    if (!(f.after !== null && PIECE_BREAK.test(f.after)) && !f.removed.some(holds) && !(f.removedOwn ?? []).some(holds)) return f;
+    const removed = { removed: split(f.removed), ...(f.removedOwn !== undefined ? { removedOwn: split(f.removedOwn) } : {}) };
+    // Its added lines are not judged (its text was not read, a deletion's say): its removed pieces count, as carries.
+    if (f.after === null) return { path: f.path, added: f.added, ...removed, after: null };
+    const gitLines = f.after.split(LF);
+    const startOf: number[] = [];
+    const gitOf: number[] = [];
+    for (let i = 0; i < gitLines.length; i += 1) {
+      const g = gitLines[i] ?? '';
+      // The CR a CRLF line ends with is no break: an LF follows it in the text, not in its git line.
+      const breaks = g.split(PIECE_BREAK).length - 1 - (i < gitLines.length - 1 && g.endsWith('\r') ? 1 : 0);
+      startOf.push(gitOf.length + 1);
+      for (let k = 0; k <= breaks; k += 1) gitOf.push(i + 1);
+    }
+    // A line past the text's end (it changed between the two reads) keeps its distance from the end.
+    const pieceLineOf = (line: number): number => startOf[line - 1] ?? gitOf.length + line - gitLines.length;
+    const raw = splitLines(withoutBom(f.after));
+    const added = f.added.flatMap((a): DiffLine[] =>
+      agreesWith(raw, a) ? addedTextOf(a).split(PIECE_BREAK).map((text, j) => ({ line: pieceLineOf(a.line) + j, text })) : [{ line: pieceLineOf(a.line), text: a.text }],
+    );
+    const p: SuppressionFile = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
+    maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
+    return p;
+  });
+  if (maps.size === 0) return null;
+  return { files: out, lineOf: (file, line) => maps.get(file)?.(line) ?? line };
 }
