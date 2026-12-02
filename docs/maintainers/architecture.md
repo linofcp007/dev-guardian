@@ -238,7 +238,7 @@ commands commit no such edit, and read there a developer's `--skip-worktree` loc
 with HEAD by their bytes; a driver is not run, decided per driver in git's order, when it has neither a `process` of
 the user's own nor, with no `process` set anywhere, a `clean` of the user's own:
 `platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that reads the working tree also reads the
-tracked files under a `working-tree-encoding`, whatever their bytes, `runners/git.ts#encodedTracked` through the one
+tracked files under a `working-tree-encoding`, whatever their bytes or index flags, `runners/git.ts#encodedTracked` through the one
 helper `gitleaksScan.ts#encodedBeyond` — every one the scan's change touches (a scope's, a range's, for the whole
 project the last commit's against its first parent: `lastCommitChanges`), at most 2,000 of the whole project's rest,
 past which, past the copy's size bounds and for one not on disk a note —,
