@@ -1837,8 +1837,8 @@ function parseBaselineUpdateArgs(argv) {
  * home directory (in any spelling — another case, an 8.3 short name, a link:
  * it compares canonical paths), and on Windows a network (UNC) path, refused
  * before any file-system call. This CLI's own copy of the root/home rule
- * compared the lexical path, so `--project C:\users\administrator` and
- * `--project C:\Users\ADMINI~1` both got past it (review 8, finding 15).
+ * compared the lexical path, so `--project C:\users\fixture-user` and
+ * `--project C:\Users\FIXTUR~1` both got past it (review 8, finding 15).
  *
  * Returns the path as the user spelled it, resolved — not the canonical one:
  * every step re-resolves it to the canonical spelling it keys rows by, and

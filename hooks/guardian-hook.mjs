@@ -935,7 +935,7 @@ function projectRootOf(cwd, projectDir) {
   // (review round 2): a stray `.guardian` there — this machine has one in
   // each — made every unmarked project below it take its configuration from
   // there. Compared as the filesystem spells them (8.3 names: %TEMP% is
-  // often `C:\Users\ADMINI~1\…`).
+  // often `C:\Users\FIXTUR~1\…`).
   // Resolved only for a directory that has a marker (3.4.0): each is a
   // `realpath` and an 8.3 lookup, and a walk from a deep cwd with no marker
   // above it paid them at every level.

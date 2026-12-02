@@ -158,7 +158,7 @@ describe('install-vet-path-forms', () => {
   });
 
   it('T-06 (g) isShortName accepts the 8.3 forms and refuses the rest', () => {
-    for (const name of ['PROJEC~1', 'projec~1', 'DG9686~1', 'ADMINI~1', 'HOOKSC~1.JSO', 'A~1']) expect(isShortName(name), name).toBe(true);
+    for (const name of ['PROJEC~1', 'projec~1', 'DG9686~1', 'FIXTUR~1', 'HOOKSC~1.JSO', 'A~1']) expect(isShortName(name), name).toBe(true);
     for (const name of ['PROJECT~', 'PROJEC~0', 'TOOLONGN~1', 'PROJ~1.ABCD', 'PROJ~1.', 'PRO JE~1', '~1', 'proj.']) expect(isShortName(name), name).toBe(false);
   });
 

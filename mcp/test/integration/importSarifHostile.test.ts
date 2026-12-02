@@ -176,7 +176,7 @@ describe('T-14 a log outside the project needs allow_outside_project (US-1.AC-14
   });
 
   // Review 10 (a 3.3.0 regression): the CLI resolves --file from its working
-  // directory, spelt through the temp dir's 8.3 alias (C:\Users\ADMINI~1\…) or
+  // directory, spelt through the temp dir's 8.3 alias (C:\Users\FIXTUR~1\…) or
   // macOS's /var symlink, while project_path resolves to the canonical path —
   // and a log inside the project was refused as outside it.
   const rawTmpdir = process.env['GUARDIAN_TEST_RAW_TMPDIR'];

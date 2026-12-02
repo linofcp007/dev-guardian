@@ -12,7 +12,7 @@
  *   `<project>\rules\team.yml`                 → `rules.r`
  *   `<project>\.guardian\rules\r.yml`          → `guardian.rules.r`
  *   `<project>\my rules.d\x.yml`               → `myrules.d.r`
- *   `C:\Users\ADMINI~1\…\cfg dir\v2.0.1\x.yml` → `C.Users.ADMINI1.….cfgdir.v2.0.1.r`
+ *   `C:\Users\FIXTUR~1\…\cfg dir\v2.0.1\x.yml` → `C.Users.FIXTUR1.….cfgdir.v2.0.1.r`
  *     (outside the working directory: the whole absolute path)
  *
  * The fingerprint and the identity (`fingerprint/findingIdentity.ts`) both
