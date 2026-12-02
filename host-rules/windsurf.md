@@ -19,9 +19,9 @@ Semgrep's registry mode sends metrics — pass `local_only: true` to avoid it.
   scan is complete. `severity_filter` on the result says how many were held back.
 - About to add a package? `vet_packages` BEFORE the install: the name exists, OSV malware and
   vulnerabilities, publish age, install scripts, typosquatting. `unknown` means a check could not run — never ok.
-- `create_fix_pr` defaults to a dry run (`apply: false`); it opens a pull request only with `apply: true`, after
-  the user agrees. It applies only fixes a scanner emitted — `deps_update_plan` bumps and Semgrep autofixes
-  (`fix_available`) — and `filtered` / `filtered_reason` say what it skipped and why.
+- `create_fix_pr` defaults to a dry run; on the user's yes, `local_branch: true` commits the verified fixes to
+  local branches (no push), `apply: true` opens pull requests. It applies only fixes a scanner emitted —
+  `deps_update_plan` bumps, Semgrep autofixes (`fix_available`); `filtered_reason` says what it skipped.
 - `scan_secrets` with `verify_live: true` sends each secret to its provider: ask the user first.
 - `audit_mcp_tools` STARTS the servers it audits: pass only the names the user gave.
 - `scan_dast` probes an app that is already running, after `map_attack_surface`; loopback only unless the user
@@ -65,7 +65,7 @@ Semgrep's registry mode sends metrics — pass `local_only: true` to avoid it.
   setup posture).
 - **History and reports** — full audit: `audit_executive` · `risk_score` · what is new: `diff_scans` ·
   regressions: `diff_scans` with `mode: "regression"` · `set_baseline` · order: `prioritize_findings`, noise:
-  its `view: "triage"` · how to fix X: `suggest_fix` (context; you write the patch) · scanner fixes as PRs:
+  its `view: "triage"` · how to fix X: `suggest_fix` (context; you write the patch) · scanner fixes:
   `create_fix_pr` · `report_export` · GitHub issues: `create_github_issues` · server health: `health_status`.
 - **CLI** — a one-screen summary: `node {{DEV_GUARDIAN_CLI}} status`; the same as an HTML page:
   `node {{DEV_GUARDIAN_CLI}} dashboard` (both read-only) · another AI host: `node {{DEV_GUARDIAN_CLI}} mcp-config <host>`.
