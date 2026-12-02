@@ -8,6 +8,161 @@ version bump.
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-02
+
+The follow-up round, shared with dev-spec-driven 1.44.0 (whose `/spec-finish` relays the new notes as notes, never as
+blockers). A security fix: a key in a file git stores re-encoded through a `working-tree-encoding` attribute was read
+by no secrets pass; it is now read from the working tree. The weakened-tests and suppressions steps read such a file as
+its bytes on the working tree, and read a file git is told not to look at (`--assume-unchanged`, `--skip-worktree`,
+`core.ignoreStat`) where it changed; the suppressions step ends a comment where `tsc` and Roslyn do, at a lone carriage
+return; a Trivy step that crashed says why. No tool, resource, skill or command is added: 50 tools, 18 resources, 13
+skills, 10 commands.
+
+### Upgrading from 3.19.0
+
+- **Files under a `working-tree-encoding` attribute are read from the working tree by the secrets passes.** In a
+  repository with such an attribute, a key in a tracked file under it that the history did not report is now reported
+  from the working tree (`working_tree`, located as a tracked file: rotate it) on every scan that reads it —
+  `--fail-on high` and `/guardian-release` block until it is rotated or accepted; a key the history reports there is
+  reported once, at its commit, as before. Under `--baseline-ref` the step that reads the changed files whole reports
+  such a key too, one a `.gitleaks.toml` commit allowlist accepts in the history included (`.gitleaksignore` still
+  applies first). A whole-project scan reads every such file its last commit changes and up to 2,000 of the others;
+  the ones past them, over the size bounds or not on disk are counted in a note of the working-tree pass's reason —
+  never a gap.
+- **What that read costs.** A legacy tree under a Latin-1 declaration pays the read, gitleaks' scan of it, and, for
+  each committed key there, a read of the key's value to report it once. Measured on such a tree (`*.java` under
+  `ISO-8859-1`, 4 KiB files, one import commit), a project scan against 3.19.0's: on Windows (git 2.56), 10,000 files,
+  8.6–12.0 s against 2.7–3.4 s with no committed key and 12.6–16.9 s against 3.1–3.4 s with 20; 20,000 files with 20
+  keys, 16.2–17.1 s against 4.6–5.1 s; on Linux (Debian 12, git 2.39.5), 10,000 files, 2.7–3.1 s against 1.5–2.0 s
+  with no key and 4.6–5.0 s against 1.7–2.0 s with 20. A commit that changes more than 2,000 such files reads all of
+  them on its scans.
+- **What that read leaves out (stated limits).** A key such a file held in a commit and no longer holds (the file is
+  named while it is still there); a `review_pr` whose head is not the checked-out tree; a whole-project scan's files
+  past the 2,000 that its last commit does not change (a repository's first commit, or a shallow clone's, has no
+  parent: there every such file is one of those); the files over the size bounds or not on disk (each note counts
+  them); gitleaks' own pre-commit hook, which reads the staged text git stores (a comment in
+  `configs/pre-commit/pre-commit-config.yaml` says so); and a clone that lacks the declaration (a local
+  `info/attributes`), which holds the stored text. A file the index no longer holds under the attribute — renamed to a
+  name it does not cover, or out of the index and kept on disk — is read as any uncommitted file is: its finding says
+  the key is in no commit although HEAD holds it, and an ignored one is read by no pass.
+- **A changed test or source file under such an attribute is read as its bytes too, by the weakened-tests and
+  suppressions steps on the working tree.** Every non-ASCII line of a changed Latin-1 file reads as added (a skip or a
+  directive already on one is reported), and a file that an earlier change stored as another text reads every line as
+  added on its next change (an `it.skip` already there is reported); one over 2 MiB is a note in both steps. On the
+  index and commit targets both steps read what git stores, as in 3.19.0 (a stated limit): where that is another text
+  than the file's bytes, a test file can read as "assertions dropped to 0" (medium), or as nothing.
+- **A test or source file of yours under `--skip-worktree` / `--assume-unchanged` is read by the weakened-tests and
+  suppressions steps.** Where its bytes are not what the index holds, an `it.only` or a bare directive in it is now
+  reported on the working tree (`scan --diff-base`, dev-spec-driven's finish gate, `review_pr` with head checked out),
+  and a staged scope's `staged-content` gap names a staged file such a flag hides. A `core.ignoreStat` repository with
+  more than 500 test files gets a note on every scan (exit 0) — the weakened-tests step's, in `coverage_notes` — until
+  `core.ignoreStat` is unset and the flags cleared (`git config core.ignoreStat false`, then `git update-index
+  --no-assume-unchanged` on the files: under `core.ignoreStat` git flags every file again at its next add, commit or
+  checkout); a change in a flagged file past the first 500 is not read until then. The secrets passes still read a
+  flagged file as git shows it (but a file under a `working-tree-encoding` attribute, read from the working tree
+  whatever its flag: above): a key in a `--skip-worktree` local config is read as git shows it, as an ignored `.env`
+  is — git's `add`, `add -A` and `commit -a` commit no such edit.
+- **The suppressions step ends a comment at a lone carriage return, U+2028, U+2029 or NEL** (Fixed, below), as the
+  weakened-tests step has since 3.19.0: a directive after one is reported — louder where the language's own line ends
+  do not include the character (a Go `//nolint` after a lone CR) —, and a reason comment holding such a character reads
+  as two lines, so the directive under it can read as bare: a U+2028 pasted into a Python comment, or a Latin-1 `…`
+  (byte 0x85) under an `ISO-8859-1` `working-tree-encoding`, which git's text holds as NEL (a staged or committed scan
+  only: the working tree reads the byte as U+FFFD). At `--fail-on medium` a bare one blocks. A CRLF file reads as
+  before.
+
+### Changed
+
+- **The passes' git calls.** The secrets passes: one `git ls-files` a scan that reads the working tree (git's own
+  attribute lookup: every attributes file, `info/attributes` and macros included; a scope that can read no file makes
+  none), a review's range diff only when such a file is listed, the last commit's files only when a whole-project scan
+  reaches the 2,000 bound, and, in the CI gate's full-content step, one more listing a run only when it has a finding
+  to judge. The weakened-tests and suppressions steps on the working tree: one `git ls-files -v -s` each (the index
+  alone: no filter runs, nothing is written; with no flag set nothing more is read), and one `git check-attr` per 100
+  flagged files that differ from their blob and that git does not list; a sparse checkout's absent files cost one
+  directory lookup per absent directory. The suppressions step reads a changed `working-tree-encoding` file's base
+  with one `git show`. The staged scope: one `git ls-files -v -s` more, which reads the staged flagged files only. On
+  a `core.ignoreStat` tree of 10,000 files, where a step reads 500 flagged files, that is about +0.7 s a step on
+  Windows and +0.07 s on Linux.
+- (maintainers) git's blob id and its CRLF rule have one home, `mcp/src/platform/gitBlob.ts` (`storedAs`, used by the
+  `ident` reading and the index-flag reading), and `runners/git.ts#parseStageEntry` is the one reader of `git ls-files
+  -s` lines (the secrets pass's listing, the `ident` lookup, the flags listing). The async timing rows
+  (`expectLinearAsync`) are timed in the process's CPU, not the wall clock, so another process's load does not move
+  them.
+
+### Fixed
+
+- **Security: a key in a file git stores re-encoded through a `working-tree-encoding` attribute was read by no secrets
+  pass; it is now read from the working tree.** What git stores of such a file — all that a reading of the history
+  sees — can be another text than the one a checkout writes back, and the scan said `ok`. Every secrets pass that reads
+  the working tree now also reads from it the tracked files under such an attribute (git's own attribute lookup): the
+  whole project's for `scan_secrets` with no scope, `security_scan_full`, the CI gate, `scan_wordpress` and
+  `init_project`; the ones the range changes for `review_pr` when its head is checked out; the ones a scope covers
+  (`scope.diff.base`, `scope.since`; `paths`, staged and every uncommitted change already read their files there). A
+  range or a review reads such a file whole, so a key it held before the range is reported too. Under `--baseline-ref`
+  no line of such a file is taken as read in a commit's hunk, so the step that reads the changed files whole reports a
+  key there. A key the history pass also reports in such a file (the same rule, file and secret) is reported once, at
+  its commit; any other one found there says the file is tracked and asks to rotate the key ("tracked" as git means
+  it, in the index: a file just staged under the attribute says it too). The working-tree pass's reason names the
+  files read.
+  - The bounds are notes, never a gap. Every such file the scan's change touches is read, however many — a review's, a
+    scope's, and for a whole-project scan the ones its last commit changes against its first parent (a merge or a
+    squashed pull request: all of its files); of a whole-project scan's others at most 2,000 are read, and past them a
+    note says how many were not and that a key in them is read by no pass. None over the pass's 25 MB size limit or
+    past its 512 MB total is read, nor one not on disk (deleted, outside a sparse checkout, a link): a note counts each.
+    What the read leaves out: Upgrading, above.
+- **The weakened-tests and suppressions steps read a `working-tree-encoding` file as its bytes too, on the working
+  tree.** What git stores and diffs of such a file — the declaration in the change's `.gitattributes`,
+  `$GIT_DIR/info/attributes`, or the base's — can be another text than what a checkout runs, so a `.only`, an
+  `it.skip`, an `[Ignore]` or an added suppression in it was read by neither step on the working tree (CI's
+  `scan --diff-base` included). Older than 3.19.0.
+  - Louder only: the bytes add to the lines read, never to the assertion count, and a marker or a directive both texts
+    of one line hold is reported once. In the suppressions step such a file's bytes add lines only: a line only they
+    remove carries no added directive (under a stateful label such as ISO-2022-JP or UTF-7, git's text of a line can
+    hold a directive its bytes do not).
+  - Such a file over 2 MiB is not read as its bytes: a note in both steps, as their other 2 MiB bound.
+- **A file git is told not to look at — `git update-index --assume-unchanged` or `--skip-worktree`, or every file
+  under `core.ignoreStat` — is read where it changed, by the weakened-tests and suppressions steps.** On the working
+  tree (`scan --diff-base`, `review_pr` with head checked out, a diff-scoped `scan_sast`) both steps read git's diff,
+  which takes such a file as the index's copy: the flag hid an `it.only`, an `it.skip` or an added directive in it from
+  both steps — and from `git status` — while the test runner and the linter read the disk. Each step now lists the
+  index's flagged files (one `git ls-files -v -s`) and reads the ones on disk whose bytes are not the blob the index
+  holds, compared in dev-guardian itself (a checkout's CRLF line ends and git's own `$Id$` are no change). A flagged
+  file git converts on its way in (`filter`, Git LFS, `working-tree-encoding`: never its blob) is read as git shows it,
+  and a sparse checkout's files, absent from disk, are not read.
+  - At most 500 such files a step: past that the step's reason — and `scan --diff-base`'s `coverage_notes`, human and
+    JSON — says how many were not read and how to clear their flags (`git config core.ignoreStat false` first where it
+    is set: under it git flags every file again at its next add, commit or checkout) — a note, never a gap (exit 0):
+    `core.ignoreStat` flags every file, and a gap would gate every scan of such a repository. The gate's remedy for the
+    note says it is not gating: review those files' changes by hand, or clear their flags.
+  - git failing to list the flags, or to read those files' attributes, is a gap in the weakened-tests step (exit 2)
+    and a note in the suppressions step; every other reading of the step is still made.
+- **A staged scope names a staged file whose disk copy an index flag hides.** `scope: { diff: { staged: true } }`
+  says which staged files are not scanned as staged (the `staged-content` gap); a staged file whose disk copy differs
+  from it while a flag hides that from git was missing from that list, so the scan read the disk copy and the gap said
+  nothing. Only the staged files are read for it; a staged file git converts on its way in (`filter`, Git LFS,
+  `working-tree-encoding`) is read as git shows it, and one over 25 MiB is not compared with its staged copy (the
+  scan's warning counts it — never the gap: under `core.ignoreStat` every staged file is flagged). The gap's way out
+  for such a file is to clear its flag first, then `git add` it.
+- **A renamed file under `ident` or a `filter`, edited on the working tree, no longer has the suppressions it already
+  held reported as added.** The suppressions step read such a file's bytes against its new path, absent from the base,
+  so every directive it kept read as new (a bare `/* eslint-disable */` a medium). It is read against its old path, as
+  git's rename says — and so is a renamed file an index flag hides.
+- **A suppression after a lone carriage return in its comment is reported** (`guardian-suppressions`).
+  `// x<CR>// @ts-expect-error`, `// x<CR>/* eslint-disable */` and C#'s `// x<CR>#pragma warning disable` were read
+  as one comment, while `tsc` and Roslyn end the comment at the CR and obey the directive (measured: tsc 5.9.3, .NET
+  10). Each piece after a lone CR (one no LF follows), U+2028, U+2029 or NEL is now also read as a line of its own — as
+  the weakened-tests step has done since 3.19.0 —, a reading added to the line's own, never in its place: what the
+  line's own reading reports is still reported, each directive once, at its git line, and the step's reason counts it
+  once (a directive such a line keeps and a new one of the same text in another file are one finding, which can name
+  the kept one, as in 3.19.0). A piece that starts inside a string is read as code (a U+2028 in a JavaScript string,
+  legal since ES2019). The louder shapes: Upgrading, above.
+- **A Trivy step that crashed said only `failed (exit 2)`.** Trivy 0.74.0 and the pinned 0.76.2 panic on a Kubernetes
+  or CloudFormation YAML file that holds a lone carriage return above a flagged line: no report, so `trivy-config` is a
+  `scanner_failed` gap and none of the project's IaC findings are there. The reason now quotes Trivy's own cause in the
+  order FATAL, then Go's crash header (`panic: runtime error: index out of range …`, its first line only — a panic
+  value's later lines can quote the scanned file), then the first ERROR — offline too, where 0.76.2 logs the checks
+  download's ERROR before it panics. Fix that file's line endings (a CRLF or LF file is read).
+
 ## [3.19.0] - 2026-11-29
 
 The garden round, shared with dev-spec-driven 1.43.0 (whose `/spec-garden` runs dev-guardian's checkup, local by
