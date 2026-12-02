@@ -75,6 +75,7 @@ import { SEVERITY_ORDER, type Finding, type RepoSuppression, type ScanCoverage, 
 import { computeCoverage } from '../tools/scanCoverage.js';
 import { FIXPOINT_TIMEOUT_TYPE } from '../runners/semgrepReport.js';
 import { PATH_TOO_LONG_TYPE } from '../runners/semgrepCoverageGaps.js';
+import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 import { SEMGREP_TOOL_NAME } from '../runners/scannerParsers/semgrep.js';
 import { newFindings } from './baseline.js';
@@ -655,6 +656,10 @@ export function remedyFor(kind: GapKind, tool: string, detail: string, cause?: G
       if (/^baseline: /.test(detail)) return 'Regenerate .guardian/baseline.json with a dev-guardian that reads its entries, or fix the entries by hand.';
       if (tool === SUPPRESSIONS_TOOL) {
         return 'Nothing to do for the gate (not gating): the suppressions the note counts were not read — review the new suppressions in those files by hand.';
+      }
+      // The weakened-tests step's flags note (`testintegrity/gitChanges.ts#flagsUnreadNote`), as the suppressions one's.
+      if (tool === TEST_INTEGRITY_TOOL && /were not read: clear the flags/.test(detail)) {
+        return 'Nothing to do for the gate (not gating): the test files the note counts were not read — review their changes by hand, or clear their flags (the note says how).';
       }
       if (/\.guardian\/'s generated output/.test(detail)) {
         return "Stop tracking the named files (`git rm --cached <file>`) and move any code they hold out of .guardian/ — dev-guardian's reports, database and dashboard are never committed, and no scan reads them.";

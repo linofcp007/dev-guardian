@@ -13,7 +13,7 @@ import {
 } from '../../../src/pkgvet/hookDecision.js';
 import { parseInstallCommands } from '../../../src/pkgvet/parseCommand.js';
 import { HOOK_BUDGET_MS } from '../../../src/pkgvet/vet.js';
-import { hangBound, MIN_CHUNK_MS } from '../../helpers/timing.js';
+import { expectLinearAsync, hangBound, MIN_CHUNK_MS } from '../../helpers/timing.js';
 
 const NOW = Date.parse('2026-09-25T12:00:00Z');
 const OSV = 'https://api.osv.dev/v1/querybatch';
@@ -2404,17 +2404,6 @@ describe('install-vet-lockfile-pins', () => {
 
   // ── US-1.AC-12 / US-1.AC-24: the decision's own work on a hostile lockfile is linear, and the hook is not held past its deadline
 
-  /** The cost of the cheapest of `runs` calls, in ms. */
-  async function cheapest(runs: number, run: () => Promise<unknown>): Promise<number> {
-    let best = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < runs; i += 1) {
-      const t0 = performance.now();
-      await run();
-      best = Math.min(best, performance.now() - t0);
-    }
-    return best;
-  }
-
   /** `n` entries, each fetched from a host of its own — and, with `scoped`, named in a scope of its own. */
   function distinctHosts(n: number, scoped: boolean): string {
     const packages: Record<string, unknown> = { '': { name: 'fixture-app', version: '1.0.0', dependencies: { ms: '^2.1.3' } } };
@@ -2431,16 +2420,27 @@ describe('install-vet-lockfile-pins', () => {
   ] as const)(
     'T-23 (US-1.AC-12, US-1.AC-24) %s: the decision costs linear time in the entries — eight times the entries, well under 64 times the time',
     async (_what, scoped, small) => {
-      pkgJson({ ms: '^2.1.3' });
-      const decide = async (): Promise<unknown> => decideInstallCommand('npm ci', at(osvAnswering(() => [])));
-      put('package-lock.json', distinctHosts(small, scoped));
-      const base = await cheapest(2, decide);
-      put('package-lock.json', distinctHosts(small * 8, scoped));
-      const large = await cheapest(1, decide);
-      // Linear reads about 8, quadratic about 64: the geometric middle is 22.6.
-      expect(large / base, `${String(small * 8)} entries cost ${large.toFixed(0)} ms against ${base.toFixed(0)} ms for ${String(small)}`).toBeLessThan(22.6);
-      // And inside the hook's deadline, so that it is never killed (a killed hook fails open).
-      if (!scoped) expect(large).toBeLessThan(hangBound(4000));
+      // 3.20.0: the alternated-chunk comparison (test/helpers/timing.ts, awaited), as T-08's — the cheapest-of-2 / one
+      // call form had T-08's weakness under load. One project folder per size, written BEFORE the comparison: `decide`
+      // only decides (a lockfile written inside every timed chunk measured the write: +50 % on the small side). ~13 s a
+      // row idle.
+      const dirs = new Map<number, string>();
+      for (const n of [small, small * 8]) {
+        const dir = join(project, `entries-${String(n)}`);
+        mkdirSync(dir);
+        pkgJson({ ms: '^2.1.3' }, dir);
+        put('package-lock.json', distinctHosts(n, scoped), dir);
+        dirs.set(n, dir);
+      }
+      const decide = async (n: number): Promise<unknown> => {
+        const dir = dirs.get(n) ?? project;
+        return decideInstallCommand('npm ci', at(osvAnswering(() => []), { cwd: dir, projectDir: dir }));
+      };
+      // Linear reads about 8, quadratic about 64: the geometric middle is 22.6 (in CPU time: another process's load
+      // does not move it).
+      const { largeWall } = await expectLinearAsync(`T-23 ${_what}`, decide, small);
+      // And inside the hook's deadline, so that it is never killed (a killed hook fails open): the deadline is wall time.
+      if (!scoped) expect(largeWall).toBeLessThan(hangBound(4000));
     },
     300_000,
   );
@@ -5798,17 +5798,12 @@ describe('install-vet-python-tool-forms', () => {
 
     // ── T-08: protection — the decision's own cost, with `-r` files read once per command, is linear in the line
 
-    /** The cost of the cheapest of `runs` calls, in ms. */
-    async function cheapest(runs: number, run: () => Promise<unknown>): Promise<number> {
-      let best = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < runs; i += 1) {
-        const t0 = performance.now();
-        await run();
-        best = Math.min(best, performance.now() - t0);
-      }
-      return best;
-    }
-
+    // 3.20.0: the alternated-chunk comparison (test/helpers/timing.ts, awaited): chunks of one 800-line call against
+    // ~8 calls of 100, alternated, each side's cheapest, measured again while over the bound — in this process's CPU
+    // time (review 1, R1-DGX-02): timed on the wall clock under three parallel suites one reading was 29.6 against 22.6
+    // (an 800-line call 1.4-8.5 s against ~0.7 s idle), its cheapest-of-2 / one call form 21.7 and 62.3. Cost: ~7 s a row
+    // idle (the paired form ~0.7 s). Its reach is the row's, as before: a quadratic part is seen once it costs about
+    // 1.4x the linear work at 800 lines (a smaller one passes, as it did).
     it.each([
       ['pip install -r a.txt;', 'pip install -r a.txt;'],
       ['pip download -r a.txt;', 'pip download -r a.txt;'],
@@ -5816,11 +5811,8 @@ describe('install-vet-python-tool-forms', () => {
       'T-08 the decision of `%s` repeated costs linear time: eight times the lines, well under 22.6 times the time',
       async (_label, line) => {
         writeFileSync(join(project, 'a.txt'), `${P}\n`);
-        const run = (n: number) => async (): Promise<unknown> => decide(line.repeat(n), registry({ exists: [P] }));
-        const base = await cheapest(2, run(100));
-        const large = await cheapest(1, run(800));
         // Linear reads about 8, quadratic about 64: the geometric middle is 22.6.
-        expect(large / base, `800 lines cost ${large.toFixed(0)} ms against ${base.toFixed(0)} ms for 100`).toBeLessThan(22.6);
+        await expectLinearAsync(`T-08 ${_label}`, (n) => decide(line.repeat(n), registry({ exists: [P] })), 100);
       },
       300_000,
     );

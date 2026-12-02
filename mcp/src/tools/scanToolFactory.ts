@@ -649,6 +649,15 @@ function scopeWarnings(scopeMeta: unknown): string[] {
   if (ignored > 0) {
     warnings.push(`${ignored} file(s) in the scope are excluded by ${GUARDIAN_IGNORE_FILE} and were not scanned.`);
   }
+  // 3.20.0: a staged file an index flag hides, over the read bound, was not compared with its staged copy.
+  const notCompared = typeof block['staged_not_compared'] === 'number' ? block['staged_not_compared'] : 0;
+  if (notCompared > 0) {
+    warnings.push(
+      `${notCompared} staged file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, ` +
+        'core.ignoreStat) are over 25 MiB and were not compared with their staged copy: a change made to them since git ' +
+        'add is not named in the staged-content gap.',
+    );
+  }
   return warnings;
 }
 
@@ -662,7 +671,9 @@ function stagedContentGap(notAsStaged: readonly string[]): ToolRun | null {
     reason:
       `${notAsStaged.length} staged file(s) changed again in the working tree since git add (${named}): the scanners ` +
       'read the working tree, not the staged content the commit carries — stage or stash the rest ' +
-      '(git stash --keep-index) and re-scan',
+      '(git stash --keep-index) and re-scan; for one git is told to assume unchanged or to skip, clear the flag first ' +
+      '(git update-index --no-assume-unchanged / --no-skip-worktree <file>, and git config core.ignoreStat false where it ' +
+      'is set), then git add it',
   };
 }
 

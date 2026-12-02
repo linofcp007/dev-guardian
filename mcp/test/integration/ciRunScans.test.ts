@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateGate } from '../../src/ci/gate.js';
+import { renderHuman, renderJson } from '../../src/ci/report.js';
 import { runScans, SCAN_SEQUENCE } from '../../src/ci/runScans.js';
 import { CI_EXIT } from '../../src/ci/types.js';
 import { resolveProjectPath } from '../../src/platform/projectPath.js';
@@ -36,6 +37,7 @@ import {
   REPORTED,
   rowOf,
 } from '../helpers/ignoredChange.js';
+import { inIsolatedRepo } from '../helpers/attributeRepos.js';
 import { suppressionCase } from '../helpers/suppressionCases.js';
 import { makeTempDir, cleanupTempDirs } from '../helpers/tempDir.js';
 
@@ -284,6 +286,32 @@ describe('runScans', () => {
     expect(of('scan_dast')?.partial_parses).toEqual({ 'guardian-dast:partial-surface': [pp('wp/a.php')] });
     expect(of('license_compatibility')?.partial_parses).toBeUndefined();
     expect(of('detect_stack')?.partial_parses).toBeUndefined();
+  });
+
+  // 3.20.0, fix round 3 (R3-SEC-05): a run's own notes (`ToolRun.notes` — the secrets working-tree pass's files under a
+  // working-tree-encoding past its size bounds or not on disk) are its step's notes, prefixed with the run's name: the
+  // verdict's coverage_notes and the human report's "notes (not gating):". No CLI output prints a run's reason. A
+  // failed run's are not copied: its gap's line holds its reason already.
+  it("carries each run's own notes into its step's notes, prefixed with the run's name — never a failed run's, never gating", async () => {
+    const NOTE = '1 tracked file(s) under a working-tree-encoding attribute not read from the working tree: not on disk';
+    mockTool('security_scan_full', async () =>
+      ok({
+        tools_run: [
+          { name: 'gitleaks', status: 'ok', reason: 'history: 2 commit(s) scanned' },
+          { name: 'gitleaks-working-tree', status: 'ok', reason: `working tree: 1 file(s) scanned; ${NOTE}`, notes: [NOTE] },
+          { name: 'other-pass', status: 'failed', reason: `it failed; another note`, notes: ['another note'] },
+        ],
+        missing_tools: [],
+      }),
+    );
+    const { steps } = await runScans({ projectPath: makeProjectDir() });
+    const step = steps.find((s) => s.tool === 'security_scan_full');
+    expect(step?.notes).toEqual([`gitleaks-working-tree: ${NOTE}`]);
+    expect(steps.find((s) => s.tool === 'detect_stack')?.notes).toBeUndefined();
+    const v = evaluateGate({ findings: [], baseline: null, failOn: 'high', steps, droppedBaselineEntries: 0 });
+    expect(v.coverageNotes).toEqual([`gitleaks-working-tree: ${NOTE}`]);
+    expect((JSON.parse(renderJson(v)) as { coverage_notes: string[] }).coverage_notes).toEqual([`gitleaks-working-tree: ${NOTE}`]);
+    expect(renderHuman(v)).toContain(`notes (not gating):\n  - gitleaks-working-tree: ${NOTE}`);
   });
 
   // A file whose taint analysis timed out travels to the gate with its own
@@ -694,6 +722,8 @@ describe('runScans', () => {
     const result = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
     const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
     expect(step).toMatchObject({ ran: true, missing_tools: [] });
+    // No flagged file past the bound: no notes key (3.20.0 — the step's notes are its flags note alone).
+    expect(step?.notes).toBeUndefined();
     expect(step?.tools_run[0]).toMatchObject({ name: 'guardian-test-integrity', status: 'ok' });
     const weakened = result.findings.filter((f) => f.tool === 'guardian-test-integrity');
     expect(weakened.map((f) => `${f.rule_id} ${f.file_path}:${f.line_start} ${f.severity}`).sort()).toEqual([
@@ -762,6 +792,29 @@ describe('runScans', () => {
     expect(verdict.coverageGaps).toEqual([]);
     expect(verdict.exitCode).toBe(CI_EXIT.PASS);
   });
+
+  // Review 1 of 3.20.0, R1-DGMX-01: past its 500-file bound the weakened-tests step said how many flagged test files it
+  // did not read in its reason alone, which no CLI output prints (the suppressions step's notes are coverage_notes): a
+  // .only in the 501st went unread with no word, in the human report and the JSON alike. The note is one of the step's
+  // notes now — the verdict JSON's coverage_notes —, never a gap (exit 0).
+  it('with diffBase: 501 flagged test files, a .only in the one past the bound — the weakened-tests note is in the JSON coverage_notes, exit 0', async () => {
+    const result = await inIsolatedRepo(async (row) => {
+      const names = Array.from({ length: 501 }, (_, i) => `legacy/t${String(i).padStart(4, '0')}.test.ts`);
+      for (const n of names) row.put(n, "it('a', () => { expect(1).toBe(1); });\n");
+      row.branch();
+      for (let i = 0; i < names.length; i += 200) row.sh('update-index', '--assume-unchanged', '--', ...names.slice(i, i + 200));
+      row.put(names[500] ?? '', "it.only('a', () => { expect(1).toBe(1); });\n");
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'main', commit: row.sh('rev-parse', 'main'), prefix: '' } });
+    });
+    const note =
+      'guardian-test-integrity: 1 more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first 500 were not read: clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)';
+    const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
+    expect(step).toMatchObject({ ran: true, missing_tools: [], notes: [note] });
+    expect(result.findings.filter((f) => f.tool === 'guardian-test-integrity')).toEqual([]);
+    const verdict = evaluateGate({ findings: result.findings, baseline: null, failOn: 'high', steps: result.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+  }, 180_000);
 
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions step skips what the
   // project's .guardianignore lists, as review_pr's and a diff-scoped scan_sast's pass do (reviewPr.test.ts holds

@@ -14,7 +14,7 @@
  */
 
 import { describe, it, vi } from 'vitest';
-import { detectSuppressions, mayHoldSuppression, SUPPRESSION_ROWS } from '../../../src/testintegrity/suppressions.js';
+import { detectSuppressions, inPieces, mayHoldSuppression, SUPPRESSION_ROWS } from '../../../src/testintegrity/suppressions.js';
 import { SUPPRESSION_CASES as CASES } from '../../helpers/suppressionCases.js';
 import { expectLinear } from '../../helpers/timing.js';
 
@@ -50,5 +50,23 @@ describe('the suppressions pass is linear in its input, row by row', () => {
       detectSuppressions([{ path, added: lines.map((text, i) => ({ line: i + 1, text })), removed: [], after: lines.join('\n') }]);
     };
     expectLinear(`suppressions row ${id}`, run, 16 * 1024);
+  });
+});
+
+// 3.20.0: the pieces reading (`inPieces`, then its own detectSuppressions) is linear too — a file of n lines, each with
+// three lone CRs and a directive, so every line is split and every piece numbered and mapped back: a prefix sum or a
+// line map recomputed per line would read quadratic. The cost is CPU, so the shape helper, not a count.
+describe('the pieces reading is linear in its input', () => {
+  it('inPieces and both readings over lines holding lone CRs', () => {
+    const { line } = directiveOf('ts-ignore');
+    const CR = String.fromCharCode(0x0d);
+    const run = (size: number): void => {
+      const text = Array.from({ length: size }, (_, i) => `x${String(i)}();${CR}// a${CR}${line}${CR}y();`).join('\n');
+      const files = [{ path: 'src/a.ts', added: text.split('\n').map((t, i) => ({ line: i + 1, text: t })), removed: [], after: text }];
+      detectSuppressions(files);
+      const p = inPieces(files);
+      if (p !== null) detectSuppressions(p.files, { lineOf: p.lineOf });
+    };
+    expectLinear('the pieces reading', run, 1024);
   });
 });

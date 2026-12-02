@@ -48,11 +48,13 @@ vi.mock('../../src/tools/scanHelpers.js', async () => {
 // test) drives runGitleaksScan, which reads repository state through
 // git.js. Mocked here rather than run against a real repo: `repoState` and
 // `uncommittedFiles` are swapped for controllable fakes, everything else
-// (log_opts helpers, etc.) passes through unchanged.
+// (log_opts helpers, etc.) passes through unchanged — but the working-tree
+// pass's other listing (3.20.0: the tracked files under a working-tree-encoding), which asks
+// git of the faked repository: none (the project is no repository at all).
 vi.mock('../../src/runners/git.js', async () => {
   const actual =
     await vi.importActual<typeof import('../../src/runners/git.js')>('../../src/runners/git.js');
-  return { ...actual, repoState: vi.fn(), uncommittedFiles: vi.fn() };
+  return { ...actual, repoState: vi.fn(), uncommittedFiles: vi.fn(), encodedTracked: vi.fn(async () => []) };
 });
 
 import { runProcess } from '../../src/runners/processRunner.js';

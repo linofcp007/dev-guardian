@@ -56,6 +56,11 @@
  * when given — before its bounds, as `review_pr`'s and a diff-scoped
  * `scan_sast`'s pass do (3.17.0). The weakened-tests step reads every path,
  * as it always has: a focused test in a path the file lists still blocks.
+ *
+ * A run's own notes (`ToolRun.notes`: what the secrets working-tree pass left
+ * unread past a bound that is no gap — a file under a `working-tree-encoding`
+ * over the copy's size bounds, or not on disk) are its step's `notes` too,
+ * each prefixed with the run's name (3.20.0, fix round 3).
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -83,7 +88,7 @@ import { readInHistoryHunks } from './historyHunks.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
-import { rememberSecretValues, secretValueOf } from './secretValues.js';
+import { rememberSecretValues, secretValueFormsOf } from './secretValues.js';
 import type { PartialParseRef, RulesSource, ScanStepResult } from './types.js';
 
 // Side-effect registration of every tool — populates TOOLS. See
@@ -251,9 +256,10 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         reportDirs: reportDirsOf(storage, opts.projectPath),
       });
       const kept = withoutRepeats(all, new Set(wholeFiles));
-      // A one-line secret the history pass read in a hunk was judged there.
+      // A one-line secret the history pass read in a hunk was judged there (a declared file's: its hunk held the secret,
+      // cut where the step's report locates it).
       const oneLine = kept.filter((f) => wholeFiles.includes(f) && (f.line_end ?? 0) <= (f.line_start ?? 0));
-      const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine);
+      const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine, { reportDirs: reportDirsOf(storage, opts.projectPath) });
       return { findings: kept.filter((f) => !judged.has(f)), steps, rulesSource, scanSettings };
     } finally {
       try {
@@ -275,6 +281,9 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
  * {@link TEST_INTEGRITY_STEP} over the change since `ref` — null when the
  * change touches no test file (nothing to record, as for a scanner that does
  * not apply). A change git cannot read is a step that ran and failed: a gap.
+ * The flagged test files it left unread past its bound are one of its `notes`
+ * (the verdict's `coverage_notes`, as the suppressions step's): no CLI output
+ * prints a step's reason (3.20.0).
  */
 async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
   const result = await runTestIntegrityCheck(projectPath, {
@@ -283,8 +292,15 @@ async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise
     label: ref.ref,
   });
   if (result === null) return null;
+  const notes = result.notes ?? [];
   return {
-    step: { tool: TEST_INTEGRITY_STEP, ran: true, tools_run: [result.toolRun], missing_tools: result.missing },
+    step: {
+      tool: TEST_INTEGRITY_STEP,
+      ran: true,
+      tools_run: [result.toolRun],
+      missing_tools: result.missing,
+      ...(notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}),
+    },
     findings: result.findings,
   };
 }
@@ -388,12 +404,16 @@ async function runStep(
     const tools_run = toToolRunArray(result.tools_run);
     const missing_tools = toStringArray(result.missing_tools);
     const partial_parses = partialParsesOf(name, result, tools_run, missing_tools);
+    // A run's own notes (`ToolRun.notes`, the secrets working-tree pass's bounds): the verdict's `coverage_notes`, as
+    // the weakened-tests step's — no CLI output prints a run's reason (fix round 3 of 3.20.0).
+    const notes = tools_run.flatMap((run) => (run.status === 'failed' ? [] : (run.notes ?? []).map((n) => `${run.name}: ${n}`)));
     return {
       tool: name,
       ran: true,
       tools_run,
       missing_tools,
       ...(partial_parses !== null ? { partial_parses } : {}),
+      ...(notes.length > 0 ? { notes } : {}),
     };
   } catch (e) {
     return refusedStep(name, e instanceof Error ? e.message : String(e));
@@ -543,7 +563,8 @@ function collectFindings(storage: Storage, projectPath: string): Finding[] {
  * entries, a `.gitleaks.toml` allowlist of commits), and taken from here as
  * well an accepted key came back as new whenever its file changed; so `runScans`
  * keeps it only when its line was read in no hunk (`ci/historyHunks.ts`: a
- * merge's own change, a file git reads as binary).
+ * merge's own change, a file git reads as binary, a file under a
+ * `working-tree-encoding` whose hunk did not hold the secret).
  */
 function fullContentFindings(storage: Storage, projectPath: string): Finding[] {
   const project = scannedProject(projectPath);
@@ -560,19 +581,14 @@ function fullContentFindings(storage: Storage, projectPath: string): Finding[] {
  * another pass already reported in that file — same rule, same value: a key
  * a pull request committed whole is in its history too, and was listed
  * twice. One whose value was not read is kept (strict: never a silent drop).
+ * Every form of a value is compared (`ci/secretValues.ts#secretValueFormsOf`:
+ * the gate's, and the one gitleaks counted — a CRLF line end, a Latin-1
+ * line): one shared is one secret, so nothing 3.19.0 left out is kept.
  */
 function withoutRepeats(findings: readonly Finding[], wholeFiles: ReadonlySet<Finding>): Finding[] {
-  const seen = new Set<string>();
-  for (const f of findings) {
-    const value = secretValueOf(f);
-    if (wholeFiles.has(f) || value === undefined) continue;
-    seen.add(JSON.stringify([f.rule_id ?? '', f.file_path ?? '', value]));
-  }
-  return findings.filter((f) => {
-    if (!wholeFiles.has(f)) return true;
-    const value = secretValueOf(f);
-    return value === undefined || !seen.has(JSON.stringify([f.rule_id ?? '', f.file_path ?? '', value]));
-  });
+  const keys = (f: Finding): string[] => secretValueFormsOf(f).map((value) => JSON.stringify([f.rule_id ?? '', f.file_path ?? '', value]));
+  const seen = new Set(findings.filter((f) => !wholeFiles.has(f)).flatMap(keys));
+  return findings.filter((f) => !wholeFiles.has(f) || !keys(f).some((k) => seen.has(k)));
 }
 
 /** The report directories of this run's scans of the project (the gitleaks reports among them, the scoped pass's too). */

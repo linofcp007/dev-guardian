@@ -166,11 +166,19 @@ the bytes remove in `removedOwn`; an `ident` file git shows unchanged although i
 span: not even listed) is found by `ls-files -s ':(attr:ident)'`, git's own lookup with the id git stores, at most
 500 read a run and a note past it — their own bound, never one of the pass's 500 changed files (an imported
 history's spans filled it: a false gap). Bytes that are the stored blob up to a checkout's own changes (git's smudge
-of `$Id$`, CRLF line ends) are no edit (`storedAs`, the blob id hashed in JS: `hash-object --no-filters` cannot see
-through the checkout). `LOSSY_ATTRIBUTES` is its own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks
-whether a file is what git stores, where any conversion counts): `working-tree-encoding` is not in it — git's
-conversion of it loses nothing, and its bytes read besides only add misreads (a Latin-1 file's non-ASCII lines); the
-same `check-attr` asks for it, only to know that git's lines of such a file are the conversion's. Both passes decode a
+of `$Id$`, CRLF line ends) are no edit (`storedAs`, the blob id hashed in JS — `platform/gitBlob.ts`, git's blob id
+and the CRLF rule defined once: `hash-object --no-filters` cannot see through the checkout). `LOSSY_ATTRIBUTES` is its
+own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks whether a file is what git stores, where any
+conversion counts): `working-tree-encoding` is not in it. The same `check-attr` asks for it, and such a file is read as
+its bytes by a rule of its own (3.20.0), whatever they are — what git stores and diffs of it can be another text than
+what a checkout writes back (a `.only` read by no pass); fix round 1 took out a byte filter (well-formed UTF-8, no
+NUL) whose namesakes — a stray byte, a Windows-1252 comment, a NUL pair — hid it again. Its bytes' lines are merged by
+count into git's, never into the assertion count (louder only: a Latin-1 file's non-ASCII line reads as added), and
+each pass's first reading keeps a finding once (`beyond([], …)`: both texts of one such line can hold the marker). In
+the suppressions pass such a file's bytes add lines only, never a line only they remove to `removedOwn` (a stateful
+label — ISO-2022-JP's redundant escape, UTF-7's `+ACo-` — makes git's line a directive its bytes are not: that removal
+carried a real added directive); one over 2 MiB is a note in both passes (fix round 1, as their other 2 MiB bound).
+On the index and commit targets such a file is read as stored (the stated limit). Both passes decode a
 text by its UTF-16 byte-order mark only (`gitChanges.ts#decoded`), blobs read as bytes
 (`gitChanges.ts#GitBytesRunner`: decoded as UTF-8 first, a UTF-16 blob loses its mark) and bounded in 3.18's unit (a
 blob's UTF-8 decoding in code units, the disk in bytes; a file over it named in the reason). Never
@@ -194,19 +202,55 @@ the base was read early, the lines it removes own-only. Never for a mark on the 
 UTF-8 would read every line of its UTF-8 side as added. The suppressions reason counts each directive once across the
 readings (`gitChanges.ts#mergedCounts`): its key the finding's own identity (kind, file, line), its outcome the loudest
 reading's (reported, a rule named, a reason, carried); `files` and `unread` are the decoded reading's, every other
-reading reading a subset of its files. For a pair with a UTF-16 side git does not convert,
+reading reading a subset of its files. A fourth reading, `suppressions.ts#inPieces` (3.20.0), only for files holding a
+line end git does not split on (a lone CR, U+2028, U+2029, NEL — `detect.ts#LINE_ENDS_BESIDES_LF`, the one set both
+passes split on): each piece a line of its own, its findings and directive keys mapped to git's lines before they are
+built; a line git's diff and the text disagree on is read whole; a directive met twice keeps its loudest judgement,
+and `beyond` keeps each key of a second reading once (two pieces of one git line). A file's removed pieces carry its
+own added pieces first where the split makes the carry (a key its pieces hold more often than its unsplit lines:
+`inPieces`' `ownFirst`, spent before the change-wide pool); a carry the unsplit line already makes stays change-wide in
+path order, as the line reading spends it, so the two readings attribute it alike (spent in path order, a new directive
+in an earlier file took a kept one's piece and the merge reported both). Separate, never folded into the
+first reading's loop: there a removed piece would carry a directive the first reading reports. For a pair with a UTF-16 side git does not convert,
 git's lines are that side's bytes: the decoded texts' `lineChanges` replace them (removed lines at line 1, own-only in
 the suppressions pass, which reads a candidate's texts early only when git's diff shows line 1 changed with a U+FFFD —
 a mark's two bytes to UTF-8). A line where git's diff and the text disagree is judged by itself (lexed from code, no
-leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its diff holds a token; a tree never
-to be read goes in `.guardianignore` (that drops the note, not git's cost: `member` filters after the listing). An
-untracked file is read from disk like any. Index flags (`assume-unchanged`, `skip-worktree`) are not read past: the
-two passes read git's diff, as the secrets pass's working-tree listing does (`runners/git.ts#trackedChangedFromHead`,
-which adds only the files a filter dev-guardian does not run maps, compared with HEAD by their bytes; a driver is
-not run, decided per driver in git's order, when it has neither a `process` of the user's own nor, with no `process`
-set anywhere, a `clean` of the user's own: `platform/gitSafety.ts#GitSafety.filtersNotRun`); M4 of the 3.19
-round, cut, reopens with a listing of the whole tree by content, which must first answer the four findings that
-reverted 3.19.0's temporary-index design (the helper's comment lists them).
+leading scope, no reason from above), never skipped. `mcp/dist/engine.js` (5.3 MB) is then a 2 MiB note when its
+diff holds a token. A `.guardianignore` line drops that note and the pass's own reads of the tree — its `-U0` diff,
+its text, and, for a pair git judges binary (dev-guardian's own `mcp/dist/** -diff`), the `-G --text` listing, whose
+`--numstat` picks `member` filters first. git's two whole-change listings (`-G`, `--numstat`) still diff every pair
+they read as text, ignored or not: a committed bundle with no `-diff` costs them its diff on every pass. An
+untracked file is read from disk like any. An index flag (`assume-unchanged`, `skip-worktree`, every file under
+`core.ignoreStat`) is read past (3.20.0): `runners/git.ts#hiddenTracked` — one `ls-files -z -v -s`, the index alone
+(no temporary index, no `read-tree`, no filter, no write: none of the four findings that reverted 3.19.0's design can
+happen) — gives the flagged regular files a pass reads whose bytes are not the index's blob (`gitBlob.ts#storedAs`),
+at most 500 read a pass, past which both passes say how many in a note, never a gap (`core.ignoreStat` flags every
+file); `worktreeBytes` asks their attributes in `check-attr` batches of their own, after the changed files' (a failure there is
+the flags step's own gap or note, and cuts no other reading short), and reads one git converts (`filter`,
+`working-tree-encoding`: never its blob) as git shows it; the staged scope's `notAsStaged` reads the staged ones, drops
+the converted ones the same way (`runners/git.ts#convertedOnTheWayIn`) and counts one over the 25 MiB read bound in a
+warning (`meta.scope.staged_not_compared`), never in its gap. A rename the `--numstat` listing holds keeps its old path
+wherever the suppressions pass reads it as its bytes (the flagged, `ident` and `filter` readers): its base is read there.
+The weakened-tests step's note past the bound is also the CI step's `notes` (`coverage_notes`), as the suppressions step's.
+The secrets pass's working-tree listing reads a flagged file as git shows it, as an ignored one: git's everyday
+commands commit no such edit, and read there a developer's `--skip-worktree` local key would be a high on every scan
+(`runners/git.ts#trackedChangedFromHead`, which adds only the files a filter dev-guardian does not run maps, compared
+with HEAD by their bytes; a driver is not run, decided per driver in git's order, when it has neither a `process` of
+the user's own nor, with no `process` set anywhere, a `clean` of the user's own:
+`platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that reads the working tree also reads the
+tracked files under a `working-tree-encoding`, whatever their bytes or index flags, `runners/git.ts#encodedTracked` through the one
+helper `gitleaksScan.ts#encodedBeyond` — every one of the project, a range's, a scope's, however many (fix round 3 took
+a 2,000-file bound out: a push of several commits left a key past it read by no pass); past the copy's size bounds and
+for one not on disk a note, the run's `ToolRun.notes` too, which `runScans.ts#runStep` makes the CI gate's
+`coverage_notes` —, a finding the history pass also reports there (the same rule, file and value, read by the gate's
+own reader `ci/secretValues.ts` in either form it gives: the gate's, and `secretValueFormsOf`'s cut from the bytes
+gitleaks counted, which only the dedupes compare — `runScans.ts#withoutRepeats` too) or accepted there (the gate's two
+accepts: `ci/gitleaksIgnore.ts#acceptedByHistoryIgnores`, and, where the history pass read every commit,
+`ci/historyHunks.ts#readInHistoryHunks`) left to it by `gitleaksScan.ts#leftToHistory`, 3.20.0; `ci/historyHunks.ts`
+takes a line of such a file as read in a hunk only where the hunk held the same secret,
+`ci/secretValues.ts#secretsHeldAt`). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
+takes a read of every tracked file a pass (measured in the 3.20 round: 1.7–8 s on a 10k-file Windows tree), so it
+stays a stated limit.
 
 A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
 `fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below

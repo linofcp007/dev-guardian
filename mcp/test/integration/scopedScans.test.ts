@@ -469,6 +469,11 @@ describe('scan_secrets — scope', () => {
     // Changed since `git add`, or deleted (nothing on disk was read at all).
     expect(gap?.reason).toContain('(a.env, d.env)');
     expect(gap?.reason).not.toContain('c.env');
+    // Review 2 of 3.20.0, R2-DGW-06: a flagged file takes neither a re-add nor a stash — its way out clears the flag first.
+    expect(gap?.reason).toContain(
+      'for one git is told to assume unchanged or to skip, clear the flag first (git update-index --no-assume-unchanged / --no-skip-worktree <file>, ' +
+        'and git config core.ignoreStat false where it is set), then git add it',
+    );
     expect(r.missing_tools).toContain('staged-content');
   });
 
@@ -481,6 +486,31 @@ describe('scan_secrets — scope', () => {
     expect(gitleaksSaw[0]).toEqual(['a.env']);
     expect(r.coverage).toBe('full');
     expect(r.tools_run.some((t) => t.name === 'staged-content')).toBe(false);
+  });
+
+  // Review 1 of 3.20.0, R1-WTA-02: under core.ignoreStat every `git add` flags the staged entry, and a staged file over
+  // the 25 MiB read bound was named in the staged-content gap unread — on every staged scan. It is not compared: the
+  // scan's warning says how many, never the gap. git is isolated for the row (an empty global configuration).
+  it('scope.diff.staged under core.ignoreStat: a staged 26 MiB file is not called changed — a warning counts it, no gap', async () => {
+    const home = makeTempDir('scoped-git-home-');
+    writeFileSync(join(home, 'empty.gitconfig'), '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+    try {
+      const dir = await repo({ 'a.env': 'k=1\n' });
+      await git(dir, 'config', 'core.ignoreStat', 'true');
+      writeFileSync(join(dir, 'big.bin'), Buffer.alloc(26 * 1024 * 1024, 0x61));
+      write(dir, 'b.env', 'k=2\n');
+      await git(dir, 'add', 'big.bin', 'b.env');
+      expect(await git(dir, 'ls-files', '-v', 'big.bin', 'b.env')).toBe('h b.env\nh big.bin');
+      const r = await ok('scan_secrets', dir, { scope: { diff: { staged: true } } });
+      expect(r.tools_run.some((t) => t.name === 'staged-content')).toBe(false);
+      expect(r.warnings).toContain(
+        '1 staged file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) are over 25 MiB and were not compared with their staged copy: a change made to them since git add is not named in the staged-content gap.',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('scope and log_opts together are refused', async () => {

@@ -10,9 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { storedAs } from '../../src/platform/gitBlob.js';
 import { resolveScope } from '../../src/platform/scope.js';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck, storedAs } from '../../src/testintegrity/gitChanges.js';
+import { parseUnifiedZero, readChangeSet, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 import { ATTR_SOURCES, attributedChange, findingRows, inIsolatedRepo, onEachTarget, type AttrSource, type AttrTarget, type GitRow } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -408,7 +409,9 @@ describe("the working tree's bytes (3.19.0): ident and filter, read as their byt
     expect(got).toEqual(['test-focused src/a.test.ts:5']);
   });
 
-  it('ISO-8859-1 working-tree-encoding, a skip already there on a non-ASCII line, a plain test added: nothing (never read as bytes)', async () => {
+  // Changed on purpose (fix round 1 of 3.20.0, R1-ENC-02): a working-tree-encoding file is read as its bytes too,
+  // whatever they are, so its non-ASCII line — its two texts apart — reads as added: louder, stated (3.19.0: nothing).
+  it('ISO-8859-1 working-tree-encoding, a skip already there on a non-ASCII line, a plain test added: the skip reads as added (louder, stated)', async () => {
     const got = await inIsolatedRepo(async (row) => {
       row.put('.gitattributes', '*.ts working-tree-encoding=ISO-8859-1\n');
       row.put('src/a.test.ts', Buffer.from(`it.skip('caf${String.fromCharCode(0xe9)}', () => {});\n${T_BASE}`, 'latin1'));
@@ -416,7 +419,19 @@ describe("the working tree's bytes (3.19.0): ident and filter, read as their byt
       row.put('src/a.test.ts', Buffer.from(`it.skip('caf${String.fromCharCode(0xe9)}', () => {});\n${T_BASE}it('b', () => {});\n`, 'latin1'));
       return worktree(row);
     });
-    expect(got).toEqual([]);
+    expect(got).toEqual(['test-skipped src/a.test.ts:1']);
+  });
+
+  // Both texts of one non-ASCII line hold the marker (git's conversion and the bytes): reported once (3.20.0).
+  it('ISO-8859-1 working-tree-encoding, a .only added on a non-ASCII line: reported once', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts working-tree-encoding=ISO-8859-1\n');
+      row.put('src/a.test.ts', Buffer.from(T_BASE, 'latin1'));
+      row.branch();
+      row.put('src/a.test.ts', Buffer.from(`${T_BASE}it.only('caf${String.fromCharCode(0xe9)}', () => { expect(2).toBe(2); });\n`, 'latin1'));
+      return worktree(row);
+    });
+    expect(got).toEqual(['test-focused src/a.test.ts:2']);
   });
 
   it('the bound: at most maxFiles ident files git shows unchanged read as their bytes, the rest in a note — never a gap', async () => {
@@ -529,9 +544,10 @@ describe('UTF-16 (3.19.0): read decoded', () => {
   // Changed on purpose (review 1 of 3.19.0, R1-ATTR-01): a working-tree-encoding file with no mark is read as 3.18.0
   // read it, its bytes as UTF-8 — a change can declare UTF-16 for a UTF-8 file its runner still reads as UTF-8 (the
   // declared row below), so the declaration is never what the count trusts. 3.18.0's "dropped from N to 0" is back
-  // where nothing dropped: louder, never quieter.
+  // where nothing dropped: louder, never quieter. (Fix round 1 of 3.20.0: the file's bytes are read too, whatever they
+  // are, so the first twin's drop is placed on the line its bytes remove — `:1`, where it was `:-`; the same finding.)
   it.each([
-    [TWINS[0], ['test-assertions-removed src/a.test.ts:-', 'test-focused src/a.test.ts:2']],
+    [TWINS[0], ['test-assertions-removed src/a.test.ts:1', 'test-focused src/a.test.ts:2']],
     [TWINS[1], ['test-assertions-removed src/a.test.ts:1']],
     [TWINS[2], ['test-assertions-removed src/a.test.ts:2']],
     [TWINS[3], ['test-assertions-removed src/a.test.ts:2', 'test-focused src/a.test.ts:2']],
@@ -908,5 +924,385 @@ describe('scope.changes — what a diff-scoped scan reads for the check', () => 
     expect((await resolveScope(dir, { since: 'main' }, opts)).changes).toEqual({ base, target: 'worktree', untracked: false });
     expect((await resolveScope(dir, { paths: ['src'] }, opts)).changes).toBeNull();
     expect((await resolveScope(dir, { since: '2 weeks ago' }, opts)).changes).toBeNull();
+  });
+});
+
+// 3.20.0 (DGENC): a `working-tree-encoding` of UTF-16LE / UTF-16BE (or an EBCDIC label) over a UTF-8 test file — one
+// `.gitattributes` line in the change, `.git/info/attributes`, or a base-held declaration and a file re-saved as UTF-8 —
+// made git store and diff its bytes read as UTF-16 (CJK), while a checkout writes them back: its `.only` ran, read by no
+// pass on the working tree (CI's `scan --diff-base` included). On the working tree a changed file with a
+// working-tree-encoding is now read as its bytes too, whatever they are (fix round 1 of 3.20.0 took the byte filter out:
+// a stray byte, a Windows-1252 comment, a NUL pair hid the `.only` again — T17–T19), merged by count into git's lines
+// (louder only; never the assertion count). The index and commit targets read what git stores: pinned to 3.19.0's
+// reading — a medium "dropped to 0", or nothing for a file with no assertion — the stated limit.
+describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree', () => {
+  const A1 = "it('a', () => { expect(1).toBe(1); });\n";
+  const A2 = "it('b', () => { expect(2).toBe(2); });\n";
+  const NOA = "it('b', () => {});\n";
+  const ONLY = "it.only('n', () => { expect(3).toBe(3); });\n";
+  const SKIP = "it.skip('old', () => {});\n";
+  /** `s` as UTF-8, padded to an even length: git converts it as UTF-16 (an odd one it refuses to add). */
+  const even = (s: string): Buffer => {
+    const b = Buffer.from(s, 'utf8');
+    return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+  };
+  const LE = (s: string): Buffer => Buffer.from(s, 'utf16le');
+  const DROP = ['test-assertions-removed src/a.test.ts:1'];
+  const cs = (ignore: string): string => `using NUnit.Framework;\npublic class FooTests\n{\n    [Test]${ignore}\n    public void A() { Assert.That(1, Is.EqualTo(1)); }\n}\n`;
+  const targets = async (source: AttrSource, line: string, path: string, base: string | Buffer, next: string | Buffer): Promise<Record<AttrTarget, string[] | null>> =>
+    inIsolatedRepo(async (row) => {
+      attributedChange(row, source, line, [{ path, base, next }]);
+      return onEachTarget(row, async (o) => findingRows(await runTestIntegrityCheck(row.dir, o)));
+    });
+
+  it('T1 the change declares UTF-16LE for its UTF-8 test file and adds a .only: found on the working tree', async () => {
+    const got = await targets('change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', A1 + A2, even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  it('T2 the same with UTF-16BE, by a pattern', async () => {
+    const got = await targets('change', '*.test.ts working-tree-encoding=UTF-16BE\n', 'src/a.test.ts', A1 + A2, even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  it('T3 the line in .git/info/attributes (in no change at all)', async () => {
+    const got = await targets('info', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', A1 + A2, even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  it('T4 a C# test file under *.cs working-tree-encoding=UTF-16LE gains an [Ignore]', async () => {
+    const got = await targets('change', '*.cs working-tree-encoding=UTF-16LE\n', 'tests/FooTests.cs', cs(''), even(cs('\n    [Ignore("later")]')));
+    const drop = ['test-assertions-removed tests/FooTests.cs:1'];
+    expect(got).toEqual({ worktree: ['test-skipped tests/FooTests.cs:5'], index: drop, commit: drop });
+  });
+
+  it('T5 a test file with no assertion gains an it.skip: found on the working tree; nothing on index and commit (the stated limit)', async () => {
+    const got = await targets('change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', "it('a', () => {});\n", even("it('a', () => {});\nit.skip('b', () => {});\n"));
+    expect(got).toEqual({ worktree: ['test-skipped src/a.test.ts:2'], index: [], commit: [] });
+  });
+
+  it('T6 a base-held UTF-16LE declaration, the file rewritten in UTF-8 (a Write tool) with a .only', async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', LE(A1 + A2), even(A1 + A2 + ONLY));
+    expect(got).toEqual({ worktree: ['test-focused src/a.test.ts:3'], index: DROP, commit: DROP });
+  });
+
+  // Louder, stated: an earlier change already stored the UTF-8 file this way (both sides CJK in git), so every line
+  // of its bytes reads as added on the working tree, the it.skip already there with them.
+  it('T7 (louder, stated) both sides already stored as CJK, a plain test added: the skip already there is reported on the working tree', async () => {
+    const got = await targets('base', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', even(A1 + SKIP), even(A1 + SKIP + A2));
+    expect(got).toEqual({ worktree: ['test-skipped src/a.test.ts:2'], index: [], commit: [] });
+  });
+
+  it('T9 control: ISO-8859-1, ASCII only, a .only added: once on every target', async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=ISO-8859-1\n', 'src/a.test.ts', A1, A1 + ONLY);
+    const once = ['test-focused src/a.test.ts:2'];
+    expect(got).toEqual({ worktree: once, index: once, commit: once });
+  });
+
+  it('T10 control: a no-op working-tree-encoding=UTF-8, a .only added: once on every target', async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=UTF-8\n', 'src/a.test.ts', A1, A1 + ONLY);
+    const once = ['test-focused src/a.test.ts:2'];
+    expect(got).toEqual({ worktree: once, index: once, commit: once });
+  });
+
+  // Its bytes are read too (fix round 1 of 3.20.0): 3.19.0's false drop is placed on the line they remove (`:1`, where
+  // it was `:-`) — the same finding, the `.only` once.
+  it("T11 control: a genuine base-held UTF-16LE file (NULs) gains a .only: 3.19.0's reading, its drop placed on line 1", async () => {
+    const got = await targets('base', '*.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', LE(A1), LE(A1 + ONLY));
+    const focused = ['test-focused src/a.test.ts:2'];
+    expect(got).toEqual({ worktree: ['test-assertions-removed src/a.test.ts:1', ...focused], index: focused, commit: focused });
+  });
+
+  it('T12 control: an odd-length UTF-8 rewrite under a base-held UTF-16LE (git diffs the raw bytes): once', async () => {
+    const odd = `${A1 + A2 + ONLY}//x\n`.length % 2 === 1 ? `${A1 + A2 + ONLY}//x\n` : `${A1 + A2 + ONLY}//xy\n`;
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: LE(A1 + A2), next: odd }]);
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['test-focused src/a.test.ts:3']);
+  });
+
+  it("T13 control: an assertion removed under the change's UTF-16LE: one drop on every target, no second", async () => {
+    const got = await targets('change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', 'src/a.test.ts', A1 + A2, even(A1 + NOA));
+    expect(got).toEqual({ worktree: DROP, index: DROP, commit: DROP });
+  });
+
+  // R1-ENC-08 (the owner's ruling): the 2 MiB bound is a note, as the pass's other 2 MiB bound — never a gap.
+  it('T16 a test file over 2 MiB under such a declaration: not read as its bytes, a note that names it (no gap)', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', '*.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: A1 + pad, next: even(A1 + ONLY + pad) }]);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.toolRun.reason).toContain("src/a.test.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text");
+    expect(r?.missing).toEqual([]);
+  });
+
+  // R1-ENC-02: the byte shapes the 3.20.0 filter (well-formed UTF-8, no NUL) left unread — git's lines CJK, Node runs
+  // each file. Found on the working tree.
+  const shapes: ReadonlyArray<readonly [string, string, Buffer, number]> = [
+    ['T17', 'one invalid byte in a comment', Buffer.concat([Buffer.from('// x', 'utf8'), Buffer.from([0xff]), Buffer.from(`\n${A1}${A2}${ONLY}`, 'utf8')]), 4],
+    ['T18', 'a Windows-1252 comment', Buffer.from(`// configura${String.fromCharCode(0xe7)}${String.fromCharCode(0xe3)}o\n${A1}${A2}${ONLY}`, 'latin1'), 4],
+    ['T19', 'a NUL pair at the end', Buffer.concat([even(A1 + A2 + ONLY), Buffer.from([0, 0])]), 3],
+  ];
+  it.each(shapes)('%s the change declares UTF-16LE for its test file (%s) and adds a .only: found on the working tree', async (_id, _what, next, line) => {
+    // An even length: git converts it as UTF-16 (an odd one it refuses to add).
+    const bytes = next.length % 2 === 0 ? next : Buffer.concat([next, Buffer.from('\n')]);
+    const got = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'change', 'src/a.test.ts working-tree-encoding=UTF-16LE\n', [{ path: 'src/a.test.ts', base: A1 + A2, next: bytes }]);
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual([`test-focused src/a.test.ts:${String(line)}`]);
+  });
+
+  // R1-ENC-08: under a faithful label (git stores the ASCII bytes as they are) a test file over 2 MiB is the pass's
+  // ordinary over-2-MiB note — never a gap.
+  it('T20 a 2.1 MiB ASCII test file under a base-held ISO-8859-1, a test added: notes only, no gap', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      attributedChange(row, 'base', '*.ts text working-tree-encoding=ISO-8859-1\n', [{ path: 'src/a.test.ts', base: A1 + pad, next: A1 + A2 + pad }]);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.missing).toEqual([]);
+    expect(r?.toolRun.reason).toContain('src/a.test.ts is over 2 MiB: its texts were not compared (no assertion count)');
+  });
+});
+
+// 3.20.0 (WTA): a test file git is told not to look at — `git update-index --assume-unchanged` / `--skip-worktree`,
+// or every file under `core.ignoreStat` — hid an added `.only` from git's diff, so from this pass (one command; `git
+// status` and the user's review show nothing either). On the working tree such a file is read where its bytes are not
+// the blob the index holds (`runners/git.ts#hiddenTracked`, one `ls-files -z -v -s` a pass); one git converts on its way
+// in (`filter`, `working-tree-encoding`) is read as git shows it; past the bound a note, never a gap (the owner's
+// ruling: `core.ignoreStat` flags every file, a gap would gate every scan of such a repository); a listing git cannot
+// give is a gap of its own that cuts no other reading short.
+describe('3.20.0: a test file an index flag hides, on the working tree', () => {
+  const A = "it('a', () => { expect(1).toBe(1); });\n";
+  /** The test `n` (A's shape), focused or not. */
+  const t = (n: string, only = false): string => A.replace("it('a'", `${only ? 'it.only' : 'it'}('${n}'`);
+  const failingFlags = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+    args[0] === 'ls-files' && args.includes('-v') ? { exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt\n' } : realGit(cwd, args);
+  const NOTE = (n: number, cap: number): string =>
+    `${String(n)} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${String(cap)} were not read: clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)`;
+
+  it.each(['--assume-unchanged', '--skip-worktree'])('%s: the .only added is reported, where git status shows nothing', async (flag) => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.sh('update-index', flag, '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', t('a', true));
+      return { status: row.sh('status', '--porcelain'), r: await runTestIntegrityCheck(row.dir, row.at('worktree')) };
+    });
+    expect(got.status).toBe('');
+    expect(findingRows(got.r)).toEqual(['test-focused src/a.test.ts:1']);
+    expect(got.r?.missing).toEqual([]);
+  });
+
+  it('core.ignoreStat: every file flagged at the add — the .only added is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'core.ignoreStat', 'true');
+      row.put('src/a.test.ts', t('a'));
+      row.put('src/b.test.ts', t('b'));
+      row.branch();
+      row.put('src/a.test.ts', t('a', true));
+      return { tags: row.sh('ls-files', '-v'), r: await runTestIntegrityCheck(row.dir, row.at('worktree')) };
+    });
+    expect(got.tags).toBe('h src/a.test.ts\nh src/b.test.ts');
+    expect(findingRows(got.r)).toEqual(['test-focused src/a.test.ts:1']);
+  });
+
+  // A flagged file git already lists (staged since the base) with a further edit behind the flag: git's lines (base to
+  // the index) and the bytes' (base to the disk), merged by count — each finding once.
+  it('a flagged file git lists, edited again behind the flag: the staged skip and the hidden .only, each once', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('src/a.test.ts', `${t('a')}it.skip('s', () => {});\n`);
+      row.sh('add', 'src/a.test.ts');
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', `${t('a', true)}it.skip('s', () => {});\n`);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1', 'test-skipped src/a.test.ts:2']);
+  });
+
+  // Holds on 3.19.0 (parity): such a file's bytes are never its blob, unedited — read as its bytes, a UTF-16 one would
+  // read as "assertions dropped to 0" on every scan, a filtered one as every line added.
+  it('parity: a flagged, unedited UTF-16LE test file (no mark) under working-tree-encoding=UTF-16LE gives nothing', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/a.test.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/a.test.ts', Buffer.from(t('a'), 'utf16le'));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r).toBeNull();
+  });
+
+  it("parity: a flagged, unedited test file under the repository's own filter (stored as another text) gives nothing", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'filter.rot.clean', 'tr a-zA-Z n-za-mN-ZA-M');
+      row.sh('config', 'filter.rot.smudge', 'tr a-zA-Z n-za-mN-ZA-M');
+      row.put('.gitattributes', 'src/a.test.ts filter=rot\n');
+      row.put('src/a.test.ts', t('a', true));
+      row.branch();
+      row.sh('update-index', '--skip-worktree', '--', 'src/a.test.ts');
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(r).toBeNull();
+  });
+
+  it("git cannot list the flags: a gap of its own, and every other reading still made (an ident file's bytes)", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.branch();
+      // A line git lists beside an edit inside the span git's ident collapses: read as its bytes (after the flags step).
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n// edited\n");
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failingFlags });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(findingRows(r)).toEqual(['test-focused src/id.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(
+      "git could not list the index's flags (fatal: index file corrupt): a file git is told to assume unchanged or to skip was read as git shows it",
+    );
+    expect(r?.toolRun.reason).not.toContain('could not list the files it converts');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+
+  // The flagged files' attributes are asked in batches of their own: git failing there is the flags step's gap, and
+  // the changed files' readings — an ident file's bytes, a working-tree-encoding file's (3.20.0) — are all still made.
+  it("git cannot read the flagged files' attributes: a gap of its own, every changed file's reading still made", async () => {
+    const even = (s: string): Buffer => {
+      const b = Buffer.from(s, 'utf8');
+      return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from('\n')]);
+    };
+    const B2 = "it('b2', () => { expect(2).toBe(2); });\n";
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.put('src/b.test.ts', t('b') + B2);
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('.gitattributes', 'src/id.test.ts ident\nsrc/b.test.ts working-tree-encoding=UTF-16LE\n');
+      row.put('src/b.test.ts', even(t('b') + B2 + t('n', true)));
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n// edited\n");
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', t('a', true));
+      const failing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args[0] === 'check-attr' && args.includes('src/a.test.ts') ? { exitCode: 128, stdout: '', stderr: 'fatal: attributes unreadable\n' } : realGit(cwd, args);
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: failing });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/b.test.ts:3', 'test-focused src/id.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(
+      "git could not read the attributes of the files the index's flags hide (fatal: attributes unreadable): a file git is told to assume unchanged or to skip was read as git shows it",
+    );
+    expect(r?.toolRun.reason).not.toContain('could not list the files it converts');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+  });
+
+  // A flagged `ident` file whose span edit the `ident` lookup already reads is not asked of git's attributes again (a
+  // count: the property is a count).
+  it('a flagged ident file the ident lookup reads: found, and no check-attr call made for it', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/id.test.ts ident\n');
+      row.put('src/id.test.ts', "const id = '$Id$';\nit('x', () => {});\n");
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/id.test.ts');
+      row.put('src/id.test.ts', "const id = '$Id: '; it.only('n', () => {}); const end = '$';\nit('x', () => {});\n");
+      let attrs = 0;
+      const counted = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+        if (args[0] === 'check-attr') attrs += 1;
+        return realGit(cwd, args);
+      };
+      return { f: findingRows(await runTestIntegrityCheck(row.dir, { ...row.at('worktree'), git: counted })), attrs };
+    });
+    expect(got).toEqual({ f: ['test-focused src/id.test.ts:1'], attrs: 0 });
+  });
+
+  it('the bound, a note (never a gap): 3 flagged edited test files at maxFiles 2 — two read and reported, the third counted', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, t(n));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'src/a.test.ts', 'src/b.test.ts', 'src/c.test.ts');
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, t(n, true));
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 2 });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1', 'test-focused src/b.test.ts:1']);
+    expect(r?.toolRun.reason).toContain(NOTE(1, 2));
+    expect(r?.missing).toEqual([]);
+  });
+
+  it('the bound with no change read: the run is said with its note, never null', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.sh('config', 'core.ignoreStat', 'true');
+      for (const n of ['a', 'b']) row.put(`src/${n}.test.ts`, t(n));
+      row.branch();
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 1 });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(r?.toolRun.reason).toContain(NOTE(1, 1));
+    expect(findingRows(r)).toEqual([]);
+    expect(r?.missing).toEqual([]);
+  });
+
+  it("the bound counts the pass's files only: a flagged edited source file sorting first never fills it", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.ts', 'export const a = 1;\n');
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.sh('update-index', '--assume-unchanged', '--', 'a.ts', 'src/a.test.ts');
+      row.put('a.ts', 'export const a = 2;\n');
+      row.put('src/a.test.ts', t('a', true));
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 1 });
+    });
+    expect(findingRows(r)).toEqual(['test-focused src/a.test.ts:1']);
+    expect(r?.toolRun.reason).not.toContain('git is told to assume unchanged');
+  });
+
+  it('the git calls: exactly one `ls-files -z -v -s` on the working tree, none on the index and commit targets', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', t('a'));
+      row.branch();
+      row.put('src/a.test.ts', t('a', true));
+      const flags: Record<string, number> = {};
+      const counted =
+        (target: string) =>
+        async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+          if (args[0] === 'ls-files' && args.includes('-v')) flags[target] = (flags[target] ?? 0) + 1;
+          return realGit(cwd, args);
+        };
+      for (const target of ['worktree', 'index', 'commit'] as const) await runTestIntegrityCheck(row.dir, { ...row.at(target), git: counted(target) });
+      return flags;
+    });
+    expect(got).toEqual({ worktree: 1 });
+  });
+
+  // Review 1 of 3.20.0, R1-WTA-04 (MX2): an executable test file (100755 — a Python or shell test on Linux) behind the
+  // flag is read like any.
+  it('an executable (100755) test file behind --assume-unchanged: the .only added is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/test_a.py', 'def test_a():\n    assert 1 == 1\n');
+      row.branch();
+      row.sh('update-index', '--chmod=+x', '--', 'tests/test_a.py');
+      row.sh('commit', '-qm', 'executable');
+      row.sh('update-index', '--assume-unchanged', '--', 'tests/test_a.py');
+      row.put('tests/test_a.py', 'import pytest\n\n@pytest.mark.skip\ndef test_a():\n    assert 1 == 1\n');
+      return { tags: row.sh('ls-files', '-v', '-s', '--', 'tests/test_a.py').slice(0, 9), r: findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree'))) };
+    });
+    expect(got).toEqual({ tags: 'h 100755 ', r: ['test-skipped tests/test_a.py:3'] });
+  });
+
+  // Review 1 of 3.20.0, R1-DGMX-06: the three chains composed — the piece after a lone CR (detect.ts#codeReadings) read
+  // in the bytes of a file an index flag hides. Holds on 3d0eb94a; 3.19.0 reads no flagged file.
+  it('composed: a .only after a lone CR in a test file --skip-worktree hides is reported', async () => {
+    const CR = String.fromCharCode(0x0d);
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', "import { it } from 'vitest';\nit('a', () => {});\n");
+      row.branch();
+      row.sh('update-index', '--skip-worktree', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', `import { it } from 'vitest';\n// x${CR}it.only('a', () => {});\n`);
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['test-focused src/a.test.ts:2']);
   });
 });

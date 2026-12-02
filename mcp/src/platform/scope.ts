@@ -44,7 +44,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { entryKindAnywhere, hashProjectFile, projectEntryKind } from './projectFs.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import { changedFiles, git, repoState, resolveCommit, splitNul, trackedChangedFromHead, type TrackedChanges } from '../runners/git.js';
+import { changedFiles, convertedOnTheWayIn, git, hiddenTracked, repoState, resolveCommit, splitNul, trackedChangedFromHead, type HiddenTracked, type TrackedChanges } from '../runners/git.js';
 import { listProjectFiles, SCANNED_WALK_EXCLUDE } from '../runners/projectFiles.js';
 import { isGuardianOutput } from './guardianOutput.js';
 import { compileGlob, hasGlobMagic, type GlobMatcher } from './glob.js';
@@ -128,7 +128,8 @@ export interface ResolvedScope {
   excludedByIgnore: number;
   /**
    * `diff.staged`: the staged files whose working-tree content is not the
-   * staged one (changed or deleted again since `git add`) — every scanner
+   * staged one (changed or deleted again since `git add`, behind an index
+   * flag too — `assume-unchanged`, `skip-worktree`, 3.20.0) — every scanner
    * reads the working tree, so they were not scanned as the commit carries
    * them: a named gap ({@link STAGED_CONTENT_GAP}). Empty otherwise.
    */
@@ -203,6 +204,7 @@ export async function resolveScope(
   let history: ScopeHistory | null = null;
   let contentFiles: string[];
   let notAsStaged: string[] = [];
+  let notCompared: string[] = [];
   let filtersNotRun: readonly string[] = [];
   let changes: ScopeChanges | null = null;
   const meta: Record<string, unknown> = {};
@@ -214,6 +216,7 @@ export async function resolveScope(
     files = change.files.filter(inPaths);
     contentFiles = change.contentFiles.filter(inPaths);
     notAsStaged = (change.notAsStaged ?? []).filter(inPaths);
+    notCompared = (change.notCompared ?? []).filter(inPaths);
     filtersNotRun = change.filtersNotRun ?? [];
     touched = new Set([...change.touched, ...change.files].filter(inPaths));
     history = change.history;
@@ -232,6 +235,7 @@ export async function resolveScope(
   files = files.filter((p) => !ignored(p));
   contentFiles = contentFiles.filter((p) => !ignored(p));
   notAsStaged = notAsStaged.filter((p) => !ignored(p));
+  notCompared = notCompared.filter((p) => !ignored(p));
   const excludedByIgnore = before - files.length;
 
   const fileSet = new Set(files);
@@ -249,6 +253,7 @@ export async function resolveScope(
     ...meta,
     files: files.length,
     ...(excludedByIgnore > 0 ? { files_excluded_by_guardianignore: excludedByIgnore } : {}),
+    ...(notCompared.length > 0 ? { staged_not_compared: notCompared.length } : {}),
   };
   // Each file the scanners read, by content: the tree hash lists what git
   // lists, and `paths` takes a git-ignored `.env` (or a file under a `build/`
@@ -455,6 +460,11 @@ interface ChangeSet {
   history: ScopeHistory | null;
   /** `staged` only: see `ResolvedScope.notAsStaged`. */
   notAsStaged?: string[];
+  /**
+   * `staged` only: staged files an index flag hides, over `hiddenTracked`'s read bound — not compared with their
+   * staged copy, so not known to differ (3.20.0). Counted in `meta.scope.staged_not_compared`: a warning, never a gap.
+   */
+  notCompared?: string[];
   /** See `ResolvedScope.filtersNotRun`. */
   filtersNotRun?: readonly string[];
   /** See `ResolvedScope.changes`. */
@@ -580,6 +590,7 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
   const headSha = hasCommits ? await resolveCommit(projectPath, 'HEAD') : null;
   let tracked: string[];
   let notAsStaged: string[] = [];
+  const notCompared: string[] = [];
   let filtersNotRun: readonly string[] = [];
   if (diff.staged === true) {
     tracked = hasCommits
@@ -592,6 +603,27 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
     const unstaged = new Set(
       await listZ(projectPath, ['diff', '-z', '--name-only', '--relative', '--no-renames', '--ignore-submodules=dirty', '--']),
     );
+    // And the staged files whose disk copy an index flag hides from that diff (3.20.0, `runners/git.ts#hiddenTracked`:
+    // a key staged, the file flagged, its disk copy put back — the scan would read the clean one). Only the staged
+    // files are read, every one of them: the scanners read each whole anyway, so no bound is needed to say. One git
+    // converts on its way in (`filter`, Git LFS, `working-tree-encoding`) is never its blob: read as git shows it,
+    // 3.19.0's answer (core.ignoreStat flags every staged file, and each such one recurred as a gap no re-stage
+    // clears). One over the read bound is not known to differ: a note (`staged_not_compared`), never this gap.
+    const staged = new Set(tracked);
+    let hidden: HiddenTracked;
+    let converted: Set<string>;
+    try {
+      hidden = await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY });
+      converted = await convertedOnTheWayIn(projectPath, hidden.changed);
+    } catch (e) {
+      throw new ScopeError(e instanceof Error ? e.message : String(e), 'not_a_git_repo');
+    }
+    const over = new Set(hidden.over);
+    for (const p of hidden.changed) {
+      if (converted.has(p)) continue;
+      if (over.has(p)) notCompared.push(normaliseRelPath(p));
+      else unstaged.add(normaliseRelPath(p));
+    }
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
   } else if (hasCommits) {
     // The working-tree pass's own listing (3.19.0,
@@ -637,6 +669,7 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
     contentFiles: files,
     history: null,
     notAsStaged,
+    notCompared,
     filtersNotRun,
     changes:
       hasCommits && headSha !== null

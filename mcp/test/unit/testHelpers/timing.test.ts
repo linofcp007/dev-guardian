@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { costOf, expectLinear, expectNearReference } from '../../helpers/timing.js';
+import { costOf, expectLinear, expectLinearAsync, expectNearReference } from '../../helpers/timing.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -78,6 +78,43 @@ describe('expectLinear', () => {
   it('cannot see a quadratic cost capped per window across windows — and sees it inside one', () => {
     expect(expectLinear('across windows', windowedQuadratic, 2 * WINDOW).ratio).toBeLessThan(22.6);
     expect(() => expectLinear('inside a window', windowedQuadratic, WINDOW / 8)).toThrow(/bound 22\.6/);
+  });
+});
+
+// 3.20.0: the awaited twin (T-08 and T-23's pkgvet decisions are async). Each control awaits before its work, so a
+// helper that stopped awaiting its calls would time nothing and read ~1 on both shapes.
+describe('expectLinearAsync', () => {
+  const later = async (work: () => void): Promise<void> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    work();
+  };
+
+  it('passes an awaited linear cost', async () => {
+    const { ratio } = await expectLinearAsync('async linear', (n) => later(() => linear(n)), 4_000);
+    expect(ratio).toBeGreaterThan(4);
+  });
+
+  it('fails an awaited quadratic cost by its assertion', async () => {
+    await expect(expectLinearAsync('async quadratic', (n) => later(() => quadratic(n)), 200)).rejects.toThrow(/ratio \d+\.\d+, bound 22\.6/);
+  });
+
+  // Review 1 of 3.20.0, R1-DGX-02: the twin times this process's CPU, not the wall clock, so time that passes with no
+  // work of its own — another process's load, here an awaited 50 ms timer each call — moves no ratio. On the wall clock
+  // this shape reads ~3.6 ((256 + 50) / (32 + 50)); in CPU time its work's ~8. A call does ~32 ms of work (40 units of
+  // ~0.8 ms) so a chunk holds a few calls: ~6 s for the control.
+  it('times the work, not the wall: a linear cost beside an awaited wait reads ~8, never the ~3.6 its wall clock does', async () => {
+    const work = (units: number): void => {
+      for (let i = 0; i < units; i += 1) spin(1_000_000);
+    };
+    const afterWait = async (units: number): Promise<void> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      work(units);
+    };
+    const { ratio, large, largeWall } = await expectLinearAsync('async linear beside a wait', afterWait, 40);
+    expect(ratio).toBeGreaterThan(5.5);
+    // The wall clock saw the wait: each large call took 50 ms more than its work (`large`, CPU ms a call) — a
+    // `largeWall` read from the CPU would not (review 2 of 3.20.0, R2-DGW-01).
+    expect(largeWall - large).toBeGreaterThan(40);
   });
 });
 

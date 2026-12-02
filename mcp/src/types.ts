@@ -207,6 +207,13 @@ export interface ToolRun {
    */
   suppressed_by_repo_config?: RepoSuppression;
   /**
+   * What a bound of the run's own left unread that is no gap — the secrets working-tree pass's files under a
+   * `working-tree-encoding` over its size bounds or not on disk (`runners/gitleaksScan.ts`). Said in `reason` too; here
+   * as data, because the CI gate prints each in `coverage_notes`, prefixed with the run's name (`ci/runScans.ts`): no CLI
+   * output prints a reason. Never on a failed run (its gap's line holds the reason). Absent: none.
+   */
+  notes?: string[];
+  /**
    * Responses only (`tools/responseBounds.ts`), never stored: when
    * `partially_parsed` was cut to its first entries for the MCP response,
    * how many the run named in all, and how many of each type.

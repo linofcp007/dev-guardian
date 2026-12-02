@@ -222,8 +222,13 @@ export function isComment(text: string, lang: Lang): boolean {
 /**
  * What the languages a test is written in also end a line with, besides the LF git's diff splits on: a lone CR
  * (JavaScript, Python, C#), U+2028 and U+2029 (JavaScript, C#) and NEL, U+0085 (C#). Built, never written literally.
+ * One set, two splits, each documented where it is built: this module splits a LINE at any of them (its empty pieces
+ * dropped, {@link codeReadings}); the suppressions pass splits a TEXT at a lone CR — one not followed by LF — and at the
+ * other three (`suppressions.ts#inPieces`).
  */
-const OTHER_BREAKS = new RegExp(`[${String.fromCharCode(0x0d, 0x2028, 0x2029, 0x85)}]`);
+export const LINE_ENDS_BESIDES_LF: string = String.fromCharCode(0x0d, 0x2028, 0x2029, 0x85);
+
+const OTHER_BREAKS = new RegExp(`[${LINE_ENDS_BESIDES_LF}]`);
 
 /**
  * The code on a piece of a line {@link isComment} calls a comment: what follows the block comments that close on it
