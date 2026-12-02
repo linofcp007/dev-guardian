@@ -13,9 +13,9 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildBaseline, newFindings } from '../../../src/ci/baseline.js';
-import { hunkStartsByPath, rememberSecretValues, secretFromLine, secretValueOf, secretValuesRead } from '../../../src/ci/secretValues.js';
+import { hunkStartsByPath, rememberSecretValues, secretFromLine, secretValueFormsOf, secretValueOf, secretValuesRead } from '../../../src/ci/secretValues.js';
 import { assignIdentities } from '../../../src/fingerprint/findingIdentity.js';
 import { resolveProjectPath } from '../../../src/platform/projectPath.js';
 import type { Finding } from '../../../src/types.js';
@@ -236,5 +236,114 @@ describe('hunkStartsByPath: where each hunk of a commit begins, per file it adds
   it('CRLF output reads the same', () => {
     const starts = hunkStartsByPath(['diff --git a/a.js b/a.js', '--- a/a.js', '+++ b/a.js', '@@ -1 +1 @@', '+k', ''].join('\r\n'));
     expect([...(starts.get('a.js') ?? [])]).toEqual([1]);
+  });
+});
+
+/**
+ * 3.20.0, fix round 2 (R2-SEC-02): the dedupes compare a second form, the secret cut from the bytes gitleaks counted —
+ * a working-tree file's own bytes, a line's CR where the match took it. One key whose two readings the gate's form
+ * reads apart (the whole line on one side) shares that form; the gate's own values stay 3.19.0's. The reports are
+ * written as gitleaks 8.30.1 wrote them for these lines (columns one late past a fragment's first line, measured).
+ * Every repository isolated: an empty global configuration, no system one, HOME in the row's folder, no inherited GIT_*.
+ */
+describe('secretValueFormsOf: the form gitleaks counted, for the dedupes', () => {
+  /** A generated 32-character token (no provider's shape). */
+  const TOKEN = ['Qm7tKx2v', 'N9rB4wL8', 'pZ3hC6jF', '5dG1sYaE'].join('');
+  beforeEach(() => {
+    const home = makeTempDir('secret-forms-home-');
+    const global = join(home, 'global.gitconfig');
+    writeFileSync(global, '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** `file` committed as `committed` (bytes as given: no attribute), then `onDisk` written over it; the commit. */
+  function twoReadings(file: string, committed: Buffer, onDisk: Buffer): { dir: string; sha: string } {
+    const dir = resolveProjectPath(makeTempDir('secret-forms-')).path;
+    git(dir, 'init', '-q');
+    git(dir, 'config', 'user.email', 't@example.com');
+    git(dir, 'config', 'user.name', 'T');
+    git(dir, 'config', 'commit.gpgsign', 'false');
+    git(dir, 'config', 'core.autocrlf', 'false');
+    mkdirSync(join(dir, file, '..'), { recursive: true });
+    writeFileSync(join(dir, file), committed);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'add');
+    writeFileSync(join(dir, file), onDisk);
+    return { dir, sha: git(dir, 'rev-parse', 'HEAD') };
+  }
+  const leakOf = (file: string, sha: string | null): Finding => ({
+    fingerprint: `${file}:${sha ?? 'working'}`,
+    tool: 'gitleaks',
+    rule_id: 'generic-api-key',
+    subcategory: 'secret',
+    severity: 'high',
+    category: 'security',
+    title: 'fixture',
+    file_path: file,
+    line_start: 2,
+    line_end: 2,
+    snippet: sha === null ? 'rule=generic-api-key' : `rule=generic-api-key;commit=${sha}`,
+    fix_available: false,
+  });
+  /** The two reports of a scan: line 2 of `file`, at the commit and in the working tree, with their columns and match. */
+  function reports(file: string, sha: string, history: [number, number, string], working: [number, number, string]): string {
+    const dir = makeTempDir('secret-forms-reports-');
+    const entry = ([start, end, match]: [number, number, string], commit?: string): Record<string, unknown> => ({
+      RuleID: 'generic-api-key',
+      File: file,
+      StartLine: 2,
+      EndLine: 2,
+      StartColumn: start,
+      EndColumn: end,
+      Match: match,
+      ...(commit !== undefined ? { Commit: commit } : {}),
+    });
+    writeFileSync(join(dir, 'secrets-history.json'), JSON.stringify([entry(history, sha)]));
+    writeFileSync(join(dir, 'secrets-working-tree.json'), JSON.stringify([entry(working)]));
+    return dir;
+  }
+  const shared = (a: Finding, b: Finding): boolean => secretValueFormsOf(a).some((v) => secretValueFormsOf(b).includes(v));
+
+  it("U-B2 a CRLF checkout, the key unquoted at the line end (the working tree's match took the CR): one form shared, the gate's values apart", async () => {
+    const lf = `# app\napi.token=${TOKEN}\nport=1\n`;
+    const { dir, sha } = twoReadings('app.properties', Buffer.from(lf), Buffer.from(lf.replace(/\n/g, '\r\n')));
+    const rd = reports('app.properties', sha, [2, 43, 'api.token=REDACTED'], [2, 44, 'api.token=REDACTED\r']);
+    const h = leakOf('app.properties', sha);
+    const w = leakOf('app.properties', null);
+    await rememberSecretValues(dir, [h, w], { reportDirs: [rd] });
+    expect(shared(h, w)).toBe(true);
+    // The gate's own values: 3.19.0's (the working tree's is its whole line) — the gate is not made quieter.
+    expect(secretValueOf(w)).toBeDefined();
+    expect(secretValueOf(h)).not.toBe(secretValueOf(w));
+    // A finding with no report entry has the gate's form alone.
+    const other = { ...leakOf('app.properties', null), fingerprint: 'unlocated', line_start: 3, line_end: 3 };
+    await rememberSecretValues(dir, [other], { reportDirs: [rd] });
+    expect(secretValueFormsOf(other)).toHaveLength(1);
+  });
+
+  it('U-B1 a Latin-1 line on disk, an accent before the key (gitleaks counts its bytes, git stores UTF-8): one form shared, the gate\'s values apart', async () => {
+    const text = `class Config {\n  /* configura${String.fromCharCode(0xe7, 0xe3)}o */ String apiToken = "${TOKEN}";\n}\n`;
+    const { dir, sha } = twoReadings('src/Config.java', Buffer.from(text, 'utf8'), Buffer.from(text, 'latin1'));
+    const rd = reports('src/Config.java', sha, [32, 76, 'apiToken = "REDACTED"'], [30, 74, 'apiToken = "REDACTED"']);
+    const h = leakOf('src/Config.java', sha);
+    const w = leakOf('src/Config.java', null);
+    await rememberSecretValues(dir, [h, w], { reportDirs: [rd] });
+    expect(shared(h, w)).toBe(true);
+    expect(secretValueOf(h)).not.toBe(secretValueOf(w));
+  });
+
+  it("U-H a CRLF blob (the history's match took the CR), its LF working copy: shared through the history's form", async () => {
+    const lf = `# app\napi.token=${TOKEN}\nport=1\n`;
+    const { dir, sha } = twoReadings('app.cfg', Buffer.from(lf.replace(/\n/g, '\r\n')), Buffer.from(lf));
+    const rd = reports('app.cfg', sha, [2, 44, 'api.token=REDACTED\r'], [2, 43, 'api.token=REDACTED']);
+    const h = leakOf('app.cfg', sha);
+    const w = leakOf('app.cfg', null);
+    await rememberSecretValues(dir, [h, w], { reportDirs: [rd] });
+    expect(shared(h, w)).toBe(true);
+    expect(secretValueOf(h)).not.toBe(secretValueOf(w));
   });
 });

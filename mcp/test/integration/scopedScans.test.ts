@@ -469,6 +469,11 @@ describe('scan_secrets — scope', () => {
     // Changed since `git add`, or deleted (nothing on disk was read at all).
     expect(gap?.reason).toContain('(a.env, d.env)');
     expect(gap?.reason).not.toContain('c.env');
+    // Review 2 of 3.20.0, R2-DGW-06: a flagged file takes neither a re-add nor a stash — its way out clears the flag first.
+    expect(gap?.reason).toContain(
+      'for one git is told to assume unchanged or to skip, clear the flag first (git update-index --no-assume-unchanged / --no-skip-worktree <file>, ' +
+        'and git config core.ignoreStat false where it is set), then git add it',
+    );
     expect(r.missing_tools).toContain('staged-content');
   });
 

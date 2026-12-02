@@ -110,10 +110,11 @@ describe('expectLinearAsync', () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
       work(units);
     };
-    const { ratio, largeWall } = await expectLinearAsync('async linear beside a wait', afterWait, 40);
+    const { ratio, large, largeWall } = await expectLinearAsync('async linear beside a wait', afterWait, 40);
     expect(ratio).toBeGreaterThan(5.5);
-    // The wall clock saw the wait: each large call took 50 ms more than its work.
-    expect(largeWall).toBeGreaterThan(50);
+    // The wall clock saw the wait: each large call took 50 ms more than its work (`large`, CPU ms a call) — a
+    // `largeWall` read from the CPU would not (review 2 of 3.20.0, R2-DGW-01).
+    expect(largeWall - large).toBeGreaterThan(40);
   });
 });
 

@@ -671,7 +671,9 @@ function stagedContentGap(notAsStaged: readonly string[]): ToolRun | null {
     reason:
       `${notAsStaged.length} staged file(s) changed again in the working tree since git add (${named}): the scanners ` +
       'read the working tree, not the staged content the commit carries — stage or stash the rest ' +
-      '(git stash --keep-index) and re-scan',
+      '(git stash --keep-index) and re-scan; for one git is told to assume unchanged or to skip, clear the flag first ' +
+      '(git update-index --no-assume-unchanged / --no-skip-worktree <file>, and git config core.ignoreStat false where it ' +
+      'is set), then git add it',
   };
 }
 
