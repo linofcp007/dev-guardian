@@ -515,8 +515,11 @@ describe("SX: a declared file's working-tree finding the history also reports", 
     ]);
   });
 
-  it('V3 only a declared file: an edited undeclared file keeps both findings, as 3.19.0', async () => {
+  it('V3 only a declared file: an edited undeclared file keeps both findings, as 3.19.0 (beside a declared one)', async () => {
     const root = newRepo('reencoded-undeclared-');
+    // Something declared, so the dedupe runs: the undeclared file is still left alone.
+    put(root, '.gitattributes', DOC);
+    put(root, 'old.ps1', even('# old script\n'));
     put(root, 'plain.cfg', `# app\ntoken = ${FIRST}\n`);
     const c = commit(root, 'base');
     put(root, 'plain.cfg', `# app, edited\ntoken = ${FIRST}\n`);

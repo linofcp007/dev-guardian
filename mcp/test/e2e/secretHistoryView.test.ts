@@ -489,8 +489,11 @@ describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
     expect(where((await gate(dir)).findings)).toEqual([['generic-api-key', 'deploy.ps1', 2, plain]]);
   });
 
-  it('X21 control (3.19.0): an edited file with no attribute keeps its history finding and its working-tree one', async () => {
+  it('X21 control (3.19.0): an edited file with no attribute keeps its history finding and its working-tree one (beside a declared file)', async () => {
     const dir = repo();
+    // Something declared, so the dedupe runs: the file with no attribute is still left alone.
+    put(dir, '.gitattributes', DOC);
+    put(dir, 'old.ps1', Buffer.from('Write-Host "old"\r\n', 'utf16le'));
     put(dir, 'app.cfg', `# app\nAPI_TOKEN="${token('x21')}"\n`);
     commit(dir, 'change');
     const c = tip(dir);
