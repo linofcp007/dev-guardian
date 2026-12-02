@@ -9,8 +9,8 @@ upgrade to the newest release.
 
 | Version | Supported |
 | ------- | --------- |
-| 3.19.x  | ✅        |
-| < 3.19  | ❌        |
+| 3.20.x  | ✅        |
+| < 3.20  | ❌        |
 
 ## Reporting a vulnerability
 
