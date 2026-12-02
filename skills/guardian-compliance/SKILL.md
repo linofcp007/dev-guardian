@@ -119,6 +119,6 @@ Preparação básica que nenhuma tool verifica (checklist):
 ## Frequência
 
 - Privacidade / cookies: a cada release menor
-- Licenças: a cada PR que muda dependências
+- Licenças: a cada mudança de dependências
 - SBOM: a cada release
 - Auditoria completa: anual

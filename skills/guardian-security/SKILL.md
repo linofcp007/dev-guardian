@@ -99,9 +99,10 @@ Highest priority first:
 
 For obvious, reversible fixes, offer to apply — always showing the diff and asking first:
 
-- Dependency upgrades with a fixed version: `/guardian-fix --pr` (`create_fix_pr` with `sources: ["deps"]`,
-  a dry run first) — applies `deps_update_plan`'s plan in an isolated worktree, proved by a re-scan and the tests.
-- Autofixes the Semgrep rule itself ships: `/guardian-fix --pr` (`sources: ["semgrep"]`).
+- Dependency upgrades with a fixed version: `/guardian-fix --branch` or `--pr` (`create_fix_pr` with
+  `sources: ["deps"]`, a dry run first) — applies `deps_update_plan`'s plan in an isolated worktree, proved by a
+  re-scan and the tests.
+- Autofixes the Semgrep rule itself ships: `/guardian-fix --branch` or `--pr` (`sources: ["semgrep"]`).
 - Code changes (`crypto.createCipher` → `crypto.createCipheriv`), a secret moved to `.env`, `.env.example` and
   `.gitignore`.
 

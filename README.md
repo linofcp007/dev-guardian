@@ -49,7 +49,7 @@ From a local clone instead: `claude --plugin-dir /path/to/dev-guardian` for one 
 | Command | Modes | What it does |
 | --- | --- | --- |
 | `/guardian-scan` | none, `--staged`, `--uncommitted`, `--unpushed`, `--branch [base]`, `--since <ref>`, `--incoming`, paths | Security scan of the whole project, or only of what changed |
-| `/guardian-fix` | hint, fingerprint, `--pr [--apply]`, `--verify` | Find and fix bugs, open verified fix PRs, prove a fix with a re-scan |
+| `/guardian-fix` | hint, fingerprint, `--branch`, `--pr [--apply]`, `--verify` | Find and fix bugs, verified scanner fixes on a local branch or as PRs, prove a fix with a re-scan |
 | `/guardian-report` | `exec`, `handoff`, `trend`, `debt`, `changelog`, `soc2` | Reports from the scan history |
 | `/guardian-incident` | `panic`, `leak`, `rollback`, `postmortem` | Incident response |
 | `/guardian-release` | `predeploy`, `prerelease` | Go / no-go gates |
@@ -70,7 +70,7 @@ Version 2.0.0 had 48 of them; `CHANGELOG.md` maps every old name to its replacem
 | `/guardian-bugfix` | Implementation bugs, found and fixed methodically |
 | `/guardian-init` | First run in a project: toolchain, configs, pre-commit |
 | `/guardian-review` | Senior-style review before a PR, merge or deploy |
-| `/guardian-deps` | CVE audit, upgrade plan and PRs, install vetting, VEX |
+| `/guardian-deps` | CVE audit, upgrade plan and verified upgrades (a local branch or PRs), install vetting, VEX |
 | `/guardian-quality` | Duplication, complexity, tech debt, `.guardian/budgets.yml` |
 | `/guardian-compliance` | RGPD/GDPR, licences, SBOM, audit evidence, cookie banner and privacy policy templates |
 | `/guardian-observability` | Structured logging and metrics |

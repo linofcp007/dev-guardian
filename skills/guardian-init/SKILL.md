@@ -55,6 +55,8 @@ Pergunta confirmação. Se o utilizador disser "só X e Y", faz só isso.
 | `standard` (omissão) | + `.semgrep.yml` (`configs/semgrep/base.yml`), `.pre-commit-config.yaml` |
 | `paranoid` | os mesmos, mas o gitleaks sem allowlists de conteúdo (fixtures, placeholders, stopwords) e o Renovate sem automerge em lado nenhum, com 7 dias de idade mínima em vez de 3 |
 
+Com `GUARDIAN_PULL_REQUESTS=off` nenhum perfil instala o `renovate.json` (vem em `files_skipped`, `pull_requests_off`): tira-o do plano, do relatório final e do seu `git add`.
+
 `profile: "paranoid"` para projetos críticos. `base.yml` e `pre-commit-config.yaml` já vêm combinados para todas as linguagens suportadas — não há um ficheiro por linguagem.
 
 O `init_project` não escreve workflow CI (local-first): a proteção por omissão é local — os hooks de pre-commit do passo 6, `review_pr` antes do merge e `create_github_issues` para transformar findings em issues. Se o utilizador pedir um gate de CI, nunca se escreve de raiz: `node "${CLAUDE_PLUGIN_ROOT}/cli/dev-guardian.mjs" ci-init github --write` (ou `gitlab`, `bitbucket`) gera o pipeline com as actions fixadas por commit, o gate contra a base do PR e `persist-credentials: false` — ver `docs/ci.md`.
@@ -106,8 +108,8 @@ Estado atual do projeto:
   🟢 Médio: 14 (lint, code smells)
 
 Próximos passos sugeridos:
-  1. Corrige as dependências vulneráveis (guardian-deps, ou /guardian-fix --pr)
-  2. Liga o Renovate no GitHub: github.com/apps/renovate (1 clique)
+  1. Corrige as dependências vulneráveis (guardian-deps, ou /guardian-fix --branch)
+  2. Só se o renovate.json foi escrito: liga o Renovate no GitHub (github.com/apps/renovate)
   3. Faz commit dos ficheiros gerados (o manifesto vai junto — é o que
      permite avisar-te quando uma config distribuída for corrigida):
      git add .pre-commit-config.yaml .gitleaks.toml renovate.json .semgrep.yml \
@@ -139,4 +141,4 @@ Nunca anuncies como instalado ou corrido algo da última coluna.
 
 - **Sem sudo** (container, VPS mínimo): `install_toolchain` reporta esses passos em `requires_elevation`; os scripts oferecem binários portáteis em `~/.local/bin`.
 - **`pre-commit` não encontrado**: `install_toolchain { tools: ["pre-commit"] }`, ou `pipx install pre-commit`.
-- **Dependabot já configurado**: pergunta se migra para o Renovate (recomendado) ou mantém os dois — detalhe na skill `guardian-deps`.
+- **Dependabot já configurado**: pergunta se migra para o Renovate ou mantém os dois — detalhe na skill `guardian-deps`.

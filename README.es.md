@@ -49,7 +49,7 @@ Desde un clon local: `claude --plugin-dir /ruta/a/dev-guardian` para una sesión
 | Comando | Modos | Qué hace |
 | --- | --- | --- |
 | `/guardian-scan` | ninguno, `--staged`, `--uncommitted`, `--unpushed`, `--branch [base]`, `--since <ref>`, `--incoming`, rutas | Escaneo de seguridad del proyecto entero, o solo de lo que cambió |
-| `/guardian-fix` | pista, fingerprint, `--pr [--apply]`, `--verify` | Encuentra y corrige bugs, abre PRs de corrección verificados, demuestra una corrección con un nuevo escaneo |
+| `/guardian-fix` | pista, fingerprint, `--branch`, `--pr [--apply]`, `--verify` | Encuentra y corrige bugs, correcciones de escáner verificadas en una rama local o como PRs, demuestra una corrección con un nuevo escaneo |
 | `/guardian-report` | `exec`, `handoff`, `trend`, `debt`, `changelog`, `soc2` | Informes a partir del historial de escaneos |
 | `/guardian-incident` | `panic`, `leak`, `rollback`, `postmortem` | Respuesta a incidentes |
 | `/guardian-release` | `predeploy`, `prerelease` | Gates de go / no-go |
@@ -70,7 +70,7 @@ La versión 2.0.0 tenía 48; el `CHANGELOG.md` indica, para cada nombre antiguo,
 | `/guardian-bugfix` | Bugs de implementación, encontrados y corregidos con método |
 | `/guardian-init` | Primer uso en un proyecto: toolchain, configuraciones, pre-commit |
 | `/guardian-review` | Revisión de nivel sénior antes de un PR, merge o despliegue |
-| `/guardian-deps` | Auditoría de CVEs, plan y PRs de actualización, revisión de instalaciones, VEX |
+| `/guardian-deps` | Auditoría de CVEs, plan de actualización y actualizaciones verificadas (en una rama local o en PRs), revisión de instalaciones, VEX |
 | `/guardian-quality` | Duplicación, complejidad, deuda técnica, `.guardian/budgets.yml` |
 | `/guardian-compliance` | RGPD, licencias, SBOM, evidencias de auditoría, plantillas de banner de cookies y de política de privacidad |
 | `/guardian-observability` | Logging estructurado y métricas |
