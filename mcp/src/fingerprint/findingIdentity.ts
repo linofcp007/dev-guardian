@@ -100,10 +100,15 @@ type SourceReader = (filePath: string) => string | null;
  * tool nobody measured re-keys its findings onto the wrong line.
  * Trivy measured (0.74.0, 0.76.2): Dockerfile, Terraform and JSON (CloudFormation, Kubernetes) count LF; a YAML file
  * with a lone CR above a flagged node makes it panic (measured) — not added: one tool name covers formats whose
- * readers differ. gosec and staticcheck (go/token counts LF: `go vet` measured), shellcheck and hadolint: not
- * measured (no binary available), not added.
+ * readers differ. gosec and staticcheck (go/token counts LF: `go vet` measured) and hadolint: not measured (no
+ * binary available), not added.
+ * shellcheck measured (0.11.0, `-f json1`, 3.21.0): it numbers lines by LF alone. A lone CR inside a quoted string or a
+ * heredoc does not stop its parse, and every line below is numbered by LF (`echo $x` below `echo "a<CR>b"` is its line
+ * 3); one in code or a comment stops the parse at the CR's line, where it reports SC1017 / SC1072 on the whole LF line.
+ * So a finding on or below a lone-CR line, SC1017 on that line included, is re-keyed once onto the line shellcheck
+ * flags; a file with CRLF ends and no lone CR keeps every identity (its LF split is never taken).
  */
-const LF_COUNTED_TOOLS: ReadonlySet<string> = new Set(['semgrep']);
+const LF_COUNTED_TOOLS: ReadonlySet<string> = new Set(['semgrep', 'shellcheck']);
 
 /** A CR not followed by LF: where the two splits number a file's lines differently. */
 const LONE_CR = /\r(?!\n)/;

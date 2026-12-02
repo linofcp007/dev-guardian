@@ -247,16 +247,18 @@ own reader `ci/secretValues.ts` in either form it gives: the gate's, and `secret
 gitleaks counted, which only the dedupes compare — `runScans.ts#withoutRepeats` too) or accepted there (the gate's two
 accepts: `ci/gitleaksIgnore.ts#acceptedByHistoryIgnores`, and, where the history pass read every commit,
 `ci/historyHunks.ts#readInHistoryHunks`) left to it by `gitleaksScan.ts#leftToHistory`, 3.20.0; `ci/historyHunks.ts`
-takes a line of such a file as read in a hunk only where the hunk held the same secret,
-`ci/secretValues.ts#secretsHeldAt`). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
+takes a line of such a file as read in a hunk only where the hunk held the same match — what the rule matched, the
+secret in it, never the secret alone (3.21.0) —, `ci/secretValues.ts#secretsHeldAt`). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
 takes a read of every tracked file a pass (measured in the 3.20 round: 1.7–8 s on a 10k-file Windows tree), so it
 stays a stated limit.
 
 A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
 `fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below
 a lone CR is keyed on the LF split's line, marked `text-lf` only where that text differs from the universal split's —
-no key computed so equals one computed the old way. Every other tool keeps the universal split (measured for Bandit
-and Roslyn); a tool joins the table only once measured.
+no key computed so equals one computed the old way. shellcheck joined in 3.21.0 (measured, 0.11.0): a lone CR in a
+string or a heredoc does not stop its parse, one in code or a comment stops it at that line, so its findings on or
+below a lone-CR line re-key once. Every other tool keeps the universal split (measured for Bandit and Roslyn); a tool
+joins the table only once measured.
 
 A row's scope says when a directive covers the whole file. Beyond `file`, the leading forms are certain by syntax
 only before the file's first code: `leading` (mypy's `# type: ignore`), `leading-only` (`@ts-nocheck`),
