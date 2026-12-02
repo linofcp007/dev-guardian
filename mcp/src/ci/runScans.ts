@@ -83,7 +83,7 @@ import { readInHistoryHunks } from './historyHunks.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
-import { rememberSecretValues, secretValueOf } from './secretValues.js';
+import { rememberSecretValues, secretValueFormsOf } from './secretValues.js';
 import type { PartialParseRef, RulesSource, ScanStepResult } from './types.js';
 
 // Side-effect registration of every tool — populates TOOLS. See
@@ -570,19 +570,14 @@ function fullContentFindings(storage: Storage, projectPath: string): Finding[] {
  * another pass already reported in that file — same rule, same value: a key
  * a pull request committed whole is in its history too, and was listed
  * twice. One whose value was not read is kept (strict: never a silent drop).
+ * Every form of a value is compared (`ci/secretValues.ts#secretValueFormsOf`:
+ * the gate's, and the one gitleaks counted — a CRLF line end, a Latin-1
+ * line): one shared is one secret, so nothing 3.19.0 left out is kept.
  */
 function withoutRepeats(findings: readonly Finding[], wholeFiles: ReadonlySet<Finding>): Finding[] {
-  const seen = new Set<string>();
-  for (const f of findings) {
-    const value = secretValueOf(f);
-    if (wholeFiles.has(f) || value === undefined) continue;
-    seen.add(JSON.stringify([f.rule_id ?? '', f.file_path ?? '', value]));
-  }
-  return findings.filter((f) => {
-    if (!wholeFiles.has(f)) return true;
-    const value = secretValueOf(f);
-    return value === undefined || !seen.has(JSON.stringify([f.rule_id ?? '', f.file_path ?? '', value]));
-  });
+  const keys = (f: Finding): string[] => secretValueFormsOf(f).map((value) => JSON.stringify([f.rule_id ?? '', f.file_path ?? '', value]));
+  const seen = new Set(findings.filter((f) => !wholeFiles.has(f)).flatMap(keys));
+  return findings.filter((f) => !wholeFiles.has(f) || !keys(f).some((k) => seen.has(k)));
 }
 
 /** The report directories of this run's scans of the project (the gitleaks reports among them, the scoped pass's too). */

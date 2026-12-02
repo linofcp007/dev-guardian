@@ -16,7 +16,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedRef } from '../../src/ci/refConfig.js';
@@ -515,6 +515,98 @@ describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
       ['generic-api-key', 'app.cfg', 2, c],
       ['generic-api-key', 'app.cfg', 3, null],
     ]);
+  });
+
+  // Fix round 2 (R2-SEC-01): the reviewer's B4 / B4r1 at the shipped bound — 2,001 faithful declared files sort before
+  // the UTF-8 script a change adds under git's documented line. The last commit's own declared files are every one read
+  // (the push gate); the PR gate's full-content step reads the change's whole, and no line of a declared file is taken
+  // as read in a hunk (its hunk held the converted text).
+  const legacy = (): { dir: string; base: string } => {
+    const dir = repo();
+    put(dir, '.gitattributes', `*.java text working-tree-encoding=ISO-8859-1\n${DOC}`);
+    for (let i = 0; i < 2001; i += 1) put(dir, `a/C${String(i).padStart(4, '0')}.java`, `class C${String(i)} {}\n`);
+    commit(dir, 'legacy tree');
+    return { dir, base: git(dir, 'rev-parse', 'HEAD') };
+  };
+  const PAST_BOUND =
+    '1 tracked file(s) under a working-tree-encoding attribute that the last commit does not change were not read from the working tree, ' +
+    'past the first 2000: a key in them is read by no pass';
+
+  it('X23 the push gate: the R1 script the last commit adds is read past 2,001 unchanged declared files, and the note says what the bound hides', async () => {
+    const { dir } = legacy();
+    put(dir, 'zz/deploy.ps1', script('x23'));
+    commit(dir, 'change: a UTF-8 script under the documented line');
+    const { findings, working } = await gate(dir);
+    expect(where(findings)).toEqual([['generic-api-key', 'zz/deploy.ps1', 2, null]]);
+    expect(findings[0]?.message).toBe(TRACKED);
+    expect(working.startsWith('ok: working tree: 2001 file(s) under a working-tree-encoding scanned; ')).toBe(true);
+    expect(working.endsWith(`; ${PAST_BOUND}`)).toBe(true);
+  });
+
+  it("X24 the PR gate: the key on line 1 of an R1 script an earlier commit of the change adds, past the bound: found once (it was dropped as read in a hunk)", async () => {
+    const { dir, base } = legacy();
+    put(dir, 'zz/deploy.ps1', script('x24', true));
+    commit(dir, 'change: a UTF-8 script under the documented line, its key on line 1');
+    write(dir, 'a.js', 'console.log(2)\n');
+    commit(dir, 'change: the last commit touches another file');
+    const { findings } = await gate(dir, { ref: 'BASE', commit: base, prefix: '' });
+    expect(where(findings)).toEqual([['generic-api-key', 'zz/deploy.ps1', 1, null]]);
+  });
+
+  // Fix round 2 (R2-SEC-02): one key, two readings that did not agree on its value — the working tree's reported again.
+  /** A checkout of `file` with CRLF line ends (core.autocrlf=true, Git for Windows' default). */
+  const crlfCheckout = (dir: string, file: string): void => {
+    git(dir, 'config', 'core.autocrlf', 'true');
+    rmSync(join(dir, file));
+    git(dir, '-c', 'core.autocrlf=true', 'checkout', '--', file);
+    expect(readFileSync(join(dir, file)).includes('\r\n')).toBe(true);
+  };
+  const properties = (seed: string): string => `# app\napi.token=${token(seed)}\nserver.port=8080\n`;
+  /** A Latin-1 Java line with an accented comment BEFORE the key (gitleaks counts its bytes, not git's UTF-8). */
+  const latin1Java = (seed: string): Buffer =>
+    Buffer.from(`class Config {\n  /* configura${String.fromCharCode(0xe7, 0xe3)}o */ String apiToken = "${token(seed)}";\n}\n`, 'latin1');
+
+  it('X25 an ISO-8859-1 .properties, its key unquoted at a line end, on a CRLF checkout: once, the history (the push gate)', async () => {
+    const dir = repo();
+    put(dir, '.gitattributes', '*.properties text working-tree-encoding=ISO-8859-1\n');
+    put(dir, 'application.properties', properties('x25'));
+    commit(dir, 'change');
+    crlfCheckout(dir, 'application.properties');
+    const { findings, working } = await gate(dir);
+    expect(where(findings)).toEqual([['generic-api-key', 'application.properties', 2, tip(dir)]]);
+    expect(working).toBe(`ok: working tree: 1 file(s) under a working-tree-encoding scanned; 1 ${NOTE('application.properties')}`);
+  });
+
+  it('X26 a Latin-1 Java file under ISO-8859-1, an accented comment before the key on its line: once, the history (the push gate)', async () => {
+    const dir = repo();
+    put(dir, '.gitattributes', '*.java text working-tree-encoding=ISO-8859-1\n');
+    put(dir, 'src/Config.java', latin1Java('x26'));
+    commit(dir, 'change');
+    expect(where((await gate(dir)).findings)).toEqual([['generic-api-key', 'src/Config.java', 2, tip(dir)]]);
+  });
+
+  it.each([
+    ['X27', 'application.properties', '*.properties text working-tree-encoding=ISO-8859-1\n', 2, true],
+    ['X28', 'src/Config.java', '*.java text working-tree-encoding=ISO-8859-1\n', 2, false],
+  ] as const)('%s the PR gate: %s, the change adding it (CRLF checkout: %s): once, the history', async (id, file, line, at, crlf) => {
+    const dir = repo();
+    put(dir, '.gitattributes', line);
+    commit(dir, 'the declaration');
+    const base = git(dir, 'rev-parse', 'HEAD');
+    put(dir, file, crlf ? properties(id) : latin1Java(id));
+    commit(dir, 'change');
+    if (crlf) crlfCheckout(dir, file);
+    expect(where((await gate(dir, { ref: 'BASE', commit: base, prefix: '' })).findings)).toEqual([['generic-api-key', file, at, tip(dir)]]);
+  });
+
+  it('X29 control (3.19.0): an undeclared Latin-1 file its tree marks binary, an accented comment before the key, the PR gate: once, the history', async () => {
+    const dir = repo();
+    put(dir, '.gitattributes', '*.java binary\n');
+    commit(dir, 'the attribute');
+    const base = git(dir, 'rev-parse', 'HEAD');
+    put(dir, 'src/Config.java', latin1Java('x29'));
+    commit(dir, 'change');
+    expect(where((await gate(dir, { ref: 'BASE', commit: base, prefix: '' })).findings)).toEqual([['generic-api-key', 'src/Config.java', 2, tip(dir)]]);
   });
 
   it('X8 a change that adds *.env working-tree-encoding=IBM037 (EBCDIC) beside a UTF-8 .env: found', async () => {

@@ -40,6 +40,15 @@
  * within this process, useless outside it. Nothing is stored; the values
  * live in `WeakMap`s beside the finding objects the gate is handed.
  *
+ * A second form, for the dedupes alone ("is it the secret another finding
+ * holds?", {@link secretValueFormsOf}), never the gate's key: the secret cut
+ * from the bytes gitleaks counted the columns in — a working-tree file's own
+ * bytes (a Latin-1 line, a byte-order mark: the gate's form reads the file as
+ * UTF-8), and a line's CR where the match took it (an unquoted value at a
+ * CRLF line end). Where the gate's form fell back to the whole line, one
+ * secret then reads as the same in the history and in the working tree
+ * (3.20.0, fix round 2); the gate's own values stay what they were.
+ *
  * When a secret came in: the committer time of a history finding's commit
  * (`git show -s --format=%ct`), `Infinity` for the working tree.
  *
@@ -51,8 +60,8 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { parseJsonBounded } from '../platform/boundedJson.js';
-import { readProjectText } from '../platform/projectFs.js';
-import { readSmallTextFile } from '../hooks/configFile.js';
+import { readProjectBytes } from '../platform/projectFs.js';
+import { readSmallTextFile, textOf } from '../hooks/configFile.js';
 import { git, withoutTreeAttributes } from '../runners/git.js';
 import { openRemergeEnv, REMERGE_DIFF } from '../runners/historyView.js';
 import type { Finding } from '../types.js';
@@ -76,6 +85,8 @@ const REPORT_FILES = ['secrets-history.json', 'secrets-history-merges.json', 'se
 const COMMIT_BATCH = 100;
 
 const values = new WeakMap<object, string>();
+/** The secret cut from the bytes gitleaks counted (see the module comment): the dedupes' second form. */
+const countedValues = new WeakMap<object, string>();
 const introduced = new WeakMap<object, number>();
 /** The findings {@link rememberSecretValues} tried to read, read or not. */
 const attempted = new WeakSet<object>();
@@ -83,6 +94,15 @@ const attempted = new WeakSet<object>();
 /** The finding's secret as this run's HMAC, or undefined when it was not read. */
 export function secretValueOf(finding: object): string | undefined {
   return values.get(finding);
+}
+
+/**
+ * Every form of the finding's secret this run read — the gate's value ({@link secretValueOf}) and the one cut from the
+ * bytes gitleaks counted — for a dedupe: two findings of one rule and file hold one secret when they share a form.
+ * Empty when nothing was read (never a match).
+ */
+export function secretValueFormsOf(finding: object): string[] {
+  return [...new Set([values.get(finding), countedValues.get(finding)].filter((v): v is string => v !== undefined))];
 }
 
 /**
@@ -115,11 +135,29 @@ function linesOf(text: string, from: number, to: number): string | null {
   return lines.slice(from - 1, Math.max(from, Math.min(to, lines.length))).join('\n').replace(/\s+/g, '');
 }
 
-/** Line `n` (1-based) of `text`, its line ending removed; null when out of range. */
-function lineAt(text: string, n: number): string | null {
+/** Line `n` (1-based) of `text`, with its line ending's CR when it has one; null when out of range. */
+function rawLineAt(text: string, n: number): string | null {
   const lines = text.split('\n');
   const line = lines[n - 1];
-  return n >= 1 && line !== undefined ? line.replace(/\r$/, '') : null;
+  return n >= 1 && line !== undefined ? line : null;
+}
+
+/** Line `n` (1-based) of `bytes`, as {@link rawLineAt} splits a text (its CR kept); null when out of range. */
+function lineBytesAt(bytes: Buffer, n: number): Buffer | null {
+  if (n < 1) return null;
+  let start = 0;
+  for (let at = 1; at < n; at += 1) {
+    const nl = bytes.indexOf(0x0a, start);
+    if (nl < 0) return null;
+    start = nl + 1;
+  }
+  const nl = bytes.indexOf(0x0a, start);
+  return bytes.subarray(start, nl < 0 ? bytes.length : nl);
+}
+
+/** `line` without the CR its line ending left. */
+function withoutCr(line: Buffer): Buffer {
+  return line.length > 0 && line[line.length - 1] === 0x0d ? line.subarray(0, line.length - 1) : line;
 }
 
 function hmac(text: string): string {
@@ -154,7 +192,8 @@ function gitleaksEntropy(text: string): number {
 }
 
 /**
- * The secret a report match locates on `line`, or null when it is not one
+ * The secret a report match locates on `line` (a text, counted as its UTF-8
+ * bytes, or the bytes themselves), or null when it is not one
  * cut (see the module comment). The match is tried where `StartColumn` says
  * and one byte earlier; a cut must read as the redacted match around a
  * secret, with the reported entropy. When both do \u2014 a secret whose last
@@ -164,11 +203,11 @@ function gitleaksEntropy(text: string): number {
  * gitleaks scanned as one piece) is where `StartColumn` is exact, and every
  * other line is one column late. Unknown (undefined): no cut.
  */
-export function secretFromLine(line: string, m: ReportMatch, firstOfFragment?: boolean): string | null {
+export function secretFromLine(line: string | Buffer, m: ReportMatch, firstOfFragment?: boolean): string | null {
   const parts = m.match.split('REDACTED');
   if (parts.length !== 2) return null;
   const [before = '', after = ''] = parts;
-  const bytes = Buffer.from(line, 'utf8');
+  const bytes = typeof line === 'string' ? Buffer.from(line, 'utf8') : line;
   const length = m.endColumn - m.startColumn + 1;
   if (!Number.isInteger(length) || length <= before.length + after.length) return null;
   const cut = (start: number): string | null => {
@@ -315,11 +354,12 @@ export async function rememberSecretValues(
     }
     return text;
   };
-  const tree = new Map<string, string | null>();
-  const working = (path: string): string | null => {
+  // A working-tree file's text (as `readProjectText` decodes it) and its bytes, which gitleaks counted.
+  const tree = new Map<string, { text: string; bytes: Buffer } | null>();
+  const working = (path: string): { text: string; bytes: Buffer } | null => {
     if (!tree.has(path)) {
-      const r = readProjectText(projectPath, path, MAX_BLOB_BYTES);
-      tree.set(path, r.status === 'ok' ? r.text : null);
+      const r = readProjectBytes(projectPath, path, MAX_BLOB_BYTES);
+      tree.set(path, r.status === 'ok' ? { text: textOf(r.bytes), bytes: r.bytes } : null);
     }
     return tree.get(path) ?? null;
   };
@@ -375,15 +415,23 @@ export async function rememberSecretValues(
       const path = (f.file_path ?? '').split('\\').join('/');
       if (path === '' || isAbsolute(path) || path === '..' || path.startsWith('../')) continue;
       try {
-        const text = commit !== null ? await blob(commit, path) : working(path);
+        const onDisk = commit === null ? working(path) : null;
+        const text = commit !== null ? await blob(commit, path) : (onDisk?.text ?? null);
         if (text === null) continue;
         const end = f.line_end ?? f.line_start;
         const located = matches.get(locationKey(f.rule_id ?? '', commit ?? '', f.line_start, end, path)) ?? [];
-        const line = end === f.line_start ? lineAt(text, f.line_start) : null;
+        const raw = end === f.line_start ? rawLineAt(text, f.line_start) : null;
+        const line = raw === null ? null : raw.replace(/\r$/, '');
         let first: boolean | undefined;
-        if (located.length > 0 && line !== null) {
+        if (located.length > 0 && raw !== null) {
           if (commit === null) first = f.line_start === 1;
           else first = (await hunkStarts(commit, path))?.has(f.line_start);
+          // The dedupes' form: the bytes gitleaks counted, the line's CR where a match took it (module comment).
+          const counted = onDisk !== null ? lineBytesAt(onDisk.bytes, f.line_start) : Buffer.from(raw, 'utf8');
+          const cuts = counted === null ? [] : located.map((m) => secretFromLine(m.match.endsWith('\r') ? counted : withoutCr(counted), m, first));
+          if (counted !== null && cuts.every((s): s is string => s !== null)) {
+            countedValues.set(f, hmac(`secret\n${[...new Set(cuts)].sort().join('\n')}`));
+          }
         }
         const secrets = line === null ? [] : located.map((m) => secretFromLine(line, m, first));
         if (located.length > 0 && secrets.every((s): s is string => s !== null)) {

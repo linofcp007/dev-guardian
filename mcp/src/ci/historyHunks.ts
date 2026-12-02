@@ -34,9 +34,16 @@
  * attributes — never more lenient than the history pass, which reads fewer.
  * A line no commit holds, a blame or a diff git cannot make, a path it
  * quotes: not read — the finding is kept (never a silent drop).
+ *
+ * A line of a tracked file under a `working-tree-encoding` attribute is never
+ * read (3.20.0, fix round 2): git stores such a file converted, so the hunk
+ * held another text than the one the full-content step read — under
+ * `--baseline-ref` a key on such a file's first line, which blame finds in
+ * the commit, was dropped. `runners/git.ts#encodedTracked`, one listing a
+ * run; git failing to list them leaves every finding unread (kept).
  */
 
-import { git, splitNul } from '../runners/git.js';
+import { encodedTracked, git, splitNul } from '../runners/git.js';
 import type { Finding } from '../types.js';
 
 /** At most this many lines are looked up per run; the rest are kept. */
@@ -54,11 +61,17 @@ interface LineOrigin {
  */
 export async function readInHistoryHunks(projectPath: string, findings: readonly Finding[]): Promise<Set<Finding>> {
   const out = new Set<Finding>();
+  if (findings.length === 0) return out;
+  const declared = await encodedTracked(projectPath).then(
+    (files) => new Set(files),
+    () => null,
+  );
+  if (declared === null) return out;
   const parents = new Map<string, Promise<number | null>>();
   const textDiffs = new Map<string, Promise<boolean>>();
   for (const f of findings.slice(0, MAX_LINES)) {
     const path = f.file_path;
-    if (f.line_start === undefined || path === undefined || path === '') continue;
+    if (f.line_start === undefined || path === undefined || path === '' || declared.has(path)) continue;
     const origin = await originOf(projectPath, path, f.line_start);
     if (origin === null) continue;
     let counted = parents.get(origin.commit);

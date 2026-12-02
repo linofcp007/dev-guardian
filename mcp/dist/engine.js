@@ -17681,6 +17681,9 @@ import { isAbsolute as isAbsolute8, join as join22 } from "node:path";
 function secretValueOf(finding6) {
   return values.get(finding6);
 }
+function secretValueFormsOf(finding6) {
+  return [...new Set([values.get(finding6), countedValues.get(finding6)].filter((v) => v !== void 0))];
+}
 function secretIntroducedAt(finding6) {
   return introduced.get(finding6);
 }
@@ -17696,10 +17699,24 @@ function linesOf(text3, from, to) {
   if (from < 1 || from > lines.length) return null;
   return lines.slice(from - 1, Math.max(from, Math.min(to, lines.length))).join("\n").replace(/\s+/g, "");
 }
-function lineAt(text3, n) {
+function rawLineAt(text3, n) {
   const lines = text3.split("\n");
   const line = lines[n - 1];
-  return n >= 1 && line !== void 0 ? line.replace(/\r$/, "") : null;
+  return n >= 1 && line !== void 0 ? line : null;
+}
+function lineBytesAt(bytes, n) {
+  if (n < 1) return null;
+  let start = 0;
+  for (let at = 1; at < n; at += 1) {
+    const nl2 = bytes.indexOf(10, start);
+    if (nl2 < 0) return null;
+    start = nl2 + 1;
+  }
+  const nl = bytes.indexOf(10, start);
+  return bytes.subarray(start, nl < 0 ? bytes.length : nl);
+}
+function withoutCr(line) {
+  return line.length > 0 && line[line.length - 1] === 13 ? line.subarray(0, line.length - 1) : line;
 }
 function hmac(text3) {
   return createHmac("sha256", RUN_KEY).update(text3).digest("hex");
@@ -17720,7 +17737,7 @@ function secretFromLine(line, m, firstOfFragment) {
   const parts = m.match.split("REDACTED");
   if (parts.length !== 2) return null;
   const [before = "", after2 = ""] = parts;
-  const bytes = Buffer.from(line, "utf8");
+  const bytes = typeof line === "string" ? Buffer.from(line, "utf8") : line;
   const length = m.endColumn - m.startColumn + 1;
   if (!Number.isInteger(length) || length <= before.length + after2.length) return null;
   const cut = (start) => {
@@ -17842,8 +17859,8 @@ ${path3}`;
   const tree = /* @__PURE__ */ new Map();
   const working = (path3) => {
     if (!tree.has(path3)) {
-      const r = readProjectText(projectPath, path3, MAX_BLOB_BYTES);
-      tree.set(path3, r.status === "ok" ? r.text : null);
+      const r = readProjectBytes(projectPath, path3, MAX_BLOB_BYTES);
+      tree.set(path3, r.status === "ok" ? { text: textOf(r.bytes), bytes: r.bytes } : null);
     }
     return tree.get(path3) ?? null;
   };
@@ -17880,15 +17897,23 @@ ${path3}`;
       const path3 = (f.file_path ?? "").split("\\").join("/");
       if (path3 === "" || isAbsolute8(path3) || path3 === ".." || path3.startsWith("../")) continue;
       try {
-        const text3 = commit !== null ? await blob(commit, path3) : working(path3);
+        const onDisk2 = commit === null ? working(path3) : null;
+        const text3 = commit !== null ? await blob(commit, path3) : onDisk2?.text ?? null;
         if (text3 === null) continue;
         const end = f.line_end ?? f.line_start;
         const located = matches3.get(locationKey(f.rule_id ?? "", commit ?? "", f.line_start, end, path3)) ?? [];
-        const line = end === f.line_start ? lineAt(text3, f.line_start) : null;
+        const raw = end === f.line_start ? rawLineAt(text3, f.line_start) : null;
+        const line = raw === null ? null : raw.replace(/\r$/, "");
         let first;
-        if (located.length > 0 && line !== null) {
+        if (located.length > 0 && raw !== null) {
           if (commit === null) first = f.line_start === 1;
           else first = (await hunkStarts(commit, path3))?.has(f.line_start);
+          const counted = onDisk2 !== null ? lineBytesAt(onDisk2.bytes, f.line_start) : Buffer.from(raw, "utf8");
+          const cuts = counted === null ? [] : located.map((m) => secretFromLine(m.match.endsWith("\r") ? counted : withoutCr(counted), m, first));
+          if (counted !== null && cuts.every((s) => s !== null)) {
+            countedValues.set(f, hmac(`secret
+${[...new Set(cuts)].sort().join("\n")}`));
+          }
         }
         const secrets = line === null ? [] : located.map((m) => secretFromLine(line, m, first));
         if (located.length > 0 && secrets.every((s) => s !== null)) {
@@ -17906,7 +17931,7 @@ ${lines}`));
     if (asRead !== void 0) (await asRead).remove();
   }
 }
-var RUN_KEY, MAX_BLOB_BYTES, MAX_BLOBS, MAX_REPORT_BYTES, REPORT_FILES, COMMIT_BATCH, values, introduced, attempted;
+var RUN_KEY, MAX_BLOB_BYTES, MAX_BLOBS, MAX_REPORT_BYTES, REPORT_FILES, COMMIT_BATCH, values, countedValues, introduced, attempted;
 var init_secretValues = __esm({
   "src/ci/secretValues.ts"() {
     "use strict";
@@ -17922,6 +17947,7 @@ var init_secretValues = __esm({
     REPORT_FILES = ["secrets-history.json", "secrets-history-merges.json", "secrets-working-tree.json", "secrets.json"];
     COMMIT_BATCH = 100;
     values = /* @__PURE__ */ new WeakMap();
+    countedValues = /* @__PURE__ */ new WeakMap();
     introduced = /* @__PURE__ */ new WeakMap();
     attempted = /* @__PURE__ */ new WeakSet();
   }
@@ -56441,11 +56467,17 @@ var init_gitleaksIgnore = __esm({
 // src/ci/historyHunks.ts
 async function readInHistoryHunks(projectPath, findings) {
   const out = /* @__PURE__ */ new Set();
+  if (findings.length === 0) return out;
+  const declared = await encodedTracked(projectPath).then(
+    (files) => new Set(files),
+    () => null
+  );
+  if (declared === null) return out;
   const parents = /* @__PURE__ */ new Map();
   const textDiffs = /* @__PURE__ */ new Map();
   for (const f of findings.slice(0, MAX_LINES)) {
     const path3 = f.file_path;
-    if (f.line_start === void 0 || path3 === void 0 || path3 === "") continue;
+    if (f.line_start === void 0 || path3 === void 0 || path3 === "" || declared.has(path3)) continue;
     const origin = await originOf(projectPath, path3, f.line_start);
     if (origin === null) continue;
     let counted = parents.get(origin.commit);
@@ -65573,17 +65605,27 @@ async function scopedScan(opts, result, scope) {
 async function encodedBeyond(opts, listed2, within2) {
   if ("files" in within2 && within2.files.length === 0 && listed2.length === 0) return NO_ENCODED;
   const all = await encodedTracked(opts.projectPath);
+  const declared = new Set(all);
   const copied = new Set(listed2);
-  let beyond2 = all.filter((p) => !copied.has(p) && !isExcluded(p));
+  const beyond2 = all.filter((p) => !copied.has(p) && !isExcluded(p));
+  const cap = opts.limits?.maxEncodedReads ?? MAX_ENCODED_READS;
   if ("files" in within2) {
     const inside = new Set(within2.files);
-    beyond2 = beyond2.filter((p) => inside.has(p));
-  } else if ("range" in within2 && beyond2.length > 0) {
-    const inside = new Set(await changedFiles(opts.projectPath, within2.range.base, within2.range.head));
-    beyond2 = beyond2.filter((p) => inside.has(p));
+    return { declared, beyond: beyond2.filter((p) => inside.has(p)), cap, pastCap: 0 };
   }
-  const cap = opts.limits?.maxEncodedReads ?? MAX_ENCODED_READS;
-  return { declared: new Set(all), beyond: beyond2.slice(0, cap), cap, pastCap: Math.max(0, beyond2.length - cap) };
+  if ("range" in within2) {
+    if (beyond2.length === 0) return { declared, beyond: beyond2, cap, pastCap: 0 };
+    const inside = new Set(await changedFiles(opts.projectPath, within2.range.base, within2.range.head));
+    return { declared, beyond: beyond2.filter((p) => inside.has(p)), cap, pastCap: 0 };
+  }
+  if (beyond2.length <= cap) return { declared, beyond: beyond2, cap, pastCap: 0 };
+  const changed = await lastCommitChanges(opts.projectPath);
+  const rest = beyond2.filter((p) => !changed.has(p));
+  return { declared, beyond: [...beyond2.filter((p) => changed.has(p)), ...rest.slice(0, cap)], cap, pastCap: Math.max(0, rest.length - cap) };
+}
+async function lastCommitChanges(cwd) {
+  const parent = await resolveCommit(cwd, "HEAD^1");
+  return new Set(parent === null ? [] : await changedFiles(cwd, parent, "HEAD"));
 }
 function countedApart(n, encoded, what) {
   if (encoded === 0) return `${n} ${what}`;
@@ -65605,7 +65647,9 @@ function noteEncoded(result, read3, encoded) {
     );
   }
   if (pastCap > 0) {
-    notes.push(`${pastCap} more tracked file(s) under a working-tree-encoding attribute past the first ${cap} were not read from the working tree`);
+    notes.push(
+      `${pastCap} tracked file(s) under a working-tree-encoding attribute that the last commit does not change were not read from the working tree, past the first ${cap}: a key in them is read by no pass`
+    );
   }
   const note = notes.join("; ");
   entry.reason = entry.reason !== void 0 && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
@@ -65630,17 +65674,11 @@ async function withoutHistoryRepeats(opts, result, declared) {
   const history = result.parser_inputs.filter((entry) => LOCATED.get(entry.parser) === "history").flatMap((entry) => entry.parser.parse(entry.input, ctx).findings).filter((f) => pairs.has(pair(f)));
   if (history.length === 0) return;
   await rememberSecretValues(opts.projectPath, [...working.flatMap((w) => w.found.map(({ f }) => f)), ...history], { reportDirs: [opts.reportDir] });
-  const key = (f) => {
-    const value = secretValueOf(f);
-    return value === void 0 ? null : `${pair(f)}
-${value}`;
-  };
-  const held = new Set(history.map(key).filter((k) => k !== null));
+  const keys = (f) => secretValueFormsOf(f).map((value) => `${pair(f)}
+${value}`);
+  const held = new Set(history.flatMap(keys));
   for (const w of working) {
-    const drop = new Set(w.found.filter(({ f }) => {
-      const k = key(f);
-      return k !== null && held.has(k);
-    }).map(({ at }) => at));
+    const drop = new Set(w.found.filter(({ f }) => keys(f).some((k) => held.has(k))).map(({ at }) => at));
     if (drop.size === 0) continue;
     w.entry.input = JSON.stringify(w.items.filter((_, at) => !drop.has(at)));
     const captured = result.captured?.get(w.entry);
@@ -65829,7 +65867,7 @@ async function workingTreePass(opts, result, hasCommits, within2) {
   noteEncoded(result, read3, encoded);
   await withoutHistoryRepeats(opts, result, encoded.declared);
 }
-function copyForScan(opts, candidates2, tmp, limits, apart) {
+function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
   const { maxFile, maxTotal } = limits;
   const unreadable = [];
   let copied = 0;
@@ -65838,6 +65876,7 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
   let overTotal = 0;
   let apartOversized = 0;
   let apartOverTotal = 0;
+  let notOnDisk = 0;
   let total = 0;
   for (const rel2 of candidates2) {
     const from = join56(opts.projectPath, rel2);
@@ -65845,9 +65884,13 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
     let size;
     try {
       const st = lstatSync14(from);
-      if (!st.isFile()) continue;
+      if (!st.isFile()) {
+        if (declared.has(rel2)) notOnDisk += 1;
+        continue;
+      }
       size = st.size;
     } catch {
+      if (declared.has(rel2)) notOnDisk += 1;
       continue;
     }
     if (size > maxFile) {
@@ -65861,7 +65904,10 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
       continue;
     }
     const read3 = readProjectBytes(opts.projectPath, rel2, maxFile);
-    if (read3.status === "absent") continue;
+    if (read3.status === "absent") {
+      if (declared.has(rel2)) notOnDisk += 1;
+      continue;
+    }
     if (read3.status === "refused") {
       if (read3.reason === "too-large") {
         if (isApart) apartOversized += 1;
@@ -65890,6 +65936,9 @@ function copyForScan(opts, candidates2, tmp, limits, apart) {
   const unreadApart = `tracked file(s) under a working-tree-encoding attribute not read from the working tree`;
   if (apartOversized > 0) notes.push(`${apartOversized} ${unreadApart}: over ${megabytes(maxFile)} each`);
   if (apartOverTotal > 0) notes.push(`${apartOverTotal} ${unreadApart}: over the ${bytesLabel(maxTotal)} total`);
+  if (notOnDisk > 0) {
+    notes.push(`${notOnDisk} ${unreadApart}: not on disk (deleted, outside a sparse checkout, a link), so a key their HEAD copy holds is read by no pass`);
+  }
   return { copied, copiedApart: apartCopied.length, apartCopied, gaps, notes };
 }
 async function scanCopy(opts, result, tmp, okReason, gaps, notes, declared) {
@@ -65935,7 +65984,7 @@ async function filesPass(opts, result, files, labels = {
     return [];
   }
   try {
-    const { copied, copiedApart, apartCopied, gaps, notes } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal }, apart);
+    const { copied, copiedApart, apartCopied, gaps, notes } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal }, apart, encoded.declared);
     if (copied === 0) {
       result.tools_run.push({
         name,
@@ -107115,7 +107164,7 @@ function parseRoot(text3) {
   const doc = bounded.doc;
   const lineStarts = [0];
   for (let i = text3.indexOf("\n"); i >= 0; i = text3.indexOf("\n", i + 1)) lineStarts.push(i + 1);
-  const lineAt2 = (offset) => {
+  const lineAt = (offset) => {
     let lo = 0;
     let hi = lineStarts.length - 1;
     while (lo < hi) {
@@ -107133,7 +107182,7 @@ function parseRoot(text3) {
       if (!(0, import_yaml2.isScalar)(key) || typeof key.value !== "string") continue;
       const range = key.range;
       if (range == null) continue;
-      lineByPath.set(key.value, lineAt2(range[0]));
+      lineByPath.set(key.value, lineAt(range[0]));
     }
   }
   try {
@@ -125200,17 +125249,9 @@ function fullContentFindings(storage, projectPath) {
   return rows2.filter((scan2) => isScopedScan(scan2) && scan2.scan_type === "secrets").flatMap((scan2) => storage.findings.listByScan(scan2.scan_id)).filter((f) => f.tool.toLowerCase() === "gitleaks" && !/;commit=[0-9a-f]+$/i.test(f.snippet ?? "")).filter((f) => f.line_start !== void 0);
 }
 function withoutRepeats(findings, wholeFiles) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const f of findings) {
-    const value = secretValueOf(f);
-    if (wholeFiles.has(f) || value === void 0) continue;
-    seen.add(JSON.stringify([f.rule_id ?? "", f.file_path ?? "", value]));
-  }
-  return findings.filter((f) => {
-    if (!wholeFiles.has(f)) return true;
-    const value = secretValueOf(f);
-    return value === void 0 || !seen.has(JSON.stringify([f.rule_id ?? "", f.file_path ?? "", value]));
-  });
+  const keys = (f) => secretValueFormsOf(f).map((value) => JSON.stringify([f.rule_id ?? "", f.file_path ?? "", value]));
+  const seen = new Set(findings.filter((f) => !wholeFiles.has(f)).flatMap(keys));
+  return findings.filter((f) => !wholeFiles.has(f) || !keys(f).some((k) => seen.has(k)));
 }
 function reportDirsOf(storage, projectPath) {
   const project = scannedProject(projectPath);
