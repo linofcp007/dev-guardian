@@ -239,7 +239,7 @@ function utf16Mark(bytes: Buffer): 'le' | 'be' | null {
  * comment's). The mark is no proof of what the file's tools read either — C# and `tsc` decode it, PHP prints the bytes
  * before its open tag and runs the UTF-8 code after them, a shell runs on after a failed first line —, so a file decoded
  * by it is judged in both readings (and, its after side marked, as its UTF-8 sides line by line), never fewer findings
- * than 3.18.0's in any language (`readChangeSet`'s `asUtf8` / `asUtf8Lines`, `readSuppressionChanges`'s). A file in
+ * than 3.18.0's in any language (`readChangeSet`'s `asUtf8` / `asUtf8Lines`, `readTokenChanges`'s). A file in
  * UTF-16 with no mark reads as 3.18.0 read it, and so does a
  * `working-tree-encoding` one on the working tree (a change can declare one for a UTF-8 file that its runner still
  * reads as UTF-8). UTF-32LE's mark starts with UTF-16LE's: decoded so, it reads as NUL-interleaved text, as 3.18.0's
@@ -977,6 +977,29 @@ export function parseNumstat(stdout: string): NumstatEntry[] {
 /** How many entries one `check-attr` or one listing restricted to named paths takes: a bounded command line. */
 const BATCH = 100;
 
+/** What one of the diff's token passes reads — {@link readTokenChanges}' only pass-specific inputs. */
+interface TokenPass {
+  /** `git diff -G` (POSIX ERE: literals, bracket classes, `|`): a file whose added or removed lines hold none is not read. */
+  ere: string;
+  /** The same tokens in JS: asked of an added line (is the file's text read?) and of an untracked file. */
+  holds: (text: string) => boolean;
+  /** The paths the pass reads, before `member` (.guardianignore / the scope). */
+  reads: (path: string) => boolean;
+  /** Appended to every note that names the pass: ' for suppressions'. */
+  forPass: string;
+  /** The bound's note: 'a suppression token'. */
+  tokenName: string;
+}
+
+/** The suppressions pass's inputs (`suppressions.ts`): its languages' files, never a fixture's. */
+const SUPPRESSIONS_PASS: TokenPass = {
+  ere: PICKAXE_ERE,
+  holds: mayHoldSuppression,
+  reads: (p) => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p),
+  forPass: ' for suppressions',
+  tokenName: 'a suppression token',
+};
+
 /** A suppressions-pass candidate: a listed change, and whether only a reading beyond git's own listing brought it in. */
 interface SuppressionCandidate extends NameStatusEntry {
   /** Its removed lines carry only its own added ones ({@link SuppressionFile.removedOwn}). */
@@ -1001,9 +1024,10 @@ async function binaryJudged(
   wanted: (p: string) => boolean,
   run: GitRunner,
   notes: string[],
+  pass: TokenPass,
 ): Promise<{ candidates: SuppressionCandidate[]; changed: NumstatEntry[] | null }> {
   const failed = (r: GitResult, left: string): void => {
-    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
+    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left}${pass.forPass}`);
   };
   const numstat = await run(cwd, ['diff', '-z', '--numstat', '-M', '--relative', '--no-ext-diff', '--no-textconv', ...range, '--']);
   if (numstat.exitCode !== 0) {
@@ -1017,7 +1041,7 @@ async function binaryJudged(
   const out: SuppressionCandidate[] = [];
   for (let i = 0; i < picked.length; i += BATCH) {
     const specs = picked.slice(i, i + BATCH).flatMap((e) => (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path])).map((p) => `:(literal)${p}`);
-    const asText = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '--text', '-G', PICKAXE_ERE, ...range, '--', ...specs]);
+    const asText = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '--text', '-G', pass.ere, ...range, '--', ...specs]);
     if (asText.exitCode !== 0) {
       failed(asText, i === 0 ? 'none of them was read' : `${picked.length - i} of them were not read`);
       break;
@@ -1030,8 +1054,9 @@ async function binaryJudged(
 }
 
 /**
- * The change's files that may add a suppression: one `git diff -G` listing
- * of the files whose added or removed lines hold a token (`PICKAXE_ERE` —
+ * The change's files that may add one of `pass`'s tokens (the suppressions
+ * pass: {@link SUPPRESSIONS_PASS}): one `git diff -G` listing of the files
+ * whose added or removed lines hold a token (`pass.ere` —
  * the same work as one `-U0` diff of the range: git diffs every pair once),
  * a deletion included (its removed directives carry the added ones), and the
  * files git judges binary, which `-G` never searches ({@link binaryJudged}),
@@ -1040,22 +1065,23 @@ async function binaryJudged(
  * target that asks for them) are read from disk and kept when they hold one.
  * At most `cap` of each are read; past that, a note.
  */
-async function readSuppressionChanges(
+async function readTokenChanges(
   cwd: string,
   from: string,
   target: ChangeTarget,
   member: ((path: string) => boolean) | undefined,
   pg: PassGit,
   cap: number,
+  pass: TokenPass,
 ): Promise<SuppressionRead | { error: string }> {
   const run = pg.run;
   const range = diffRange(from, target);
-  const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', PICKAXE_ERE, ...range, '--']);
+  const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', pass.ere, ...range, '--']);
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
-  const wanted = (p: string): boolean => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p) && (member === undefined || member(p));
+  const wanted = (p: string): boolean => pass.reads(p) && (member === undefined || member(p));
   const listed: SuppressionCandidate[] = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
   const notes: string[] = [];
-  const judgedBinary = await binaryJudged(cwd, range, wanted, run, notes);
+  const judgedBinary = await binaryJudged(cwd, range, wanted, run, notes, pass);
   listed.push(...judgedBinary.candidates);
   // On the working tree, the changed files git converts on their way in and the `ident` files git shows unchanged
   // although their bytes changed: read as their bytes too (a token git's conversion hides is never in a `-G` listing).
@@ -1067,13 +1093,13 @@ async function readSuppressionChanges(
     const wb = await worktreeBytes(cwd, changed.map((e) => e.path), wanted, run, cap);
     encoded = wb.encoded;
     if (judgedBinary.changed === null) {
-      notes.push('the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions');
+      notes.push(`the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes${pass.forPass}`);
     }
-    if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
-    if (wb.flagsError !== null) notes.push(flagsErrorLine(wb.flagsError, ' for suppressions'));
-    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, ' for suppressions'));
+    if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes${pass.forPass}`);
+    if (wb.flagsError !== null) notes.push(flagsErrorLine(wb.flagsError, pass.forPass));
+    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, pass.forPass));
     notes.push(...wb.notes);
-    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions`));
+    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes${pass.forPass}`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes${pass.forPass}`));
     asBytes = wb.read;
     const inListing = new Set(listed.map((l) => l.path));
     const bytesOnly = new Set(wb.unlisted);
@@ -1141,7 +1167,7 @@ async function readSuppressionChanges(
       }
     }
     // A file whose added lines hold no token adds nothing to judge: its text is not read (its removals still carry).
-    const judged = l.status !== 'deleted' && lines.added.some((a) => mayHoldSuppression(a.text));
+    const judged = l.status !== 'deleted' && lines.added.some((a) => pass.holds(a.text));
     if (l.unlisted === true && !judged) continue;
     if (l.unlisted === true) kept += 1;
     if (judged && afterRead === undefined) afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
@@ -1153,7 +1179,7 @@ async function readSuppressionChanges(
     const before18 = utf8OfRead(b);
     if (after18 !== null && (before18 !== null || l.status === 'added')) {
       const js = before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
-      const judgedJs = js.added.some((a) => mayHoldSuppression(a.text));
+      const judgedJs = js.added.some((a) => pass.holds(a.text));
       asUtf8Lines.push({ path: l.path, added: judgedJs ? js.added : [], removed: [], ...(js.removed.length > 0 ? { removedOwn: js.removed } : {}), after: judgedJs ? after18 : null });
       swapped = true;
     } else {
@@ -1167,15 +1193,15 @@ async function readSuppressionChanges(
     // (`-G`, no `--text`) held it; a pair git judges binary or a file git does not list it never read.
     decodedAny = true;
     if (l.ownCarry === true || l.unlisted === true) continue;
-    const judged18 = l.status !== 'deleted' && byGit.added.some((a) => mayHoldSuppression(a.text));
+    const judged18 = l.status !== 'deleted' && byGit.added.some((a) => pass.holds(a.text));
     asUtf8.push({ path: l.path, added: judged18 ? byGit.added : [], removed: byGit.removed, after: judged18 ? utf8OfRead(afterRead ?? null) : null });
   }
-  if (listed.length > cap) notes.push(`${listed.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
+  if (listed.length > cap) notes.push(`${listed.length - cap} more changed file(s) with ${pass.tokenName} past the first ${cap} were not read`);
   let fresh = 0;
   if (target.kind === 'worktree' && target.untracked) {
     const u = await run(cwd, ['ls-files', '-z', '--others', '--exclude-standard']);
     if (u.exitCode !== 0) {
-      notes.push(`the untracked files could not be listed (${firstLineOf(u)}): none was read for suppressions`);
+      notes.push(`the untracked files could not be listed (${firstLineOf(u)}): none was read${pass.forPass}`);
     } else {
       const untracked = splitNul(u.stdout).filter(wanted);
       for (const path of untracked.slice(0, cap)) {
@@ -1184,7 +1210,7 @@ async function readSuppressionChanges(
           unread += 1;
           continue;
         }
-        if (!mayHoldSuppression(t.text)) continue;
+        if (!pass.holds(t.text)) continue;
         fresh += 1;
         // Read from disk as UTF-8, as 3.18.0 read it: one reading.
         const file: SuppressionFile = { path, added: numbered(t.text), removed: [], after: t.text };
@@ -1192,7 +1218,7 @@ async function readSuppressionChanges(
         asUtf8.push(file);
         asUtf8Lines.push(file);
       }
-      if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
+      if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read${pass.forPass}`);
     }
   }
   const listedByGit = listed.filter((l) => l.unlisted !== true).length;
@@ -1285,7 +1311,7 @@ export async function runSuppressionCheck(
     const why = (await resolveCommit(cwd, opts.base)) === null ? `${label} names no commit` : `no merge base of ${label} and ${head} in this clone`;
     return skipped(`${why}: the change was not read for suppressions`, []);
   }
-  const read = await readSuppressionChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES);
+  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, SUPPRESSIONS_PASS);
   if ('error' in read) {
     const note = `the change could not be listed for suppressions (${read.error}): no file was read for them`;
     return skipped(note, [note]);
