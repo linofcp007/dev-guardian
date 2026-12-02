@@ -25144,6 +25144,9 @@ function remedyFor(kind, tool54, detail, cause) {
       if (tool54 === SUPPRESSIONS_TOOL) {
         return "Nothing to do for the gate (not gating): the suppressions the note counts were not read \u2014 review the new suppressions in those files by hand.";
       }
+      if (tool54 === TEST_INTEGRITY_TOOL && /were not read: clear the flags/.test(detail)) {
+        return "Nothing to do for the gate (not gating): the test files the note counts were not read \u2014 review their changes by hand, or clear their flags (the note says how).";
+      }
       if (/\.guardian\/'s generated output/.test(detail)) {
         return "Stop tracking the named files (`git rm --cached <file>`) and move any code they hold out of .guardian/ \u2014 dev-guardian's reports, database and dashboard are never committed, and no scan reads them.";
       }
@@ -25290,6 +25293,7 @@ var init_gate = __esm({
     init_scanCoverage();
     init_semgrepReport();
     init_semgrepCoverageGaps();
+    init_detect();
     init_suppressions();
     init_semgrep();
     init_baseline();

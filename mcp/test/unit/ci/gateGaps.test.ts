@@ -256,6 +256,23 @@ describe('every gap as data', () => {
     );
   });
 
+  // Review 2 of 3.20.0, R2-DGW-03: the weakened-tests step's flags note reaches coverage_gap_details (not gating) with the
+  // suppressions note's remedy form, never "what clears it" (a JSON consumer read it as a gap to clear).
+  it('the weakened-tests flags note: not gating, nothing to do for the gate, review by hand or clear the flags', () => {
+    const note =
+      '3 more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first 500 were not read: ' +
+      'clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)';
+    const tool = 'guardian-test-integrity';
+    const step = { tool, ran: true, tools_run: [{ name: tool, status: 'ok' as const }], missing_tools: [], notes: [`${tool}: ${note}`] };
+    const v = evaluateGate(input({ steps: [step] }));
+    expect(v.exitCode).toBe(CI_EXIT.PASS);
+    const entry = v.coverageGapDetails.find((d) => d.tool === tool);
+    expect(entry?.gating).toBe(false);
+    expect(entry?.remedy).toBe(
+      'Nothing to do for the gate (not gating): the test files the note counts were not read — review their changes by hand, or clear their flags (the note says how).',
+    );
+  });
+
   it('a taint fixpoint timeout: nothing for the gate, and semgrep.jobs named as its cause — never "split the function"', () => {
     const v = evaluateGate(input({ steps: [semgrepStep([{ file: F, type: 'Fixpoint timeout' }])] }));
     const note = v.coverageGapDetails.find((d) => d.kind === 'taint_timeout');
