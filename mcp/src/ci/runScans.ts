@@ -281,9 +281,11 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
  * {@link TEST_INTEGRITY_STEP} over the change since `ref` — null when the
  * change touches no test file (nothing to record, as for a scanner that does
  * not apply). A change git cannot read is a step that ran and failed: a gap.
- * The flagged test files it left unread past its bound are one of its `notes`
+ * Every note of its reason — a bound or a read that left something unread
+ * that is no gap: the flagged test files past its bound (3.20.0), a file over
+ * 2 MiB, the `ident` bounds, a cut move search (3.21.0) — is one of its `notes`
  * (the verdict's `coverage_notes`, as the suppressions step's): no CLI output
- * prints a step's reason (3.20.0).
+ * prints a step's reason.
  */
 async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
   const result = await runTestIntegrityCheck(projectPath, {

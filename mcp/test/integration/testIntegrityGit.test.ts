@@ -1306,3 +1306,58 @@ describe('3.20.0: a test file an index flag hides, on the working tree', () => {
     expect(got).toEqual(['test-focused src/a.test.ts:2']);
   });
 });
+
+// 3.21.0: the run's `notes` were the flags note alone, while its reason held every note — a test file over 2 MiB, one
+// under a working-tree-encoding over 2 MiB, the `ident` bounds, a cut move search. No CLI output prints a reason, so a
+// focused test in a declared test file over 2 MiB passed `scan --diff-base` (and dev-spec-driven's finish) with no trace.
+// Every clause of the reason that is no gap is now one of the run's notes (the verdict's coverage_notes); a gap is not.
+describe("3.21.0: every note of the weakened-tests run's reason is one of its notes", () => {
+  /** About `kb` KiB of CRLF comment lines (81 bytes each). */
+  const pad = (kb: number): string => `// ${'x'.repeat(76)}\r\n`.repeat(Math.ceil((kb * 1024) / 81));
+  const HEAD = "describe('a', () => {\r\n  it('works', () => { expect(1).toBe(1); });\r\n";
+  /** `s` as UTF-8, padded to an even length (git refuses an odd one under UTF-16LE). */
+  const even = (s: string): Buffer => {
+    const b = Buffer.from(s, 'utf8');
+    return b.length % 2 === 0 ? b : Buffer.concat([b, Buffer.from(' ')]);
+  };
+  const ENCODED_OVER = "a.test.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes, and git's lines of it may be another text";
+  const OVER = 'a.test.ts is over 2 MiB: its texts were not compared (no assertion count)';
+
+  it('E1 a declared test file (UTF-8 bytes under working-tree-encoding=UTF-16LE) over 2 MiB, a .only added: both clauses are notes', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', '*.ts text working-tree-encoding=UTF-16LE eol=CRLF\n');
+      row.put('a.test.ts', even(`${HEAD}});\r\n${pad(2100)}`));
+      row.branch();
+      row.put('a.test.ts', even(`${HEAD}  it.only('focus', () => { expect(2).toBe(2); });\r\n});\r\n${pad(2100)}`));
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    // The stated limit (1.44's ruling: a faithful label over 2 MiB never gates): not read, said — now where the CLI prints.
+    expect(findingRows(r)).toEqual([]);
+    expect(r?.missing).toEqual([]);
+    expect(r?.notes).toEqual([ENCODED_OVER, OVER]);
+    expect(r?.toolRun.reason).toContain(`${ENCODED_OVER}; ${OVER}`);
+  });
+
+  it('O1 an undeclared test file over 2 MiB, an it.skip added: found, and the no-assertion-count clause is a note', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.test.ts', `${HEAD}});\r\n${pad(2100)}`);
+      row.branch();
+      row.put('a.test.ts', `${HEAD}  it.skip('later', () => { expect(2).toBe(2); });\r\n});\r\n${pad(2100)}`);
+      return runTestIntegrityCheck(row.dir, row.at('worktree'));
+    });
+    expect(findingRows(r)).toEqual(['test-skipped a.test.ts:3']);
+    expect(r?.notes).toEqual([OVER]);
+  });
+
+  it('G-guard a change past the maxFiles bound is a gap, never a note: no notes', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, "it('a', () => { expect(1).toBe(1); });\n");
+      row.branch();
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.test.ts`, "it.only('a', () => { expect(1).toBe(1); });\n");
+      return runTestIntegrityCheck(row.dir, { ...row.at('worktree'), maxFiles: 2 });
+    });
+    expect(r?.toolRun.reason).toContain('1 more changed test file(s) past the first 2 were not read');
+    expect(r?.missing).toEqual(['guardian-test-integrity']);
+    expect(r?.notes).toBeUndefined();
+  });
+});

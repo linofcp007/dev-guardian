@@ -57037,7 +57037,9 @@ async function runTestIntegrityCheck(cwd, opts) {
     },
     missing: read3.skipped > 0 || read3.unread.length > 0 || read3.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings,
-    ...read3.flagsUnread > 0 ? { notes: [flagsUnreadNote(read3.flagsUnread, cap, "")] } : {}
+    // Every clause of the reason that is no gap, by its type (the gaps are `skipped`, `unread` and `gaps`, which turn
+    // `missing` on): a note a later reader pushes reaches coverage_notes with no list to update (3.21.0).
+    ...read3.notes.length > 0 ? { notes: [...read3.notes] } : {}
   };
 }
 function firstLineOf(r) {

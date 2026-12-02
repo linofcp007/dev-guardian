@@ -722,7 +722,7 @@ describe('runScans', () => {
     const result = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
     const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
     expect(step).toMatchObject({ ran: true, missing_tools: [] });
-    // No flagged file past the bound: no notes key (3.20.0 — the step's notes are its flags note alone).
+    // Nothing left unread: no notes key (since 3.21.0 the step's notes are every note of its reason).
     expect(step?.notes).toBeUndefined();
     expect(step?.tools_run[0]).toMatchObject({ name: 'guardian-test-integrity', status: 'ok' });
     const weakened = result.findings.filter((f) => f.tool === 'guardian-test-integrity');
@@ -814,6 +814,28 @@ describe('runScans', () => {
     const verdict = evaluateGate({ findings: result.findings, baseline: null, failOn: 'high', steps: result.steps, droppedBaselineEntries: 0 });
     expect(verdict.exitCode).toBe(CI_EXIT.PASS);
     expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+  }, 180_000);
+
+  // 3.21.0: the step's notes were its flags note alone; every other note of its reason (a test file over 2 MiB, one under
+  // a working-tree-encoding over 2 MiB, the ident bounds, a cut move search) reached no CLI output. Each is now one of
+  // the step's notes, prefixed with its name: the verdict's coverage_notes and "notes (not gating):".
+  it('with diffBase: a test file over 2 MiB, an it.skip added — the no-assertion-count clause is a prefixed step note, exit 0', async () => {
+    const head = "describe('a', () => {\n  it('works', () => { expect(1).toBe(1); });\n";
+    const pad = `// ${'x'.repeat(76)}\n`.repeat(27_000);
+    const result = await inIsolatedRepo(async (row) => {
+      row.put('a.test.ts', `${head}});\n${pad}`);
+      row.branch();
+      row.put('a.test.ts', `${head}  it.skip('later', () => { expect(2).toBe(2); });\n});\n${pad}`);
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'main', commit: row.sh('rev-parse', 'main'), prefix: '' } });
+    });
+    const note = 'guardian-test-integrity: a.test.ts is over 2 MiB: its texts were not compared (no assertion count)';
+    const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
+    expect(step).toMatchObject({ ran: true, missing_tools: [], notes: [note] });
+    const verdict = evaluateGate({ findings: result.findings, baseline: null, failOn: 'high', steps: result.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect(verdict.coverageGaps).toEqual([]);
+    expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+    expect(renderHuman(verdict)).toContain(`notes (not gating):\n  - ${note}`);
   }, 180_000);
 
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions step skips what the
