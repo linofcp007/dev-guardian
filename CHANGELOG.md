@@ -24,23 +24,22 @@ skills, 10 commands.
   repository with such an attribute, a key in a tracked file under it that the history did not report is now reported
   from the working tree (`working_tree`, located as a tracked file: rotate it) on every scan that reads it —
   `--fail-on high` and `/guardian-release` block until it is rotated or accepted; a key the history reports there is
-  reported once, at its commit, as before. Under `--baseline-ref` the step that reads the changed files whole reports
-  such a key too, one a `.gitleaks.toml` commit allowlist accepts in the history included (`.gitleaksignore` still
-  applies first). A whole-project scan reads every such file its last commit changes and up to 2,000 of the others;
-  the ones past them, over the size bounds or not on disk are counted in a note of the working-tree pass's reason —
-  never a gap.
+  reported once, at its commit, as before, and one the project already accepted in the history stays accepted (its
+  `.gitleaksignore` history fingerprint, and on a whole-project scan a `.gitleaks.toml` allowlist of commits). A
+  whole-project scan reads every such file, whatever the push; one over the size bounds, or not on disk, is counted in
+  a note of the working-tree pass's reason and of the CI gate's `coverage_notes` — never a gap.
 - **What that read costs.** A legacy tree under a Latin-1 declaration pays the read, gitleaks' scan of it, and, for
   each committed key there, a read of the key's value to report it once. Measured on such a tree (`*.java` under
-  `ISO-8859-1`, 4 KiB files, one import commit), a project scan against 3.19.0's: on Windows (git 2.56), 10,000 files,
-  8.6–12.0 s against 2.7–3.4 s with no committed key and 12.6–16.9 s against 3.1–3.4 s with 20; 20,000 files with 20
-  keys, 16.2–17.1 s against 4.6–5.1 s; on Linux (Debian 12, git 2.39.5), 10,000 files, 2.7–3.1 s against 1.5–2.0 s
-  with no key and 4.6–5.0 s against 1.7–2.0 s with 20. A commit that changes more than 2,000 such files reads all of
-  them on its scans.
+  `ISO-8859-1`, 10,000 files of 4 KiB, one import commit), a project scan against 3.19.0's: on Windows (git 2.56),
+  21–26 s against about 3 s with no committed key, 21–28 s against about 3 s with 20, and 22–28 s against about 5 s
+  after a commit that changes every file; on Linux (Debian 12, git 2.39.5), 3.6–4.0 s against 1.2–1.4 s, 5.3–5.4 s
+  against 1.2–1.3 s, and 4.4–4.9 s against 1.9–2.0 s.
 - **What that read leaves out (stated limits).** A key such a file held in a commit and no longer holds (the file is
-  named while it is still there); a `review_pr` whose head is not the checked-out tree; a whole-project scan's files
-  past the 2,000 that its last commit does not change (a repository's first commit, or a shallow clone's, has no
-  parent: there every such file is one of those); the files over the size bounds or not on disk (each note counts
-  them); gitleaks' own pre-commit hook, which reads the staged text git stores (a comment in
+  named while it is still there); a `review_pr` whose head is not the checked-out tree; the files over the size bounds
+  or not on disk (each note counts them); on `review_pr`, `/guardian-scan --unpushed` and `--since`, and `scan_secrets`
+  with `log_opts`, whose history pass reads only part of the history, a key a `.gitleaks.toml` allowlist of commits
+  accepted in such a file is reported (its `.gitleaksignore` history fingerprint still holds there); gitleaks' own
+  pre-commit hook, which reads the staged text git stores (a comment in
   `configs/pre-commit/pre-commit-config.yaml` says so); and a clone that lacks the declaration (a local
   `info/attributes`), which holds the stored text. A file the index no longer holds under the attribute — renamed to a
   name it does not cover, or out of the index and kept on disk — is read as any uncommitted file is: its finding says
@@ -74,10 +73,11 @@ skills, 10 commands.
 
 - **The passes' git calls.** The secrets passes: one `git ls-files` a scan that reads the working tree (git's own
   attribute lookup: every attributes file, `info/attributes` and macros included; a scope that can read no file makes
-  none), a review's range diff only when such a file is listed, the last commit's files only when a whole-project scan
-  reaches the 2,000 bound, and, in the CI gate's full-content step, one more listing a run only when it has a finding
-  to judge. The weakened-tests and suppressions steps on the working tree: one `git ls-files -v -s` each (the index
-  alone: no filter runs, nothing is written; with no flag set nothing more is read), and one `git check-attr` per 100
+  none), a review's range diff only when such a file is listed, and, in the CI gate's full-content step and a
+  whole-project scan's working-tree pass, one more listing a run only when it has a finding to judge, plus, for a
+  finding in such a file, one `git cat-file` of the commit's stored copy that `git blame` names. The weakened-tests and
+  suppressions steps on the working tree: one `git ls-files -v -s` each (the index alone: no filter runs, nothing is
+  written; with no flag set nothing more is read), and one `git check-attr` per 100
   flagged files that differ from their blob and that git does not list; a sparse checkout's absent files cost one
   directory lookup per absent directory. The suppressions step reads a changed `working-tree-encoding` file's base
   with one `git show`. The staged scope: one `git ls-files -v -s` more, which reads the staged flagged files only. On
@@ -99,17 +99,18 @@ skills, 10 commands.
   `init_project`; the ones the range changes for `review_pr` when its head is checked out; the ones a scope covers
   (`scope.diff.base`, `scope.since`; `paths`, staged and every uncommitted change already read their files there). A
   range or a review reads such a file whole, so a key it held before the range is reported too. Under `--baseline-ref`
-  no line of such a file is taken as read in a commit's hunk, so the step that reads the changed files whole reports a
-  key there. A key the history pass also reports in such a file (the same rule, file and secret) is reported once, at
-  its commit; any other one found there says the file is tracked and asks to rotate the key ("tracked" as git means
-  it, in the index: a file just staged under the attribute says it too). The working-tree pass's reason names the
-  files read.
-  - The bounds are notes, never a gap. Every such file the scan's change touches is read, however many — a review's, a
-    scope's, and for a whole-project scan the ones its last commit changes against its first parent (a merge or a
-    squashed pull request: all of its files); of a whole-project scan's others at most 2,000 are read, and past them a
-    note says how many were not and that a key in them is read by no pass. None over the pass's 25 MB size limit or
-    past its 512 MB total is read, nor one not on disk (deleted, outside a sparse checkout, a link): a note counts each.
-    What the read leaves out: Upgrading, above.
+  a line of such a file is taken as read in a commit's hunk only where that hunk held the same secret, so the step that
+  reads the changed files whole reports a key the history did not read. A key the history pass also reports in such a
+  file (the same rule, file and secret) is reported once, at its commit, and one the project accepted in the history
+  stays accepted: its `.gitleaksignore` history fingerprint holds, and on a whole-project scan so does a
+  `.gitleaks.toml` allowlist of commits. Any other one found there says the file is tracked and asks to rotate the key
+  ("tracked" as git means it, in the index: a file just staged under the attribute says it too). The working-tree
+  pass's reason names the files read.
+  - Every such file is read, however many, whatever the push — a whole-project scan's all of them, a review's and a
+    scope's the ones they cover. The bounds are the ones every file the pass copies has, and they are notes, never a
+    gap: none over the pass's 25 MB size limit or past its 512 MB total is read, nor one not on disk (deleted, outside
+    a sparse checkout, a link); a note counts each, in the pass's reason and in the CI gate's `coverage_notes` and
+    `notes (not gating):`. What the read leaves out: Upgrading, above.
 - **The weakened-tests and suppressions steps read a `working-tree-encoding` file as its bytes too, on the working
   tree.** What git stores and diffs of such a file — the declaration in the change's `.gitattributes`,
   `$GIT_DIR/info/attributes`, or the base's — can be another text than what a checkout runs, so a `.only`, an
