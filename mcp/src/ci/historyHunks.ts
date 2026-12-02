@@ -25,6 +25,13 @@
  * still hide one, and a secret both passes report in the same file (same
  * rule, same value) is listed once.
  *
+ *   - Since 3.21.0 the history pass also reads a type change (a link or a
+ *     submodule turned into a file), which gitleaks' own walk
+ *     (`--diff-filter=tuxdb`) left out (`runners/gitleaksScan.ts#GITLEAKS_WALK`):
+ *     blame names such a commit, and its line was taken as read in a hunk the
+ *     history never read. "Read in a hunk" now holds for it by construction;
+ *     nothing here changed.
+ *
  * `git blame` names the commit that added the line, following the file's
  * renames (a key in a file renamed since it was committed was read where it
  * was added) — with no `blame.ignoreRevsFile`, which would blame a line a

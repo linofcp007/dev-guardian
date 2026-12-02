@@ -52,6 +52,7 @@ import {
   uncommittedFiles,
   type GitResult,
 } from '../../src/runners/git.js';
+import { GITLEAKS_WALK } from '../../src/runners/gitleaksScan.js';
 import { runProcess, type ProcessRunOptions, type ProcessRunResult } from '../../src/runners/processRunner.js';
 import { runSuppressionCheck, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 import { gitIndexAt } from '../../src/storage/dbProvenance.js';
@@ -134,8 +135,8 @@ describe('control: plain git on this repository runs every command it names', ()
     expect(repo.markersWritten()).toContain('fsmonitor');
   });
 
-  it('log -p (gitleaks\' own arguments): both textconv drivers, and gpg.program for the signed commit', () => {
-    expect(repo.plainGit(['log', '-p', '-U0', '--full-history', '--all', '--diff-filter=tuxdb']).status).toBe(0);
+  it('log -p (the history pass\'s walk): both textconv drivers, and gpg.program for the signed commit', () => {
+    expect(repo.plainGit(['log', '-p', '-U0', ...GITLEAKS_WALK]).status).toBe(0);
     expect(repo.markersWritten()).toEqual(expect.arrayContaining(['gpg', 'inctextconv', 'textconv']));
   });
 

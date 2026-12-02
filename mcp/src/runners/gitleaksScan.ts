@@ -669,7 +669,8 @@ async function commitsPass(
   view: HistoryView,
 ): Promise<void> {
   const outFile = join(opts.reportDir, HISTORY_REPORT);
-  const { run, report } = await gitleaksLog(opts, outFile, own, view.env, view.source);
+  // The project scope walks GITLEAKS_WALK (type changes kept), never gitleaks' own default; a range keeps its own.
+  const { run, report } = await gitleaksLog(opts, outFile, own ?? GITLEAKS_WALK, view.env, view.source);
   if (run.outcome === 'cancelled') result.cancelled = true;
   const raw = report.text;
   const commits = commitsScanned(run.stderr);
@@ -745,8 +746,8 @@ const MERGES_REPORT = 'secrets-history-merges.json';
 
 /**
  * One `gitleaks detect` over git history into `outFile` (or the private
- * directory's file of that name), with `logOptions` as `--log-opts` — none,
- * gitleaks' own walk — and `env` for its git, started where the view says
+ * directory's file of that name), with `logOptions` as `--log-opts` — always
+ * given ({@link GITLEAKS_WALK} or a range's own) — and `env` for its git, started where the view says
  * (`source`): the project, or — on a git that cannot set the tree's
  * `.gitattributes` aside — an empty directory, with the repository named by
  * the environment. Started away from the project, gitleaks no longer finds
@@ -758,7 +759,7 @@ const MERGES_REPORT = 'secrets-history-merges.json';
 async function gitleaksLog(
   opts: ScanRun,
   outFile: string,
-  logOptions: readonly string[] | null,
+  logOptions: readonly string[],
   env: NodeJS.ProcessEnv,
   source: HistoryView['source'],
 ): Promise<{ run: ProcessRunResult; report: TakenReport }> {
@@ -778,7 +779,7 @@ async function gitleaksLog(
     args.push(`--gitleaks-ignore-path=${opts.projectPath}`);
     if (presentInProject(opts.projectPath, '.gitleaks.toml')) args.push(`--config=${join(opts.projectPath, '.gitleaks.toml')}`);
   }
-  if (logOptions !== null) args.push(`--log-opts=${logOptions.join(' ')}`);
+  args.push(`--log-opts=${logOptions.join(' ')}`);
   const run = await runProcess({ command: 'gitleaks', args, cwd: source.dir, env, signal: opts.signal, onLog: opts.onLog });
   return { run, report: takeReport(opts, target.path, outFile) };
 }
@@ -801,7 +802,7 @@ async function mergesPass(
   projectPrefix: string,
 ): Promise<string> {
   const outFile = join(opts.reportDir, MERGES_REPORT);
-  const { run, report } = await gitleaksLog(opts, outFile, [...(own ?? GITLEAKS_LOG_OPTS), '--merges', REMERGE_DIFF], merges.env, source);
+  const { run, report } = await gitleaksLog(opts, outFile, [...(own ?? GITLEAKS_WALK), '--merges', REMERGE_DIFF], merges.env, source);
   if (run.outcome === 'cancelled') result.cancelled = true;
   const raw = report.text === null ? null : await withRemergePaths(opts.projectPath, report.text, outFile);
   const problems = runProblems(run, raw);
@@ -842,11 +843,18 @@ async function truncatedAt(cwd: string, logOpts: string | undefined): Promise<st
 }
 
 /**
- * gitleaks 8.30.1's own `git log` options when it is given none
- * (`sources/git.go`): `--log-opts` replaces them, so a pass that passes any
- * passes these too.
+ * The history pass's walk (3.21.0): gitleaks 8.30.1's own `git log` options
+ * when it is given none (`sources/git.go`: `--full-history --all
+ * --diff-filter=tuxdb`) with type changes kept. A key a commit adds by turning
+ * a link (or a submodule) into a file is in no hunk of gitleaks' own walk: the
+ * commit's only change is the type-change pair, which `tuxdb` leaves out, so
+ * it was read by no pass. The letters it still leaves out add no line: D
+ * removes lines only (gitleaks reads added lines), U and X never occur in a
+ * log, B only with `-B`. `--log-opts` replaces gitleaks' own options, so the
+ * project scope passes this and every installed gitleaks walks it, not its own
+ * default: re-read `sources/git.go` on a gitleaks pin bump.
  */
-const GITLEAKS_LOG_OPTS = ['--full-history', '--all', '--diff-filter=tuxdb'];
+export const GITLEAKS_WALK: readonly string[] = ['--full-history', '--all', '--diff-filter=uxdb'];
 
 /** At most this many `b/` paths are checked per report; the rest keep gitleaks' name. */
 const MAX_REMERGE_PATHS = 200;

@@ -15,7 +15,7 @@
 import { execa } from 'execa';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -27,7 +27,9 @@ vi.mock('../../src/tools/scanHelpers.js', async (importOriginal) => {
 
 import type { PluginContext } from '../../src/context.js';
 import { openSetForProject } from '../../src/history/openSet.js';
+import { forgetGitConfigReads } from '../../src/platform/gitSafety.js';
 import { resolveProjectPath } from '../../src/platform/projectPath.js';
+import { GITLEAKS_WALK } from '../../src/runners/gitleaksScan.js';
 import { runProcess, type ProcessRunOptions, type ProcessRunResult } from '../../src/runners/processRunner.js';
 import { GuardianDatabase as Database } from '../../src/storage/db.js';
 import { runMigrations } from '../../src/storage/migrations/runner.js';
@@ -44,12 +46,17 @@ beforeAll(async () => {
 
 const OLD_COMMIT = 'a'.repeat(40);
 
-/** gitleaks: the full history holds one secret, in an old commit; a narrowed one holds none. */
+/**
+ * gitleaks: the full history holds one secret, in an old commit; a narrowed one holds none. Since 3.21.0 the project
+ * scope passes the history pass's own walk as `--log-opts` (`GITLEAKS_WALK`, type changes kept): narrowed is any
+ * other value — a `log_opts` window, or the merges pass's walk.
+ */
 async function fakeGitleaks(opts: ProcessRunOptions): Promise<ProcessRunResult> {
   const args = opts.args ?? [];
   const reportPath = args.find((a) => a.startsWith('--report-path='))?.slice('--report-path='.length);
   const history = !args.includes('--no-git');
-  const narrowed = args.some((a) => a.startsWith('--log-opts='));
+  const walk = args.find((a) => a.startsWith('--log-opts='))?.slice('--log-opts='.length);
+  const narrowed = walk !== undefined && walk !== GITLEAKS_WALK.join(' ');
   const items =
     history && !narrowed
       ? [
@@ -80,6 +87,10 @@ async function fakeGitleaks(opts: ProcessRunOptions): Promise<ProcessRunResult> 
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
   await execa('git', args, { cwd });
+}
+
+async function rev(cwd: string, ref: string): Promise<string> {
+  return (await execa('git', ['rev-parse', ref], { cwd })).stdout.trim();
 }
 
 async function repoWithTwoCommits(): Promise<string> {
@@ -140,5 +151,53 @@ describe('scan_secrets log_opts is a scoped run', () => {
     const all = await scanSecrets(p, project, { log_opts: '--all' });
     expect(p.storage.scans.getById(all.scan_id)?.meta?.['scope']).toBeUndefined();
     expect(openSetForProject(p.storage, project).sources.map((s) => s.scan_id)).toEqual([all.scan_id]);
+  });
+});
+
+// 3.21.0: gitleaks' own walk (`--diff-filter=tuxdb`, `sources/git.go`) leaves out type changes, so a key a commit added
+// by turning a link into a file was read by no pass. The project scope's history pass now passes its own walk, type
+// changes kept, to the commits' run and to the merges' run (the rows with a real gitleaks: secretHistoryView.test.ts,
+// "a type change").
+describe('the history pass walks type changes (3.21.0)', () => {
+  beforeEach(() => {
+    const home = makeTempDir('secrets-logopts-home-');
+    const global = join(home, 'global.gitconfig');
+    writeFileSync(global, '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+    forgetGitConfigReads();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    forgetGitConfigReads();
+  });
+
+  /** Each history run's `--log-opts` argument, in call order (the files pass, `--no-git`, left out). */
+  const walks = (): string[][] =>
+    vi
+      .mocked(runProcess)
+      .mock.calls.map(([o]) => o.args ?? [])
+      .filter((a) => !a.includes('--no-git'))
+      .map((a) => a.filter((x) => x.startsWith('--log-opts=')));
+
+  it("the project scope's commits run and merges run both pass the walk with type changes kept; a log_opts window keeps its own", async () => {
+    const project = await repoWithTwoCommits();
+    await git(project, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(project, 'side.txt'), 'side\n');
+    await git(project, 'add', '-A');
+    await git(project, 'commit', '-q', '-m', 'side');
+    await git(project, 'checkout', '-q', '-');
+    await git(project, 'merge', '-q', '--no-ff', '--no-edit', 'side');
+    const p = plugin();
+    await scanSecrets(p, project);
+    expect(walks()).toEqual([
+      ['--log-opts=--full-history --all --diff-filter=uxdb'],
+      ['--log-opts=--full-history --all --diff-filter=uxdb --merges --diff-merges=remerge'],
+    ]);
+
+    vi.mocked(runProcess).mockClear();
+    await scanSecrets(p, project, { log_opts: 'HEAD~1..HEAD' });
+    // The window as resolveLogOpts resolves it (commit ids), no walk of the pass's own added.
+    expect(walks()[0]).toEqual([`--log-opts=${await rev(project, 'HEAD~1')}..${await rev(project, 'HEAD')}`]);
   });
 });

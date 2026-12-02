@@ -65750,7 +65750,7 @@ async function historyPass(opts, result, logOpts, expectedCommits, projectPrefix
 }
 async function commitsPass(opts, result, logOpts, own2, expectedCommits, projectPrefix, view) {
   const outFile = join56(opts.reportDir, HISTORY_REPORT);
-  const { run: run2, report } = await gitleaksLog(opts, outFile, own2, view.env, view.source);
+  const { run: run2, report } = await gitleaksLog(opts, outFile, own2 ?? GITLEAKS_WALK, view.env, view.source);
   if (run2.outcome === "cancelled") result.cancelled = true;
   const raw = report.text;
   const commits = commitsScanned(run2.stderr);
@@ -65812,13 +65812,13 @@ async function gitleaksLog(opts, outFile, logOptions, env, source) {
     args.push(`--gitleaks-ignore-path=${opts.projectPath}`);
     if (presentInProject(opts.projectPath, ".gitleaks.toml")) args.push(`--config=${join56(opts.projectPath, ".gitleaks.toml")}`);
   }
-  if (logOptions !== null) args.push(`--log-opts=${logOptions.join(" ")}`);
+  args.push(`--log-opts=${logOptions.join(" ")}`);
   const run2 = await runProcess({ command: "gitleaks", args, cwd: source.dir, env, signal: opts.signal, onLog: opts.onLog });
   return { run: run2, report: takeReport(opts, target.path, outFile) };
 }
 async function mergesPass(opts, result, merges, source, own2, projectPrefix) {
   const outFile = join56(opts.reportDir, MERGES_REPORT);
-  const { run: run2, report } = await gitleaksLog(opts, outFile, [...own2 ?? GITLEAKS_LOG_OPTS, "--merges", REMERGE_DIFF], merges.env, source);
+  const { run: run2, report } = await gitleaksLog(opts, outFile, [...own2 ?? GITLEAKS_WALK, "--merges", REMERGE_DIFF], merges.env, source);
   if (run2.outcome === "cancelled") result.cancelled = true;
   const raw = report.text === null ? null : await withRemergePaths(opts.projectPath, report.text, outFile);
   const problems = runProblems(run2, raw);
@@ -66257,7 +66257,7 @@ async function resolveLogOpts(cwd, raw) {
   }
   return out.join(" ");
 }
-var GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, MAX_FILE_BYTES2, MAX_TOTAL_BYTES, EXCLUDED_DIRS, NO_ENCODED, HISTORY_REPORT, MERGES_REPORT, GITLEAKS_LOG_OPTS, MAX_REMERGE_PATHS, WITHHELD_REPORT, ANSI, LOCATED, REF, SINCE, LogOptsError;
+var GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, MAX_FILE_BYTES2, MAX_TOTAL_BYTES, EXCLUDED_DIRS, NO_ENCODED, HISTORY_REPORT, MERGES_REPORT, GITLEAKS_WALK, MAX_REMERGE_PATHS, WITHHELD_REPORT, ANSI, LOCATED, REF, SINCE, LogOptsError;
 var init_gitleaksScan = __esm({
   "src/runners/gitleaksScan.ts"() {
     "use strict";
@@ -66286,7 +66286,7 @@ var init_gitleaksScan = __esm({
     NO_ENCODED = { declared: /* @__PURE__ */ new Set(), beyond: [] };
     HISTORY_REPORT = "secrets-history.json";
     MERGES_REPORT = "secrets-history-merges.json";
-    GITLEAKS_LOG_OPTS = ["--full-history", "--all", "--diff-filter=tuxdb"];
+    GITLEAKS_WALK = ["--full-history", "--all", "--diff-filter=uxdb"];
     MAX_REMERGE_PATHS = 200;
     WITHHELD_REPORT = JSON.stringify("gitleaks report withheld: not a JSON array, and it may hold unredacted values");
     ANSI = /\u001b\[[0-9;]*m/g;
