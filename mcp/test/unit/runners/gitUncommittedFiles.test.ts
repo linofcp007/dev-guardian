@@ -827,6 +827,26 @@ describe("the staged scope's notAsStaged (3.20.0): a staged file whose disk copy
     expect((await resolveScope(root, { diff: { staged: true } }, { exclusions: ignoring })).meta['staged_not_compared']).toBeUndefined();
   });
 
+  // Review 2 of 3.20.0, R2-DGW-02: `convertedOnTheWayIn` asks git 100 paths a `check-attr` call, of the flagged files
+  // that are not their blob. Past the first batch, the 101st — under a filter, unedited — is read as git shows it too.
+  it('core.ignoreStat: 101 staged files under a filter, unedited — none named (the 101st past the first check-attr batch)', async () => {
+    const { root } = newRepo('git-hidden-staged-batches-');
+    g(root, ['config', 'core.ignoreStat', 'true']);
+    repositoryFilter(root);
+    write(root, '.gitattributes', 's/*.dat filter=rot\n');
+    write(root, 'README.md', 'r\n');
+    commitAll(root);
+    const files = Array.from({ length: 101 }, (_, i) => `s/f${String(i).padStart(3, '0')}.dat`);
+    for (const f of files) write(root, f, `${f}\n`);
+    g(root, ['add', '--', ...files]);
+    expect(g(root, ['ls-files', '-v', '--', 's']).split('\n').filter((l) => l.startsWith('h '))).toHaveLength(101);
+    const run = await recordGit(() => resolveScope(root, { diff: { staged: true } }, { exclusions: null }));
+    expect(run.value.notAsStaged).toEqual([]);
+    // Two batches: the 101st alone in the second.
+    const batches = run.calls.filter((c) => c[0] === 'check-attr' && c.includes('s/f000.dat') !== c.includes('s/f100.dat'));
+    expect(batches.map((c) => c.filter((a) => a.startsWith('s/')).length)).toEqual([100, 1]);
+  });
+
   it.skipIf(!HAS_LFS)('core.ignoreStat: a staged Git LFS file (a real git-lfs), unedited, is not named', async () => {
     const { root } = newRepo('git-hidden-staged-lfs-');
     g(root, ['config', 'core.ignoreStat', 'true']);
