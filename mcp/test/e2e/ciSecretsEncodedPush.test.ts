@@ -18,11 +18,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 import { isInstalled } from '../helpers/toolchain.js';
 
 afterAll(cleanupTempDirs);
+// Two real pipeline runs at most a row (C1b), each under its own hang-breaker.
+vi.setConfig({ testTimeout: 1_500_000 });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(here, '..', '..', '..', 'cli', 'dev-guardian.mjs');
