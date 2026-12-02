@@ -30,6 +30,6 @@ const OFF_VALUES: ReadonlySet<string> = new Set(['off', '0', 'false', 'no']);
  */
 export function pullRequestsOff(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = env[PULL_REQUESTS_ENV]?.trim();
-  if (raw === undefined || raw === '') return null;
+  if (raw === undefined) return null;
   return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
 }

@@ -1012,9 +1012,7 @@ async function processGroup(opts: {
         scan: scanVerdict,
         tests: testVerdict,
         pr: null,
-        note:
-          `not_verified: ${why} — ${local ? 'nothing committed' : 'no pull request opened'}` +
-          `${trying.length > 0 ? ` (after raising ${describeRaised(trying)})` : ''}`,
+        note: `not_verified: ${why} — no pull request opened${trying.length > 0 ? ` (after raising ${describeRaised(trying)})` : ''}`,
       };
     }
 

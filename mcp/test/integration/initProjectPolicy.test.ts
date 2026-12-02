@@ -115,8 +115,8 @@ describe('init_project with GUARDIAN_PULL_REQUESTS', () => {
     expect(r.files_skipped.map((s) => [s.target, s.reason_skipped])).toEqual([['renovate.json', 'pull_requests_off']]);
   });
 
-  // A copy byte-identical to the shipped one: unset, the adoption pass records it in the manifest (the control);
-  // off, it is not the policy's to manage at all.
+  // Copies byte-identical to the shipped ones: the adoption pass records them in the manifest (unset, both — the
+  // control); off, it still adopts .gitleaks.toml, but renovate.json is not the policy's to manage at all.
   it.each([
     ['unset', undefined, 'already_exists', true],
     ['off', '0', 'pull_requests_off', false],
@@ -124,11 +124,18 @@ describe('init_project with GUARDIAN_PULL_REQUESTS', () => {
     if (value !== undefined) vi.stubEnv(PULL_REQUESTS_ENV, value);
     const { project, ctx } = setup();
     writeFileSync(join(project, 'renovate.json'), SOURCES['renovate/renovate.json'] ?? '');
+    writeFileSync(join(project, '.gitleaks.toml'), SOURCES['gitleaks/gitleaks.toml'] ?? '');
     const r = await init(ctx, project, { profile: 'minimal' });
     expect(readFileSync(join(project, 'renovate.json'), 'utf8')).toBe(SOURCES['renovate/renovate.json']);
-    expect(r.files_skipped.map((s) => [s.target, s.reason_skipped])).toEqual([['renovate.json', reason]]);
-    expect((r as unknown as { files_adopted: string[] }).files_adopted.includes('renovate.json')).toBe(adopted);
-    const manifest = join(project, '.dev-guardian', 'configs.json');
-    expect((existsSync(manifest) ? readFileSync(manifest, 'utf8') : '').includes('renovate.json')).toBe(adopted);
+    expect(r.files_skipped.map((s) => [s.target, s.reason_skipped])).toEqual([
+      ['.gitleaks.toml', 'already_exists'],
+      ['renovate.json', reason],
+    ]);
+    const filesAdopted = (r as unknown as { files_adopted: string[] }).files_adopted;
+    expect(filesAdopted).toContain('.gitleaks.toml');
+    expect(filesAdopted.includes('renovate.json')).toBe(adopted);
+    const manifest = readFileSync(join(project, '.dev-guardian', 'configs.json'), 'utf8');
+    expect(manifest).toContain('.gitleaks.toml');
+    expect(manifest.includes('renovate.json')).toBe(adopted);
   });
 });

@@ -20,7 +20,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PULL_REQUESTS_ENV } from '../../src/fixpr/policy.js';
@@ -68,8 +68,11 @@ async function createFixPr(c: ReturnType<typeof ctx>, args: Record<string, unkno
   return (await tool.handler({ project_path: harness.repo, ...args }, c as never)) as unknown as Answer;
 }
 
-/** One eval in app.js, a registered rule (outside the repository) whose autofix rewrites it, and a local-only scan of it. */
-async function setupFixableRepo(c: ReturnType<typeof ctx>): Promise<void> {
+/**
+ * One eval in app.js, a registered rule (outside the repository) whose autofix rewrites it, and a local-only scan of
+ * it. `moreRules`: rule lines appended to the same file.
+ */
+async function setupFixableRepo(c: ReturnType<typeof ctx>, moreRules: readonly string[] = []): Promise<void> {
   writeFileSync(join(harness.repo, 'app.js'), 'eval(userInput);\n');
   writeFileSync(join(harness.repo, '.gitignore'), '.guardian/\n');
   git('add', '.');
@@ -85,6 +88,7 @@ async function setupFixableRepo(c: ReturnType<typeof ctx>): Promise<void> {
     '    languages: [javascript]',
     '    severity: ERROR',
     '    fix: safeEval($X)',
+    ...moreRules,
     '',
   ].join('\n'));
   const reg = await TOOLS.find((t) => t.name === 'register_custom_rules')?.handler({ project_path: harness.repo, paths: [rulesFile] }, c as never);
@@ -246,6 +250,79 @@ describe('create_fix_pr { local_branch: true } — real git, real Semgrep', () =
       expect(ghLogContents()).toBe('');
       expect(worktreeCount()).toBe(1);
       expect(git('for-each-ref', '--format=%(refname)', 'refs/heads/')).toBe('refs/heads/dev-guardian\nrefs/heads/main');
+    },
+    REGISTRY_BACKED_TIMEOUT_MS,
+  );
+
+  it.skipIf(!REQUIRE_SEMGREP && !SEMGREP_INSTALLED)(
+    'T-LB4d under the policy a dry run whose worktree cannot be made asks gh nothing (unset, it asks — as shipped)',
+    async () => {
+      const c = ctx();
+      await setupFixableRepo(c);
+      // A regular file where git keeps its worktrees' records: `git worktree add` fails, every other git call works.
+      const records = join(harness.repo, '.git', 'worktrees');
+      writeFileSync(records, '');
+      try {
+        const unset = onlyGroup(await createFixPr(c, { sources: ['semgrep'] }));
+        expect(unset.outcome, unset.note).toBe('worktree_failed');
+        expect(ghPrCalls('list')).toBe(1);
+        vi.stubEnv(PULL_REQUESTS_ENV, 'off');
+        const off = onlyGroup(await createFixPr(c, { sources: ['semgrep'] }));
+        expect(off.outcome, off.note).toBe('worktree_failed');
+        expect(off.note).toContain('could not create an isolated worktree');
+        expect(ghPrCalls('list')).toBe(1);
+      } finally {
+        rmSync(records, { force: true });
+      }
+      expect(worktreeCount()).toBe(1);
+    },
+    REGISTRY_BACKED_TIMEOUT_MS,
+  );
+
+  it.skipIf(!REQUIRE_SEMGREP && !SEMGREP_INSTALLED)(
+    'T-LB8 a verified fix whose worktree changed beyond its files is not committed: local_refused, the branch deleted, gh never asked',
+    async () => {
+      const c = ctx();
+      // The project's test command passes and leaves a file in the tree it runs in (not git-ignored).
+      writeFileSync(join(harness.repo, 'package.json'), JSON.stringify({
+        name: 'x', version: '1.0.0',
+        scripts: { test: 'node -e "require(\'fs\').writeFileSync(\'ran-here.txt\',\'x\')"' },
+      }));
+      await setupFixableRepo(c);
+      const g = onlyGroup(await createFixPr(c, { sources: ['semgrep'], local_branch: true }));
+      expect(g.outcome, g.note).toBe('local_refused');
+      expect(g.local?.status).toBe('refused');
+      expect(g.local?.commit).toBeNull();
+      expect(g.local?.detail).toContain('ran-here.txt');
+      expect(g.note).toMatch(/^nothing committed \(refused\): The worktree changed beyond the fix's own files/);
+      expect(g.note).not.toMatch(/pull request/i);
+      // The branch the worktree was made on is gone with it, and the user's tree never saw the test's file.
+      expect(git('for-each-ref', '--format=%(refname)', 'refs/heads/')).toBe('refs/heads/main');
+      expect(existsSync(join(harness.repo, 'ran-here.txt'))).toBe(false);
+      expect(ghLogContents()).toBe('');
+      expect(worktreeCount()).toBe(1);
+    },
+    REGISTRY_BACKED_TIMEOUT_MS,
+  );
+
+  it.skipIf(!REQUIRE_SEMGREP && !SEMGREP_INSTALLED)(
+    'T-LB9 a fix that does not verify leaves no branch behind in the local mode either, and gh is never asked',
+    async () => {
+      const c = ctx();
+      // A second rule fires on exactly the code the fix writes: the scan differential fails.
+      await setupFixableRepo(c, [
+        '  - id: safe-eval-appeared',
+        '    pattern: safeEval($X)',
+        '    message: safeEval appeared',
+        '    languages: [javascript]',
+        '    severity: WARNING',
+      ]);
+      const g = onlyGroup(await createFixPr(c, { sources: ['semgrep'], local_branch: true }));
+      expect(g.outcome, g.note).toBe('not_verified');
+      expect(g.local).toBeUndefined();
+      expect(git('for-each-ref', '--format=%(refname)', 'refs/heads/')).toBe('refs/heads/main');
+      expect(ghLogContents()).toBe('');
+      expect(worktreeCount()).toBe(1);
     },
     REGISTRY_BACKED_TIMEOUT_MS,
   );

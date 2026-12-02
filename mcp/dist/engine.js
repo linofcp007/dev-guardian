@@ -77441,7 +77441,7 @@ var init_refresh = __esm({
 // src/fixpr/policy.ts
 function pullRequestsOff(env = process.env) {
   const raw = env[PULL_REQUESTS_ENV]?.trim();
-  if (raw === void 0 || raw === "") return null;
+  if (raw === void 0) return null;
   return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
 }
 var PULL_REQUESTS_ENV, OFF_VALUES;
@@ -112378,7 +112378,7 @@ async function processGroup(opts) {
         scan: scanVerdict,
         tests: testVerdict,
         pr: null,
-        note: `not_verified: ${why} \u2014 ${local ? "nothing committed" : "no pull request opened"}${trying.length > 0 ? ` (after raising ${describeRaised(trying)})` : ""}`
+        note: `not_verified: ${why} \u2014 no pull request opened${trying.length > 0 ? ` (after raising ${describeRaised(trying)})` : ""}`
       };
     }
     if (!apply && !local) {
