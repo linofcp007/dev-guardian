@@ -43,7 +43,7 @@
  * such a file that a history pass of the same scan also reports — same rule,
  * file and secret — is the history's, reported once; one the project
  * accepted in the history (a `.gitleaksignore` history fingerprint; where the
- * history pass read every commit, a line whose hunk held the same secret,
+ * history pass read every commit, a line whose hunk held the same match,
  * which that pass judged: a `.gitleaks.toml` commit allowlist) stays accepted
  * ({@link leftToHistory}); any other one says the file is tracked and asks to
  * rotate the key ({@link locate}). The working-tree

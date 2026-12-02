@@ -48,9 +48,10 @@
  * step read — under `--baseline-ref` a key on such a file's first line, which
  * blame finds in the commit, was dropped (fix round 2 then read no such line,
  * and a key the project accepted in the history — a `.gitleaks.toml` commit
- * allowlist — came back as new: fix round 3). Held: every secret gitleaks
- * matched on the working-tree line, cut where the finding's report locates it
- * (`reportDirs`), is in blame's line of that commit's stored text
+ * allowlist — came back as new: fix round 3). Held: every match gitleaks
+ * made on the working-tree line — what the rule matched, its secret cut where
+ * the finding's report locates it (`reportDirs`), never the secret alone
+ * (3.21.0) — is in blame's line of that commit's stored text
  * (`ci/secretValues.ts#secretsHeldAt`); a finding the report does not locate
  * is not. `runners/git.ts#encodedTracked`, one listing a run; git failing to
  * list them leaves every finding unread (kept).
@@ -106,7 +107,7 @@ export async function readInHistoryHunks(projectPath: string, findings: readonly
       textDiffs.set(key, text);
     }
     if (!(await text)) continue;
-    // A declared file's hunk is its stored, converted text: read only where it held the secret.
+    // A declared file's hunk is its stored, converted text: read only where it held the match, the secret in it.
     if (declared.has(path)) held.push({ finding: f, ...origin });
     else out.add(f);
   }

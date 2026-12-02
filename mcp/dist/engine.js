@@ -17849,6 +17849,7 @@ async function secretsHeldAt(projectPath, items, opts = {}) {
       if (counted === null) continue;
       const cuts = located.map((m) => secretFromLine(m.match.endsWith("\r") ? counted : withoutCr(counted), m, f.line_start === 1));
       if (!cuts.every((s) => s !== null)) continue;
+      const wholes = located.map((m, i) => m.match.split("REDACTED").join(cuts[i] ?? "").replace(/\r$/, ""));
       const key = `${commit}
 ${file2}`;
       let text3 = blobs.get(key);
@@ -17859,7 +17860,7 @@ ${file2}`;
       }
       const stored = await text3;
       const at = stored === null ? null : rawLineAt(stored, line);
-      if (at !== null && cuts.every((s) => at.includes(s))) out.add(f);
+      if (at !== null && wholes.every((w) => at.includes(w))) out.add(f);
     } catch {
     }
   }

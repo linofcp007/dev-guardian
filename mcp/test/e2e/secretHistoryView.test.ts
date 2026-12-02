@@ -767,6 +767,26 @@ describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
     prEdits(dir, file, (t) => t.replace('8080', '8081'));
     expect(where(await scopedFindings(dir, c1, [file]))).toEqual([]);
   });
+
+  // 3.21.0 (S1): a declared line is the history's where its stored line holds what the rule MATCHED, the secret in it,
+  // never the secret alone. A project rule whose match holds a non-ASCII character, its file UTF-8 under an ISO-8859-1
+  // declaration: git stores `ç` as `Ã§`, the history rule matches nothing, the stored line keeps the ASCII key — and
+  // the working-tree finding was dropped as "judged": the push gate reported nothing.
+  it('X43 a project rule whose match holds a character the stored text converts: the push gate reports it, tracked', async () => {
+    const cedilla = String.fromCharCode(0xe7);
+    const dir = repo();
+    put(dir, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
+    put(
+      dir,
+      '.gitleaks.toml',
+      `[extend]\nuseDefault = true\n\n[[rules]]\nid = "senha-pt"\ndescription = "fixture rule"\nregex = '''senha_de_acesso_${cedilla}\\s*=\\s*"([A-Za-z0-9]{24,})"'''\nkeywords = ["senha_de_acesso"]\n`,
+    );
+    put(dir, 'app.cfg', Buffer.from(`# app\nsenha_de_acesso_${cedilla} = "${token('x43')}"\n`, 'utf8'));
+    commit(dir, 'change');
+    const { findings } = await gate(dir);
+    expect(where(findings)).toEqual([['senha-pt', 'app.cfg', 2, null]]);
+    expect(findings[0]?.message).toBe(TRACKED);
+  });
 });
 
 // 3.21.0: gitleaks' own walk (`--diff-filter=tuxdb`, `sources/git.go`) leaves out type changes. A commit whose only

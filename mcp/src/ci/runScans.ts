@@ -256,8 +256,8 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         reportDirs: reportDirsOf(storage, opts.projectPath),
       });
       const kept = withoutRepeats(all, new Set(wholeFiles));
-      // A one-line secret the history pass read in a hunk was judged there (a declared file's: its hunk held the secret,
-      // cut where the step's report locates it).
+      // A one-line secret the history pass read in a hunk was judged there (a declared file's: its hunk held the match,
+      // the secret cut where the step's report locates it).
       const oneLine = kept.filter((f) => wholeFiles.includes(f) && (f.line_end ?? 0) <= (f.line_start ?? 0));
       const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine, { reportDirs: reportDirsOf(storage, opts.projectPath) });
       return { findings: kept.filter((f) => !judged.has(f)), steps, rulesSource, scanSettings };
