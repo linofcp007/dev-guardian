@@ -410,6 +410,17 @@ const ERROR_LINE_MAX = 300;
 const GO_CRASH = /^(?:panic|fatal error): /;
 
 /**
+ * Trivy's quote of the scanned source in a log line's fields (3.21.0): `cause="<the source line>"`, a logfmt value with
+ * its quotes and line ends escaped. Measured, Trivy 0.74.0's Terraform parser logs a broken file's line there —
+ * `cause="  password = \"<value>\" +\n}"` — and the value reached the run's reason (`tools_run`, the database, the
+ * reports, the CLI's gap line). A reason never needs it: the file and `err` stay. It ends at its closing quote, or at
+ * the field's end when it has none: `runProcess` keeps stderr in whole pieces up to its cap, so a line the cap cuts can
+ * end inside the quote. A name list of one field: `err=` held no source text in the HCL / YAML / JSON parser errors
+ * measured.
+ */
+const SOURCE_QUOTE_FIELD = /\s*\bcause="(?:[^"\\]|\\.)*(?:"|\\?$)/g;
+
+/**
  * Trivy's own error, from its log: the message of the first `FATAL` line;
  * else Go's crash header (`panic: …`, `fatal error: …`), that line only; else
  * the message of the first `ERROR` line, with the indented lines that continue
@@ -433,7 +444,11 @@ export function trivyErrorLine(stderr: string): string | null {
   if (crash !== undefined) return clip(crash.trimEnd());
   const i = fatal >= 0 ? fatal : at('ERROR');
   if (i < 0) return null;
-  const fields = (lines[i] ?? '').split('\t').slice(2);
+  // Trivy's quote of the source it read is no part of a reason: dropped from each field before they are joined.
+  const fields = (lines[i] ?? '')
+    .split('\t')
+    .slice(2)
+    .map((field) => field.replace(SOURCE_QUOTE_FIELD, () => ''));
   if (fields[0] === 'Fatal error') fields.shift();
   const continued: string[] = [];
   for (const l of lines.slice(i + 1)) {

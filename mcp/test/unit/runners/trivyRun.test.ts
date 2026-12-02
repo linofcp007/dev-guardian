@@ -549,6 +549,38 @@ describe("a failed run says Trivy's own error", () => {
   });
 });
 
+// 3.21.0: Trivy's ERROR line quotes the source it could not parse in a `cause="…"` field — a logfmt value, its quotes
+// and line ends escaped — and the reason carried it: a broken Terraform line holding a password put the value in
+// tools_run, the database, the reports and the CLI's gap line. The line below is Trivy 0.74.0's (captured on a broken
+// `.tf` file by the round's critic, `config` and `fs --scanners misconfig` alike), its fixture value replaced.
+describe("Trivy's ERROR line: its quote of the scanned source never reaches a reason", () => {
+  const BS = String.fromCharCode(92);
+  const VALUE = 'fixture-value-quoted-in-cause';
+  const CAPTURED = [
+    '2026-12-02T21:43:32Z',
+    'ERROR',
+    '[terraform parser] Error parsing file',
+    `module="root" file_path="tf/bad.tf" cause="  password = ${BS}"${VALUE}${BS}" +${BS}n}" err="tf/bad.tf:3,43-4,1: Invalid expression; Expected the start of an expression, but found an invalid expression token."`,
+  ].join('\t');
+
+  it('the captured 0.74.0 line: the file and err stay, cause= and the value it quotes are gone', () => {
+    expect(trivyErrorLine(`${CAPTURED}\n${CAPTURED}\n`)).toBe(
+      '[terraform parser] Error parsing file module="root" file_path="tf/bad.tf" ' +
+        'err="tf/bad.tf:3,43-4,1: Invalid expression; Expected the start of an expression, but found an invalid expression token."',
+    );
+    const reason = trivyFailureReason({ outcome: 'timed_out', exitCode: null, stderr: CAPTURED });
+    expect(reason).not.toContain(VALUE);
+    expect(reason).not.toContain('cause=');
+  });
+
+  it("a line the stderr cap cut inside its cause (no closing quote): the rest of that field goes with it", () => {
+    const cut = CAPTURED.slice(0, CAPTURED.indexOf(VALUE) + 8);
+    expect(cut.endsWith(VALUE.slice(0, 8))).toBe(true);
+    expect(trivyErrorLine(`${cut}${BS}\n…(truncated)\n`)).toBe('[terraform parser] Error parsing file module="root" file_path="tf/bad.tf"');
+    expect(trivyErrorLine(`${cut}\n…(truncated)\n`)).toBe('[terraform parser] Error parsing file module="root" file_path="tf/bad.tf"');
+  });
+});
+
 // 3.20.0: Trivy (0.74.0, and the pinned 0.76.2) panics on a Kubernetes / CloudFormation YAML file holding a lone CR
 // above a flagged node — no report, exit 2. A Go crash writes no FATAL or ERROR line, so the reason said only
 // "failed (exit 2)". The order is FATAL, then Go's crash header, then ERROR: a FATAL and a panic both end the process

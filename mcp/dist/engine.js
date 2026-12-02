@@ -20471,7 +20471,7 @@ function trivyErrorLine(stderr) {
   if (crash !== void 0) return clip5(crash.trimEnd());
   const i = fatal >= 0 ? fatal : at("ERROR");
   if (i < 0) return null;
-  const fields = (lines[i] ?? "").split("	").slice(2);
+  const fields = (lines[i] ?? "").split("	").slice(2).map((field2) => field2.replace(SOURCE_QUOTE_FIELD, () => ""));
   if (fields[0] === "Fatal error") fields.shift();
   const continued = [];
   for (const l of lines.slice(i + 1)) {
@@ -20546,7 +20546,7 @@ function judgeTrivyFs(args) {
   }
   return { toolRun: withNote2({ name: "trivy", status: "ok" }), missing: [...walkGap, ...mavenGap], gaps: [] };
 }
-var PROJECT_TRIVYIGNORE, NEUTRAL_TRIVY_CONFIG, NEUTRAL_CONFIG_TEXT, OFFLINE_SCAN_SUBCOMMANDS, TREE_SCAN_SUBCOMMANDS, SHOW_SUPPRESSED_SINCE, SHOW_SUPPRESSED_COMMANDS, MAX_SUPPRESSED_IDS, MAX_SUPPRESSED_FINDINGS, NOTE_IDS, FINDING_ARRAY, TRIVY_NO_PHONE_HOME_ENV, NO_PHONE_HOME_FLAGS, NO_PHONE_HOME_FLAGS_SINCE, versionProbe, ERROR_LINE_MAX, GO_CRASH, TRIVY_MANIFEST_WALK_GAP, TRIVY_MAVEN_OFFLINE_GAP;
+var PROJECT_TRIVYIGNORE, NEUTRAL_TRIVY_CONFIG, NEUTRAL_CONFIG_TEXT, OFFLINE_SCAN_SUBCOMMANDS, TREE_SCAN_SUBCOMMANDS, SHOW_SUPPRESSED_SINCE, SHOW_SUPPRESSED_COMMANDS, MAX_SUPPRESSED_IDS, MAX_SUPPRESSED_FINDINGS, NOTE_IDS, FINDING_ARRAY, TRIVY_NO_PHONE_HOME_ENV, NO_PHONE_HOME_FLAGS, NO_PHONE_HOME_FLAGS_SINCE, versionProbe, ERROR_LINE_MAX, GO_CRASH, SOURCE_QUOTE_FIELD, TRIVY_MANIFEST_WALK_GAP, TRIVY_MAVEN_OFFLINE_GAP;
 var init_trivyRun = __esm({
   "src/runners/trivyRun.ts"() {
     "use strict";
@@ -20595,6 +20595,7 @@ var init_trivyRun = __esm({
     versionProbe = null;
     ERROR_LINE_MAX = 300;
     GO_CRASH = /^(?:panic|fatal error): /;
+    SOURCE_QUOTE_FIELD = /\s*\bcause="(?:[^"\\]|\\.)*(?:"|\\?$)/g;
     TRIVY_MANIFEST_WALK_GAP = "trivy:manifest-walk";
     TRIVY_MAVEN_OFFLINE_GAP = "trivy:maven-offline";
   }
