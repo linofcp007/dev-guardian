@@ -18,8 +18,8 @@
  * Whatever git's attributes make it judge a file (3.19.0): every content read
  * is `--text`; a text is decoded ({@link decoded}: UTF-16 by its byte-order
  * mark only); on the working tree a file git converts with `ident` or a
- * `filter` — or re-encodes (`working-tree-encoding`) from bytes that are
- * well-formed UTF-8, 3.20.0 — is read as its bytes as well, merged by count
+ * `filter` — or re-encodes (`working-tree-encoding`, whatever its bytes,
+ * 3.20.0) — is read as its bytes as well, merged by count
  * into git's lines ({@link worktreeBytes}), and so is a file an index flag
  * hides from git's diff (`assume-unchanged`, `skip-worktree`, 3.20.0) whose
  * bytes are not the index's blob. git's own diff is set aside for one pair only: one
