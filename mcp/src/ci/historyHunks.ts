@@ -35,31 +35,41 @@
  * A line no commit holds, a blame or a diff git cannot make, a path it
  * quotes: not read — the finding is kept (never a silent drop).
  *
- * A line of a tracked file under a `working-tree-encoding` attribute is never
- * read (3.20.0, fix round 2): git stores such a file converted, so the hunk
- * held another text than the one the full-content step read — under
- * `--baseline-ref` a key on such a file's first line, which blame finds in
- * the commit, was dropped. `runners/git.ts#encodedTracked`, one listing a
- * run; git failing to list them leaves every finding unread (kept).
+ * A line of a tracked file under a `working-tree-encoding` attribute is read
+ * only when that hunk held the same secret (3.20.0): git stores such a file
+ * converted, so the hunk can hold another text than the one the full-content
+ * step read — under `--baseline-ref` a key on such a file's first line, which
+ * blame finds in the commit, was dropped (fix round 2 then read no such line,
+ * and a key the project accepted in the history — a `.gitleaks.toml` commit
+ * allowlist — came back as new: fix round 3). Held: every secret gitleaks
+ * matched on the working-tree line, cut where the finding's report locates it
+ * (`reportDirs`), is in blame's line of that commit's stored text
+ * (`ci/secretValues.ts#secretsHeldAt`); a finding the report does not locate
+ * is not. `runners/git.ts#encodedTracked`, one listing a run; git failing to
+ * list them leaves every finding unread (kept).
  */
 
 import { encodedTracked, git, splitNul } from '../runners/git.js';
 import type { Finding } from '../types.js';
+import { secretsHeldAt, type HeldLine } from './secretValues.js';
 
 /** At most this many lines are looked up per run; the rest are kept. */
 const MAX_LINES = 200;
 
-/** The commit that added a line of the working tree, and the file's path in it (repository-relative). */
+/** The commit that added a line of the working tree, the file's path in it (repository-relative) and the line's there. */
 interface LineOrigin {
   commit: string;
   file: string;
+  line: number;
 }
 
 /**
- * The findings of `findings` (one-line full-content gitleaks findings of the
- * project at `projectPath`) whose line the history pass read in a hunk.
+ * The findings of `findings` (one-line working-tree gitleaks findings of the
+ * project at `projectPath`: the full-content step's, the secrets working-tree
+ * pass's) whose line the history pass read in a hunk. `reportDirs`: where
+ * their gitleaks reports are, for a declared file's secret.
  */
-export async function readInHistoryHunks(projectPath: string, findings: readonly Finding[]): Promise<Set<Finding>> {
+export async function readInHistoryHunks(projectPath: string, findings: readonly Finding[], opts: { reportDirs?: readonly string[] } = {}): Promise<Set<Finding>> {
   const out = new Set<Finding>();
   if (findings.length === 0) return out;
   const declared = await encodedTracked(projectPath).then(
@@ -69,9 +79,10 @@ export async function readInHistoryHunks(projectPath: string, findings: readonly
   if (declared === null) return out;
   const parents = new Map<string, Promise<number | null>>();
   const textDiffs = new Map<string, Promise<boolean>>();
+  const held: HeldLine[] = [];
   for (const f of findings.slice(0, MAX_LINES)) {
     const path = f.file_path;
-    if (f.line_start === undefined || path === undefined || path === '' || declared.has(path)) continue;
+    if (f.line_start === undefined || path === undefined || path === '') continue;
     const origin = await originOf(projectPath, path, f.line_start);
     if (origin === null) continue;
     let counted = parents.get(origin.commit);
@@ -87,8 +98,12 @@ export async function readInHistoryHunks(projectPath: string, findings: readonly
       text = isTextDiff(projectPath, origin);
       textDiffs.set(key, text);
     }
-    if (await text) out.add(f);
+    if (!(await text)) continue;
+    // A declared file's hunk is its stored, converted text: read only where it held the secret.
+    if (declared.has(path)) held.push({ finding: f, ...origin });
+    else out.add(f);
   }
+  for (const f of await secretsHeldAt(projectPath, held, opts)) out.add(f);
   return out;
 }
 
@@ -107,12 +122,15 @@ async function originOf(projectPath: string, path: string, line: number): Promis
   ]);
   if (r.exitCode !== 0) return null;
   const lines = r.stdout.split('\n');
-  const commit = /^([0-9a-f]{40,64}) /.exec(lines[0] ?? '')?.[1];
+  // `<commit> <its line in the commit's file> <the working tree's line> …`
+  const head = /^([0-9a-f]{40,64}) (\d+) /.exec(lines[0] ?? '');
+  const commit = head?.[1];
+  const at = head?.[2];
   // Uncommitted: all zeros. A name git still quotes (a `"`, a control character) is not guessed at.
-  if (commit === undefined || /^0+$/.test(commit)) return null;
+  if (commit === undefined || at === undefined || /^0+$/.test(commit)) return null;
   const file = lines.find((l) => l.startsWith('filename '))?.slice('filename '.length);
   if (file === undefined || file === '' || file.startsWith('"')) return null;
-  return { commit, file };
+  return { commit, file, line: Number(at) };
 }
 
 /** How many parents `commit` has, or null when git cannot say. */

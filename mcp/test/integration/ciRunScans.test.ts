@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateGate } from '../../src/ci/gate.js';
-import { renderJson } from '../../src/ci/report.js';
+import { renderHuman, renderJson } from '../../src/ci/report.js';
 import { runScans, SCAN_SEQUENCE } from '../../src/ci/runScans.js';
 import { CI_EXIT } from '../../src/ci/types.js';
 import { resolveProjectPath } from '../../src/platform/projectPath.js';
@@ -286,6 +286,32 @@ describe('runScans', () => {
     expect(of('scan_dast')?.partial_parses).toEqual({ 'guardian-dast:partial-surface': [pp('wp/a.php')] });
     expect(of('license_compatibility')?.partial_parses).toBeUndefined();
     expect(of('detect_stack')?.partial_parses).toBeUndefined();
+  });
+
+  // 3.20.0, fix round 3 (R3-SEC-05): a run's own notes (`ToolRun.notes` — the secrets working-tree pass's files under a
+  // working-tree-encoding past its size bounds or not on disk) are its step's notes, prefixed with the run's name: the
+  // verdict's coverage_notes and the human report's "notes (not gating):". No CLI output prints a run's reason. A
+  // failed run's are not copied: its gap's line holds its reason already.
+  it("carries each run's own notes into its step's notes, prefixed with the run's name — never a failed run's, never gating", async () => {
+    const NOTE = '1 tracked file(s) under a working-tree-encoding attribute not read from the working tree: not on disk';
+    mockTool('security_scan_full', async () =>
+      ok({
+        tools_run: [
+          { name: 'gitleaks', status: 'ok', reason: 'history: 2 commit(s) scanned' },
+          { name: 'gitleaks-working-tree', status: 'ok', reason: `working tree: 1 file(s) scanned; ${NOTE}`, notes: [NOTE] },
+          { name: 'other-pass', status: 'failed', reason: `it failed; another note`, notes: ['another note'] },
+        ],
+        missing_tools: [],
+      }),
+    );
+    const { steps } = await runScans({ projectPath: makeProjectDir() });
+    const step = steps.find((s) => s.tool === 'security_scan_full');
+    expect(step?.notes).toEqual([`gitleaks-working-tree: ${NOTE}`]);
+    expect(steps.find((s) => s.tool === 'detect_stack')?.notes).toBeUndefined();
+    const v = evaluateGate({ findings: [], baseline: null, failOn: 'high', steps, droppedBaselineEntries: 0 });
+    expect(v.coverageNotes).toEqual([`gitleaks-working-tree: ${NOTE}`]);
+    expect((JSON.parse(renderJson(v)) as { coverage_notes: string[] }).coverage_notes).toEqual([`gitleaks-working-tree: ${NOTE}`]);
+    expect(renderHuman(v)).toContain(`notes (not gating):\n  - gitleaks-working-tree: ${NOTE}`);
   });
 
   // A file whose taint analysis timed out travels to the gate with its own

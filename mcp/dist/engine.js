@@ -17833,6 +17833,38 @@ function parseTimes(stdout, out) {
     if (m?.[1] !== void 0 && m[2] !== void 0) out.set(m[1].toLowerCase(), Number(m[2]) * 1e3);
   }
 }
+async function secretsHeldAt(projectPath, items, opts = {}) {
+  const out = /* @__PURE__ */ new Set();
+  if (items.length === 0) return out;
+  const matches3 = readReportMatches(opts.reportDirs ?? [], "");
+  const blobs = /* @__PURE__ */ new Map();
+  for (const { finding: f, commit, file: file2, line } of items) {
+    try {
+      const path3 = (f.file_path ?? "").split("\\").join("/");
+      if (f.line_start === void 0 || path3 === "" || isAbsolute8(path3) || path3 === ".." || path3.startsWith("../")) continue;
+      const located = matches3.get(locationKey(f.rule_id ?? "", "", f.line_start, f.line_end ?? f.line_start, path3)) ?? [];
+      if (located.length === 0) continue;
+      const r = readProjectBytes(projectPath, path3, MAX_BLOB_BYTES);
+      const counted = r.status === "ok" ? lineBytesAt(r.bytes, f.line_start) : null;
+      if (counted === null) continue;
+      const cuts = located.map((m) => secretFromLine(m.match.endsWith("\r") ? counted : withoutCr(counted), m, f.line_start === 1));
+      if (!cuts.every((s) => s !== null)) continue;
+      const key = `${commit}
+${file2}`;
+      let text3 = blobs.get(key);
+      if (text3 === void 0) {
+        if (blobs.size >= MAX_BLOBS) continue;
+        text3 = git(projectPath, ["cat-file", "blob", `${commit}:${file2}`]).then((b) => b.exitCode === 0 && b.stdout.length <= MAX_BLOB_BYTES ? b.stdout : null);
+        blobs.set(key, text3);
+      }
+      const stored = await text3;
+      const at = stored === null ? null : rawLineAt(stored, line);
+      if (at !== null && cuts.every((s) => at.includes(s))) out.add(f);
+    } catch {
+    }
+  }
+  return out;
+}
 async function rememberSecretValues(projectPath, findings, opts = {}) {
   const leaks = findings.filter((f) => f.tool.toLowerCase() === "gitleaks");
   if (leaks.length === 0) return;
@@ -56469,7 +56501,7 @@ var init_gitleaksIgnore = __esm({
 });
 
 // src/ci/historyHunks.ts
-async function readInHistoryHunks(projectPath, findings) {
+async function readInHistoryHunks(projectPath, findings, opts = {}) {
   const out = /* @__PURE__ */ new Set();
   if (findings.length === 0) return out;
   const declared = await encodedTracked(projectPath).then(
@@ -56479,9 +56511,10 @@ async function readInHistoryHunks(projectPath, findings) {
   if (declared === null) return out;
   const parents = /* @__PURE__ */ new Map();
   const textDiffs = /* @__PURE__ */ new Map();
+  const held = [];
   for (const f of findings.slice(0, MAX_LINES)) {
     const path3 = f.file_path;
-    if (f.line_start === void 0 || path3 === void 0 || path3 === "" || declared.has(path3)) continue;
+    if (f.line_start === void 0 || path3 === void 0 || path3 === "") continue;
     const origin = await originOf(projectPath, path3, f.line_start);
     if (origin === null) continue;
     let counted = parents.get(origin.commit);
@@ -56497,8 +56530,11 @@ async function readInHistoryHunks(projectPath, findings) {
       text3 = isTextDiff(projectPath, origin);
       textDiffs.set(key, text3);
     }
-    if (await text3) out.add(f);
+    if (!await text3) continue;
+    if (declared.has(path3)) held.push({ finding: f, ...origin });
+    else out.add(f);
   }
+  for (const f of await secretsHeldAt(projectPath, held, opts)) out.add(f);
   return out;
 }
 async function originOf(projectPath, path3, line) {
@@ -56515,11 +56551,13 @@ async function originOf(projectPath, path3, line) {
   ]);
   if (r.exitCode !== 0) return null;
   const lines = r.stdout.split("\n");
-  const commit = /^([0-9a-f]{40,64}) /.exec(lines[0] ?? "")?.[1];
-  if (commit === void 0 || /^0+$/.test(commit)) return null;
+  const head = /^([0-9a-f]{40,64}) (\d+) /.exec(lines[0] ?? "");
+  const commit = head?.[1];
+  const at = head?.[2];
+  if (commit === void 0 || at === void 0 || /^0+$/.test(commit)) return null;
   const file2 = lines.find((l) => l.startsWith("filename "))?.slice("filename ".length);
   if (file2 === void 0 || file2 === "" || file2.startsWith('"')) return null;
-  return { commit, file: file2 };
+  return { commit, file: file2, line: Number(at) };
 }
 async function parentCount(projectPath, commit) {
   const r = await git(projectPath, ["rev-list", "--parents", "-n", "1", commit, "--"]);
@@ -56548,6 +56586,7 @@ var init_historyHunks = __esm({
   "src/ci/historyHunks.ts"() {
     "use strict";
     init_git();
+    init_secretValues();
     MAX_LINES = 200;
   }
 });
@@ -65591,7 +65630,7 @@ async function scopedScan(opts, result, scope) {
     result.tools_run.push({ name: GITLEAKS_WORKING_TREE, status: "failed", reason: `working tree: ${message2(e)}` });
     return;
   }
-  if (history !== null && files.length === 0 && encoded.beyond.length === 0 && encoded.pastCap === 0) return;
+  if (history !== null && files.length === 0 && encoded.beyond.length === 0) return;
   const read3 = await filesPass(
     opts,
     result,
@@ -65603,8 +65642,8 @@ async function scopedScan(opts, result, scope) {
     encoded
   );
   noteFiltersNotRun(result, scope.filtersNotRun ?? []);
-  noteEncoded(result, read3, encoded);
-  await withoutHistoryRepeats(opts, result, encoded.declared);
+  noteEncoded(result, read3);
+  await leftToHistory(opts, result, encoded.declared, false);
 }
 async function encodedBeyond(opts, listed2, within2) {
   if ("files" in within2 && within2.files.length === 0 && listed2.length === 0) return NO_ENCODED;
@@ -65612,24 +65651,16 @@ async function encodedBeyond(opts, listed2, within2) {
   const declared = new Set(all);
   const copied = new Set(listed2);
   const beyond2 = all.filter((p) => !copied.has(p) && !isExcluded(p));
-  const cap = opts.limits?.maxEncodedReads ?? MAX_ENCODED_READS;
   if ("files" in within2) {
     const inside = new Set(within2.files);
-    return { declared, beyond: beyond2.filter((p) => inside.has(p)), cap, pastCap: 0 };
+    return { declared, beyond: beyond2.filter((p) => inside.has(p)) };
   }
   if ("range" in within2) {
-    if (beyond2.length === 0) return { declared, beyond: beyond2, cap, pastCap: 0 };
+    if (beyond2.length === 0) return { declared, beyond: beyond2 };
     const inside = new Set(await changedFiles(opts.projectPath, within2.range.base, within2.range.head));
-    return { declared, beyond: beyond2.filter((p) => inside.has(p)), cap, pastCap: 0 };
+    return { declared, beyond: beyond2.filter((p) => inside.has(p)) };
   }
-  if (beyond2.length <= cap) return { declared, beyond: beyond2, cap, pastCap: 0 };
-  const changed = await lastCommitChanges(opts.projectPath);
-  const rest = beyond2.filter((p) => !changed.has(p));
-  return { declared, beyond: [...beyond2.filter((p) => changed.has(p)), ...rest.slice(0, cap)], cap, pastCap: Math.max(0, rest.length - cap) };
-}
-async function lastCommitChanges(cwd) {
-  const parent = await resolveCommit(cwd, "HEAD^1");
-  return new Set(parent === null ? [] : await changedFiles(cwd, parent, "HEAD"));
+  return { declared, beyond: beyond2 };
 }
 function countedApart(n, encoded, what) {
   if (encoded === 0) return `${n} ${what}`;
@@ -65639,26 +65670,14 @@ function countedApart(n, encoded, what) {
 function firstNamed(files) {
   return files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
 }
-function noteEncoded(result, read3, encoded) {
-  const { pastCap, cap } = encoded;
-  if (read3.length === 0 && pastCap === 0) return;
+function noteEncoded(result, read3) {
+  if (read3.length === 0) return;
   const entry = result.tools_run.find((t) => t.name === GITLEAKS_WORKING_TREE);
   if (entry === void 0) return;
-  const notes = [];
-  if (read3.length > 0) {
-    notes.push(
-      `${read3.length} tracked file(s) under a working-tree-encoding attribute (${firstNamed(read3)}): also read from the working tree, as a checkout writes them; a secret one held in a commit and no longer holds may be read by no pass`
-    );
-  }
-  if (pastCap > 0) {
-    notes.push(
-      `${pastCap} tracked file(s) under a working-tree-encoding attribute that the last commit does not change were not read from the working tree, past the first ${cap}: a key in them is read by no pass`
-    );
-  }
-  const note = notes.join("; ");
+  const note = `${read3.length} tracked file(s) under a working-tree-encoding attribute (${firstNamed(read3)}): also read from the working tree, as a checkout writes them; a secret one held in a commit and no longer holds may be read by no pass`;
   entry.reason = entry.reason !== void 0 && entry.reason.length > 0 ? `${entry.reason}; ${note}` : note;
 }
-async function withoutHistoryRepeats(opts, result, declared) {
+async function leftToHistory(opts, result, declared, readAll) {
   if (declared.size === 0) return;
   const ctx = { project_path: opts.projectPath };
   const pair = (f) => JSON.stringify([f.rule_id ?? "", (f.file_path ?? "").replace(/\\/g, "/")]);
@@ -65674,20 +65693,31 @@ async function withoutHistoryRepeats(opts, result, declared) {
     if (found2.length > 0) working.push({ entry, items, found: found2 });
   }
   if (working.length === 0) return;
-  const pairs = new Set(working.flatMap((w) => w.found.map(({ f }) => pair(f))));
-  const history = result.parser_inputs.filter((entry) => LOCATED.get(entry.parser) === "history").flatMap((entry) => entry.parser.parse(entry.input, ctx).findings).filter((f) => pairs.has(pair(f)));
-  if (history.length === 0) return;
-  await rememberSecretValues(opts.projectPath, [...working.flatMap((w) => w.found.map(({ f }) => f)), ...history], { reportDirs: [opts.reportDir] });
-  const keys = (f) => secretValueFormsOf(f).map((value) => `${pair(f)}
-${value}`);
-  const held = new Set(history.flatMap(keys));
+  const findings = working.flatMap((w) => w.found.map(({ f }) => f));
+  const repeats = await historyRepeats(opts, result, findings, pair);
+  const rest = findings.filter((f) => !repeats.has(f));
+  const accepted = await acceptedByHistoryIgnores(opts.projectPath, rest);
+  const oneLine2 = rest.filter((f) => !accepted.has(f) && (f.line_end ?? 0) <= (f.line_start ?? 0));
+  const judged = readAll && oneLine2.length > 0 ? await readInHistoryHunks(opts.projectPath, oneLine2, { reportDirs: [opts.reportDir] }) : /* @__PURE__ */ new Set();
+  const gone = (f) => repeats.has(f) || accepted.has(f) || judged.has(f);
   for (const w of working) {
-    const drop = new Set(w.found.filter(({ f }) => keys(f).some((k) => held.has(k))).map(({ at }) => at));
+    const drop = new Set(w.found.filter(({ f }) => gone(f)).map(({ at }) => at));
     if (drop.size === 0) continue;
     w.entry.input = JSON.stringify(w.items.filter((_, at) => !drop.has(at)));
     const captured = result.captured?.get(w.entry);
     if (captured !== void 0) result.captured?.set(w.entry, captured.filter((_, at) => !drop.has(at)));
   }
+}
+async function historyRepeats(opts, result, findings, pair) {
+  const ctx = { project_path: opts.projectPath };
+  const pairs = new Set(findings.map(pair));
+  const history = result.parser_inputs.filter((entry) => LOCATED.get(entry.parser) === "history").flatMap((entry) => entry.parser.parse(entry.input, ctx).findings).filter((f) => pairs.has(pair(f)));
+  if (history.length === 0) return /* @__PURE__ */ new Set();
+  await rememberSecretValues(opts.projectPath, [...findings, ...history], { reportDirs: [opts.reportDir] });
+  const keys = (f) => secretValueFormsOf(f).map((value) => `${pair(f)}
+${value}`);
+  const held = new Set(history.flatMap(keys));
+  return new Set(findings.filter((f) => keys(f).some((k) => held.has(k))));
 }
 function noteFiltersNotRun(result, keys) {
   const drivers = [...new Set(gitKeysSaid(keys).flatMap((k) => /^filter\.(.+)\.(?:clean|smudge|process)$/.exec(k)?.[1] ?? []))];
@@ -65868,8 +65898,13 @@ async function workingTreePass(opts, result, hasCommits, within2) {
   }
   const read3 = await filesPass(opts, result, files, void 0, encoded);
   noteFiltersNotRun(result, filtersNotRun);
-  noteEncoded(result, read3, encoded);
-  await withoutHistoryRepeats(opts, result, encoded.declared);
+  noteEncoded(result, read3);
+  await leftToHistory(opts, result, encoded.declared, readEveryCommit(opts, result));
+}
+function readEveryCommit(opts, result) {
+  const { scope } = opts;
+  if (scope.kind !== "project" || scope.logOpts !== void 0 && scope.logOpts.length > 0) return false;
+  return result.tools_run.some((t) => t.name === GITLEAKS_HISTORY && t.status === "ok");
 }
 function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
   const { maxFile, maxTotal } = limits;
@@ -65990,10 +66025,13 @@ async function filesPass(opts, result, files, labels = {
   try {
     const { copied, copiedApart, apartCopied, gaps, notes } = copyForScan(opts, candidates2, tmp, { maxFile, maxTotal }, apart, encoded.declared);
     if (copied === 0) {
+      const failed = gaps.length > 0;
       result.tools_run.push({
         name,
-        status: gaps.length > 0 ? "failed" : "skipped",
-        reason: ["working tree: no file to scan", ...gaps, ...notes].join("; ")
+        status: failed ? "failed" : "skipped",
+        reason: ["working tree: no file to scan", ...gaps, ...notes].join("; "),
+        // A failed run's reason is its gap's line already (`ci/gate.ts`).
+        ...!failed && notes.length > 0 ? { notes: [...notes] } : {}
       });
       return [];
     }
@@ -66074,7 +66112,7 @@ function recordFilesRun(result, name, run2, report, location, okReason, gaps, no
   const problems = runProblems(run2, raw);
   if (raw !== null && problems.length === 0) {
     pushParserInput(result, { parser: locatedParser(location, "", declared), input: raw }, report.secrets);
-    result.tools_run.push({ name, status: "ok", reason: [okReason, ...gaps, ...notes].join("; ") });
+    result.tools_run.push({ name, status: "ok", reason: [okReason, ...gaps, ...notes].join("; "), ...notes.length > 0 ? { notes: [...notes] } : {} });
     if (gaps.length > 0) result.missing_tools.push(name);
   } else {
     result.tools_run.push({ name, status: "failed", reason: [...problems, ...gaps, ...notes].join("; ") });
@@ -66219,10 +66257,12 @@ async function resolveLogOpts(cwd, raw) {
   }
   return out.join(" ");
 }
-var GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, MAX_FILE_BYTES2, MAX_TOTAL_BYTES, MAX_ENCODED_READS, EXCLUDED_DIRS, NO_ENCODED, HISTORY_REPORT, MERGES_REPORT, GITLEAKS_LOG_OPTS, MAX_REMERGE_PATHS, WITHHELD_REPORT, ANSI, LOCATED, REF, SINCE, LogOptsError;
+var GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, MAX_FILE_BYTES2, MAX_TOTAL_BYTES, EXCLUDED_DIRS, NO_ENCODED, HISTORY_REPORT, MERGES_REPORT, GITLEAKS_LOG_OPTS, MAX_REMERGE_PATHS, WITHHELD_REPORT, ANSI, LOCATED, REF, SINCE, LogOptsError;
 var init_gitleaksScan = __esm({
   "src/runners/gitleaksScan.ts"() {
     "use strict";
+    init_gitleaksIgnore();
+    init_historyHunks();
     init_secretValues();
     init_guardianIgnore();
     init_guardianOutput();
@@ -66242,9 +66282,8 @@ var init_gitleaksScan = __esm({
     GITLEAKS_WORKING_TREE = "gitleaks-working-tree";
     MAX_FILE_BYTES2 = 25 * 1024 * 1024;
     MAX_TOTAL_BYTES = 512 * 1024 * 1024;
-    MAX_ENCODED_READS = 2e3;
     EXCLUDED_DIRS = [...SCANNED_WALK_EXCLUDE];
-    NO_ENCODED = { declared: /* @__PURE__ */ new Set(), beyond: [], cap: MAX_ENCODED_READS, pastCap: 0 };
+    NO_ENCODED = { declared: /* @__PURE__ */ new Set(), beyond: [] };
     HISTORY_REPORT = "secrets-history.json";
     MERGES_REPORT = "secrets-history-merges.json";
     GITLEAKS_LOG_OPTS = ["--full-history", "--all", "--diff-filter=tuxdb"];
@@ -125080,7 +125119,7 @@ async function runScans(opts) {
       });
       const kept = withoutRepeats(all, new Set(wholeFiles));
       const oneLine2 = kept.filter((f) => wholeFiles.includes(f) && (f.line_end ?? 0) <= (f.line_start ?? 0));
-      const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine2);
+      const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine2, { reportDirs: reportDirsOf(storage, opts.projectPath) });
       return { findings: kept.filter((f) => !judged.has(f)), steps, rulesSource, scanSettings };
     } finally {
       try {
@@ -125168,12 +125207,14 @@ async function runStep(name, input2, ctx) {
     const tools_run = toToolRunArray(result.tools_run);
     const missing_tools = toStringArray(result.missing_tools);
     const partial_parses = partialParsesOf(name, result, tools_run, missing_tools);
+    const notes = tools_run.flatMap((run2) => run2.status === "failed" ? [] : (run2.notes ?? []).map((n) => `${run2.name}: ${n}`));
     return {
       tool: name,
       ran: true,
       tools_run,
       missing_tools,
-      ...partial_parses !== null ? { partial_parses } : {}
+      ...partial_parses !== null ? { partial_parses } : {},
+      ...notes.length > 0 ? { notes } : {}
     };
   } catch (e) {
     return refusedStep(name, e instanceof Error ? e.message : String(e));

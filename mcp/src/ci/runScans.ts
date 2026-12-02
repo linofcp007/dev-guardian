@@ -56,6 +56,11 @@
  * when given — before its bounds, as `review_pr`'s and a diff-scoped
  * `scan_sast`'s pass do (3.17.0). The weakened-tests step reads every path,
  * as it always has: a focused test in a path the file lists still blocks.
+ *
+ * A run's own notes (`ToolRun.notes`: what the secrets working-tree pass left
+ * unread past a bound that is no gap — a file under a `working-tree-encoding`
+ * over the copy's size bounds, or not on disk) are its step's `notes` too,
+ * each prefixed with the run's name (3.20.0, fix round 3).
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -251,9 +256,10 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         reportDirs: reportDirsOf(storage, opts.projectPath),
       });
       const kept = withoutRepeats(all, new Set(wholeFiles));
-      // A one-line secret the history pass read in a hunk was judged there.
+      // A one-line secret the history pass read in a hunk was judged there (a declared file's: its hunk held the secret,
+      // cut where the step's report locates it).
       const oneLine = kept.filter((f) => wholeFiles.includes(f) && (f.line_end ?? 0) <= (f.line_start ?? 0));
-      const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine);
+      const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine, { reportDirs: reportDirsOf(storage, opts.projectPath) });
       return { findings: kept.filter((f) => !judged.has(f)), steps, rulesSource, scanSettings };
     } finally {
       try {
@@ -398,12 +404,16 @@ async function runStep(
     const tools_run = toToolRunArray(result.tools_run);
     const missing_tools = toStringArray(result.missing_tools);
     const partial_parses = partialParsesOf(name, result, tools_run, missing_tools);
+    // A run's own notes (`ToolRun.notes`, the secrets working-tree pass's bounds): the verdict's `coverage_notes`, as
+    // the weakened-tests step's — no CLI output prints a run's reason (fix round 3 of 3.20.0).
+    const notes = tools_run.flatMap((run) => (run.status === 'failed' ? [] : (run.notes ?? []).map((n) => `${run.name}: ${n}`)));
     return {
       tool: name,
       ran: true,
       tools_run,
       missing_tools,
       ...(partial_parses !== null ? { partial_parses } : {}),
+      ...(notes.length > 0 ? { notes } : {}),
     };
   } catch (e) {
     return refusedStep(name, e instanceof Error ? e.message : String(e));
@@ -553,7 +563,8 @@ function collectFindings(storage: Storage, projectPath: string): Finding[] {
  * entries, a `.gitleaks.toml` allowlist of commits), and taken from here as
  * well an accepted key came back as new whenever its file changed; so `runScans`
  * keeps it only when its line was read in no hunk (`ci/historyHunks.ts`: a
- * merge's own change, a file git reads as binary).
+ * merge's own change, a file git reads as binary, a file under a
+ * `working-tree-encoding` whose hunk did not hold the secret).
  */
 function fullContentFindings(storage: Storage, projectPath: string): Finding[] {
   const project = scannedProject(projectPath);
