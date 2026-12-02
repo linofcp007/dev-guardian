@@ -317,7 +317,9 @@ describe('create_fix_pr { local_branch: true } — real git, real Semgrep', () =
         '    languages: [javascript]',
         '    severity: WARNING',
       ]);
-      const g = onlyGroup(await createFixPr(c, { sources: ['semgrep'], local_branch: true }));
+      const r = await createFixPr(c, { sources: ['semgrep'], local_branch: true });
+      expect(r.local_branch).toBe(true);
+      const g = onlyGroup(r);
       expect(g.outcome, g.note).toBe('not_verified');
       expect(g.local).toBeUndefined();
       expect(git('for-each-ref', '--format=%(refname)', 'refs/heads/')).toBe('refs/heads/main');
