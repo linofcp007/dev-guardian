@@ -239,14 +239,16 @@ with HEAD by their bytes; a driver is not run, decided per driver in git's order
 the user's own nor, with no `process` set anywhere, a `clean` of the user's own:
 `platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that reads the working tree also reads the
 tracked files under a `working-tree-encoding`, whatever their bytes or index flags, `runners/git.ts#encodedTracked` through the one
-helper `gitleaksScan.ts#encodedBeyond` — every one the scan's change touches (a scope's, a range's, for the whole
-project the last commit's against its first parent: `lastCommitChanges`), at most 2,000 of the whole project's rest,
-past which, past the copy's size bounds and for one not on disk a note —,
-a finding the history pass also reports there (the same rule, file and value, read by the gate's own reader
-`ci/secretValues.ts` in either form it gives: the gate's, and `secretValueFormsOf`'s cut from the bytes gitleaks
-counted, which only the dedupes compare — `runScans.ts#withoutRepeats` too) left to
-it by `gitleaksScan.ts#withoutHistoryRepeats`, 3.20.0; `ci/historyHunks.ts` takes no line of such a file as read in a
-hunk). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
+helper `gitleaksScan.ts#encodedBeyond` — every one of the project, a range's, a scope's, however many (fix round 3 took
+a 2,000-file bound out: a push of several commits left a key past it read by no pass); past the copy's size bounds and
+for one not on disk a note, the run's `ToolRun.notes` too, which `runScans.ts#runStep` makes the CI gate's
+`coverage_notes` —, a finding the history pass also reports there (the same rule, file and value, read by the gate's
+own reader `ci/secretValues.ts` in either form it gives: the gate's, and `secretValueFormsOf`'s cut from the bytes
+gitleaks counted, which only the dedupes compare — `runScans.ts#withoutRepeats` too) or accepted there (the gate's two
+accepts: `ci/gitleaksIgnore.ts#acceptedByHistoryIgnores`, and, where the history pass read every commit,
+`ci/historyHunks.ts#readInHistoryHunks`) left to it by `gitleaksScan.ts#leftToHistory`, 3.20.0; `ci/historyHunks.ts`
+takes a line of such a file as read in a hunk only where the hunk held the same secret,
+`ci/secretValues.ts#secretsHeldAt`). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
 takes a read of every tracked file a pass (measured in the 3.20 round: 1.7–8 s on a 10k-file Windows tree), so it
 stays a stated limit.
 

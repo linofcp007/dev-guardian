@@ -517,30 +517,79 @@ describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
     ]);
   });
 
-  // Fix round 2 (R2-SEC-01): the reviewer's B4 / B4r1 at the shipped bound — 2,001 faithful declared files sort before
-  // the UTF-8 script a change adds under git's documented line. The last commit's own declared files are every one read
-  // (the push gate); the PR gate's full-content step reads the change's whole, and no line of a declared file is taken
-  // as read in a hunk (its hunk held the converted text).
+  // The reviewers' B4 / B4r1 and the push shapes of review 3 (R3-SEC-01): 2,001 faithful declared files sort before the
+  // UTF-8 script a change adds under git's documented line. Fix round 3 took the 2,000-file bound out: every declared
+  // file is read on every whole-project scan, whatever the push's shape; the PR gate's full-content step reads the
+  // change's whole, and a declared file's line is taken as read in a hunk only where its hunk held the secret.
+  const fillers = (dir: string): void => {
+    for (let i = 0; i < 2001; i += 1) put(dir, `a/C${String(i).padStart(4, '0')}.java`, `class C${String(i)} {}\n`);
+  };
   const legacy = (): { dir: string; base: string } => {
     const dir = repo();
     put(dir, '.gitattributes', `*.java text working-tree-encoding=ISO-8859-1\n${DOC}`);
-    for (let i = 0; i < 2001; i += 1) put(dir, `a/C${String(i).padStart(4, '0')}.java`, `class C${String(i)} {}\n`);
+    fillers(dir);
     commit(dir, 'legacy tree');
     return { dir, base: git(dir, 'rev-parse', 'HEAD') };
   };
-  const PAST_BOUND =
-    '1 tracked file(s) under a working-tree-encoding attribute that the last commit does not change were not read from the working tree, ' +
-    'past the first 2000: a key in them is read by no pass';
-
-  it('X23 the push gate: the R1 script the last commit adds is read past 2,001 unchanged declared files, and the note says what the bound hides', async () => {
-    const { dir } = legacy();
-    put(dir, 'zz/deploy.ps1', script('x23'));
-    commit(dir, 'change: a UTF-8 script under the documented line');
+  const pushFound = async (dir: string): Promise<void> => {
     const { findings, working } = await gate(dir);
     expect(where(findings)).toEqual([['generic-api-key', 'zz/deploy.ps1', 2, null]]);
     expect(findings[0]?.message).toBe(TRACKED);
-    expect(working.startsWith('ok: working tree: 2001 file(s) under a working-tree-encoding scanned; ')).toBe(true);
-    expect(working.endsWith(`; ${PAST_BOUND}`)).toBe(true);
+    expect(working.startsWith('ok: working tree: 2002 file(s) under a working-tree-encoding scanned; ')).toBe(true);
+    expect(working).not.toMatch(/past the first|were not read/);
+  };
+
+  it('X23 the push gate: the R1 script the last commit adds is read beside 2,001 unchanged declared files (2,002 read), no note', async () => {
+    const { dir } = legacy();
+    put(dir, 'zz/deploy.ps1', script('x23'));
+    commit(dir, 'change: a UTF-8 script under the documented line');
+    await pushFound(dir);
+  });
+
+  it('X30 the push gate: a push of several commits (a fast-forward), the key in the first, a trivial last commit: found', async () => {
+    const { dir } = legacy();
+    put(dir, 'zz/deploy.ps1', script('x30'));
+    commit(dir, 'commit 1: the key');
+    write(dir, 'a.js', 'console.log(2)\n');
+    commit(dir, 'commit 2: trivial');
+    await pushFound(dir);
+  });
+
+  it("X31 the push gate: git pull's merge before the push (the local commit adds the key, the merge brings a colleague's): found", async () => {
+    const { dir } = legacy();
+    git(dir, 'checkout', '-q', '-b', 'upstream');
+    write(dir, 'b.js', 'console.log("a colleague")\n');
+    commit(dir, "a colleague's commit");
+    git(dir, 'checkout', '-q', 'main');
+    put(dir, 'zz/deploy.ps1', script('x31'));
+    commit(dir, 'local: the key');
+    git(dir, 'merge', '-q', '-m', "Merge branch 'main' of origin", 'upstream');
+    expect(git(dir, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ')).toHaveLength(3);
+    await pushFound(dir);
+  });
+
+  it("X32 the push gate: a repository's first commit imports the key beside 2,001 declared files: found", async () => {
+    const dir = resolveProjectPath(makeTempDir('secret-history-view-root-')).path;
+    git(dir, 'init', '-q', '-b', 'main');
+    put(dir, '.gitattributes', `*.java text working-tree-encoding=ISO-8859-1\n${DOC}`);
+    fillers(dir);
+    // (Seed `x32b`: gitleaks' generic rule skips a token with no digit, which `x32`'s is.)
+    put(dir, 'zz/deploy.ps1', script('x32b'));
+    commit(dir, 'initial import');
+    const { findings } = await gate(dir);
+    expect(where(findings)).toEqual([['generic-api-key', 'zz/deploy.ps1', 2, null]]);
+  });
+
+  it('X33 the push gate in a depth-1 shallow clone (no parent): the key past 2,001 declared files is found', async () => {
+    const { dir } = legacy();
+    put(dir, 'zz/deploy.ps1', script('x33'));
+    commit(dir, 'the key');
+    const clone = resolveProjectPath(makeTempDir('secret-history-view-clone-')).path;
+    rmSync(clone, { recursive: true, force: true });
+    git(dir, 'clone', '-q', '--depth', '1', '--config', 'core.autocrlf=false', `file:///${dir.split('\\').join('/').replace(/^\/+/, '')}`, clone);
+    expect(git(clone, 'rev-parse', '--is-shallow-repository')).toBe('true');
+    const { findings } = await gate(clone);
+    expect(where(findings)).toEqual([['generic-api-key', 'zz/deploy.ps1', 2, null]]);
   });
 
   it("X24 the PR gate: the key on line 1 of an R1 script an earlier commit of the change adds, past the bound: found once (it was dropped as read in a hunk)", async () => {
@@ -624,6 +673,99 @@ describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
     const r = await runGitleaksScan({ projectPath: dir, reportDir, scope: { kind: 'range', base, head, workingTree: true }, env: process.env, signal: new AbortController().signal });
     const found = r.parser_inputs.flatMap((p) => p.parser.parse(p.input, { project_path: dir }).findings);
     expect(where(found)).toEqual([['generic-api-key', 'deploy.ps1', 2, null]]);
+  });
+
+  // Fix round 3 (R3-SEC-02): a key the project accepted in the history stays accepted when its file is declared — a
+  // `.gitleaksignore` history fingerprint (gitleaks' own way to accept a committed fixture key) or a `.gitleaks.toml`
+  // commit allowlist. The working-tree pass read it and said "rotate it" on every whole-project scan; 3.19.0 said nothing.
+  const PROPS = '*.properties text working-tree-encoding=ISO-8859-1\n';
+  const JAVA = '*.java text working-tree-encoding=ISO-8859-1\n';
+  /** A fixture key committed in a declared file (a faithful `.properties`, or a Latin-1 Java line with an accent before it). */
+  const fixture = (seed: string, accent: boolean): { dir: string; c1: string; file: string } => {
+    const dir = repo();
+    put(dir, '.gitattributes', `${JAVA}${PROPS}`);
+    const file = accent ? 'src/Config.java' : 'application.properties';
+    put(dir, file, accent ? latin1Java(seed) : `# app\napi.token="${token(seed)}"\nserver.port=8080\n`);
+    commit(dir, 'fixture key');
+    // The full id: gitleaks matches a fingerprint's commit as it prints it.
+    return { dir, c1: git(dir, 'rev-parse', 'HEAD'), file };
+  };
+  /** The fixture accepted by its history fingerprint (`<commit>:<file>:<rule>:<line>`), committed: the PR gate's base. */
+  const fingerprinted = (seed: string, accent: boolean): { dir: string; base: ResolvedRef; file: string; c1: string } => {
+    const { dir, c1, file } = fixture(seed, accent);
+    put(dir, '.gitleaksignore', `${c1}:${file}:generic-api-key:2\n`);
+    commit(dir, 'accept the fixture key');
+    return { dir, base: { ref: 'BASE', commit: git(dir, 'rev-parse', 'HEAD'), prefix: '' }, file, c1 };
+  };
+  /** The fixture accepted by a commit allowlist, committed. */
+  const allowlisted = (seed: string): { dir: string; base: ResolvedRef } => {
+    const { dir, c1 } = fixture(seed, false);
+    put(dir, '.gitleaks.toml', `[extend]\nuseDefault = true\n\n[allowlist]\ndescription = "the fixture commit"\ncommits = ["${c1}"]\n`);
+    commit(dir, 'accept the fixture commit');
+    return { dir, base: { ref: 'BASE', commit: git(dir, 'rev-parse', 'HEAD'), prefix: '' } };
+  };
+  /** A pull request editing another line of `file` (`edit` maps its text). */
+  const prEdits = (dir: string, file: string, edit: (text: string) => string): void => {
+    put(dir, file, Buffer.from(edit(readFileSync(join(dir, file)).toString('latin1')), 'latin1'));
+    commit(dir, 'pr: another line');
+  };
+
+  it.each([
+    ['X34', false],
+    ['X35', true],
+  ] as const)('%s a history fingerprint accepts the fixture key (accent before it: %s): the push gate reports nothing, as 3.19.0', async (id, accent) => {
+    const { dir } = fingerprinted(id, accent);
+    expect(where((await gate(dir)).findings)).toEqual([]);
+  });
+
+  it.each([
+    ['X36', false],
+    ['X37', true],
+  ] as const)('%s the same, a pull request editing another line of the file (accent: %s): the PR gate reports nothing', async (id, accent) => {
+    const { dir, base, file } = fingerprinted(id, accent);
+    prEdits(dir, file, (t) => (accent ? t.replace('class Config {', 'class Config { // v2') : t.replace('8080', '8081')));
+    expect(where((await gate(dir, base)).findings)).toEqual([]);
+  });
+
+  it('X38 a .gitleaks.toml commit allowlist accepts the commit adding the key: the push gate reports nothing, as 3.19.0', async () => {
+    const { dir } = allowlisted('x38');
+    expect(where((await gate(dir)).findings)).toEqual([]);
+  });
+
+  it('X39 the same, a pull request editing another line: the PR gate reports nothing', async () => {
+    const { dir, base } = allowlisted('x39');
+    prEdits(dir, 'application.properties', (t) => t.replace('8080', '8081'));
+    expect(where((await gate(dir, base)).findings)).toEqual([]);
+  });
+
+  it('X40 the same, a pull request inserting a line above the key (blame: its commit, line 2): the PR gate reports nothing', async () => {
+    const { dir, base } = allowlisted('x40');
+    prEdits(dir, 'application.properties', (t) => t.replace('# app\n', '# app\n# a note\n'));
+    expect(where((await gate(dir, base)).findings)).toEqual([]);
+  });
+
+  /** The secrets pass over a scope's commits `base..HEAD` and its files (`/guardian-scan --unpushed`, `--since`). */
+  const scopedFindings = async (dir: string, base: string, files: string[]): Promise<Finding[]> => {
+    const r = await runGitleaksScan({
+      projectPath: dir,
+      reportDir: makeTempDir('secret-reencoded-scoped-'),
+      scope: { kind: 'scoped', history: { base, head: git(dir, 'rev-parse', 'HEAD') }, files: [], scopeFiles: files },
+      env: process.env,
+      signal: new AbortController().signal,
+    });
+    return r.parser_inputs.flatMap((p) => p.parser.parse(p.input, { project_path: dir }).findings);
+  };
+
+  it("X41 a scope after the key's commit, editing the file elsewhere: the key is reported (no accept — the scope's history did not read it)", async () => {
+    const { dir, c1, file } = fixture('x41', false);
+    prEdits(dir, file, (t) => t.replace('8080', '8081'));
+    expect(where(await scopedFindings(dir, c1, [file]))).toEqual([['generic-api-key', file, 2, null]]);
+  });
+
+  it('X42 the same scope over a key a history fingerprint accepts: nothing reported', async () => {
+    const { dir, c1, file } = fingerprinted('x42', false);
+    prEdits(dir, file, (t) => t.replace('8080', '8081'));
+    expect(where(await scopedFindings(dir, c1, [file]))).toEqual([]);
   });
 });
 

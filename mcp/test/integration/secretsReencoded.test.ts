@@ -9,7 +9,8 @@
  * the one a checkout writes back. `runners/git.ts#encodedTracked` lists them (whatever their bytes: fix round 1 of
  * 3.20.0 took the byte filter and the blob compare out); `runners/gitleaksScan.ts#encodedBeyond` joins them to each
  * pass: all of them for the project, those the range changes for a review whose head is checked out, those of the
- * scope's files for a scoped scan — at most 2,000 a pass, none over the copy's size bounds, past either a note.
+ * scope's files for a scoped scan — however many (fix round 3 took the count bound out), none over the copy's size
+ * bounds or not on disk: a note, in the reason and the run's `notes` (the CI gate's `coverage_notes`).
  *
  * Every repository is isolated: `GIT_CONFIG_GLOBAL` an empty file of the row's own, `GIT_CONFIG_NOSYSTEM=1`, `HOME` /
  * `USERPROFILE` in the row's temp directory, every inherited `GIT_*` unset.
@@ -61,8 +62,11 @@ function listRel(root: string, rel = ''): string[] {
   return out.sort();
 }
 
-/** What the fake gitleaks reports: the commits' pass, the working-tree pass (the merges' pass reports none). */
-let reports: { history: unknown[]; working: unknown[] } = { history: [], working: [] };
+/**
+ * What the fake gitleaks reports: the commits' pass, the working-tree pass (the merges' pass reports none);
+ * `historyFails`: the commits' pass logs "0 commits scanned" (a failed history pass).
+ */
+let reports: { history: unknown[]; working: unknown[]; historyFails?: boolean } = { history: [], working: [] };
 
 /** gitleaks, faked: `reports`' items (none by default), the copy's files recorded, one commit "scanned". */
 async function fakeGitleaks(opts: ProcessRunOptions): Promise<ProcessRunResult> {
@@ -73,7 +77,8 @@ async function fakeGitleaks(opts: ProcessRunOptions): Promise<ProcessRunResult> 
   const items = working ? reports.working : merges ? [] : reports.history;
   if (report !== undefined) writeFileSync(report.slice('--report-path='.length), JSON.stringify(items));
   if (opts.command === 'gitleaks' && working && opts.cwd !== undefined) saw.push(listRel(opts.cwd));
-  return { outcome: 'completed', exitCode: 0, stdout: '', stderr: 'INF 1 commits scanned.', truncated: false };
+  const scanned = !working && !merges && reports.historyFails === true ? 0 : 1;
+  return { outcome: 'completed', exitCode: 0, stdout: '', stderr: `INF ${String(scanned)} commits scanned.`, truncated: false };
 }
 
 beforeEach(() => {
@@ -185,7 +190,7 @@ const encodingListings = (calls: readonly string[][]): number => calls.filter((c
 async function scan(
   root: string,
   scope: SecretScanScope,
-  limits?: { maxFileBytes?: number; maxTotalBytes?: number; maxEncodedReads?: number },
+  limits?: { maxFileBytes?: number; maxTotalBytes?: number },
   captureSecrets?: (rule: string) => boolean,
 ): Promise<GitleaksScanResult> {
   const reportDir = makeTempDir('secrets-reencoded-report-');
@@ -204,6 +209,8 @@ const workingTree = (r: GitleaksScanResult): { status: string; reason: string } 
   const t = r.tools_run.find((x) => x.name === 'gitleaks-working-tree');
   return t === undefined ? undefined : { status: t.status, reason: t.reason ?? '' };
 };
+/** The working-tree run's `notes` (fix round 3, R3-SEC-05: what the CI gate prints in `coverage_notes`). */
+const notesOf = (r: GitleaksScanResult): string[] | undefined => r.tools_run.find((x) => x.name === 'gitleaks-working-tree')?.notes;
 
 function plugin(): PluginContext {
   const db = new Database(':memory:');
@@ -224,10 +231,6 @@ async function scanSecrets(root: string, input: Record<string, unknown>): Promis
 const NOTE = (files: string): string =>
   `tracked file(s) under a working-tree-encoding attribute (${files}): also read from the working tree, as a checkout writes them; ` +
   'a secret one held in a commit and no longer holds may be read by no pass';
-/** The note past the whole project's bound (fix round 2: it says what it hides). */
-const pastNote = (n: number, cap: number): string =>
-  `${String(n)} tracked file(s) under a working-tree-encoding attribute that the last commit does not change were not read from the working tree, ` +
-  `past the first ${String(cap)}: a key in them is read by no pass`;
 /** The note for declared files not on disk (fix round 2, R2-SEC-06). */
 const notOnDisk = (n: number): string =>
   `${String(n)} tracked file(s) under a working-tree-encoding attribute not read from the working tree: not on disk ` +
@@ -365,20 +368,20 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     // Every declared file over the bound: nothing to scan, skipped with the note — not failed, not missing.
     const r = await scan(root, { kind: 'project' }, { maxFileBytes: 16 });
     expect(saw).toEqual([]);
-    expect(workingTree(r)).toEqual({
-      status: 'skipped',
-      reason: 'working tree: no file to scan; 3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over 0 MB each',
-    });
+    const over = '3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over 0 MB each';
+    expect(workingTree(r)).toEqual({ status: 'skipped', reason: `working tree: no file to scan; ${over}` });
     expect(r.missing_tools).toEqual([]);
-    // An untracked file over it beside them: its gap, as before; the declared ones still a note.
+    // Fix round 3 (R3-SEC-05): the note is the run's `notes` too, which the CI gate prints (a skipped run included).
+    expect(notesOf(r)).toEqual([over]);
+    // An untracked file over it beside them: its gap, as before; the declared ones still a note — a failed run's
+    // reason is its gap's line already, so no `notes` (never said twice).
     put(root, 'new.txt', 'an untracked file longer than the bound\n');
     const both = await scan(root, { kind: 'project' }, { maxFileBytes: 16 });
     expect(workingTree(both)).toEqual({
       status: 'failed',
-      reason:
-        'working tree: no file to scan; 1 file(s) not scanned: over 0 MB each; ' +
-        '3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over 0 MB each',
+      reason: `working tree: no file to scan; 1 file(s) not scanned: over 0 MB each; ${over}`,
     });
+    expect(notesOf(both)).toBeUndefined();
   });
 
   it('P8 a repository with no commits: no history to read a stored text, no listing', async () => {
@@ -400,42 +403,34 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     expect(workingTree(r)?.reason).toBe('no uncommitted or untracked files');
   });
 
-  // Fix round 2 (R2-SEC-01): the bound is the whole project's UNCHANGED remainder's — the last commit's own files are
-  // every one read, before it, and the note says what the bound hides.
-  it('P10 the bound: the last commit\'s file read past it, at most maxEncodedReads of the rest, past it a note — never a gap', async () => {
-    const { root } = reencodedRepo('reencoded-cap-');
-    const r = await scan(root, { kind: 'project' }, { maxEncodedReads: 1 });
-    // deploy.ps1 is the last commit's: read whatever the bound; genuine.ps1 the remainder's one; old.ps1 past it.
-    expect(saw).toEqual([['deploy.ps1', 'genuine.ps1']]);
-    expect(workingTree(r)).toEqual({
-      status: 'ok',
-      reason:
-        `working tree: 2 file(s) under a working-tree-encoding scanned; 2 ${NOTE('deploy.ps1, genuine.ps1')}; ` +
-        `${pastNote(1, 1)}`,
-    });
-    expect(r.missing_tools).toEqual([]);
+  // Fix round 3 (R3-SEC-01, the owner's ruling): no count bound. The 2,000-file bound of fix rounds 1 and 2 left a key
+  // past it read by no pass on a push of several commits, a fast-forward or a pull-merge (coverage full, exit 0).
+  it('P10 a push of several commits: the earlier commit\'s declared file is read like the others — nothing is keyed on the last commit', async () => {
+    const { root } = reencodedRepo('reencoded-earlier-');
+    put(root, 'README.md', 'readme, edited\n');
+    commit(root, 'a trivial last commit');
+    const r = await scan(root, { kind: 'project' });
+    expect(saw).toEqual([['deploy.ps1', 'genuine.ps1', 'old.ps1']]);
+    expect(workingTree(r)).toEqual({ status: 'ok', reason: `working tree: 3 file(s) under a working-tree-encoding scanned; 3 ${NOTE('deploy.ps1, genuine.ps1, old.ps1')}` });
+    expect(notesOf(r)).toBeUndefined();
   });
 
-  // A COUNT (lesson 6): the reads a pass makes, at the shipped bound — 2,000 copied of 2,001 declared, one in the note.
-  // A repository's first commit has no parent: its every file is the remainder (bounded, as the cost rows measured).
-  it('P11 the shipped bound, counted: 2,000 of 2,001 declared files of a first commit read, the 2,001st counted in the note', async () => {
+  // A COUNT (lesson 6): the reads a pass makes — every one of 2,001 declared files of a repository's first commit.
+  it('P11 every declared file read, counted: all 2,001 of a first commit (no parent), no note', async () => {
     const root = newRepo('reencoded-count-');
     put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
     for (let i = 0; i < 2001; i += 1) put(root, `c/${String(i).padStart(4, '0')}.cfg`, `n = ${String(i)}\n`);
     commit(root, 'base');
     const r = await scan(root, { kind: 'project' });
     expect(saw).toHaveLength(1);
-    expect(saw[0]).toHaveLength(2000);
-    expect(saw[0]?.at(-1)).toBe('c/1999.cfg');
-    expect(workingTree(r)?.reason).toBe(
-      `working tree: 2000 file(s) under a working-tree-encoding scanned; 2000 ${NOTE('c/0000.cfg, c/0001.cfg, c/0002.cfg and 1997 more')}; ` +
-        pastNote(1, 2000),
-    );
+    expect(saw[0]).toHaveLength(2001);
+    expect(saw[0]?.at(-1)).toBe('c/2000.cfg');
+    expect(workingTree(r)?.reason).toBe(`working tree: 2001 file(s) under a working-tree-encoding scanned; 2001 ${NOTE('c/0000.cfg, c/0001.cfg, c/0002.cfg and 1998 more')}`);
+    expect(notesOf(r)).toBeUndefined();
   });
 
-  // The reviewer's B4 at the shipped bound, counted: 2,001 unchanged declared files sort before the file the last
-  // commit adds — that one is read (with 2,000 of the rest), the 2,001st of the rest counted.
-  it('P18 the shipped bound, counted: the last commit\'s declared file read past 2,001 unchanged ones (2,001 read, one in the note)', async () => {
+  // The reviewer's B4, counted: 2,001 unchanged declared files and the one a later commit adds — 2,002 read.
+  it('P18 every declared file read, counted: 2,001 unchanged ones and the one the last commit adds (2,002)', async () => {
     const root = newRepo('reencoded-count-change-');
     put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
     for (let i = 0; i < 2001; i += 1) put(root, `c/${String(i).padStart(4, '0')}.cfg`, `n = ${String(i)}\n`);
@@ -444,58 +439,37 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     commit(root, 'change');
     const r = await scan(root, { kind: 'project' });
     expect(saw).toHaveLength(1);
-    expect(saw[0]).toHaveLength(2001);
+    expect(saw[0]).toHaveLength(2002);
     expect(saw[0]).toContain('zz/new.cfg');
-    expect(saw[0]).not.toContain('c/2000.cfg');
-    expect(workingTree(r)?.reason).toBe(
-      `working tree: 2001 file(s) under a working-tree-encoding scanned; 2001 ${NOTE('zz/new.cfg, c/0000.cfg, c/0001.cfg and 1998 more')}; ` +
-        pastNote(1, 2000),
-    );
+    expect(saw[0]).toContain('c/2000.cfg');
+    expect(workingTree(r)?.reason).toBe(`working tree: 2002 file(s) under a working-tree-encoding scanned; 2002 ${NOTE('c/0000.cfg, c/0001.cfg, c/0002.cfg and 1999 more')}`);
   });
 
-  it("P18b the last commit's files come first in the copy: past its total, the remainder's are the note", async () => {
-    const root = newRepo('reencoded-change-first-');
-    put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
-    for (const n of ['a', 'b', 'c']) put(root, `${n}.cfg`, `n = ${n}xxxx\n`);
-    commit(root, 'base');
-    put(root, 'z.cfg', 'n = zxxxx\n');
-    commit(root, 'change');
-    // Bound 2 (reached: 4 declared), total 15 bytes: one 10-byte file fits — the last commit's.
-    const r = await scan(root, { kind: 'project' }, { maxEncodedReads: 2, maxTotalBytes: 15 });
-    expect(saw).toEqual([['z.cfg']]);
-    expect(workingTree(r)?.reason).toBe(
-      `working tree: 1 file(s) under a working-tree-encoding scanned; 2 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over the 15-byte total; 1 ${NOTE('z.cfg')}; ` +
-        pastNote(1, 2),
-    );
-  });
-
-  it('P16 a scope\'s files under the attribute: every one read, whatever the bound (the change\'s own size)', async () => {
+  it("P16 a scope's files under the attribute: every one read", async () => {
     const { root, base, head } = reencodedRepo('reencoded-scope-unbounded-');
-    const r = await scan(root, { kind: 'scoped', history: { base, head }, files: [], scopeFiles: ['deploy.ps1', 'genuine.ps1', 'old.ps1'] }, { maxEncodedReads: 1 });
+    const r = await scan(root, { kind: 'scoped', history: { base, head }, files: [], scopeFiles: ['deploy.ps1', 'genuine.ps1', 'old.ps1'] });
     expect(saw).toEqual([['deploy.ps1', 'genuine.ps1', 'old.ps1']]);
     expect(workingTree(r)?.reason).toBe(`scope: 3 file(s) under a working-tree-encoding scanned, read from the working tree; 3 ${NOTE('deploy.ps1, genuine.ps1, old.ps1')}`);
   });
 
-  it("P17 a review range's files under the attribute: every one read, whatever the bound", async () => {
+  it("P17 a review range's files under the attribute: every one read", async () => {
     const root = newRepo('reencoded-range-unbounded-');
     put(root, '.gitattributes', DOC);
     put(root, 'README.md', 'readme\n');
     const base = commit(root, 'base');
     for (const n of ['a', 'b', 'c']) put(root, `${n}.ps1`, even(`# ${n}\n`));
     const head = commit(root, 'three scripts');
-    const r = await scan(root, { kind: 'range', base, head, workingTree: true }, { maxEncodedReads: 1 });
+    const r = await scan(root, { kind: 'range', base, head, workingTree: true });
     expect(saw).toEqual([['a.ps1', 'b.ps1', 'c.ps1']]);
     expect(workingTree(r)?.reason).toBe(`working tree: 3 file(s) under a working-tree-encoding scanned; 3 ${NOTE('a.ps1, b.ps1, c.ps1')}`);
   });
 
-  // A COUNT: the last commit's diff is asked only when the bound is reached (one parent lookup, one diff), never within it.
-  it('P19 the last commit is looked up only when the bound is reached', async () => {
+  // A COUNT: the project pass asks git for no last commit's parent (fix round 3: nothing is keyed on it).
+  it('P19 the project pass looks up no last commit', async () => {
     const { root } = reencodedRepo('reencoded-lookup-');
     const parentLookups = (calls: readonly string[][]): number => calls.filter((c) => c.some((a) => a.startsWith('HEAD^1'))).length;
-    const within = await recordGit(() => scan(root, { kind: 'project' }));
-    expect(parentLookups(within.calls)).toBe(0);
-    const reached = await recordGit(() => scan(root, { kind: 'project' }, { maxEncodedReads: 1 }));
-    expect(parentLookups(reached.calls)).toBe(1);
+    const { calls } = await recordGit(() => scan(root, { kind: 'project' }));
+    expect(parentLookups(calls)).toBe(0);
   });
 
   // R2-SEC-06: a declared file not on disk as a regular file — deleted, outside a sparse checkout — is counted, never
@@ -509,6 +483,8 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     expect(saw).toEqual([['old.ps1']]);
     expect(workingTree(r)).toEqual({ status: 'ok', reason: `working tree: 1 file(s) under a working-tree-encoding scanned; ${notOnDisk(2)}; 1 ${NOTE('old.ps1')}` });
     expect(r.missing_tools).toEqual([]);
+    // Fix round 3 (R3-SEC-05): the run's `notes`, which the CI gate prints in `coverage_notes`.
+    expect(notesOf(r)).toEqual([notOnDisk(2)]);
   });
 
   it.skipIf(!CAN_SYMLINK)('P21b a declared file replaced by a link is counted; an undeclared one is not', async () => {
@@ -526,15 +502,26 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     );
   });
 
-  it("P12 a declared file the copy never reads (the root .guardian/'s output) is not counted against the bound", async () => {
+  it("P12 a declared file the copy never reads (the root .guardian/'s output) is not read", async () => {
     const root = newRepo('reencoded-excluded-');
     put(root, '.gitattributes', DOC);
     put(root, '.guardian/reports/a.ps1', even('# generated\n'));
     put(root, 'z.ps1', even('# z\n'));
     commit(root, 'base');
-    const r = await scan(root, { kind: 'project' }, { maxEncodedReads: 1 });
+    const r = await scan(root, { kind: 'project' });
     expect(saw).toEqual([['z.ps1']]);
     expect(workingTree(r)?.reason).toBe(`working tree: 1 file(s) under a working-tree-encoding scanned; 1 ${NOTE('z.ps1')}`);
+  });
+
+  it("P12b a commit-range scope whose one declared file is the root .guardian/'s output: nothing to read, no working-tree run", async () => {
+    const root = newRepo('reencoded-excluded-scope-');
+    put(root, '.gitattributes', DOC);
+    const base = commit(root, 'base');
+    put(root, '.guardian/reports/a.ps1', even('# generated\n'));
+    const head = commit(root, 'generated');
+    const r = await scan(root, { kind: 'scoped', history: { base, head }, files: [], scopeFiles: ['.guardian/reports/a.ps1'] });
+    expect(saw).toEqual([]);
+    expect(workingTree(r)).toBeUndefined();
   });
 
   it('P13 a scope that can read no file at all asks git for no listing', async () => {
@@ -556,6 +543,7 @@ describe('SX: which files each pass that reads the working tree copies', () => {
         '3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over the 12-byte total',
     });
     expect(r.missing_tools).toEqual([]);
+    expect(notesOf(r)).toEqual(['3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over the 12-byte total']);
   });
 
   it('P15 (R1-ENC-09) more than three read: the first three named, and how many more', async () => {
@@ -680,10 +668,35 @@ describe("SX: a declared file's working-tree finding the history also reports", 
   });
 });
 
-// Fix round 2 (R2-SEC-01): under --baseline-ref the full-content step's one-line findings are dropped where the history
-// pass read their line in a hunk (`ci/historyHunks.ts`). git stores a declared file converted, so its hunk held another
-// text: a key on its first line, which blame finds in the commit, was dropped (B4r1). No line of one is read now.
-describe('readInHistoryHunks: a line of a tracked file under a working-tree-encoding is never read in a hunk', () => {
+/** A fixture value (no provider's shape). */
+const HELD = ['held', 'fixture', 'value', '0001'].join('-');
+/**
+ * A gitleaks report item locating `secret` after `before` on line `line` of `bytes` (the file's bytes): its columns as
+ * gitleaks counts them — in bytes, exact on a file's first line, one late on every other (it counts from the newline
+ * before the line) — and its redacted match.
+ */
+function locatedItem(file: string, bytes: Buffer, line: number, before: string, secret: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  let start = 0;
+  for (let at = 1; at < line; at += 1) start = bytes.indexOf(0x0a, start) + 1;
+  const off = bytes.indexOf(Buffer.from(`${before}${secret}`, 'utf8'), start) - start;
+  if (off < 0) throw new Error(`fixture: ${before}… is not on line ${String(line)}`);
+  const length = Buffer.byteLength(`${before}${secret}`);
+  const first = line === 1 ? 1 : 2;
+  return { RuleID: 'generic-api-key', Description: 'fixture', File: file, StartLine: line, EndLine: line, StartColumn: off + first, EndColumn: off + first + length - 1, Match: `${before}REDACTED`, ...extra };
+}
+/** A report directory holding `items` as the working-tree pass's report. */
+function reportWith(items: unknown[]): string {
+  const dir = makeTempDir('hunks-report-');
+  writeFileSync(join(dir, 'secrets-working-tree.json'), JSON.stringify(items));
+  return dir;
+}
+
+// Under --baseline-ref the full-content step's one-line findings are dropped where the history pass read their line
+// in a hunk (`ci/historyHunks.ts`). git stores a declared file converted, so its hunk can hold another text: a key on
+// its first line, which blame finds in the commit, was dropped (B4r1, fix round 2: no such line read). Fix round 3
+// (R3-SEC-02): read only where the hunk held the same secret — cut where the report locates it, from the bytes gitleaks
+// counted — so a key the project accepted in the history (a commit allowlist) stays accepted, and B4r1 stays closed.
+describe('readInHistoryHunks: a line of a tracked file under a working-tree-encoding is read only where its hunk held the secret', () => {
   const finding = (file: string, line: number): Finding => ({
     fingerprint: `${file}:${String(line)}`,
     tool: 'gitleaks',
@@ -738,5 +751,130 @@ describe('readInHistoryHunks: a line of a tracked file under a working-tree-enco
     const { value, calls } = await recordGit(() => readInHistoryHunks(root, []));
     expect([...value]).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  /** A committed declared `.cfg` (ISO-8859-1) holding `text`. */
+  function cfg(prefix: string, text: Buffer): string {
+    const root = newRepo(prefix);
+    put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
+    put(root, 'app.cfg', text);
+    commit(root, 'the key');
+    return root;
+  }
+
+  it("H4 a faithful declared file's line whose hunk held the secret: read; with no report locating it, not", async () => {
+    const text = Buffer.from(`# app\ntoken = ${HELD}\n`);
+    const root = cfg('hunks-held-', text);
+    const f = finding('app.cfg', 2);
+    const reportDirs = [reportWith([locatedItem('app.cfg', text, 2, 'token = ', HELD)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([f]);
+    expect([...(await readInHistoryHunks(root, [f]))]).toEqual([]);
+  });
+
+  it('H1b an R1 line the report locates: its hunk (the UTF-8 script git stored as CJK) holds no secret — not read', async () => {
+    const root = added('hunks-r1-');
+    const bytes = even('$apiToken = "line one"\nWrite-Host "deploy"\n');
+    const f = finding('deploy.ps1', 1);
+    const reportDirs = [reportWith([locatedItem('deploy.ps1', bytes, 1, '$apiToken = "', 'line one')])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([]);
+  });
+
+  it('H7 two secrets matched on one line, the hunk holds one (SHIFT_JIS stores a backslash as a yen sign): not read', async () => {
+    const root = newRepo('hunks-two-');
+    put(root, '.gitattributes', '*.c text working-tree-encoding=SHIFT_JIS\n');
+    const withBackslash = `aaaa${String.fromCharCode(92)}bbbb-fixture`;
+    const plain = 'cccc-dddd-fixture';
+    const bytes = Buffer.from(`/* cfg */\na = ${withBackslash} b = ${plain}\n`);
+    put(root, 'cfg.c', bytes);
+    commit(root, 'two');
+    const f = finding('cfg.c', 2);
+    const both = [reportWith([locatedItem('cfg.c', bytes, 2, 'a = ', withBackslash), locatedItem('cfg.c', bytes, 2, 'b = ', plain)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs: both }))]).toEqual([]);
+    // The control: the one the hunk holds, alone, is read.
+    const one = [reportWith([locatedItem('cfg.c', bytes, 2, 'b = ', plain)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs: one }))]).toEqual([f]);
+  });
+
+  it("H8 the file renamed since the key's commit: its hunk is read at blame's path", async () => {
+    const text = Buffer.from(`# app\ntoken = ${HELD}\n`);
+    const root = cfg('hunks-renamed-', text);
+    mkdirSync(join(root, 'conf'), { recursive: true });
+    g(root, 'mv', 'app.cfg', 'conf/app2.cfg');
+    commit(root, 'move');
+    const f = finding('conf/app2.cfg', 2);
+    const reportDirs = [reportWith([locatedItem('conf/app2.cfg', text, 2, 'token = ', HELD)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([f]);
+  });
+
+  it("H9 the key moved down a line by a later commit: its hunk is blame's line of the key's commit", async () => {
+    const root = cfg('hunks-moved-', Buffer.from(`# app\ntoken = ${HELD}\n`));
+    const now = Buffer.from(`# app\n# a note\ntoken = ${HELD}\n`);
+    put(root, 'app.cfg', now);
+    commit(root, 'a line above');
+    const f = finding('app.cfg', 3);
+    const reportDirs = [reportWith([locatedItem('app.cfg', now, 3, 'token = ', HELD)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([f]);
+  });
+
+  it('H10 a Latin-1 line with an accent before the key: the secret is cut from the bytes gitleaks counted', async () => {
+    const bytes = Buffer.from(`# app\n/* configura${String.fromCharCode(0xe7, 0xe3)}o */ token = ${HELD}\n`, 'latin1');
+    const root = cfg('hunks-latin1-', bytes);
+    const f = finding('app.cfg', 2);
+    const reportDirs = [reportWith([locatedItem('app.cfg', bytes, 2, 'token = ', HELD)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([f]);
+  });
+});
+
+// Fix round 3 (R3-SEC-02): a working-tree finding of a declared file goes through the accepts the history pass applies —
+// a `.gitleaksignore` history fingerprint (every scope), and, where the history pass read every commit (the project,
+// no log_opts, the pass ok), a line whose hunk held the same secret, which that pass judged (a commit allowlist).
+describe('SX: a working-tree finding the history pass accepted', () => {
+  const at = (file: string, line: number, isHistory: boolean): [string, number, boolean] => [file, line, isHistory];
+  const parsed = (r: GitleaksScanResult): Array<[string | undefined, number | undefined, boolean]> =>
+    r.parser_inputs
+      .flatMap((p) => p.parser.parse(p.input, {}).findings)
+      .map((f) => [f.file_path, f.line_start, /;commit=/.test(f.snippet ?? '')] as [string | undefined, number | undefined, boolean]);
+  const TEXT = Buffer.from(`# app\ntoken = ${HELD}\n`);
+  /** A committed declared `.cfg` holding the key, and the fake's working-tree item locating it. */
+  function accepted(prefix: string): { root: string; c1: string } {
+    const root = newRepo(prefix);
+    put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
+    put(root, 'app.cfg', TEXT);
+    const c1 = commit(root, 'the key');
+    reports = { history: [], working: [locatedItem('app.cfg', TEXT, 2, 'token = ', HELD)] };
+    return { root, c1 };
+  }
+
+  it('A1 the project: the history pass read the key in its hunk and reported nothing (an allowlist) — the item leaves', async () => {
+    const { root } = accepted('accept-judged-');
+    expect(parsed(await scan(root, { kind: 'project' }))).toEqual([]);
+  });
+
+  it('A2 the history pass failed: nothing judged it — the item stays', async () => {
+    const { root } = accepted('accept-failed-');
+    reports.historyFails = true;
+    expect(parsed(await scan(root, { kind: 'project' }))).toEqual([at('app.cfg', 2, false)]);
+  });
+
+  it("A3 the project under log_opts: the history pass's walk is not every commit — the item stays", async () => {
+    const { root } = accepted('accept-logopts-');
+    expect(parsed(await scan(root, { kind: 'project', logOpts: '--since=2000-01-01' }))).toEqual([at('app.cfg', 2, false)]);
+  });
+
+  it('A4 a scoped --since: the item stays (its walk is the scope\'s); a history fingerprint of it accepts it', async () => {
+    const { root, c1 } = accepted('accept-since-');
+    const since = { kind: 'scoped', history: { logOpts: '--since=2000-01-01' }, files: [], scopeFiles: ['app.cfg'] } as const;
+    expect(parsed(await scan(root, since))).toEqual([at('app.cfg', 2, false)]);
+    put(root, '.gitleaksignore', `${c1}:app.cfg:generic-api-key:2\n`);
+    expect(parsed(await scan(root, since))).toEqual([]);
+  });
+
+  it("A5 a review whose range starts after the key's commit, editing the file elsewhere: the item stays", async () => {
+    const { root, c1 } = accepted('accept-range-');
+    const now = Buffer.from(`# app, edited\ntoken = ${HELD}\n`);
+    put(root, 'app.cfg', now);
+    const head = commit(root, 'edit another line');
+    reports.working = [locatedItem('app.cfg', now, 2, 'token = ', HELD)];
+    expect(parsed(await scan(root, { kind: 'range', base: c1, head, workingTree: true }))).toEqual([at('app.cfg', 2, false)]);
   });
 });
