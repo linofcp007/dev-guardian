@@ -97,6 +97,24 @@ describe('expectLinearAsync', () => {
   it('fails an awaited quadratic cost by its assertion', async () => {
     await expect(expectLinearAsync('async quadratic', (n) => later(() => quadratic(n)), 200)).rejects.toThrow(/ratio \d+\.\d+, bound 22\.6/);
   });
+
+  // Review 1 of 3.20.0, R1-DGX-02: the twin times this process's CPU, not the wall clock, so time that passes with no
+  // work of its own — another process's load, here an awaited 50 ms timer each call — moves no ratio. On the wall clock
+  // this shape reads ~3.6 ((256 + 50) / (32 + 50)); in CPU time its work's ~8. A call does ~32 ms of work (40 units of
+  // ~0.8 ms) so a chunk holds a few calls: ~6 s for the control.
+  it('times the work, not the wall: a linear cost beside an awaited wait reads ~8, never the ~3.6 its wall clock does', async () => {
+    const work = (units: number): void => {
+      for (let i = 0; i < units; i += 1) spin(1_000_000);
+    };
+    const afterWait = async (units: number): Promise<void> => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      work(units);
+    };
+    const { ratio, largeWall } = await expectLinearAsync('async linear beside a wait', afterWait, 40);
+    expect(ratio).toBeGreaterThan(5.5);
+    // The wall clock saw the wait: each large call took 50 ms more than its work.
+    expect(largeWall).toBeGreaterThan(50);
+  });
 });
 
 describe('expectNearReference', () => {

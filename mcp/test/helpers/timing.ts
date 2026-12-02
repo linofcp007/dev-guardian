@@ -169,9 +169,12 @@ function calibrate(run: () => void): number {
   return Math.max(best, 0.0005);
 }
 
-/** The calls in a chunk of each side, from one call's cost: chunks of equal duration (see the module comment). */
-function chunkCalls(onceA: number, onceB: number): { callsA: number; callsB: number } {
-  const duration = Math.max(MIN_CHUNK_MS, Math.min(MAX_CHUNK_MS, Math.max(onceA, onceB)));
+/**
+ * The calls in a chunk of each side, from one call's cost: chunks of equal duration (see the module comment), at
+ * least `min`, the cheaper side's at most `max`.
+ */
+function chunkCalls(onceA: number, onceB: number, min = MIN_CHUNK_MS, max = MAX_CHUNK_MS): { callsA: number; callsB: number } {
+  const duration = Math.max(min, Math.min(max, Math.max(onceA, onceB)));
   return { callsA: Math.max(1, Math.round(duration / onceA)), callsB: Math.max(1, Math.round(duration / onceB)) };
 }
 
@@ -218,52 +221,87 @@ function compare(a: () => void, b: () => void, bound: number): { a: number; b: n
   return { ...best, readings };
 }
 
-// ---- The awaited twin, for a cost behind a promise (the pkgvet decisions): the same constants, chunk sizes,
-// alternation, cheapest chunk, re-measure and GC as above, in loops that await each call — never two in flight. Two
-// thin loops over one set of rules ({@link chunkCalls}, {@link enough}), since one shared body would make every sync
-// caller await. Its rows cost what the shape costs: one comparison of an 800-line pkgvet decision is ~7 s idle against
-// ~0.7 s for the paired pair of calls it replaced (T-08), and runs to SLOW_MS under load — inside the rows' timeouts.
+// ---- The awaited twin, for a cost behind a promise (the pkgvet decisions): the same chunks, alternation, cheapest
+// chunk, re-measure and GC as above, in loops that await each call — never two in flight (one shared body would make
+// every sync caller await) — with its chunks timed in this PROCESS'S CPU (`process.cpuUsage()`, user + system), not
+// the wall clock (3.20.0 review 1, R1-DGX-02). Another process's load adds wall time to an awaited call, never this
+// process's CPU: under three parallel suites a T-08 800-line call ran 1.4-8.5 s against ~0.7 s idle, past
+// MAX_CHUNK_MS, so the small side's 1 s chunks could land in a quiet gap while each large one spanned a burst — one
+// reading 29.6 against 22.6, no re-measure past SLOW_MS. CPU time is what the work costs, whoever else runs (the
+// contention a busy machine adds to the CPU itself — shared caches, a busy hyperthread sibling — remains, much smaller
+// and on both sides). So: a chunk lasts at least MIN_CPU_CHUNK_MS (Windows counts a process's CPU in 15.6 ms ticks),
+// a call's cost is calibrated over at least CALIBRATE_CPU_MS, and the small side's chunk matches one large call
+// however long (no MAX_CHUNK_MS: equal exposure, and CPU time is not stretched by load). The stop rules ({@link
+// enough}, SLOW_MS) stay on the wall clock: they bound a row's duration. A cost that is a WAIT — no CPU — reads ~0
+// here: such a defect takes {@link hangBound}. One comparison of an 800-line pkgvet decision is ~7 s idle (T-08).
 
-/** {@link chunk}, awaited. */
-async function chunkAsync(run: () => Promise<unknown>, calls: number): Promise<number> {
+/** This process's CPU so far — user and system, every thread of it — ms (`process.cpuUsage()`). */
+function cpuMs(): number {
+  const u = process.cpuUsage();
+  return (u.user + u.system) / 1000;
+}
+
+/** The shortest CPU chunk of the awaited twin: 16 ticks of Windows' 15.6 ms process clock (measured: deltas of 15-16 ms). */
+export const MIN_CPU_CHUNK_MS = 250;
+/** The least CPU a calibration of the awaited twin spends (a 0.2 ms call reads 0 or one tick on Windows) … */
+const CALIBRATE_CPU_MS = 50;
+/** … or this long on the wall clock, whichever comes first. */
+const CALIBRATE_WALL_MS = 5_000;
+
+/** {@link chunk}, awaited: CPU and wall time per call, ms. */
+async function chunkAsync(run: () => Promise<unknown>, calls: number): Promise<{ cpu: number; wall: number }> {
+  const c0 = cpuMs();
   const t0 = performance.now();
   for (let k = 0; k < calls; k += 1) await run();
-  return (performance.now() - t0) / calls;
+  return { cpu: (cpuMs() - c0) / calls, wall: (performance.now() - t0) / calls };
 }
 
-/** {@link calibrate}, awaited. */
+/** One call's CPU cost, to size the chunks: a warm-up call, then calls until they took {@link CALIBRATE_CPU_MS} of CPU. */
 async function calibrateAsync(run: () => Promise<unknown>): Promise<number> {
-  let best = await chunkAsync(run, 1);
-  for (let i = 1; i < 4 && best * i < 200; i += 1) best = Math.min(best, await chunkAsync(run, 1));
-  return Math.max(best, 0.0005);
+  await run();
+  const c0 = cpuMs();
+  const t0 = performance.now();
+  let calls = 0;
+  do {
+    await run();
+    calls += 1;
+  } while (cpuMs() - c0 < CALIBRATE_CPU_MS && performance.now() - t0 < CALIBRATE_WALL_MS);
+  return Math.max((cpuMs() - c0) / calls, 0.0005);
 }
 
-/** {@link measure}, awaited. */
-async function measureAsync(a: () => Promise<unknown>, b: () => Promise<unknown>): Promise<{ a: number; b: number; ms: number }> {
+/** {@link measure}, awaited and in CPU time; `wallA` / `wallB`, each side's cheapest chunk on the wall clock, per call. */
+async function measureAsync(a: () => Promise<unknown>, b: () => Promise<unknown>): Promise<{ a: number; b: number; wallA: number; wallB: number; ms: number }> {
   const t0 = performance.now();
   const onceA = await calibrateAsync(a);
-  const { callsA, callsB } = chunkCalls(onceA, await calibrateAsync(b));
+  const { callsA, callsB } = chunkCalls(onceA, await calibrateAsync(b), MIN_CPU_CHUNK_MS, Number.POSITIVE_INFINITY);
   collectGarbage();
-  let bestA = Number.POSITIVE_INFINITY;
-  let bestB = Number.POSITIVE_INFINITY;
+  const best = { a: Number.POSITIVE_INFINITY, b: Number.POSITIVE_INFINITY, wallA: Number.POSITIVE_INFINITY, wallB: Number.POSITIVE_INFINITY };
   const start = performance.now();
   for (let c = 0; c < CHUNKS; c += 1) {
     if (enough(c, performance.now() - start)) break;
-    bestA = Math.min(bestA, await chunkAsync(a, callsA));
-    bestB = Math.min(bestB, await chunkAsync(b, callsB));
+    const ca = await chunkAsync(a, callsA);
+    const cb = await chunkAsync(b, callsB);
+    best.a = Math.min(best.a, ca.cpu);
+    best.b = Math.min(best.b, cb.cpu);
+    best.wallA = Math.min(best.wallA, ca.wall);
+    best.wallB = Math.min(best.wallB, cb.wall);
   }
-  return { a: bestA, b: bestB, ms: performance.now() - t0 };
+  return { ...best, ms: performance.now() - t0 };
 }
 
-/** {@link compare}, awaited. */
-async function compareAsync(a: () => Promise<unknown>, b: () => Promise<unknown>, bound: number): Promise<{ a: number; b: number; ratio: number; readings: number[] }> {
-  let best = { a: Number.NaN, b: Number.NaN, ratio: Number.POSITIVE_INFINITY };
+/** {@link compare}, awaited and in CPU time; `largeWall`, the larger side's wall-clock cost of the kept reading. */
+async function compareAsync(
+  a: () => Promise<unknown>,
+  b: () => Promise<unknown>,
+  bound: number,
+): Promise<{ a: number; b: number; ratio: number; readings: number[]; largeWall: number }> {
+  let best = { a: Number.NaN, b: Number.NaN, ratio: Number.POSITIVE_INFINITY, largeWall: Number.NaN };
   const readings: number[] = [];
   for (let i = 0; i < ATTEMPTS; i += 1) {
     const m = await measureAsync(a, b);
     const ratio = m.b / m.a;
     readings.push(ratio);
-    if (ratio < best.ratio) best = { a: m.a, b: m.b, ratio };
+    if (ratio < best.ratio) best = { a: m.a, b: m.b, ratio, largeWall: m.wallB };
     if (ratio < bound || m.ms > SLOW_MS) break;
   }
   return { ...best, readings };
@@ -295,17 +333,20 @@ export function expectLinear(
 }
 
 /**
- * {@link expectLinear} for an async `run` — each call awaited, never two in flight, measured by the same rules (the
- * awaited twin above). For a cost that is CPU behind a promise, where a count cannot see the shape.
+ * {@link expectLinear} for an async `run` — each call awaited, never two in flight, measured by the same rules in
+ * this process's CPU time (the awaited twin above). For a cost that is CPU behind a promise, where a count cannot see
+ * the shape. `small` / `large`: CPU ms a call; `largeWall`: the larger input's wall-clock ms a call (a deadline's
+ * measure: the hook's is wall time).
  */
 export async function expectLinearAsync(
   label: string,
   run: (size: number) => Promise<unknown>,
   n: number,
   opts: LinearityOptions = {},
-): Promise<{ small: number; large: number; ratio: number }> {
+): Promise<{ small: number; large: number; ratio: number; largeWall: number }> {
   const { factor, maxRatio } = linearBound(opts);
-  return linearVerdict('linear-async', label, n, factor, maxRatio, await compareAsync(() => run(n), () => run(n * factor), maxRatio));
+  const c = await compareAsync(() => run(n), () => run(n * factor), maxRatio);
+  return { ...linearVerdict('linear-async', label, n, factor, maxRatio, c, 'ms of CPU'), largeWall: c.largeWall };
 }
 
 function linearBound(opts: LinearityOptions): { factor: number; maxRatio: number } {
@@ -321,12 +362,13 @@ function linearVerdict(
   factor: number,
   maxRatio: number,
   c: { a: number; b: number; ratio: number; readings: number[] },
+  unit = 'ms',
 ): { small: number; large: number; ratio: number } {
   const { a: small, b: large, ratio, readings } = c;
   record({ kind, label, n, factor, small, large, ratio, readings, bound: maxRatio });
   expect(
     ratio,
-    `${label}: ${String(factor)}x the input cost ${ms(large)} ms a call against ${ms(small)} ms — ` +
+    `${label}: ${String(factor)}x the input cost ${ms(large)} ${unit} a call against ${ms(small)} ${unit} — ` +
       `ratio ${ratio.toFixed(2)}, bound ${maxRatio.toFixed(1)} (linear ~${String(factor)}, quadratic ~${String(factor ** 2)}; ` +
       `readings ${list(readings)})`,
   ).toBeLessThan(maxRatio);

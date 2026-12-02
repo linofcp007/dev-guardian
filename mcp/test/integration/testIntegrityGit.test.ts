@@ -1082,7 +1082,7 @@ describe('3.20.0: a test file an index flag hides, on the working tree', () => {
   const failingFlags = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
     args[0] === 'ls-files' && args.includes('-v') ? { exitCode: 128, stdout: '', stderr: 'fatal: index file corrupt\n' } : realGit(cwd, args);
   const NOTE = (n: number, cap: number): string =>
-    `${String(n)} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${String(cap)} were not read: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
+    `${String(n)} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${String(cap)} were not read: clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)`;
 
   it.each(['--assume-unchanged', '--skip-worktree'])('%s: the .only added is reported, where git status shows nothing', async (flag) => {
     const got = await inIsolatedRepo(async (row) => {
@@ -1275,5 +1275,34 @@ describe('3.20.0: a test file an index flag hides, on the working tree', () => {
       return flags;
     });
     expect(got).toEqual({ worktree: 1 });
+  });
+
+  // Review 1 of 3.20.0, R1-WTA-04 (MX2): an executable test file (100755 — a Python or shell test on Linux) behind the
+  // flag is read like any.
+  it('an executable (100755) test file behind --assume-unchanged: the .only added is reported', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('tests/test_a.py', 'def test_a():\n    assert 1 == 1\n');
+      row.branch();
+      row.sh('update-index', '--chmod=+x', '--', 'tests/test_a.py');
+      row.sh('commit', '-qm', 'executable');
+      row.sh('update-index', '--assume-unchanged', '--', 'tests/test_a.py');
+      row.put('tests/test_a.py', 'import pytest\n\n@pytest.mark.skip\ndef test_a():\n    assert 1 == 1\n');
+      return { tags: row.sh('ls-files', '-v', '-s', '--', 'tests/test_a.py').slice(0, 9), r: findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree'))) };
+    });
+    expect(got).toEqual({ tags: 'h 100755 ', r: ['test-skipped tests/test_a.py:3'] });
+  });
+
+  // Review 1 of 3.20.0, R1-DGMX-06: the three chains composed — the piece after a lone CR (detect.ts#codeReadings) read
+  // in the bytes of a file an index flag hides. Holds on 3d0eb94a; 3.19.0 reads no flagged file.
+  it('composed: a .only after a lone CR in a test file --skip-worktree hides is reported', async () => {
+    const CR = String.fromCharCode(0x0d);
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.test.ts', "import { it } from 'vitest';\nit('a', () => {});\n");
+      row.branch();
+      row.sh('update-index', '--skip-worktree', '--', 'src/a.test.ts');
+      row.put('src/a.test.ts', `import { it } from 'vitest';\n// x${CR}it.only('a', () => {});\n`);
+      return findingRows(await runTestIntegrityCheck(row.dir, row.at('worktree')));
+    });
+    expect(got).toEqual(['test-focused src/a.test.ts:2']);
   });
 });

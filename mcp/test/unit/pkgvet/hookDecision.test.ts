@@ -2436,10 +2436,11 @@ describe('install-vet-lockfile-pins', () => {
         const dir = dirs.get(n) ?? project;
         return decideInstallCommand('npm ci', at(osvAnswering(() => []), { cwd: dir, projectDir: dir }));
       };
-      // Linear reads about 8, quadratic about 64: the geometric middle is 22.6.
-      const { large } = await expectLinearAsync(`T-23 ${_what}`, decide, small);
-      // And inside the hook's deadline, so that it is never killed (a killed hook fails open).
-      if (!scoped) expect(large).toBeLessThan(hangBound(4000));
+      // Linear reads about 8, quadratic about 64: the geometric middle is 22.6 (in CPU time: another process's load
+      // does not move it).
+      const { largeWall } = await expectLinearAsync(`T-23 ${_what}`, decide, small);
+      // And inside the hook's deadline, so that it is never killed (a killed hook fails open): the deadline is wall time.
+      if (!scoped) expect(largeWall).toBeLessThan(hangBound(4000));
     },
     300_000,
   );
@@ -5798,10 +5799,11 @@ describe('install-vet-python-tool-forms', () => {
     // ── T-08: protection — the decision's own cost, with `-r` files read once per command, is linear in the line
 
     // 3.20.0: the alternated-chunk comparison (test/helpers/timing.ts, awaited): chunks of one 800-line call against
-    // ~8 calls of 100, alternated, each side's cheapest, measured again while over the bound. Its cheapest-of-2 / one
-    // call form read 21.7 against 22.6 at 30 busy processes (a flake), the chunks 6.9-8.6. Cost: ~7 s a row idle
-    // (the paired form ~0.7 s), up to SLOW_MS a comparison under load. Its reach is the row's, as before: a quadratic
-    // part is seen once it costs about 1.4x the linear work at 800 lines (a smaller one passes, as it did).
+    // ~8 calls of 100, alternated, each side's cheapest, measured again while over the bound — in this process's CPU
+    // time (review 1, R1-DGX-02): timed on the wall clock under three parallel suites one reading was 29.6 against 22.6
+    // (an 800-line call 1.4-8.5 s against ~0.7 s idle), its cheapest-of-2 / one call form 21.7 and 62.3. Cost: ~7 s a row
+    // idle (the paired form ~0.7 s). Its reach is the row's, as before: a quadratic part is seen once it costs about
+    // 1.4x the linear work at 800 lines (a smaller one passes, as it did).
     it.each([
       ['pip install -r a.txt;', 'pip install -r a.txt;'],
       ['pip download -r a.txt;', 'pip download -r a.txt;'],

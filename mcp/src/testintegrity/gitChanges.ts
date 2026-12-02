@@ -359,9 +359,13 @@ interface WorktreeBytes {
 /** The two passes' sentence for {@link WorktreeBytes.flagsError} (`pass`: '' or ' for suppressions'). */
 const flagsErrorLine = (error: string, pass: string): string => `${error}: a file git is told to assume unchanged or to skip was read as git shows it${pass}`;
 
-/** The two passes' note for {@link WorktreeBytes.flagsUnread}: a note, never a gap (the bound would gate every `core.ignoreStat` repository's scans). */
+/**
+ * The two passes' note for {@link WorktreeBytes.flagsUnread}: a note, never a gap (the bound would gate every
+ * `core.ignoreStat` repository's scans). Its remedy names `core.ignoreStat` first: under it git flags again every file it
+ * next adds, commits or checks out, so a flag cleared alone comes back.
+ */
 const flagsUnreadNote = (n: number, cap: number, pass: string): string =>
-  `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass}: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
+  `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass}: clear the flags to have them read (git config core.ignoreStat false where it is set — git flags every file again otherwise —, then git update-index --no-assume-unchanged / --no-skip-worktree)`;
 
 /**
  * On the working tree, the files whose bytes can hold a line git's diff of them does not show: of `changed` (the
@@ -823,6 +827,11 @@ interface TestIntegrityResult {
   /** The pass's gap (the change set could not be read) as its `missing_tools` name; empty without one. */
   missing: string[];
   findings: Finding[];
+  /**
+   * The flagged test files left unread past the bound (3.20.0), as a note — also in the reason: the CLI's
+   * `coverage_notes` (`ci/runScans.ts#testIntegrityStep`), which print where no reason is. Absent without one.
+   */
+  notes?: string[];
 }
 
 /**
@@ -899,6 +908,7 @@ export async function runTestIntegrityCheck(
     },
     missing: read.skipped > 0 || read.unread.length > 0 || read.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings,
+    ...(read.flagsUnread > 0 ? { notes: [flagsUnreadNote(read.flagsUnread, cap, '')] } : {}),
   };
 }
 
@@ -982,7 +992,8 @@ interface SuppressionCandidate extends NameStatusEntry {
  * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, {@link BATCH}
  * entries a call) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
  * Each comes back with `ownCarry`: its removed lines carry only its own added lines, never a directive added in
- * another file. `changed`: every changed path of a read language the `--numstat` listing names (null when it failed).
+ * another file. `changed`: every changed entry of a read language the `--numstat` listing names, a rename with its old
+ * path (null when it failed).
  */
 async function binaryJudged(
   cwd: string,
@@ -990,7 +1001,7 @@ async function binaryJudged(
   wanted: (p: string) => boolean,
   run: GitRunner,
   notes: string[],
-): Promise<{ candidates: SuppressionCandidate[]; changed: string[] | null }> {
+): Promise<{ candidates: SuppressionCandidate[]; changed: NumstatEntry[] | null }> {
   const failed = (r: GitResult, left: string): void => {
     notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
   };
@@ -1015,7 +1026,7 @@ async function binaryJudged(
     // removed lines would carry nothing (they are its own): not diffed.
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== 'deleted') out.push({ ...e, ownCarry: true });
   }
-  return { candidates: out, changed: entries.map((e) => e.path) };
+  return { candidates: out, changed: entries };
 }
 
 /**
@@ -1052,7 +1063,8 @@ async function readSuppressionChanges(
   let encoded = new Set<string>();
   const unlisted: SuppressionCandidate[] = [];
   if (target.kind === 'worktree') {
-    const wb = await worktreeBytes(cwd, judgedBinary.changed ?? [], wanted, run, cap);
+    const changed = judgedBinary.changed ?? [];
+    const wb = await worktreeBytes(cwd, changed.map((e) => e.path), wanted, run, cap);
     encoded = wb.encoded;
     if (judgedBinary.changed === null) {
       notes.push('the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions');
@@ -1065,11 +1077,18 @@ async function readSuppressionChanges(
     asBytes = wb.read;
     const inListing = new Set(listed.map((l) => l.path));
     const bytesOnly = new Set(wb.unlisted);
-    for (const path of asBytes) if (!inListing.has(path) && !bytesOnly.has(path)) listed.push({ status: 'modified', path, unlisted: true });
+    // A rename the `--numstat` listing holds keeps its old path wherever it is pushed: its base is read there, never at
+    // the new path (absent in the base: every line of its disk copy read as added — a directive it kept reported).
+    const moved = new Map(changed.flatMap((e) => (e.oldPath !== undefined ? [[e.path, e.oldPath] as const] : [])));
+    const asRead = (path: string): SuppressionCandidate => {
+      const oldPath = moved.get(path);
+      return oldPath !== undefined ? { status: 'renamed', path, oldPath, unlisted: true } : { status: 'modified', path, unlisted: true };
+    };
+    for (const path of asBytes) if (!inListing.has(path) && !bytesOnly.has(path)) listed.push(asRead(path));
     // The `ident` files git shows unchanged although their bytes changed, and the files an index flag hides: their own
     // bounds (worktreeBytes'), never one of the `cap` files with a token — an imported history's spans read as edits
     // filled it with a false note.
-    for (const path of bytesOnly) unlisted.push({ status: 'modified', path, unlisted: true });
+    for (const path of bytesOnly) unlisted.push(asRead(path));
   }
   const files: SuppressionFile[] = [];
   const asUtf8: SuppressionFile[] = [];
@@ -1278,9 +1297,11 @@ export async function runSuppressionCheck(
   const others = [read.asUtf8, read.asUtf8Lines].flatMap((set) => (set === null ? [] : [detectSuppressions(set)]));
   // A file holding a line end git does not split on (a lone CR, U+2028, U+2029, NEL): each piece after one read as a
   // line of its own too, mapped to git's lines. A SEPARATE reading, merged like the others: folded into the first
-  // reading's own loop, a removed piece would carry a directive the first reading reports — quieter.
+  // reading's own loop, a removed piece would carry a directive the first reading reports — quieter. A file's carries
+  // the split makes go to its own added pieces first (`ownFirst`): spent in path order, an earlier file's new directive
+  // took the piece a kept one needed, and the merge reported both.
   const pieces = inPieces(read.files);
-  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
+  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf, ownFirst: pieces.ownFirst }));
   // Once within the first reading too (3.20.0): a working-tree-encoding file's bytes and git's lines can both hold the
   // directive of one line (a Latin-1 file's non-ASCII line, its two texts apart), counted once as well.
   let findings = beyond([], decodedRead.findings);

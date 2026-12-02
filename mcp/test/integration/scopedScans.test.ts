@@ -483,6 +483,31 @@ describe('scan_secrets — scope', () => {
     expect(r.tools_run.some((t) => t.name === 'staged-content')).toBe(false);
   });
 
+  // Review 1 of 3.20.0, R1-WTA-02: under core.ignoreStat every `git add` flags the staged entry, and a staged file over
+  // the 25 MiB read bound was named in the staged-content gap unread — on every staged scan. It is not compared: the
+  // scan's warning says how many, never the gap. git is isolated for the row (an empty global configuration).
+  it('scope.diff.staged under core.ignoreStat: a staged 26 MiB file is not called changed — a warning counts it, no gap', async () => {
+    const home = makeTempDir('scoped-git-home-');
+    writeFileSync(join(home, 'empty.gitconfig'), '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+    try {
+      const dir = await repo({ 'a.env': 'k=1\n' });
+      await git(dir, 'config', 'core.ignoreStat', 'true');
+      writeFileSync(join(dir, 'big.bin'), Buffer.alloc(26 * 1024 * 1024, 0x61));
+      write(dir, 'b.env', 'k=2\n');
+      await git(dir, 'add', 'big.bin', 'b.env');
+      expect(await git(dir, 'ls-files', '-v', 'big.bin', 'b.env')).toBe('h b.env\nh big.bin');
+      const r = await ok('scan_secrets', dir, { scope: { diff: { staged: true } } });
+      expect(r.tools_run.some((t) => t.name === 'staged-content')).toBe(false);
+      expect(r.warnings).toContain(
+        '1 staged file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) are over 25 MiB and were not compared with their staged copy: a change made to them since git add is not named in the staged-content gap.',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('scope and log_opts together are refused', async () => {
     const dir = await repo({ 'a.env': 'k=1\n' });
     const { r } = await run('scan_secrets', dir, { scope: { paths: ['a.env'] }, log_opts: '--all' });

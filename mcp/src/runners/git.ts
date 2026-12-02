@@ -610,6 +610,11 @@ const HIDDEN_MAX_READS = 500;
 export interface HiddenTracked {
   /** Flagged, present as regular files, whose bytes are not the index's blob — or could not be read: changed, though git shows none. */
   changed: string[];
+  /**
+   * Of `changed`, the ones over the 25 MiB read bound: not read, so not known to differ. The diff passes read them past
+   * it (their own 2 MiB bound names them); the staged scope never calls one "changed again since git add" — a note.
+   */
+  over: string[];
   /** Flagged regular entries the caller reads, under directories on disk, past the bound: counted, never looked at. */
   unread: number;
   /** Files read and compared (a count: the cost rows). */
@@ -629,11 +634,12 @@ export interface HiddenTracked {
  * once: a sparse checkout's out-of-cone trees, absent, cost one lookup each), at most `cap` read (past it counted in
  * `unread`, never looked at), present as a regular file. Each is read (at most 25 MiB) and compared in Node with the
  * blob the index holds, up to what a checkout writes into it ({@link storedAs}: git's `$Id$` smudge, CRLF line ends);
- * not that blob, or not read → `changed`. An absent one is skipped: a sparse checkout's file, and a deletion behind
- * the flag (the stated limit).
+ * not that blob, or not read → `changed` (one over the bound in `over` too). An absent one is skipped: a sparse
+ * checkout's file, and a deletion behind the flag (the stated limit).
  *
  * A file git converts on its way in (`filter`, Git LFS, `working-tree-encoding`) is never its blob, so it is `changed`
- * whenever it is flagged: its callers drop it (they ask git's attributes). What no flag hides is not looked for: an
+ * whenever it is flagged: its callers drop it (they ask git's attributes — {@link convertedOnTheWayIn}, or the diff
+ * passes' own batches). What no flag hides is not looked for: an
  * edit that kept a file's size and put its modification time back (git's stat cache; a read of every tracked file to
  * find it). git's failure throws (`git could not list the index's flags (…)`).
  */
@@ -643,7 +649,7 @@ export async function hiddenTracked(cwd: string, opts: { run?: GitRunner; inPass
   const cap = opts.cap ?? HIDDEN_MAX_READS;
   const r = await run(cwd, ['ls-files', '-z', '-v', '-s']);
   if (r.exitCode !== 0) throw new Error(`git could not list the index's flags (${firstLine(r.stderr) || `exit ${r.exitCode}`})`);
-  const out: HiddenTracked = { changed: [], unread: 0, read: 0, dirLookups: 0 };
+  const out: HiddenTracked = { changed: [], over: [], unread: 0, read: 0, dirLookups: 0 };
   const dirs = new Map<string, boolean>();
   const dirsOnDisk = (path: string): boolean => {
     for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) {
@@ -672,7 +678,28 @@ export async function hiddenTracked(cwd: string, opts: { run?: GitRunner; inPass
     if (projectEntryKindIn(cwd, e.path) !== 'file') continue;
     out.read += 1;
     const b = readProjectBytes(cwd, e.path, HIDDEN_MAX_BYTES);
+    if (b.status === 'refused' && b.reason === 'too-large') out.over.push(e.path);
     if (b.status !== 'ok' || !storedAs(b.bytes, e.id)) out.changed.push(e.path);
+  }
+  return out;
+}
+
+/**
+ * Of `paths` (relative to `cwd`), the ones git converts on their way in: `filter` (Git LFS too) or
+ * `working-tree-encoding` set to anything but `unset` / `unspecified`, from every attributes file — one
+ * `check-attr -z` per 100 paths, nothing asked for none. Such a file is never its blob, so {@link hiddenTracked} calls
+ * each flagged one changed: the staged scope reads it as git shows it (git's own index-against-disk answer, which a
+ * flag skips — 3.19.0's), as the diff passes do (they ask the same two in their own batches, beside `ident`:
+ * `testintegrity/gitChanges.ts#worktreeBytes`). git's failure throws, never a shorter answer.
+ */
+export async function convertedOnTheWayIn(cwd: string, paths: readonly string[], run: GitRunner = git): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < paths.length; i += 100) {
+    const r = await run(cwd, ['check-attr', '-z', 'filter', 'working-tree-encoding', '--', ...paths.slice(i, i + 100)]);
+    if (r.exitCode !== 0) throw new Error(`git could not read the attributes of the files the index's flags hide (${firstLine(r.stderr) || `exit ${r.exitCode}`})`);
+    // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
+    const f = r.stdout.split('\0');
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] !== 'unspecified' && f[j + 2] !== 'unset') out.add(f[j] ?? '');
   }
   return out;
 }

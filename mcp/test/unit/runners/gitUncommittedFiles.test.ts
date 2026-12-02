@@ -40,6 +40,7 @@ vi.mock('../../../src/platform/projectFs.js', async (importOriginal) => {
   };
 });
 import { forgetGitConfigReads, spawnGitPlain, useGitSpawner, type GitSpawner } from '../../../src/platform/gitSafety.js';
+import type { ProjectExclusions } from '../../../src/platform/guardianIgnore.js';
 import { resolveScope, ScopeError } from '../../../src/platform/scope.js';
 import { hiddenTracked, trackedChangedFromHead, uncommittedFiles } from '../../../src/runners/git.js';
 import { CAN_SYMLINK } from '../../helpers/fsCapabilities.js';
@@ -540,6 +541,8 @@ describe("trackedChangedFromHead is a scope's every-uncommitted-change listing t
 
 /** The `ls-files … -v` calls among recorded ones: the index's flags listing. */
 const flagListings = (calls: readonly string[][]): number => calls.filter((c) => c[0] === 'ls-files' && c.includes('-v')).length;
+/** git-lfs on PATH (the Windows install ships it; the Linux toolchain image does not). */
+const HAS_LFS = spawnSync('git', ['lfs', 'version'], { windowsHide: true }).status === 0;
 /** A generated key shape (no provider's prefix). */
 const KEY_LINE = 'SERVICE_TOKEN = 9f8e7d6c5b4a39281706f5e4d3c2b1a0\n';
 
@@ -560,7 +563,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     write(root, 'src/b.ts', '/* eslint-disable */\nexport const b = 1;\n');
     g(root, ['update-index', flag, '--', 'a.env', 'src/b.ts', 'README.md']);
     expect(g(root, ['status', '--porcelain'])).toBe('');
-    expect(await hiddenTracked(root)).toEqual({ changed: ['a.env', 'src/b.ts'], unread: 0, read: 3, dirLookups: 1 });
+    expect(await hiddenTracked(root)).toEqual({ changed: ['a.env', 'src/b.ts'], over: [], unread: 0, read: 3, dirLookups: 1 });
     const secrets = await recordGit(() => uncommittedFiles(root, true, []));
     expect(secrets.value).toEqual([]);
     expect(flagListings(secrets.calls)).toBe(0);
@@ -575,7 +578,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     write(root, 'b.txt', 'b edited\n');
     expect(g(root, ['ls-files', '-v'])).toBe('h a.txt\nh b.txt\n');
     expect(g(root, ['status', '--porcelain'])).toBe('');
-    expect(await hiddenTracked(root)).toEqual({ changed: ['b.txt'], unread: 0, read: 2, dirLookups: 0 });
+    expect(await hiddenTracked(root)).toEqual({ changed: ['b.txt'], over: [], unread: 0, read: 2, dirLookups: 0 });
   });
 
   it('no flag: one listing, nothing read', async () => {
@@ -584,7 +587,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     commitAll(root);
     write(root, 'src/a.txt', 'a2\n');
     const run = await recordGit(() => hiddenTracked(root));
-    expect(run.value).toEqual({ changed: [], unread: 0, read: 0, dirLookups: 0 });
+    expect(run.value).toEqual({ changed: [], over: [], unread: 0, read: 0, dirLookups: 0 });
     expect(run.calls).toEqual([['ls-files', '-z', '-v', '-s']]);
   });
 
@@ -597,7 +600,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     g(root, ['checkout', '--', 'a.txt']);
     expect(readFileSync(join(root, 'a.txt'), 'latin1')).toBe('one\r\ntwo\r\n');
     g(root, ['update-index', '--skip-worktree', 'a.txt']);
-    expect(await hiddenTracked(root)).toEqual({ changed: [], unread: 0, read: 1, dirLookups: 0 });
+    expect(await hiddenTracked(root)).toEqual({ changed: [], over: [], unread: 0, read: 1, dirLookups: 0 });
   });
 
   it("git's own smudge of $Id$ (ident) is its blob; so is a literal $Id: <object id> $ with no ident; an edit beside the span is not", async () => {
@@ -611,7 +614,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     const smudged = readFileSync(join(root, 'a.txt'), 'latin1');
     expect(smudged).toMatch(/^\/\/ \$Id: [0-9a-f]{40} \$\n/);
     g(root, ['update-index', '--assume-unchanged', 'a.txt', 'b.txt']);
-    expect(await hiddenTracked(root)).toEqual({ changed: [], unread: 0, read: 2, dirLookups: 0 });
+    expect(await hiddenTracked(root)).toEqual({ changed: [], over: [], unread: 0, read: 2, dirLookups: 0 });
     write(root, 'a.txt', smudged.replace('const a = 1;', 'const a = 2;'));
     expect((await hiddenTracked(root)).changed).toEqual(['a.txt']);
   });
@@ -628,7 +631,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     g(root, ['sparse-checkout', 'set', '--cone', 'pkgs/mine']);
     expect(g(root, ['ls-files', '-t']).split('\n').filter((l) => l.startsWith('S ')).length).toBe(2000);
     // `pkgs` (on disk) once, then `pkgs/p0` … `pkgs/p19` (absent) once each: 21 lookups for 2,000 entries.
-    expect(await hiddenTracked(root)).toEqual({ changed: [], unread: 0, read: 0, dirLookups: 21 });
+    expect(await hiddenTracked(root)).toEqual({ changed: [], over: [], unread: 0, read: 0, dirLookups: 21 });
   });
 
   it('a link entry checked out as a plain file (core.symlinks=false), and a gitlink, are never read; a regular file is', async () => {
@@ -647,7 +650,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     write(root, 'target.txt', 't edited\n');
     g(root, ['update-index', '--assume-unchanged', '--', 'link.test.ts', 'lib', 'target.txt']);
     expect(g(root, ['ls-files', '-v'])).toBe('h lib\nh link.test.ts\nh target.txt\n');
-    expect(await hiddenTracked(root)).toEqual({ changed: ['target.txt'], unread: 0, read: 1, dirLookups: 0 });
+    expect(await hiddenTracked(root)).toEqual({ changed: ['target.txt'], over: [], unread: 0, read: 1, dirLookups: 0 });
   });
 
   it('a project in a subdirectory: its flagged files, relative to it; none of the root', async () => {
@@ -658,7 +661,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     commitAll(root);
     for (const p of ['root.env', 'pkg/a.env', 'pkg/deep/b.env']) write(root, p, `${p} edited\n`);
     g(root, ['update-index', '--assume-unchanged', '--', 'root.env', 'pkg/a.env', 'pkg/deep/b.env']);
-    expect(await hiddenTracked(join(root, 'pkg'))).toEqual({ changed: ['a.env', 'deep/b.env'], unread: 0, read: 2, dirLookups: 1 });
+    expect(await hiddenTracked(join(root, 'pkg'))).toEqual({ changed: ['a.env', 'deep/b.env'], over: [], unread: 0, read: 2, dirLookups: 1 });
   });
 
   // The bound comes after the caller's filter and before any look at the file: past it every entry is counted, an
@@ -671,9 +674,44 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     for (const n of names) write(root, n, `${n} edited\n`);
     rmSync(join(root, 'gone.txt'));
     g(root, ['update-index', '--assume-unchanged', '--', ...names]);
-    expect(await hiddenTracked(root, { cap: 3 })).toEqual({ changed: ['a.txt', 'b.test.ts', 'c.txt'], unread: 3, read: 3, dirLookups: 0 });
-    expect(await hiddenTracked(root, { cap: 1, inPass: (p) => p.endsWith('.test.ts') })).toEqual({ changed: ['b.test.ts'], unread: 2, read: 1, dirLookups: 0 });
-    expect(await hiddenTracked(root)).toEqual({ changed: names.slice(0, 5), unread: 0, read: 5, dirLookups: 0 });
+    expect(await hiddenTracked(root, { cap: 3 })).toEqual({ changed: ['a.txt', 'b.test.ts', 'c.txt'], over: [], unread: 3, read: 3, dirLookups: 0 });
+    expect(await hiddenTracked(root, { cap: 1, inPass: (p) => p.endsWith('.test.ts') })).toEqual({ changed: ['b.test.ts'], over: [], unread: 2, read: 1, dirLookups: 0 });
+    expect(await hiddenTracked(root)).toEqual({ changed: names.slice(0, 5), over: [], unread: 0, read: 5, dirLookups: 0 });
+  });
+
+  // Review 1 of 3.20.0, R1-WTA-04: the three acceptances no row could fail — the tag `s` (both flags on one file), an
+  // executable (100755: a Python or shell test on Linux), and the read bound against a realistic size (every flagged
+  // fixture above is under 64 bytes).
+  it('both flags on one file (tag s) and an executable (100755) flagged file: read, the edited ones changed', async () => {
+    const { root } = newRepo('git-hidden-tags-');
+    write(root, 'both.txt', 'b\n');
+    write(root, 'run.sh', '#!/bin/sh\necho 1\n');
+    write(root, 'same.sh', '#!/bin/sh\necho 2\n');
+    commitAll(root);
+    g(root, ['update-index', '--chmod=+x', '--', 'run.sh', 'same.sh']);
+    g(root, ['commit', '-qm', 'executable']);
+    write(root, 'both.txt', 'b edited\n');
+    write(root, 'run.sh', '#!/bin/sh\necho 1 edited\n');
+    // Two calls: one `update-index` given both options applies the last alone (measured, git 2.56).
+    g(root, ['update-index', '--skip-worktree', '--', 'both.txt']);
+    g(root, ['update-index', '--assume-unchanged', '--', 'both.txt']);
+    g(root, ['update-index', '--assume-unchanged', '--', 'run.sh', 'same.sh']);
+    expect(g(root, ['ls-files', '-v', '-s'])).toMatch(/^s 100644 [0-9a-f]+ 0\tboth\.txt\nh 100755 [0-9a-f]+ 0\trun\.sh\nh 100755 [0-9a-f]+ 0\tsame\.sh\n$/);
+    expect(await hiddenTracked(root)).toEqual({ changed: ['both.txt', 'run.sh'], over: [], unread: 0, read: 3, dirLookups: 0 });
+  });
+
+  it('the 25 MiB read bound: a 4 KiB flagged file unedited is its blob, edited is changed; one over the bound is changed and in over, not read', async () => {
+    const { root } = newRepo('git-hidden-size-');
+    const kib4 = `${'x'.repeat(63)}\n`.repeat(64);
+    write(root, 'a.txt', kib4);
+    write(root, 'b.txt', kib4);
+    writeFileSync(join(root, 'big.bin'), Buffer.alloc(26 * 1024 * 1024, 0x61));
+    commitAll(root);
+    write(root, 'b.txt', `${kib4}edited\n`);
+    g(root, ['update-index', '--assume-unchanged', '--', 'a.txt', 'b.txt', 'big.bin']);
+    bytesRead.length = 0;
+    expect(await hiddenTracked(root)).toEqual({ changed: ['b.txt', 'big.bin'], over: ['big.bin'], unread: 0, read: 3, dirLookups: 0 });
+    expect(bytesRead).toEqual(['a.txt', 'b.txt', 'big.bin']);
   });
 
   it('git cannot list the flags: it throws (its callers say so), never an empty answer', async () => {
@@ -692,7 +730,7 @@ describe("hiddenTracked (3.20.0): the files an index flag hides, compared with t
     g(root, ['update-index', '--assume-unchanged', 'a.txt']);
     chmodSync(join(root, 'a.txt'), 0o000);
     try {
-      expect(await hiddenTracked(root)).toEqual({ changed: ['a.txt'], unread: 0, read: 1, dirLookups: 0 });
+      expect(await hiddenTracked(root)).toEqual({ changed: ['a.txt'], over: [], unread: 0, read: 1, dirLookups: 0 });
     } finally {
       chmodSync(join(root, 'a.txt'), 0o644);
     }
@@ -748,6 +786,65 @@ describe("the staged scope's notAsStaged (3.20.0): a staged file whose disk copy
     const r = await resolveScope(root, { diff: { staged: true } }, { exclusions: null });
     expect(r.notAsStaged).toEqual(['s/f500.txt']);
     expect(bytesRead.filter((p) => p.startsWith('s/')).length).toBe(501);
+  });
+
+  // Review 1 of 3.20.0, R1-WTA-02: under core.ignoreStat every `git add` flags the staged entry, so every staged file is
+  // compared with its blob. One git converts on its way in is never its blob (a filter, a working-tree-encoding, Git LFS)
+  // and one over the read bound was counted changed unread: each was named "changed again since git add" on every staged
+  // scan, a gap no re-stage clears. Read as git shows them (3.19.0's answer, git's own index-against-disk diff with the
+  // flags cleared says nothing either); the bound's file counted in a note. A `-filter` (unset) file is no conversion,
+  // and a 4 KiB file is compared, unedited and edited (the bound against a realistic size).
+  it('core.ignoreStat: staged filter, working-tree-encoding and 26 MiB files, unedited, are not named — the big one counted in a note; an edit since the add still is', async () => {
+    const { root } = newRepo('git-hidden-staged-converted-');
+    g(root, ['config', 'core.ignoreStat', 'true']);
+    repositoryFilter(root);
+    write(root, '.gitattributes', 'data/*.dat filter=rot\nnotes/*.txt working-tree-encoding=UTF-16LE-BOM\nsrc/u.txt -filter\n');
+    write(root, 'README.md', 'r\n');
+    commitAll(root);
+    const kib4 = `${'x'.repeat(63)}\n`.repeat(64);
+    write(root, 'data/x.dat', 'hello world\n');
+    mkdirSync(join(root, 'notes'));
+    writeFileSync(join(root, 'notes', 'a.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('hello\n', 'utf16le')]));
+    writeFileSync(join(root, 'big.bin'), Buffer.alloc(26 * 1024 * 1024, 0x61));
+    write(root, 'src/k.txt', kib4);
+    write(root, 'src/e.txt', kib4);
+    write(root, 'src/u.txt', 'u\n');
+    g(root, ['add', '--', 'data/x.dat', 'notes/a.txt', 'big.bin', 'src/k.txt', 'src/e.txt', 'src/u.txt']);
+    write(root, 'src/e.txt', `${kib4}changed again\n`);
+    write(root, 'src/u.txt', 'u changed again\n');
+    expect(g(root, ['ls-files', '-v']).split('\n').filter((l) => l.startsWith('h ')).length).toBe(8);
+    const r = await resolveScope(root, { diff: { staged: true } }, { exclusions: null });
+    expect(r.notAsStaged).toEqual(['src/e.txt', 'src/u.txt']);
+    expect(r.meta['staged_not_compared']).toBe(1);
+    // The same tree with the flags cleared: git's own diff of the index against the disk names the two edits alone.
+    g(root, ['config', 'core.ignoreStat', 'false']);
+    g(root, ['update-index', '--no-assume-unchanged', '--', 'data/x.dat', 'notes/a.txt', 'big.bin', 'src/k.txt', 'src/e.txt', 'src/u.txt']);
+    expect(g(root, ['diff', '--name-only']).trim().split('\n')).toEqual(['src/e.txt', 'src/u.txt']);
+    // Left out by .guardianignore, the big file is not counted either (notAsStaged's own filter).
+    const ignoring = { ignores: (p: string): boolean => p === 'big.bin' } as unknown as ProjectExclusions;
+    g(root, ['config', 'core.ignoreStat', 'true']);
+    g(root, ['update-index', '--assume-unchanged', '--', 'big.bin']);
+    expect((await resolveScope(root, { diff: { staged: true } }, { exclusions: ignoring })).meta['staged_not_compared']).toBeUndefined();
+  });
+
+  it.skipIf(!HAS_LFS)('core.ignoreStat: a staged Git LFS file (a real git-lfs), unedited, is not named', async () => {
+    const { root } = newRepo('git-hidden-staged-lfs-');
+    g(root, ['config', 'core.ignoreStat', 'true']);
+    g(root, ['lfs', 'install', '--local']);
+    write(root, '.gitattributes', '*.psd filter=lfs diff=lfs merge=lfs -text\n');
+    write(root, 'README.md', 'r\n');
+    commitAll(root);
+    write(root, 'art/a.psd', 'PSD-binary-content-0123456789\n'.repeat(50));
+    g(root, ['add', '--', 'art/a.psd']);
+    expect(g(root, ['ls-files', '-v', '--', 'art/a.psd'])).toBe('h art/a.psd\n');
+    expect((await resolveScope(root, { diff: { staged: true } }, { exclusions: null })).notAsStaged).toEqual([]);
+  });
+
+  it("git cannot read the flagged staged files' attributes: the staged scope is refused (a ScopeError)", async () => {
+    const root = stagedBehindFlag('git-hidden-staged-attr-fail-');
+    const refused = await recordGit(() => resolveScope(root, { diff: { staged: true } }, { exclusions: null }), (a) => a[0] === 'check-attr').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ScopeError);
+    expect(String(refused)).toContain("git could not read the attributes of the files the index's flags hide (fatal: failed for the test)");
   });
 
   it('git cannot list the flags: the staged scope is refused (a ScopeError), never a shorter notAsStaged', async () => {

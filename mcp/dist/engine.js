@@ -17066,6 +17066,7 @@ var git_exports = {};
 __export(git_exports, {
   SHALLOW_UNDETERMINED: () => SHALLOW_UNDETERMINED,
   changedFiles: () => changedFiles,
+  convertedOnTheWayIn: () => convertedOnTheWayIn,
   countCommits: () => countCommits,
   describeSubmodules: () => describeSubmodules,
   encodedTracked: () => encodedTracked,
@@ -17348,7 +17349,7 @@ async function hiddenTracked(cwd, opts = {}) {
   const cap = opts.cap ?? HIDDEN_MAX_READS;
   const r = await run2(cwd, ["ls-files", "-z", "-v", "-s"]);
   if (r.exitCode !== 0) throw new Error(`git could not list the index's flags (${firstLine2(r.stderr) || `exit ${r.exitCode}`})`);
-  const out = { changed: [], unread: 0, read: 0, dirLookups: 0 };
+  const out = { changed: [], over: [], unread: 0, read: 0, dirLookups: 0 };
   const dirs = /* @__PURE__ */ new Map();
   const dirsOnDisk = (path3) => {
     for (let at = path3.indexOf("/"); at >= 0; at = path3.indexOf("/", at + 1)) {
@@ -17376,7 +17377,18 @@ async function hiddenTracked(cwd, opts = {}) {
     if (projectEntryKindIn(cwd, e.path) !== "file") continue;
     out.read += 1;
     const b = readProjectBytes(cwd, e.path, HIDDEN_MAX_BYTES);
+    if (b.status === "refused" && b.reason === "too-large") out.over.push(e.path);
     if (b.status !== "ok" || !storedAs(b.bytes, e.id)) out.changed.push(e.path);
+  }
+  return out;
+}
+async function convertedOnTheWayIn(cwd, paths, run2 = git) {
+  const out = /* @__PURE__ */ new Set();
+  for (let i = 0; i < paths.length; i += 100) {
+    const r = await run2(cwd, ["check-attr", "-z", "filter", "working-tree-encoding", "--", ...paths.slice(i, i + 100)]);
+    if (r.exitCode !== 0) throw new Error(`git could not read the attributes of the files the index's flags hide (${firstLine2(r.stderr) || `exit ${r.exitCode}`})`);
+    const f = r.stdout.split("\0");
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] !== "unspecified" && f[j + 2] !== "unset") out.add(f[j] ?? "");
   }
   return out;
 }
@@ -22430,7 +22442,7 @@ function* walkPlan(exclusions, maxDirs, maxPeek) {
   const peek = [];
   let visited = 0;
   let stopped = false;
-  const take = (rel2, entries3, skipped2) => {
+  const take2 = (rel2, entries3, skipped2) => {
     for (const entry of entries3) {
       const child = rel2 === "" ? entry.name : `${rel2}/${entry.name}`;
       if (entry.isDirectory()) {
@@ -22455,7 +22467,7 @@ function* walkPlan(exclusions, maxDirs, maxPeek) {
       unreadable.push(next.rel);
       continue;
     }
-    take(next.rel, entries3, false);
+    take2(next.rel, entries3, false);
   }
   let peeked = 0;
   while (peek.length > 0 && peeked < maxPeek && !stopped) {
@@ -22463,7 +22475,7 @@ function* walkPlan(exclusions, maxDirs, maxPeek) {
     if (rel2 === void 0) break;
     peeked += 1;
     const entries3 = yield rel2;
-    if (entries3 !== null) take(rel2, entries3, true);
+    if (entries3 !== null) take2(rel2, entries3, true);
   }
   const incomplete = walkReasons(stopped, maxDirs, unreadable);
   return incomplete !== void 0 ? { files, incomplete } : { files };
@@ -23773,6 +23785,35 @@ function addedTextOf(a) {
 function agreesWith(raw, a) {
   return raw[a.line - 1] === addedTextOf(a);
 }
+function directivesOf(f, after2, lang, lineOf) {
+  const raw = splitLines2(after2);
+  const lines = readLines(after2, lang);
+  const leadingUntil = firstSubstance(lines, raw);
+  const doc = packageDocOf(lines, raw, leadingUntil);
+  const testFile = isTestFile(f.path);
+  const out = [];
+  for (const a of f.added) {
+    const idx = a.line - 1;
+    const lexed = lines[idx];
+    const gitLine = lineOf(f, a.line);
+    const lineText = addedTextOf(a);
+    const agree = lexed !== void 0 && agreesWith(raw, a);
+    const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
+    const hits = hitsOn(lineText, lineLexed, lang);
+    for (const h of hits) {
+      const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
+      if (what === null) continue;
+      out.push({ h, what, key: keyOf(h, lineText), gitLine, reasoned: () => sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang) });
+    }
+  }
+  return out;
+}
+function take(pool, key) {
+  const left = pool?.get(key) ?? 0;
+  if (left <= 0) return false;
+  pool?.set(key, left - 1);
+  return true;
+}
 function detectSuppressions(files, opts = {}) {
   const lineOf = opts.lineOf ?? ((_file2, line) => line);
   const counts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
@@ -23784,6 +23825,21 @@ function detectSuppressions(files, opts = {}) {
     const lang = suppressionLanguageOf(f.path);
     if (lang !== null) countRemoved(f.removed, lang, carried);
   }
+  const judged = /* @__PURE__ */ new Map();
+  const reserved = /* @__PURE__ */ new Map();
+  for (const f of opts.ownFirst === void 0 ? [] : read3) {
+    const first = opts.ownFirst?.(f);
+    const lang = suppressionLanguageOf(f.path);
+    if (first === void 0 || first.size === 0 || lang === null || f.added.length === 0 || f.after === null) continue;
+    const ds = directivesOf(f, withoutBom(f.after), lang, lineOf);
+    judged.set(f, ds);
+    const own2 = /* @__PURE__ */ new Map();
+    countRemoved(f.removedOwn ?? [], lang, own2);
+    const mine = /* @__PURE__ */ new Map();
+    for (const d of ds) if (!take(own2, d.key) && (mine.get(d.key) ?? 0) < (first.get(d.key) ?? 0)) mine.set(d.key, (mine.get(d.key) ?? 0) + 1);
+    for (const [k, n] of mine) carried.set(k, (carried.get(k) ?? 0) - n);
+    reserved.set(f, mine);
+  }
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
     if (lang === null) continue;
@@ -23793,52 +23849,27 @@ function detectSuppressions(files, opts = {}) {
       counts.unread += 1;
       continue;
     }
-    const after2 = withoutBom(f.after);
-    const raw = splitLines2(after2);
-    const lines = readLines(after2, lang);
-    const leadingUntil = firstSubstance(lines, raw);
-    const doc = packageDocOf(lines, raw, leadingUntil);
-    const testFile = isTestFile(f.path);
     const own2 = /* @__PURE__ */ new Map();
     countRemoved(f.removedOwn ?? [], lang, own2);
-    for (const a of f.added) {
-      const idx = a.line - 1;
-      const lexed = lines[idx];
-      const gitLine = lineOf(f, a.line);
-      const lineText = addedTextOf(a);
-      const agree = lexed !== void 0 && agreesWith(raw, a);
-      const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-      const hits = hitsOn(lineText, lineLexed, lang);
-      for (const h of hits) {
-        const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
-        if (what === null) continue;
-        const key = keyOf(h, lineText);
-        const directive = directiveKey(kindOf(h.row), f.path, gitLine);
-        const mine = own2.get(key) ?? 0;
-        if (mine > 0) {
-          own2.set(key, mine - 1);
-          counts.carried += 1;
-          outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
-          continue;
-        }
-        const left = carried.get(key) ?? 0;
-        if (left > 0) {
-          carried.set(key, left - 1);
-          counts.carried += 1;
-          outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
-          continue;
-        }
-        const reasoned = sameLineReason(lineText, lineLexed, hits, h) || agree && aboveReason(lines, raw, idx, lang);
-        const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
-        counts.added += 1;
-        if (outcome === "named") counts.named += 1;
-        else if (outcome === "reasoned") counts.reasoned += 1;
-        else {
-          counts.reported += 1;
-          findings.push(finding(h, f.path, gitLine, outcome, what.names, what.file));
-        }
-        outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === "named" || outcome === "reasoned" ? outcome : "reported"));
+    const mine = reserved.get(f);
+    for (const d of judged.get(f) ?? directivesOf(f, withoutBom(f.after), lang, lineOf)) {
+      const { h, what } = d;
+      const directive = directiveKey(kindOf(h.row), f.path, d.gitLine);
+      if (take(own2, d.key) || take(mine, d.key) || take(carried, d.key)) {
+        counts.carried += 1;
+        outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
+        continue;
       }
+      const reasoned = d.reasoned();
+      const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
+      counts.added += 1;
+      if (outcome === "named") counts.named += 1;
+      else if (outcome === "reasoned") counts.reasoned += 1;
+      else {
+        counts.reported += 1;
+        findings.push(finding(h, f.path, d.gitLine, outcome, what.names, what.file));
+      }
+      outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === "named" || outcome === "reasoned" ? outcome : "reported"));
     }
   }
   return { findings, counts, outcomes };
@@ -23847,6 +23878,14 @@ function inPieces(files) {
   const holds = (l) => PIECE_BREAK.test(l.text);
   const split = (ls) => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text3) => ({ line: l.line, text: text3 })));
   const maps = /* @__PURE__ */ new Map();
+  const born = /* @__PURE__ */ new Map();
+  const splitBorn = (whole, pieces, lang) => {
+    const before = /* @__PURE__ */ new Map();
+    const after2 = /* @__PURE__ */ new Map();
+    countRemoved(whole, lang, before);
+    countRemoved(pieces, lang, after2);
+    return new Map([...after2].flatMap(([k, n]) => n > (before.get(k) ?? 0) ? [[k, n - (before.get(k) ?? 0)]] : []));
+  };
   const out = files.map((f) => {
     if (!(f.after !== null && PIECE_BREAK.test(f.after)) && !f.removed.some(holds) && !(f.removedOwn ?? []).some(holds)) return f;
     const removed = { removed: split(f.removed), ...f.removedOwn !== void 0 ? { removedOwn: split(f.removedOwn) } : {} };
@@ -23867,10 +23906,13 @@ function inPieces(files) {
     );
     const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
+    const lang = suppressionLanguageOf(f.path);
+    const mine = lang === null ? /* @__PURE__ */ new Map() : splitBorn(f.removed, removed.removed, lang);
+    if (mine.size > 0) born.set(p, mine);
     return p;
   });
   if (maps.size === 0) return null;
-  return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line };
+  return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
 var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF, PIECE_BREAK;
 var init_suppressions = __esm({
@@ -56919,7 +56961,8 @@ async function runTestIntegrityCheck(cwd, opts) {
       reason: [`compared ${read3.changes.length} changed test file(s) and manifest(s) from ${from.slice(0, 12)} to ${where}`, ...notes].join("; ")
     },
     missing: read3.skipped > 0 || read3.unread.length > 0 || read3.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
-    findings
+    findings,
+    ...read3.flagsUnread > 0 ? { notes: [flagsUnreadNote(read3.flagsUnread, cap, "")] } : {}
   };
 }
 function firstLineOf(r) {
@@ -56962,7 +57005,7 @@ async function binaryJudged(cwd, range, wanted, run2, notes) {
     }
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== "deleted") out.push({ ...e, ownCarry: true });
   }
-  return { candidates: out, changed: entries3.map((e) => e.path) };
+  return { candidates: out, changed: entries3 };
 }
 async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   const run2 = pg.run;
@@ -56978,7 +57021,8 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
   let encoded = /* @__PURE__ */ new Set();
   const unlisted = [];
   if (target.kind === "worktree") {
-    const wb = await worktreeBytes(cwd, judgedBinary.changed ?? [], wanted, run2, cap);
+    const changed = judgedBinary.changed ?? [];
+    const wb = await worktreeBytes(cwd, changed.map((e) => e.path), wanted, run2, cap);
     encoded = wb.encoded;
     if (judgedBinary.changed === null) {
       notes.push("the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions");
@@ -56991,8 +57035,13 @@ async function readSuppressionChanges(cwd, from, target, member, pg, cap) {
     asBytes = wb.read;
     const inListing = new Set(listed2.map((l) => l.path));
     const bytesOnly = new Set(wb.unlisted);
-    for (const path3 of asBytes) if (!inListing.has(path3) && !bytesOnly.has(path3)) listed2.push({ status: "modified", path: path3, unlisted: true });
-    for (const path3 of bytesOnly) unlisted.push({ status: "modified", path: path3, unlisted: true });
+    const moved2 = new Map(changed.flatMap((e) => e.oldPath !== void 0 ? [[e.path, e.oldPath]] : []));
+    const asRead = (path3) => {
+      const oldPath = moved2.get(path3);
+      return oldPath !== void 0 ? { status: "renamed", path: path3, oldPath, unlisted: true } : { status: "modified", path: path3, unlisted: true };
+    };
+    for (const path3 of asBytes) if (!inListing.has(path3) && !bytesOnly.has(path3)) listed2.push(asRead(path3));
+    for (const path3 of bytesOnly) unlisted.push(asRead(path3));
   }
   const files = [];
   const asUtf8 = [];
@@ -57141,7 +57190,7 @@ async function runSuppressionCheck(cwd, opts) {
   const decodedRead = detectSuppressions(read3.files);
   const others = [read3.asUtf8, read3.asUtf8Lines].flatMap((set3) => set3 === null ? [] : [detectSuppressions(set3)]);
   const pieces = inPieces(read3.files);
-  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf }));
+  if (pieces !== null) others.push(detectSuppressions(pieces.files, { lineOf: pieces.lineOf, ownFirst: pieces.ownFirst }));
   let findings = beyond([], decodedRead.findings);
   for (const o of others) findings = [...findings, ...beyond(findings, o.findings)];
   const counts = mergedCounts(decodedRead, others);
@@ -57181,7 +57230,7 @@ var init_gitChanges = __esm({
     IDENT_SPAN = /\$Id:([^$\n]*)\$/g;
     SMUDGED = /^ [0-9a-f]{40}(?:[0-9a-f]{24})? $/;
     flagsErrorLine = (error62, pass2) => `${error62}: a file git is told to assume unchanged or to skip was read as git shows it${pass2}`;
-    flagsUnreadNote = (n, cap, pass2) => `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass2}: clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree) to have them read`;
+    flagsUnreadNote = (n, cap, pass2) => `${n} more file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) past the first ${cap} were not read${pass2}: clear the flags to have them read (git config core.ignoreStat false where it is set \u2014 git flags every file again otherwise \u2014, then git update-index --no-assume-unchanged / --no-skip-worktree)`;
     UNREAD_NAMED = 3;
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
@@ -57679,6 +57728,7 @@ async function resolveScope(projectPath, scope, opts) {
   let history = null;
   let contentFiles;
   let notAsStaged = [];
+  let notCompared = [];
   let filtersNotRun = [];
   let changes = null;
   const meta3 = {};
@@ -57689,6 +57739,7 @@ async function resolveScope(projectPath, scope, opts) {
     files = change.files.filter(inPaths);
     contentFiles = change.contentFiles.filter(inPaths);
     notAsStaged = (change.notAsStaged ?? []).filter(inPaths);
+    notCompared = (change.notCompared ?? []).filter(inPaths);
     filtersNotRun = change.filtersNotRun ?? [];
     touched = new Set([...change.touched, ...change.files].filter(inPaths));
     history = change.history;
@@ -57705,6 +57756,7 @@ async function resolveScope(projectPath, scope, opts) {
   files = files.filter((p) => !ignored(p));
   contentFiles = contentFiles.filter((p) => !ignored(p));
   notAsStaged = notAsStaged.filter((p) => !ignored(p));
+  notCompared = notCompared.filter((p) => !ignored(p));
   const excludedByIgnore = before - files.length;
   const fileSet = new Set(files);
   const touchedSet = touched;
@@ -57719,7 +57771,8 @@ async function resolveScope(projectPath, scope, opts) {
     ...paths !== void 0 ? { paths: [...paths] } : {},
     ...meta3,
     files: files.length,
-    ...excludedByIgnore > 0 ? { files_excluded_by_guardianignore: excludedByIgnore } : {}
+    ...excludedByIgnore > 0 ? { files_excluded_by_guardianignore: excludedByIgnore } : {},
+    ...notCompared.length > 0 ? { staged_not_compared: notCompared.length } : {}
   };
   const content = createHash11("sha256");
   for (const rel2 of [.../* @__PURE__ */ new Set([...files, ...contentFiles])].sort()) {
@@ -57952,6 +58005,7 @@ async function resolveDiff(projectPath, diff) {
   const headSha = hasCommits ? await resolveCommit(projectPath, "HEAD") : null;
   let tracked;
   let notAsStaged = [];
+  const notCompared = [];
   let filtersNotRun = [];
   if (diff.staged === true) {
     tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
@@ -57960,12 +58014,19 @@ async function resolveDiff(projectPath, diff) {
     );
     const staged = new Set(tracked);
     let hidden;
+    let converted;
     try {
-      hidden = (await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY })).changed;
+      hidden = await hiddenTracked(projectPath, { inPass: (p) => staged.has(normaliseRelPath(p)), cap: Number.POSITIVE_INFINITY });
+      converted = await convertedOnTheWayIn(projectPath, hidden.changed);
     } catch (e) {
       throw new ScopeError(e instanceof Error ? e.message : String(e), "not_a_git_repo");
     }
-    for (const p of hidden) unstaged.add(normaliseRelPath(p));
+    const over = new Set(hidden.over);
+    for (const p of hidden.changed) {
+      if (converted.has(p)) continue;
+      if (over.has(p)) notCompared.push(normaliseRelPath(p));
+      else unstaged.add(normaliseRelPath(p));
+    }
     notAsStaged = tracked.filter((f) => unstaged.has(f)).sort();
   } else if (hasCommits) {
     let changed;
@@ -57999,6 +58060,7 @@ async function resolveDiff(projectPath, diff) {
     contentFiles: files,
     history: null,
     notAsStaged,
+    notCompared,
     filtersNotRun,
     changes: hasCommits && headSha !== null ? { base: headSha, target: diff.staged === true ? "index" : "worktree", untracked: includeUntracked } : null,
     meta: { diff: { staged: diff.staged === true, include_untracked: includeUntracked } }
@@ -58342,16 +58404,16 @@ var init_concurrencyLimiter = __esm({
           return;
         }
         await new Promise((resolve39, reject) => {
-          const take = () => {
+          const take2 = () => {
             signal?.removeEventListener("abort", leave);
             resolve39();
           };
           const leave = () => {
-            const at = this.waiting.indexOf(take);
+            const at = this.waiting.indexOf(take2);
             if (at >= 0) this.waiting.splice(at, 1);
             reject(cancelledWaiting());
           };
-          this.waiting.push(take);
+          this.waiting.push(take2);
           signal?.addEventListener("abort", leave, { once: true });
         });
       }
@@ -59418,6 +59480,12 @@ function scopeWarnings(scopeMeta) {
   }
   if (ignored > 0) {
     warnings.push(`${ignored} file(s) in the scope are excluded by ${GUARDIAN_IGNORE_FILE} and were not scanned.`);
+  }
+  const notCompared = typeof block["staged_not_compared"] === "number" ? block["staged_not_compared"] : 0;
+  if (notCompared > 0) {
+    warnings.push(
+      `${notCompared} staged file(s) git is told to assume unchanged or to skip (assume-unchanged, skip-worktree, core.ignoreStat) are over 25 MiB and were not compared with their staged copy: a change made to them since git add is not named in the staged-content gap.`
+    );
   }
   return warnings;
 }
@@ -78203,14 +78271,14 @@ function takePruneBatch(db, pending, maxScans, maxRows = PRUNE_BATCH_ROWS) {
     }
   }
   let total = 0;
-  let take = 0;
+  let take2 = 0;
   for (const id of head) {
     const n = rows2.get(id) ?? 0;
-    if (take > 0 && total + n > maxRows) break;
+    if (take2 > 0 && total + n > maxRows) break;
     total += n;
-    take += 1;
+    take2 += 1;
   }
-  return pending.splice(0, take);
+  return pending.splice(0, take2);
 }
 function resolveRetentionLimit(raw) {
   const value = raw?.trim() ?? "";
@@ -121402,7 +121470,7 @@ function pypiRegistry(name, ctx) {
   const fromEnv = envRegistry("pypi", ctx);
   if (fromEnv !== null) return fromEnv;
   const state = { first: null };
-  const take = (found2) => {
+  const take2 = (found2) => {
     state.first = state.first ?? found2;
     return found2.from === "user" ? { ...state.first, from: "user" } : null;
   };
@@ -121431,7 +121499,7 @@ function pypiRegistry(name, ctx) {
     const text3 = read2(path3, ctx);
     const url2 = text3 === void 0 ? void 0 : fromPipConf(text3);
     if (url2 !== void 0) {
-      const done = take({ kind: "registry", source: path3, url: url2, from: insideProject(path3, ctx) ? "project" : "user" });
+      const done = take2({ kind: "registry", source: path3, url: url2, from: insideProject(path3, ctx) ? "project" : "user" });
       if (done !== null) return done;
     }
   }
@@ -121443,7 +121511,7 @@ function pypiRegistry(name, ctx) {
     const text3 = read2(path3, ctx);
     const url2 = text3 === void 0 ? void 0 : anyIndex(uvTomlEntries(text3));
     if (url2 !== void 0) {
-      const done = take({ kind: "registry", source: path3, url: url2, from: "user" });
+      const done = take2({ kind: "registry", source: path3, url: url2, from: "user" });
       if (done !== null) return done;
     }
   }
@@ -121451,18 +121519,18 @@ function pypiRegistry(name, ctx) {
   if (from !== void 0) {
     const file2 = uvRunProjectFile(from, ctx);
     const url2 = file2 === void 0 ? void 0 : explainingIndex(file2.entries, ctx);
-    if (file2 !== void 0 && url2 !== void 0) take({ kind: "registry", source: file2.source, url: url2, from: "project" });
+    if (file2 !== void 0 && url2 !== void 0) take2({ kind: "registry", source: file2.source, url: url2, from: "project" });
   }
   for (const dir of from === void 0 ? ancestors2(ctx) : []) {
     const uvToml = join114(dir, "uv.toml");
     const uvText = read2(uvToml, ctx);
     const uvUrl = uvText === void 0 ? void 0 : explainingIndex(uvTomlEntries(uvText), ctx);
-    if (uvUrl !== void 0) take({ kind: "registry", source: uvToml, url: uvUrl, from: "project" });
+    if (uvUrl !== void 0) take2({ kind: "registry", source: uvToml, url: uvUrl, from: "project" });
     const pyproject = join114(dir, "pyproject.toml");
     const text3 = read2(pyproject, ctx);
     if (text3 === void 0) continue;
     const url2 = explainingIndex(pyprojectEntries(text3), ctx);
-    if (url2 !== void 0) take({ kind: "registry", source: pyproject, url: url2, from: "project" });
+    if (url2 !== void 0) take2({ kind: "registry", source: pyproject, url: url2, from: "project" });
     break;
   }
   if (state.first !== null) return state.first;
@@ -124981,8 +125049,15 @@ async function testIntegrityStep(projectPath, ref) {
     label: ref.ref
   });
   if (result === null) return null;
+  const notes = result.notes ?? [];
   return {
-    step: { tool: TEST_INTEGRITY_STEP, ran: true, tools_run: [result.toolRun], missing_tools: result.missing },
+    step: {
+      tool: TEST_INTEGRITY_STEP,
+      ran: true,
+      tools_run: [result.toolRun],
+      missing_tools: result.missing,
+      ...notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}
+    },
     findings: result.findings
   };
 }
@@ -131444,7 +131519,7 @@ function archiveExtraction(name, words, at) {
   if (name !== "tar" && name !== "bsdtar" && name !== "gtar") return void 0;
   let extract = false;
   const pending = [];
-  const take = (letter, value) => {
+  const take2 = (letter, value) => {
     if (letter === "f") out.archive = value;
     else out.dir = value;
   };
@@ -131456,14 +131531,14 @@ function archiveExtraction(name, words, at) {
     }
     const long = /^--(directory|file)(?:=(.*))?$/.exec(a);
     if (long !== null) {
-      take(long[1] === "file" ? "f" : "C", long[2] ?? args[i += 1]);
+      take2(long[1] === "file" ? "f" : "C", long[2] ?? args[i += 1]);
       continue;
     }
     if (a.startsWith("--")) continue;
     const option = a.startsWith("-") && a !== "-";
     if (!option && i > 0) {
       const letter = pending.shift();
-      if (letter !== void 0) take(letter, a);
+      if (letter !== void 0) take2(letter, a);
       continue;
     }
     const cluster = option ? a.slice(1) : a;
@@ -131473,7 +131548,7 @@ function archiveExtraction(name, words, at) {
       if (letter !== "f" && letter !== "C") continue;
       const rest = cluster.slice(c + 1);
       if (option && rest !== "") {
-        take(letter, rest);
+        take2(letter, rest);
         break;
       }
       pending.push(letter);

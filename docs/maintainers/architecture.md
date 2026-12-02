@@ -206,7 +206,11 @@ reading reading a subset of its files. A fourth reading, `suppressions.ts#inPiec
 line end git does not split on (a lone CR, U+2028, U+2029, NEL — `detect.ts#LINE_ENDS_BESIDES_LF`, the one set both
 passes split on): each piece a line of its own, its findings and directive keys mapped to git's lines before they are
 built; a line git's diff and the text disagree on is read whole; a directive met twice keeps its loudest judgement,
-and `beyond` keeps each key of a second reading once (two pieces of one git line). Separate, never folded into the
+and `beyond` keeps each key of a second reading once (two pieces of one git line). A file's removed pieces carry its
+own added pieces first where the split makes the carry (a key its pieces hold more often than its unsplit lines:
+`inPieces`' `ownFirst`, spent before the change-wide pool); a carry the unsplit line already makes stays change-wide in
+path order, as the line reading spends it, so the two readings attribute it alike (spent in path order, a new directive
+in an earlier file took a kept one's piece and the merge reported both). Separate, never folded into the
 first reading's loop: there a removed piece would carry a directive the first reading reports. For a pair with a UTF-16 side git does not convert,
 git's lines are that side's bytes: the decoded texts' `lineChanges` replace them (removed lines at line 1, own-only in
 the suppressions pass, which reads a candidate's texts early only when git's diff shows line 1 changed with a U+FFFD —
@@ -221,8 +225,13 @@ untracked file is read from disk like any. An index flag (`assume-unchanged`, `s
 (no temporary index, no `read-tree`, no filter, no write: none of the four findings that reverted 3.19.0's design can
 happen) — gives the flagged regular files a pass reads whose bytes are not the index's blob (`gitBlob.ts#storedAs`),
 at most 500 read a pass, past which both passes say how many in a note, never a gap (`core.ignoreStat` flags every
-file); `worktreeBytes` asks their attributes in its `check-attr` batch and reads one git converts (`filter`,
-`working-tree-encoding`: never its blob) as git shows it, and the staged scope's `notAsStaged` reads the staged ones.
+file); `worktreeBytes` asks their attributes in `check-attr` batches of their own, after the changed files' (a failure there is
+the flags step's own gap or note, and cuts no other reading short), and reads one git converts (`filter`,
+`working-tree-encoding`: never its blob) as git shows it; the staged scope's `notAsStaged` reads the staged ones, drops
+the converted ones the same way (`runners/git.ts#convertedOnTheWayIn`) and counts one over the 25 MiB read bound in a
+warning (`meta.scope.staged_not_compared`), never in its gap. A rename the `--numstat` listing holds keeps its old path
+wherever the suppressions pass reads it as its bytes (the flagged, `ident` and `filter` readers): its base is read there.
+The weakened-tests step's note past the bound is also the CI step's `notes` (`coverage_notes`), as the suppressions step's.
 The secrets pass's working-tree listing reads a flagged file as git shows it, as an ignored one: git's everyday
 commands commit no such edit, and read there a developer's `--skip-worktree` local key would be a high on every scan
 (`runners/git.ts#trackedChangedFromHead`, which adds only the files a filter dev-guardian does not run maps, compared
