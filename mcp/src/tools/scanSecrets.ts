@@ -125,7 +125,7 @@ const scanSecrets = makeScanTool({
       // validation as a caller's log_opts before gitleaks hands it to git.
       const history =
         h === null ? null : 'base' in h ? h : { logOpts: (await resolveLogOpts(ctx.projectPath, h.logOpts)) ?? h.logOpts };
-      // `scopeFiles`: the files a range or `--since` touched, read from the working tree when git stores them re-encoded (SX).
+      // `scopeFiles`: the files a range or `--since` touched, read from the working tree when under a working-tree-encoding (SX).
       scope = { kind: 'scoped', history, files: ctx.scope.contentFiles, filtersNotRun: ctx.scope.filtersNotRun, scopeFiles: ctx.scope.files };
     }
     // A log_opts that narrows the history (anything but `--all`, which is the

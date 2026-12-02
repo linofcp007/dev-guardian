@@ -167,17 +167,18 @@ span: not even listed) is found by `ls-files -s ':(attr:ident)'`, git's own look
 500 read a run and a note past it — their own bound, never one of the pass's 500 changed files (an imported
 history's spans filled it: a false gap). Bytes that are the stored blob up to a checkout's own changes (git's smudge
 of `$Id$`, CRLF line ends) are no edit (`storedAs`, the blob id hashed in JS — `platform/gitBlob.ts`, git's blob id
-and the CRLF rule defined once, the secrets listing below uses them too: `hash-object --no-filters` cannot see
-through the checkout). `LOSSY_ATTRIBUTES` is its own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks
-whether a file is what git stores, where any conversion counts): `working-tree-encoding` is not in it — its bytes read
-whatever they are only add misreads (a Latin-1 file's non-ASCII lines). The same `check-attr` asks for it, and such a
-file is read as its bytes by a rule of its own (3.20.0): only when they are well-formed UTF-8 with no NUL
-(`gitBlob.ts#readsAsUtf8`), which a UTF-16 or EBCDIC declaration makes git store and diff as another text while a
-checkout writes the bytes back (a `.only` read by no pass). In the suppressions pass such a file's bytes add lines
-only, never a line only they remove to `removedOwn` (a stateful label — ISO-2022-JP's redundant escape, UTF-7's
-`+ACo-` — makes git's line a directive its bytes are not: that removal carried a real added directive); one over 2 MiB
-is a gap in test integrity, a note in suppressions. On the index and commit targets such a file is read as stored (the
-stated limit). Both passes decode a
+and the CRLF rule defined once: `hash-object --no-filters` cannot see through the checkout). `LOSSY_ATTRIBUTES` is its
+own rule, not `ci/changedSince.ts#CONTENT_ATTRIBUTES` (which asks whether a file is what git stores, where any
+conversion counts): `working-tree-encoding` is not in it. The same `check-attr` asks for it, and such a file is read as
+its bytes by a rule of its own (3.20.0), whatever they are — what git stores and diffs of it can be another text than
+what a checkout writes back (a `.only` read by no pass); fix round 1 took out a byte filter (well-formed UTF-8, no
+NUL) whose namesakes — a stray byte, a Windows-1252 comment, a NUL pair — hid it again. Its bytes' lines are merged by
+count into git's, never into the assertion count (louder only: a Latin-1 file's non-ASCII line reads as added), and
+each pass's first reading keeps a finding once (`beyond([], …)`: both texts of one such line can hold the marker). In
+the suppressions pass such a file's bytes add lines only, never a line only they remove to `removedOwn` (a stateful
+label — ISO-2022-JP's redundant escape, UTF-7's `+ACo-` — makes git's line a directive its bytes are not: that removal
+carried a real added directive); one over 2 MiB is a note in both passes (fix round 1, as their other 2 MiB bound).
+On the index and commit targets such a file is read as stored (the stated limit). Both passes decode a
 text by its UTF-16 byte-order mark only (`gitChanges.ts#decoded`), blobs read as bytes
 (`gitChanges.ts#GitBytesRunner`: decoded as UTF-8 first, a UTF-16 blob loses its mark) and bounded in 3.18's unit (a
 blob's UTF-8 decoding in code units, the disk in bytes; a file over it named in the reason). Never
@@ -227,9 +228,12 @@ commands commit no such edit, and read there a developer's `--skip-worktree` loc
 (`runners/git.ts#trackedChangedFromHead`, which adds only the files a filter dev-guardian does not run maps, compared
 with HEAD by their bytes; a driver is not run, decided per driver in git's order, when it has neither a `process` of
 the user's own nor, with no `process` set anywhere, a `clean` of the user's own:
-`platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that reads the working tree also reads the files
-git stores re-encoded, `runners/git.ts#encodedUnlikeHead` through the one helper `gitleaksScan.ts#reencodedBeyond`,
-3.20.0). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
+`platform/gitSafety.ts#GitSafety.filtersNotRun`; every secrets pass that reads the working tree also reads the
+tracked files under a `working-tree-encoding`, whatever their bytes, `runners/git.ts#encodedTracked` through the one
+helper `gitleaksScan.ts#encodedBeyond` — at most 2,000 a pass, past which and past the copy's size bounds a note —,
+a finding the history pass also reports there (the same rule, file and value, read by the gate's own reader
+`ci/secretValues.ts`) left to
+it by `gitleaksScan.ts#withoutHistoryRepeats`, 3.20.0). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
 takes a read of every tracked file a pass (measured in the 3.20 round: 1.7–8 s on a 10k-file Windows tree), so it
 stays a stated limit.
 

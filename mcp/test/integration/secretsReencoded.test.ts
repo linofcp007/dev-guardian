@@ -1,23 +1,24 @@
 /**
- * SX (3.20.0): the files git stores re-encoded, on real git with gitleaks faked at `runProcess` — which files the
- * working-tree copy holds in each pass that reads the project's working tree, the pass's reason, and the git calls
- * (the property is a count). The real-gitleaks rows (the key found, or not) are `e2e/secretHistoryView.test.ts`.
+ * SX (3.20.0): the tracked files under a `working-tree-encoding` attribute, on real git with gitleaks faked at
+ * `runProcess` — which files the working-tree copy holds in each pass that reads the project's working tree, the pass's
+ * reason, its bounds, the git calls (the property is a count), and the working-tree items a history pass also reports
+ * (the dedupe, on the real value reader `ci/secretValues.ts`). The real-gitleaks rows (the key found, or not, and once)
+ * are `e2e/secretHistoryView.test.ts`.
  *
- * A `working-tree-encoding` over bytes that are UTF-8 (git's own documented `*.ps1 … UTF-16LE` line and a new `.ps1`
- * saved as UTF-8, or a change that declares the attribute) makes git store the file as another text (CJK), which the
- * history pass reads, while a checkout writes the UTF-8 bytes back. `runners/git.ts#encodedUnlikeHead` lists such
- * files; `runners/gitleaksScan.ts#reencodedBeyond` joins them to each pass: all of them for the project, those the
- * range changes for a review whose head is checked out, those of the scope's files for a scoped scan.
+ * git converts such a file on its way in, and what it stores — what the history pass reads — can be another text than
+ * the one a checkout writes back. `runners/git.ts#encodedTracked` lists them (whatever their bytes: fix round 1 of
+ * 3.20.0 took the byte filter and the blob compare out); `runners/gitleaksScan.ts#encodedBeyond` joins them to each
+ * pass: all of them for the project, those the range changes for a review whose head is checked out, those of the
+ * scope's files for a scoped scan — at most 2,000 a pass, none over the copy's size bounds, past either a note.
  *
  * Every repository is isolated: `GIT_CONFIG_GLOBAL` an empty file of the row's own, `GIT_CONFIG_NOSYSTEM=1`, `HOME` /
  * `USERPROFILE` in the row's temp directory, every inherited `GIT_*` unset.
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
 vi.setConfig({ testTimeout: 180_000 });
 
 vi.mock('../../src/runners/processRunner.js', () => ({ runProcess: vi.fn() }));
@@ -29,7 +30,7 @@ vi.mock('../../src/tools/scanHelpers.js', async () => {
 import type { PluginContext } from '../../src/context.js';
 import { forgetGitConfigReads, spawnGitPlain, useGitSpawner, type GitSpawner } from '../../src/platform/gitSafety.js';
 import { resolveProjectPath } from '../../src/platform/projectPath.js';
-import { encodedUnlikeHead } from '../../src/runners/git.js';
+import { encodedTracked } from '../../src/runners/git.js';
 import { runGitleaksScan, type GitleaksScanResult, type SecretScanScope } from '../../src/runners/gitleaksScan.js';
 import { runProcess, type ProcessRunOptions, type ProcessRunResult } from '../../src/runners/processRunner.js';
 import { GuardianDatabase as Database } from '../../src/storage/db.js';
@@ -58,17 +59,24 @@ function listRel(root: string, rel = ''): string[] {
   return out.sort();
 }
 
-/** gitleaks, faked: an empty report, the copy's files recorded, one commit "scanned". */
+/** What the fake gitleaks reports: the commits' pass, the working-tree pass (the merges' pass reports none). */
+let reports: { history: unknown[]; working: unknown[] } = { history: [], working: [] };
+
+/** gitleaks, faked: `reports`' items (none by default), the copy's files recorded, one commit "scanned". */
 async function fakeGitleaks(opts: ProcessRunOptions): Promise<ProcessRunResult> {
   const a = opts.args ?? [];
   const report = a.find((x) => x.startsWith('--report-path='));
-  if (report !== undefined) writeFileSync(report.slice('--report-path='.length), '[]');
-  if (opts.command === 'gitleaks' && a.includes('--no-git') && opts.cwd !== undefined) saw.push(listRel(opts.cwd));
+  const working = a.includes('--no-git');
+  const merges = a.some((x) => x.startsWith('--log-opts=') && x.includes('--merges'));
+  const items = working ? reports.working : merges ? [] : reports.history;
+  if (report !== undefined) writeFileSync(report.slice('--report-path='.length), JSON.stringify(items));
+  if (opts.command === 'gitleaks' && working && opts.cwd !== undefined) saw.push(listRel(opts.cwd));
   return { outcome: 'completed', exitCode: 0, stdout: '', stderr: 'INF 1 commits scanned.', truncated: false };
 }
 
 beforeEach(() => {
   saw = [];
+  reports = { history: [], working: [] };
   vi.mocked(scannerAvailable).mockReset();
   vi.mocked(scannerAvailable).mockImplementation(async (name: string) => (name === 'gitleaks' ? '/fake/bin/gitleaks' : null));
   vi.mocked(runProcess).mockReset();
@@ -169,12 +177,25 @@ async function recordGit<T>(fn: () => Promise<T>): Promise<{ value: T; calls: st
   }
 }
 
-/** The one listing of the files git stores re-encoded, by its pathspec. */
+/** The one listing of the tracked files under a working-tree-encoding, by its pathspec. */
 const encodingListings = (calls: readonly string[][]): number => calls.filter((c) => c.includes(':(exclude,attr:working-tree-encoding)')).length;
 
-async function scan(root: string, scope: SecretScanScope, limits?: { maxFileBytes?: number }): Promise<GitleaksScanResult> {
+async function scan(
+  root: string,
+  scope: SecretScanScope,
+  limits?: { maxFileBytes?: number; maxTotalBytes?: number; maxEncodedReads?: number },
+  captureSecrets?: (rule: string) => boolean,
+): Promise<GitleaksScanResult> {
   const reportDir = makeTempDir('secrets-reencoded-report-');
-  return runGitleaksScan({ projectPath: root, reportDir, scope, env: process.env, signal: new AbortController().signal, ...(limits !== undefined ? { limits } : {}) });
+  return runGitleaksScan({
+    projectPath: root,
+    reportDir,
+    scope,
+    env: process.env,
+    signal: new AbortController().signal,
+    ...(limits !== undefined ? { limits } : {}),
+    ...(captureSecrets !== undefined ? { captureSecrets } : {}),
+  });
 }
 
 const workingTree = (r: GitleaksScanResult): { status: string; reason: string } | undefined => {
@@ -197,12 +218,13 @@ async function scanSecrets(root: string, input: Record<string, unknown>): Promis
   return r as unknown as { tools_run: Array<{ name: string; status: string; reason?: string }> };
 }
 
+/** The working-tree pass's clause naming the tracked files under a working-tree-encoding it read. */
 const NOTE = (files: string): string =>
-  `file(s) git stores re-encoded (a working-tree-encoding over UTF-8 bytes: ${files}): read from the working tree as a checkout writes them; ` +
-  'a secret their history held and HEAD no longer holds is read by no pass';
+  `tracked file(s) under a working-tree-encoding attribute (${files}): also read from the working tree, as a checkout writes them; ` +
+  'a secret one held in a commit and no longer holds may be read by no pass';
 
-describe('encodedUnlikeHead (3.20.0): the tracked files git stores re-encoded from UTF-8 bytes', () => {
-  it('L1 lists a UTF-8 file under UTF-16LE, and none of the files whose stored text is their real one', async () => {
+describe('encodedTracked (3.20.0): the tracked files under a working-tree-encoding attribute', () => {
+  it('L1 lists every index entry the attribute is set on, whatever its bytes or its blob; none it is not set on — one git call', async () => {
     const root = newRepo('reencoded-listing-');
     const attributes = [DOC.trim(), '*.cfg text working-tree-encoding=ISO-8859-1', 'same.txt working-tree-encoding=UTF-8', 'unset.env -working-tree-encoding'];
     put(root, '.gitattributes', `${attributes.join('\n')}\n`);
@@ -219,42 +241,21 @@ describe('encodedUnlikeHead (3.20.0): the tracked files git stores re-encoded fr
     commit(root, 'base');
     // Set with no value (git refuses to add such a file: declared after the commit) converts nothing.
     put(root, '.gitattributes', `${[...attributes, 'novalue.env working-tree-encoding'].join('\n')}\n`);
+    // Still in the index, gone from disk: listed (the copy finds nothing to read).
     rmSync(join(root, 'gone.ps1'));
-    // A checkout's CRLF line ends (core.autocrlf=true, Git for Windows' default): bytes the blob is, up to CRLF.
+    // A checkout's CRLF line ends: listed all the same (no blob compare).
     put(root, 'app.cfg', '# app\r\nname = value\r\n');
-    // Edited on disk, uncommitted, with no conversion: the uncommitted listing's, never this one's.
     for (const p of ['plain.txt', 'unset.env', 'novalue.env']) put(root, p, `${p} edited\n`);
-    const { value, calls } = await recordGit(() => encodedUnlikeHead(root, 25 * 1024 * 1024));
-    expect(value.sort()).toEqual(['deploy.ps1', 'sub/deep.ps1']);
-    // One git call, whatever is declared: the ids are compared in Node.
+    const { value, calls } = await recordGit(() => encodedTracked(root));
+    expect(value.sort()).toEqual(['app.cfg', 'deploy.ps1', 'genuine.ps1', 'gone.ps1', 'latin.cfg', 'same.txt', 'sub/deep.ps1']);
     expect(calls.map((c) => c[0])).toEqual(['ls-files']);
   });
 
-  it('L2 a file over the bound is listed unread (the copy names it); one git cannot list throws', async () => {
-    const root = newRepo('reencoded-bound-');
-    put(root, '.gitattributes', DOC);
-    put(root, 'genuine.ps1', genuine('Write-Host "genuine, longer than the bound"\n'));
-    put(root, 'small.ps1', even('# s\n'));
-    commit(root, 'base');
-    // genuine.ps1 is over 16 bytes: it cannot be told from a re-encoded one unread. small.ps1 is re-encoded.
-    expect(await encodedUnlikeHead(root, 16)).toEqual(['genuine.ps1', 'small.ps1']);
-    await expect(encodedUnlikeHead(makeTempDir('reencoded-norepo-'), 16)).rejects.toThrow(/git failed listing re-encoded files/);
+  it('L2 git that cannot give the listing throws (a failed pass, never a shorter list)', async () => {
+    await expect(encodedTracked(makeTempDir('reencoded-norepo-'))).rejects.toThrow(/git failed listing the files under a working-tree-encoding/);
   });
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('L3 a file it cannot read is listed unread (the copy names it)', async () => {
-    const root = newRepo('reencoded-unreadable-');
-    put(root, '.gitattributes', DOC);
-    put(root, 'genuine.ps1', genuine('Write-Host "genuine"\n'));
-    commit(root, 'base');
-    chmodSync(join(root, 'genuine.ps1'), 0o000);
-    try {
-      expect(await encodedUnlikeHead(root, 1024)).toEqual(['genuine.ps1']);
-    } finally {
-      chmodSync(join(root, 'genuine.ps1'), 0o644);
-    }
-  });
-
-  it.skipIf(!CAN_SYMLINK)('L4 a link is never read through', async () => {
+  it.skipIf(!CAN_SYMLINK)('L4 a link is not listed (git converts no link)', async () => {
     const root = newRepo('reencoded-link-');
     g(root, 'config', 'core.symlinks', 'true');
     put(root, '.gitattributes', DOC);
@@ -262,27 +263,29 @@ describe('encodedUnlikeHead (3.20.0): the tracked files git stores re-encoded fr
     symlinkSync('target.txt', join(root, 'link.ps1'));
     commit(root, 'base');
     expect(g(root, 'ls-files', '-s', 'link.ps1')).toMatch(/^120000 /);
-    expect(await encodedUnlikeHead(root, 1024)).toEqual([]);
+    expect(await encodedTracked(root)).toEqual([]);
   });
 });
 
 describe('SX: which files each pass that reads the working tree copies', () => {
-  it('P1 the project: every file git stores re-encoded, counted apart, named with the stated limit — one listing, no per-file call', async () => {
+  it('P1 the project: every tracked file under the attribute, counted apart, named with the stated limit — one listing, no per-file call', async () => {
     const { root } = reencodedRepo('reencoded-project-');
     const { value: r, calls } = await recordGit(() => scan(root, { kind: 'project' }));
-    expect(saw).toEqual([['deploy.ps1', 'old.ps1']]);
-    expect(workingTree(r)).toEqual({ status: 'ok', reason: `working tree: 2 file(s) git stores re-encoded scanned; 2 ${NOTE('deploy.ps1, old.ps1')}` });
+    expect(saw).toEqual([['deploy.ps1', 'genuine.ps1', 'old.ps1']]);
+    expect(workingTree(r)).toEqual({ status: 'ok', reason: `working tree: 3 file(s) under a working-tree-encoding scanned; 3 ${NOTE('deploy.ps1, genuine.ps1, old.ps1')}` });
     expect(encodingListings(calls)).toBe(1);
+    // No git call per declared file: the listing, then the project's own calls (none names a declared file).
+    expect(calls.filter((c) => c.some((a) => /(?:deploy|genuine|old)\.ps1/.test(a)))).toEqual([]);
   });
 
-  it('P2 a review whose head is checked out: those the range changes only; the range diff asked only when one is listed', async () => {
+  it('P2 a review whose head is checked out: those the range changes only; the range diff asked only when one is beyond', async () => {
     const { root, base, head } = reencodedRepo('reencoded-range-');
     const range = `${base}...${head}`;
     const listed = await recordGit(() => scan(root, { kind: 'range', base, head, workingTree: true }));
     expect(saw).toEqual([['deploy.ps1']]);
-    expect(workingTree(listed.value)?.reason).toBe(`working tree: 1 file(s) git stores re-encoded scanned; 1 ${NOTE('deploy.ps1')}`);
+    expect(workingTree(listed.value)?.reason).toBe(`working tree: 1 file(s) under a working-tree-encoding scanned; 1 ${NOTE('deploy.ps1')}`);
     expect(encodingListings(listed.calls)).toBe(1);
-    // The range's diff twice: the submodule gap's, and SX's (something was listed).
+    // The range's diff twice: the submodule gap's, and SX's (something was beyond).
     expect(listed.calls.filter((c) => c.includes(range))).toHaveLength(2);
     // Nothing declared: the one listing, and no second range diff.
     const plain = newRepo('reencoded-range-plain-');
@@ -303,12 +306,12 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     expect(workingTree(r)).toBeUndefined();
   });
 
-  it('P4 scope.diff.base and scope.since (a commit): the scope\'s re-encoded files, through scan_secrets', async () => {
+  it("P4 scope.diff.base and scope.since (a commit): the scope's files under the attribute, through scan_secrets", async () => {
     const { root, base } = reencodedRepo('reencoded-scoped-');
     const unpushed = await recordGit(() => scanSecrets(root, { scope: { diff: { base } } }));
     expect(saw).toEqual([['deploy.ps1']]);
     expect(unpushed.value.tools_run.find((t) => t.name === 'gitleaks-working-tree')?.reason).toBe(
-      `scope: 1 file(s) git stores re-encoded scanned, read from the working tree; 1 ${NOTE('deploy.ps1')}`,
+      `scope: 1 file(s) under a working-tree-encoding scanned, read from the working tree; 1 ${NOTE('deploy.ps1')}`,
     );
     expect(encodingListings(unpushed.calls)).toBe(1);
     saw = [];
@@ -316,36 +319,50 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     expect(saw).toEqual([['deploy.ps1']]);
   });
 
-  it('P5 a scope with no history pass (paths, staged, every uncommitted change) reads its files from the working tree already: no listing', async () => {
+  it('P5 a scope with no history pass (paths, staged, every uncommitted change) reads its own files only — one listing, for where a finding is', async () => {
     const { root } = reencodedRepo('reencoded-nohistory-');
     const paths = await recordGit(() => scanSecrets(root, { scope: { paths: ['deploy.ps1'] } }));
     expect(saw).toEqual([['deploy.ps1']]);
-    expect(encodingListings(paths.calls)).toBe(0);
+    expect(encodingListings(paths.calls)).toBe(1);
     put(root, 'deploy.ps1', even('# deploy script, edited\nWrite-Host "deploy"\n'));
     g(root, 'add', 'deploy.ps1');
     saw = [];
     const staged = await recordGit(() => scanSecrets(root, { scope: { diff: { staged: true } } }));
     expect(saw).toEqual([['deploy.ps1']]);
-    expect(encodingListings(staged.calls)).toBe(0);
+    expect(encodingListings(staged.calls)).toBe(1);
     saw = [];
     const uncommitted = await recordGit(() => scanSecrets(root, { scope: { diff: {} } }));
     expect(saw).toEqual([['deploy.ps1']]);
-    expect(encodingListings(uncommitted.calls)).toBe(0);
+    expect(encodingListings(uncommitted.calls)).toBe(1);
   });
 
-  it('P6 a re-encoded file also edited is the uncommitted listing\'s: copied and counted once, the other one named', async () => {
+  it("P6 a declared file also edited is the uncommitted listing's: copied and counted once, the others named", async () => {
     const { root } = reencodedRepo('reencoded-edited-');
     put(root, 'deploy.ps1', even('# deploy script, edited\nWrite-Host "deploy"\n'));
     const r = await scan(root, { kind: 'project' });
-    expect(saw).toEqual([['deploy.ps1', 'old.ps1']]);
-    expect(workingTree(r)?.reason).toBe(`working tree: 1 uncommitted or untracked file(s) and 1 file(s) git stores re-encoded scanned; 1 ${NOTE('old.ps1')}`);
+    expect(saw).toEqual([['deploy.ps1', 'genuine.ps1', 'old.ps1']]);
+    expect(workingTree(r)?.reason).toBe(`working tree: 1 uncommitted or untracked file(s) and 2 file(s) under a working-tree-encoding scanned; 2 ${NOTE('genuine.ps1, old.ps1')}`);
   });
 
-  it('P7 over the copy\'s bound: listed unread, the copy names the gap', async () => {
+  it("P7 over the copy's size bound: a declared file is a note, never a gap (an uncommitted one stays a gap)", async () => {
     const { root } = reencodedRepo('reencoded-over-');
+    // Every declared file over the bound: nothing to scan, skipped with the note — not failed, not missing.
     const r = await scan(root, { kind: 'project' }, { maxFileBytes: 16 });
     expect(saw).toEqual([]);
-    expect(workingTree(r)).toEqual({ status: 'failed', reason: `working tree: no file to scan; 3 file(s) not scanned: over 0 MB each; 3 ${NOTE('deploy.ps1, genuine.ps1, old.ps1')}` });
+    expect(workingTree(r)).toEqual({
+      status: 'skipped',
+      reason: 'working tree: no file to scan; 3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over 0 MB each',
+    });
+    expect(r.missing_tools).toEqual([]);
+    // An untracked file over it beside them: its gap, as before; the declared ones still a note.
+    put(root, 'new.txt', 'an untracked file longer than the bound\n');
+    const both = await scan(root, { kind: 'project' }, { maxFileBytes: 16 });
+    expect(workingTree(both)).toEqual({
+      status: 'failed',
+      reason:
+        'working tree: no file to scan; 1 file(s) not scanned: over 0 MB each; ' +
+        '3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over 0 MB each',
+    });
   });
 
   it('P8 a repository with no commits: no history to read a stored text, no listing', async () => {
@@ -365,5 +382,170 @@ describe('SX: which files each pass that reads the working tree copies', () => {
     const { value: r, calls } = await recordGit(() => scan(root, { kind: 'project' }));
     expect(encodingListings(calls)).toBe(1);
     expect(workingTree(r)?.reason).toBe('no uncommitted or untracked files');
+  });
+
+  it('P10 the bound: at most maxEncodedReads read, past it a note — never a gap', async () => {
+    const { root } = reencodedRepo('reencoded-cap-');
+    const r = await scan(root, { kind: 'project' }, { maxEncodedReads: 2 });
+    expect(saw).toEqual([['deploy.ps1', 'genuine.ps1']]);
+    expect(workingTree(r)).toEqual({
+      status: 'ok',
+      reason:
+        `working tree: 2 file(s) under a working-tree-encoding scanned; 2 ${NOTE('deploy.ps1, genuine.ps1')}; ` +
+        '1 more tracked file(s) under a working-tree-encoding attribute past the first 2 were not read from the working tree',
+    });
+    expect(r.missing_tools).toEqual([]);
+  });
+
+  // A COUNT (lesson 6): the reads a pass makes, at the shipped bound — 2,000 copied of 2,001 declared, one in the note.
+  it('P11 the shipped bound, counted: 2,000 of 2,001 declared files read, the 2,001st named in the note', async () => {
+    const root = newRepo('reencoded-count-');
+    put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
+    for (let i = 0; i < 2001; i += 1) put(root, `c/${String(i).padStart(4, '0')}.cfg`, `n = ${String(i)}\n`);
+    commit(root, 'base');
+    const r = await scan(root, { kind: 'project' });
+    expect(saw).toHaveLength(1);
+    expect(saw[0]).toHaveLength(2000);
+    expect(saw[0]?.at(-1)).toBe('c/1999.cfg');
+    expect(workingTree(r)?.reason).toBe(
+      `working tree: 2000 file(s) under a working-tree-encoding scanned; 2000 ${NOTE('c/0000.cfg, c/0001.cfg, c/0002.cfg and 1997 more')}; ` +
+        '1 more tracked file(s) under a working-tree-encoding attribute past the first 2000 were not read from the working tree',
+    );
+  });
+
+  it("P12 a declared file the copy never reads (the root .guardian/'s output) is not counted against the bound", async () => {
+    const root = newRepo('reencoded-excluded-');
+    put(root, '.gitattributes', DOC);
+    put(root, '.guardian/reports/a.ps1', even('# generated\n'));
+    put(root, 'z.ps1', even('# z\n'));
+    commit(root, 'base');
+    const r = await scan(root, { kind: 'project' }, { maxEncodedReads: 1 });
+    expect(saw).toEqual([['z.ps1']]);
+    expect(workingTree(r)?.reason).toBe(`working tree: 1 file(s) under a working-tree-encoding scanned; 1 ${NOTE('z.ps1')}`);
+  });
+
+  it('P13 a scope that can read no file at all asks git for no listing', async () => {
+    const { root, base, head } = reencodedRepo('reencoded-empty-scope-');
+    const { value: r, calls } = await recordGit(() => scan(root, { kind: 'scoped', history: { base, head }, files: [], scopeFiles: [] }));
+    expect(encodingListings(calls)).toBe(0);
+    expect(workingTree(r)).toBeUndefined();
+  });
+
+  it("P14 past the copy's total: a declared file is a note, the uncommitted file before it still read", async () => {
+    const { root } = reencodedRepo('reencoded-total-');
+    put(root, 'new.txt', 'untracked\n');
+    const r = await scan(root, { kind: 'project' }, { maxTotalBytes: 12 });
+    expect(saw).toEqual([['new.txt']]);
+    expect(workingTree(r)).toEqual({
+      status: 'ok',
+      reason:
+        'working tree: 1 uncommitted or untracked file(s) scanned; ' +
+        '3 tracked file(s) under a working-tree-encoding attribute not read from the working tree: over the 12-byte total',
+    });
+    expect(r.missing_tools).toEqual([]);
+  });
+
+  it('P15 (R1-ENC-09) more than three read: the first three named, and how many more', async () => {
+    const root = newRepo('reencoded-more-');
+    put(root, '.gitattributes', DOC);
+    for (const n of ['a', 'b', 'c', 'd', 'e']) put(root, `${n}.ps1`, even(`# ${n}\n`));
+    commit(root, 'base');
+    const r = await scan(root, { kind: 'project' });
+    expect(workingTree(r)?.reason).toBe(`working tree: 5 file(s) under a working-tree-encoding scanned; 5 ${NOTE('a.ps1, b.ps1, c.ps1 and 2 more')}`);
+  });
+});
+
+// R1-ENC-03: a working-tree finding of a declared file that a history pass of the same scan also reports — the same
+// rule, file and secret, read back by `ci/secretValues.ts` (here its whole-line form: the fake's items carry no column)
+// — is the history's, once. The fake reports `reports`' items; the values are the real files' and blobs' lines.
+describe("SX: a declared file's working-tree finding the history also reports", () => {
+  const RULE = 'generic-api-key';
+  /** The two lines' values (fixtures: no provider's shape). */
+  const FIRST = ['first', 'fixture', 'value'].join('-');
+  const SECOND = ['second', 'fixture', 'value'].join('-');
+  /** A committed declared file holding two lines a rule matches; the history reports the first at its commit. */
+  function twoKeys(prefix: string): { root: string; commit: string } {
+    const root = newRepo(prefix);
+    put(root, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
+    put(root, 'app.cfg', `# app\ntoken = ${FIRST}\ntoken = ${SECOND}\n`);
+    return { root, commit: commit(root, 'base') };
+  }
+  const item = (file: string, line: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    RuleID: RULE,
+    Description: 'fixture',
+    File: file,
+    StartLine: line,
+    EndLine: line,
+    ...extra,
+  });
+  const parsed = (r: GitleaksScanResult): Array<[string | undefined, number | undefined, boolean]> =>
+    r.parser_inputs
+      .flatMap((p) => p.parser.parse(p.input, {}).findings)
+      .map((f) => [f.file_path, f.line_start, /;commit=/.test(f.snippet ?? '')] as [string | undefined, number | undefined, boolean])
+      .sort((a, b) => String(a).localeCompare(String(b)));
+
+  it('V1 the same secret the history reports: the working-tree item leaves, the history finding stays; another line stays', async () => {
+    const { root, commit: c } = twoKeys('reencoded-repeat-');
+    reports = { history: [item('app.cfg', 2, { Commit: c })], working: [item('app.cfg', 2), item('app.cfg', 3)] };
+    const r = await scan(root, { kind: 'project' });
+    expect(parsed(r)).toEqual([
+      ['app.cfg', 2, true],
+      ['app.cfg', 3, false],
+    ]);
+  });
+
+  it('V2 a working-tree item whose value cannot be read is kept (never a silent drop)', async () => {
+    const { root, commit: c } = twoKeys('reencoded-unread-');
+    // Line 99 is past the file's end: no value.
+    reports = { history: [item('app.cfg', 2, { Commit: c })], working: [item('app.cfg', 99)] };
+    const r = await scan(root, { kind: 'project' });
+    expect(parsed(r)).toEqual([
+      ['app.cfg', 2, true],
+      ['app.cfg', 99, false],
+    ]);
+  });
+
+  it("V5 a scoped --since leaves a working-tree item to the scope's own history pass the same way", async () => {
+    const { root, commit: c } = twoKeys('reencoded-repeat-scoped-');
+    reports = { history: [item('app.cfg', 2, { Commit: c })], working: [item('app.cfg', 2), item('app.cfg', 3)] };
+    const r = await scan(root, { kind: 'scoped', history: { logOpts: '--since=2000-01-01' }, files: [], scopeFiles: ['app.cfg'] });
+    expect(parsed(r)).toEqual([
+      ['app.cfg', 2, true],
+      ['app.cfg', 3, false],
+    ]);
+  });
+
+  it('V3 only a declared file: an edited undeclared file keeps both findings, as 3.19.0 (beside a declared one)', async () => {
+    const root = newRepo('reencoded-undeclared-');
+    // Something declared, so the dedupe runs: the undeclared file is still left alone.
+    put(root, '.gitattributes', DOC);
+    put(root, 'old.ps1', even('# old script\n'));
+    put(root, 'plain.cfg', `# app\ntoken = ${FIRST}\n`);
+    const c = commit(root, 'base');
+    put(root, 'plain.cfg', `# app, edited\ntoken = ${FIRST}\n`);
+    reports = { history: [item('plain.cfg', 2, { Commit: c })], working: [item('plain.cfg', 2)] };
+    const r = await scan(root, { kind: 'project' });
+    expect(parsed(r)).toEqual([
+      ['plain.cfg', 2, false],
+      ['plain.cfg', 2, true],
+    ]);
+  });
+
+  it("V4 verify_live's captured values leave with their item (one per report item, in order)", async () => {
+    const { root, commit: c } = twoKeys('reencoded-captured-');
+    reports = {
+      history: [item('app.cfg', 2, { Commit: c, Secret: FIRST })],
+      working: [item('app.cfg', 2, { Secret: FIRST }), item('app.cfg', 3, { Secret: SECOND })],
+    };
+    const r = await scan(root, { kind: 'project' }, undefined, () => true);
+    try {
+      const working = r.parser_inputs.find((p) => p.parser.parse(p.input, {}).findings.some((f) => !/;commit=/.test(f.snippet ?? '')));
+      expect(working).toBeDefined();
+      if (working === undefined) return;
+      expect(working.parser.parse(working.input, {}).findings.map((f) => f.line_start)).toEqual([3]);
+      expect(r.captured?.get(working)).toEqual([SECOND]);
+    } finally {
+      r.captured?.clear();
+    }
   });
 });
