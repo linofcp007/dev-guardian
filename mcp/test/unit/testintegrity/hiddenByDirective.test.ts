@@ -1,7 +1,9 @@
 /**
  * HD-3 (3.21.0), the pure half (`testintegrity/hiddenByDirective.ts`): which files a scanner runs over again, and which
  * of the second run's findings a directive the change adds hid — the scanner's own finding for a bare directive, a
- * medium (at most) for a reasoned one. The scanners themselves: `test/e2e/ciDiffBaseHidden.test.ts`.
+ * medium (at most) for a reasoned one, and at most medium in a file the pass did not judge. A directive covers a finding
+ * where its scanner honours it: Semgrep's on the finding's first line or the line above (as Semgrep reads that line),
+ * gitleaks' on any line of the finding. The scanners themselves: `test/e2e/ciDiffBaseHidden.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
 import { filesToRerun, hiddenFindings } from '../../../src/testintegrity/hiddenByDirective.js';
@@ -9,6 +11,7 @@ import type { AddedScannerDirective, DirectiveHandOff } from '../../../src/testi
 import type { Finding } from '../../../src/types.js';
 
 const LABEL = ['no', 'semgrep'].join('');
+const ALLOW = ['gitleaks', 'allow'].join(':');
 
 function finding(over: Partial<Finding> = {}): Finding {
   return {
@@ -31,10 +34,16 @@ const directive = (over: Partial<AddedScannerDirective> = {}): AddedScannerDirec
   line: 2,
   kind: 'semgrep',
   label: LABEL,
-  alone: false,
-  reason: null,
+  coversNext: false,
+  reasoned: false,
   ...over,
 });
+
+/** A gitleaks key over lines `first`–`last` (a PEM block) and a gitleaks directive at `line`. */
+const key = (first: number, last: number): Finding =>
+  finding({ tool: 'gitleaks', rule_id: 'private-key', file_path: 'src/k.js', line_start: first, line_end: last, fingerprint: `k-${String(first)}-${String(last)}` });
+const allowAt = (line: number, over: Partial<AddedScannerDirective> = {}): AddedScannerDirective =>
+  directive({ file: 'src/k.js', kind: 'gitleaks', label: ALLOW, line, ...over });
 
 const handOff = (directives: AddedScannerDirective[], notJudged: string[] = []): DirectiveHandOff => ({ directives, notJudged });
 
@@ -66,12 +75,40 @@ describe('hiddenFindings', () => {
     expect(hiddenFindings(handOff([directive()]), 'semgrep', [f], [f, finding({ fingerprint: 'other' })]).restored).toHaveLength(1);
   });
 
-  it('alone on its line, the directive covers the next line; on a line of code, its own line only', () => {
+  it('a directive that covers the next line (as its scanner reads the line above) covers it; one that does not, its own line only', () => {
     const below = finding({ line_start: 3, line_end: 3 });
-    expect(hiddenFindings(handOff([directive({ alone: true })]), 'semgrep', [], [below]).restored).toHaveLength(1);
-    expect(hiddenFindings(handOff([directive({ alone: false })]), 'semgrep', [], [below]).restored).toEqual([]);
+    expect(hiddenFindings(handOff([directive({ coversNext: true })]), 'semgrep', [], [below]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([directive({ coversNext: false })]), 'semgrep', [], [below]).restored).toEqual([]);
     // Neither covers a line above, nor two below.
-    expect(hiddenFindings(handOff([directive({ alone: true })]), 'semgrep', [], [finding({ line_start: 1 }), finding({ line_start: 4 })]).restored).toEqual([]);
+    expect(hiddenFindings(handOff([directive({ coversNext: true })]), 'semgrep', [], [finding({ line_start: 1 }), finding({ line_start: 4 })]).restored).toEqual([]);
+  });
+
+  it("Semgrep's directive covers a multi-line finding on its FIRST line only (Semgrep reads the match's first line)", () => {
+    const spanning = finding({ line_start: 2, line_end: 4 });
+    expect(hiddenFindings(handOff([directive({ line: 2 })]), 'semgrep', [], [spanning]).restored).toHaveLength(1);
+    // On its middle or last line: not Semgrep's reading — an older directive hid it, not this one.
+    expect(hiddenFindings(handOff([directive({ line: 3 }), directive({ line: 4 })]), 'semgrep', [], [spanning]).restored).toEqual([]);
+  });
+
+  it("gitleaks' directive covers its finding on ANY line of the match — the END line of a key block too — and nowhere else", () => {
+    for (const line of [1, 4, 8]) {
+      const r = hiddenFindings(handOff([allowAt(line)]), 'gitleaks', [], [key(1, 8)]);
+      expect(r.restored.map((f) => f.hidden_by_added_directive?.line), `allow on line ${String(line)}`).toEqual([line]);
+    }
+    // Below the span, or above it on a line of code: nothing.
+    expect(hiddenFindings(handOff([allowAt(9)]), 'gitleaks', [], [key(1, 8)]).restored).toEqual([]);
+    expect(hiddenFindings(handOff([allowAt(2)]), 'gitleaks', [], [key(3, 8)]).restored).toEqual([]);
+    // Alone on the line above: covered (3.21.0's first reading, kept beside gitleaks' own).
+    expect(hiddenFindings(handOff([allowAt(2, { coversNext: true })]), 'gitleaks', [], [key(3, 8)]).restored).toHaveLength(1);
+  });
+
+  it('several added directives over one finding: a bare one decides — the high comes back, never only the medium', () => {
+    const both = [directive({ line: 1, coversNext: true, reasoned: true }), directive({ line: 2 })];
+    const r = hiddenFindings(handOff(both), 'semgrep', [], [finding()]);
+    expect(r.reasoned).toEqual([]);
+    expect(r.restored.map((f) => f.hidden_by_added_directive)).toEqual([{ file: 'src/a.js', line: 2, kind: LABEL }]);
+    // The other order in the hand-off decides the same.
+    expect(hiddenFindings(handOff([...both].reverse()), 'semgrep', [], [finding()]).restored).toHaveLength(1);
   });
 
   it("a finding beyond the normal run's off every added directive's lines was hidden by an older one: not restored", () => {
@@ -80,21 +117,33 @@ describe('hiddenFindings', () => {
     expect(hiddenFindings(handOff([directive({ kind: 'gitleaks' })]), 'semgrep', [], [finding()]).restored).toEqual([]);
   });
 
-  it('in a file the pass did not judge, every finding the second run adds is taken (no known line)', () => {
+  it('in a file the pass did not judge, every finding the second run adds is taken (no known line) — at medium at most', () => {
     const anywhere = finding({ file_path: 'fixtures/x.js', line_start: 40, line_end: 40 });
-    const r = hiddenFindings(handOff([], ['fixtures/x.js']), 'semgrep', [], [anywhere]);
-    expect(r.restored).toHaveLength(1);
+    const low = finding({ file_path: 'fixtures/x.js', line_start: 41, line_end: 41, severity: 'low', fingerprint: 'low' });
+    const r = hiddenFindings(handOff([], ['fixtures/x.js']), 'semgrep', [], [anywhere, low]);
+    expect(r.reasoned).toEqual([]);
+    expect(r.restored.map((f) => `${f.rule_id ?? ''} ${f.severity} ${String(f.line_start)}`)).toEqual(['no-eval medium 40', 'no-eval low 41']);
     expect(r.restored[0]?.hidden_by_added_directive).toEqual({ file: 'fixtures/x.js', line: 40, kind: 'a semgrep directive' });
+    expect(r.restored[0]?.message).toBe(
+      'eval of a value — hidden by a semgrep directive in fixtures/x.js, a file this change touches whose added lines were not read: ' +
+        'reported at medium at most (high as the scanner finds it), as whether that directive gives a reason is not known.',
+    );
   });
 
-  it('a reasoned directive: one suppressed-finding-added finding naming what it hides and the reason, at most medium', () => {
-    const reason = `${LABEL}: no-eval -- the input is a constant here`;
-    const { restored, reasoned } = hiddenFindings(handOff([directive({ reason })]), 'semgrep', [], [finding()]);
+  it('a reasoned directive: one suppressed-finding-added finding naming the rule, the file and the lines it hides — no text of its line — at most medium', () => {
+    const { restored, reasoned } = hiddenFindings(handOff([directive({ reasoned: true })]), 'semgrep', [], [finding()]);
     expect(restored).toEqual([]);
     expect(reasoned).toHaveLength(1);
     expect(reasoned[0]).toMatchObject({ tool: 'guardian-suppressions', rule_id: 'suppressed-finding-added', severity: 'medium', file_path: 'src/a.js', line_start: 2 });
-    expect(reasoned[0]?.message).toBe(`no-eval (high) at src/a.js:2 is hidden by a ${LABEL} this change adds: '${reason}' — it stays accepted once it is on the base; confirm it with the change, or fix the code.`);
+    expect(reasoned[0]?.message).toBe(
+      `no-eval (high) at src/a.js:2 is hidden by a ${LABEL} this change adds at src/a.js:2, with a reason — it stays accepted once it is on the base; confirm it with the change, or fix the code.`,
+    );
+    expect(reasoned[0]?.title).toBe(`src/a.js:2 hides no-eval (high) with a ${LABEL} this change adds`);
+    // A key block it hides is named by its lines.
+    expect(hiddenFindings(handOff([allowAt(8, { reasoned: true })]), 'gitleaks', [], [key(1, 8)]).reasoned[0]?.message).toContain(
+      `private-key (high) at src/k.js:1-8 is hidden by a ${ALLOW} this change adds at src/k.js:8, with a reason`,
+    );
     // A low it hides stays low.
-    expect(hiddenFindings(handOff([directive({ reason })]), 'semgrep', [], [finding({ severity: 'low' })]).reasoned[0]?.severity).toBe('low');
+    expect(hiddenFindings(handOff([directive({ reasoned: true })]), 'semgrep', [], [finding({ severity: 'low' })]).reasoned[0]?.severity).toBe('low');
   });
 });
