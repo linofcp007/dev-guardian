@@ -222,6 +222,11 @@ requests. No tool, resource, skill or command is added: 50 tools, 18 resources, 
 - The verdict JSON's keys are only added: `baseline_source.merge_base` and a finding's `hidden_by_added_directive`; the
   findings of the two new steps carry their own `tool` (`guardian-deferrals`, `guardian-personal-data`), and their notes
   are in `coverage_notes`. No tool argument is removed; `create_fix_pr` gains `local_branch`.
+- **On a git older than 2.40** (Debian 12 and the `node:*-bookworm` images ship 2.39.5, Ubuntu 22.04 ships 2.34) the
+  deferral step cannot ask the merge base's attributes (`git check-attr --source`) and reads every changed file: a
+  bundle the base marks `linguist-generated` or `linguist-vendored` has its new markers reported — louder, never
+  quieter, and with no `coverage_notes` line, as no file is left unread — and dev-spec-driven's finish blocks on them.
+  List the path in `.guardianignore`, or run the gate with git 2.40 or later.
 
 ## [3.20.0] - 2026-12-02
 

@@ -119,8 +119,10 @@ personal data):
   suppressions pass's today, two rules, two predicates); `read.files` only (the extra readings exist to keep a
   security read never below 3.18.0, and a new quality pass has no shipped reading to stay above). Its one accept read
   from git is the BASE's: a file the merge base marks `linguist-generated` / `linguist-vendored`
-  (`generatedInBase`, `check-attr --source=<from>`, git 2.40+; a failed call reads every file) — never the working
-  tree's, where the change could mark its own file. dev-spec-driven reads it by its rule id (`deferral-added`), and
+  (`generatedInBase`, `check-attr --source=<from>`, git 2.40+; a failed call reads every file, with no note — an older
+  git among them: the Docker images' 2.39.5 refuses `--source`, so the rows that need the skip branch on
+  `gitAtLeast(2, 40)`, `test/helpers/gitVersion.ts`) — never the working tree's, where the change could mark its own
+  file. dev-spec-driven reads it by its rule id (`deferral-added`), and
   `ci/report.ts#renderJson` keeps every such finding in a `--compact` report.
 - `guardian-personal-data` (3.21.0, `personalData.ts`, `gitChanges.ts#runPersonalDataCheck`): this machine's values
   (the home's account under `Users` / `home` and the 8.3 name, git's configured addresses, the private list in the data

@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { REQUIRE_SEMGREP, RUN_REAL } from '../helpers/ciRefGate.js';
 import { blockingOf, CLEAN_JS, diffBaseRepo, EMPTY_BASELINE, EVAL_JS, EVAL_RULE, RUN_TIMEOUT_MS, withRepoEnv, type DiffBaseRepo, type Verdict } from '../helpers/diffBaseRepo.js';
+import { gitAtLeast } from '../helpers/gitVersion.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
 import { runDeferralCheck, runSuppressionCheck, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 
@@ -219,8 +220,12 @@ describe.skipIf(!RUN_REAL)('one reader of the base: a branch behind main, the re
     expect(mb).toBe(r.git('rev-parse', 'main'));
     expect(report.baseline_source.merge_base).toEqual({ ref: 'main', commit: mb, present: true, not_applied: 0 });
     expect(await passesFrom()).toEqual(thrice(mb));
-    // dist/x.js is generated at the merge base now: its marker not read; the configuration still the change's own.
-    expect(marked(report)).toEqual(['deferral-added src/todo.js', 'scanner-config-changed .semgrepignore']);
+    // dist/x.js is generated at the merge base now: its marker not read; the configuration still the change's own. The
+    // base's attributes take `check-attr --source` (git 2.40): an older git (Debian 12's 2.39.5) reads every file —
+    // louder, dist/x.js's marker reported — and says nothing of it (no `guardian-deferrals: ` coverage note).
+    const generatedRead = gitAtLeast(2, 40) ? [] : ['deferral-added dist/x.js'];
+    expect(marked(report)).toEqual([...generatedRead, 'deferral-added src/todo.js', 'scanner-config-changed .semgrepignore']);
+    expect(report.coverage_notes.filter((n) => n.startsWith('guardian-deferrals: '))).toEqual([]);
   });
 
   it('a criss-cross history (two merge bases): the verdict names the one git and the diff passes take', async () => {
