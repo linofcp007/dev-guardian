@@ -23768,15 +23768,18 @@ function sameLineReason(line, read3, hits, h) {
     if (h.row.field !== void 0 && h.row.field.test(line.slice(h.start, next))) return true;
     return read3.comments.some((p) => p.start >= h.end && LETTERS.test(line.slice(p.start, Math.min(p.end, next))));
   }
-  if (h.part === null) return LETTERS.test(line.slice(h.end, next));
+  if (h.part === null) {
+    const own2 = read3.comments.find((p) => p.start <= h.start && h.start < p.end);
+    return own2 !== void 0 && LETTERS.test(line.slice(h.end, Math.min(own2.end, next)));
+  }
   if (LETTERS.test(line.slice(h.end, Math.min(h.part.end, next)))) return true;
   return h.row.at === "inside" && LETTERS.test(line.slice(Math.max(prev, h.part.start), h.start));
 }
-function aboveReason(lines, raw, idx, lang) {
+function aboveReason(lines, raw, idx, lang, doubt) {
   const r = lines[idx - 1];
   const text3 = raw[idx - 1];
   if (r === void 0 || text3 === void 0) return false;
-  if (r.literal) return true;
+  if (r.literal) return doubt;
   if (r.substance || r.comments.length === 0) return false;
   if (idx === 1 && text3.startsWith("#!")) return false;
   if (idx <= 2 && MAGIC_COMMENTS.some((m) => m.test(text3))) return false;
@@ -23884,15 +23887,16 @@ function addedTextOf(a) {
 function agreesWith(raw, a) {
   return raw[a.line - 1] === addedTextOf(a);
 }
+function coversNextLine(kind, line, read3) {
+  return !read3.substance || kind === "semgrep" && SEMGREP_PREVIOUS_LINE.test(line);
+}
 function mergedDirectives(readings) {
   const byKey = /* @__PURE__ */ new Map();
   for (const r of readings) {
     for (const d of r) {
       const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
       const was = byKey.get(key);
-      if (was === void 0) byKey.set(key, d);
-      else if (was.reason !== null && d.reason === null) byKey.set(key, { ...was, reason: null, alone: was.alone || d.alone });
-      else if (d.alone && !was.alone) byKey.set(key, { ...was, alone: true });
+      byKey.set(key, was === void 0 ? d : { ...was, reasoned: was.reasoned && d.reasoned, coversNext: was.coversNext || d.coversNext });
     }
   }
   return [...byKey.values()];
@@ -23916,18 +23920,16 @@ function directivesOf(f, after2, lang, lineOf) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
       const onLine2 = () => sameLineReason(lineText, lineLexed, hits, h);
-      const above = () => agree && aboveReason(lines, raw, idx, lang);
+      const above = (doubt) => agree && aboveReason(lines, raw, idx, lang, doubt);
+      const restorable = RESTORABLE[h.row.id];
       out.push({
         h,
         what,
         key: keyOf(h, lineText),
         gitLine,
-        reasoned: () => onLine2() || above(),
-        reasonText: () => {
-          const text3 = onLine2() ? lineText.slice(h.start, h.part !== null ? h.part.end : lineText.length) : above() ? raw[idx - 1] ?? "" : null;
-          return text3 === null ? null : text3.trim().replace(/\s+/g, " ").slice(0, REASON_TEXT_MAX);
-        },
-        alone: !lineLexed.substance
+        reasoned: () => onLine2() || above(true),
+        reasonedInComments: () => onLine2() || above(false),
+        coversNext: restorable !== void 0 && coversNextLine(restorable, lineText, lineLexed)
       });
     }
   }
@@ -23990,7 +23992,7 @@ function detectSuppressions(files, opts = {}) {
       const restorable = RESTORABLE[h.row.id];
       if (restorable !== void 0) {
         const label2 = typeof h.row.label === "string" ? h.row.label : h.row.label(h.groups);
-        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label: label2, alone: d.alone, reason: reasoned ? d.reasonText() : null });
+        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label: label2, coversNext: d.coversNext, reasoned: d.reasonedInComments() });
       }
       const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
       counts.added += 1;
@@ -24045,7 +24047,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, REASON_TEXT_MAX, LF, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, SEMGREP_PREVIOUS_LINE, LF, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24108,7 +24110,7 @@ var init_suppressions = __esm({
         scope: "line",
         label: "nosemgrep",
         form: "`nosemgrep: <rule-id> -- <reason>`",
-        hides: "Semgrep's findings on this line (alone on its line, on the next one)",
+        hides: "Semgrep's findings on this line (and on the next one when no letter or digit comes before it on its line)",
         tokens: [" [Nn][Oo][Ss][Ee][Mm]"]
       },
       {
@@ -24592,7 +24594,7 @@ var init_suppressions = __esm({
     BOM2 = String.fromCharCode(65279);
     DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
     directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
-    REASON_TEXT_MAX = 200;
+    SEMGREP_PREVIOUS_LINE = new RegExp(`^[^a-zA-Z0-9]*${SEMGREP_SHORT}`, "i");
     LF = "\n";
     PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => c === "\r" ? "\\r(?!\\n)" : c).join("|"));
   }
@@ -28297,11 +28299,18 @@ function beyondNormal(normal, rerun) {
   }
   return out;
 }
+function covers(d, first, last) {
+  if (d.coversNext && d.line + 1 === first) return true;
+  if (d.kind === "semgrep") return d.line === first;
+  return d.line >= first && d.line <= last;
+}
 function directiveOver(directives, kind, f) {
   const file2 = (f.file_path ?? "").replace(/\\/g, "/");
-  const line = f.line_start;
-  if (line === void 0) return void 0;
-  return directives.find((d) => d.kind === kind && d.file === file2 && (d.line === line || d.alone && d.line + 1 === line));
+  const first = f.line_start;
+  if (first === void 0) return void 0;
+  const last = Math.max(first, f.line_end ?? first);
+  const over = directives.filter((d) => d.kind === kind && d.file === file2 && covers(d, first, last));
+  return over.find((d) => !d.reasoned) ?? over[0];
 }
 function cappedAtMedium(s) {
   return SEVERITY_ORDER[s] > SEVERITY_ORDER.medium ? "medium" : s;
@@ -28313,24 +28322,33 @@ function hiddenFindings(handOff, kind, normal, rerun) {
   for (const f of beyondNormal(normal, rerun)) {
     const file2 = (f.file_path ?? "").replace(/\\/g, "/");
     const d = directiveOver(handOff.directives, kind, f);
-    if (d === void 0 && !notJudged.has(file2)) continue;
-    if (d !== void 0 && d.reason !== null) {
-      reasoned.push(reasonedFinding(f, d, d.reason));
+    if (d === void 0) {
+      if (!notJudged.has(file2)) continue;
+      restored.push({
+        ...f,
+        severity: cappedAtMedium(f.severity),
+        message: `${f.message ?? f.title} \u2014 hidden by a ${kind} directive in ${file2}, a file this change touches whose added lines were not read: reported at medium at most (${f.severity} as the scanner finds it), as whether that directive gives a reason is not known.`,
+        hidden_by_added_directive: { file: file2, line: f.line_start ?? 0, kind: `a ${kind} directive` }
+      });
       continue;
     }
-    const at = d !== void 0 ? `${d.file}:${String(d.line)}` : file2;
-    const label2 = d?.label ?? `a ${kind} directive`;
+    if (d.reasoned) {
+      reasoned.push(reasonedFinding(f, d));
+      continue;
+    }
     restored.push({
       ...f,
-      message: `${f.message ?? f.title} \u2014 hidden by ${d !== void 0 ? `a ${label2} this change adds at ${at}, with no reason` : `${label2} in ${at}, a file this change touches whose added lines were not read`}: reported as the scanner finds it.`,
-      hidden_by_added_directive: { file: d?.file ?? file2, line: d?.line ?? f.line_start ?? 0, kind: label2 }
+      message: `${f.message ?? f.title} \u2014 hidden by a ${d.label} this change adds at ${d.file}:${String(d.line)}, with no reason: reported as the scanner finds it.`,
+      hidden_by_added_directive: { file: d.file, line: d.line, kind: d.label }
     });
   }
   return { restored, reasoned };
 }
-function reasonedFinding(hidden, d, reason) {
+function reasonedFinding(hidden, d) {
   const rule = hidden.rule_id ?? hidden.title;
-  const at = `${(hidden.file_path ?? "").replace(/\\/g, "/")}:${String(hidden.line_start ?? 0)}`;
+  const first = hidden.line_start ?? 0;
+  const last = hidden.line_end ?? first;
+  const at = `${(hidden.file_path ?? "").replace(/\\/g, "/")}:${String(first)}${last > first ? `-${String(last)}` : ""}`;
   return makeFinding({
     tool: SUPPRESSIONS_TOOL,
     rule_id: SUPPRESSED_FINDING_ADDED,
@@ -28339,7 +28357,7 @@ function reasonedFinding(hidden, d, reason) {
     // The pass's kind, keyed like its other findings (`fingerprint/findingIdentity.ts#keyedWithoutLine`).
     subcategory: `suppression:hidden-${d.kind}`,
     title: `${d.file}:${String(d.line)} hides ${rule} (${hidden.severity}) with a ${d.label} this change adds`,
-    message: `${rule} (${hidden.severity}) at ${at} is hidden by a ${d.label} this change adds: '${reason}' \u2014 it stays accepted once it is on the base; confirm it with the change, or fix the code.`,
+    message: `${rule} (${hidden.severity}) at ${at} is hidden by a ${d.label} this change adds at ${d.file}:${String(d.line)}, with a reason \u2014 it stays accepted once it is on the base; confirm it with the change, or fix the code.`,
     file_path: d.file,
     line_start: d.line,
     line_end: d.line
@@ -58966,7 +58984,29 @@ function literal2(rel2) {
   return `:(literal)${rel2}`;
 }
 function pathspecsOf(file2, nested) {
-  return nested ? [`:(glob)**/${file2}`] : [literal2(file2)];
+  return nested ? [`:(glob,icase)**/${file2}`] : [`:(literal,icase)${file2}`];
+}
+function isConfigPath(path3, file2, nested) {
+  const name = nested ? path3.split("/").pop() ?? path3 : path3;
+  return name.toLowerCase() === file2.toLowerCase();
+}
+async function semgrepIncludes(projectPath, at) {
+  const listed2 = await git(projectPath, ["ls-tree", "-r", "-z", "--name-only", at.commit]);
+  if (listed2.exitCode !== 0) throw new CiRefError(`git ls-tree ${at.ref} failed: ${firstLine5(listed2.stderr)}`);
+  const out = /* @__PURE__ */ new Set();
+  for (const path3 of splitNul(listed2.stdout)) {
+    if (!isConfigPath(path3, SEMGREP_IGNORE, true)) continue;
+    const bytes = await readAtRef(projectPath, at, path3, CONFIG_MAX_BYTES).catch(() => null);
+    if (bytes === null) continue;
+    const dir = posix4.dirname(path3);
+    for (const line of bytes.toString("utf8").split(/\r?\n/)) {
+      const target = SEMGREP_INCLUDE.exec(line)?.[1];
+      if (target === void 0 || target.startsWith("/")) continue;
+      const rel2 = posix4.normalize(posix4.join(dir, target));
+      if (safeRelative(rel2)) out.add(rel2);
+    }
+  }
+  return [...out].sort();
 }
 async function changedAgainst(projectPath, at, pathspecs, staged = false) {
   const out = /* @__PURE__ */ new Map();
@@ -59012,6 +59052,9 @@ async function configChanges(projectPath, at, fromRef, opts) {
   }
   specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: "ref", reader: "semgrep (timeouts), the gate (accept_timeouts)", runners: ["semgrep", "gate"] });
   specs.push({ file: ".gitattributes", nested: true, applied: "tree", reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)", runners: ["git"] });
+  for (const file2 of await semgrepIncludes(projectPath, at)) {
+    specs.push({ file: file2, nested: false, applied: "tree", reader: "semgrep (a .semgrepignore includes it)", runners: ["semgrep"] });
+  }
   const pathspecs = [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))];
   const against = opts.against;
   const changed = typeof against === "object" ? await changedBetween(projectPath, at, against.commit, pathspecs) : await changedAgainst(projectPath, at, pathspecs, against === "index");
@@ -59021,8 +59064,7 @@ async function configChanges(projectPath, at, fromRef, opts) {
   }
   const out = [];
   for (const [path3, change] of changed) {
-    const base2 = path3.split("/").pop() ?? path3;
-    const matching = specs.filter((s) => s.nested ? base2 === s.file : path3 === s.file);
+    const matching = specs.filter((s) => isConfigPath(path3, s.file, s.nested));
     if (matching.length === 0) continue;
     const applied = !opts.refApplied || matching.some((s) => s.applied === "tree") ? "tree" : "ref";
     out.push({ path: path3, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort(), runners: [...new Set(matching.flatMap((s) => s.runners))].sort() });
@@ -59049,7 +59091,7 @@ function readNameStatus(stdout, out) {
 async function ignoredButPresent(projectPath, at, files) {
   const out = /* @__PURE__ */ new Map();
   if (files.length === 0) return out;
-  const r = await git(projectPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...files.map(literal2)]);
+  const r = await git(projectPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...files.flatMap((f) => pathspecsOf(f, false))]);
   if (r.exitCode !== 0) throw new CiRefError(`git ls-files --ignored failed: ${firstLine5(r.stderr)}`);
   for (const path3 of splitNul(r.stdout)) {
     const tree = readProjectText(projectPath, path3, CONFIG_MAX_BYTES);
@@ -59167,7 +59209,7 @@ async function resetExclusionsFromRef(projectPath, at, env = process.env) {
 function firstLine5(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var CiRefError, BASELINE_MAX_BYTES, CONFIG_MAX_BYTES, FROM_REF_FILES, GATE_CONFIG, ALWAYS_RUNS, RESET_ROOT_FILES, RESET_NESTED_FILE;
+var CiRefError, BASELINE_MAX_BYTES, CONFIG_MAX_BYTES, FROM_REF_FILES, GATE_CONFIG, SEMGREP_INCLUDE, SEMGREP_IGNORE, ALWAYS_RUNS, RESET_ROOT_FILES, RESET_NESTED_FILE;
 var init_refConfig = __esm({
   "src/ci/refConfig.ts"() {
     "use strict";
@@ -59225,6 +59267,8 @@ var init_refConfig = __esm({
       // review_pr only (runners/squawkRun.ts): the CLI gate runs no squawk.
       squawk: "not_in_gate"
     };
+    SEMGREP_INCLUDE = /^[ \t]*:include[ \t]+(.+?)[ \t]*$/;
+    SEMGREP_IGNORE = ".semgrepignore";
     ALWAYS_RUNS = /* @__PURE__ */ new Set(["git", "guardian", "gate"]);
     RESET_ROOT_FILES = [".gitleaksignore", ".gitleaks.toml"];
     RESET_NESTED_FILE = ".semgrepignore";

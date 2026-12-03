@@ -100,3 +100,57 @@ describe('scannerConfigChanges — the configuration a change edits, read by a r
     expect(r.none).toEqual({ findings: [], note: null });
   });
 });
+
+/** The change's findings over a base holding `base` and a change writing `files`, Semgrep (and gitleaks) having run. */
+async function namedOver(base: Record<string, string>, files: Record<string, string>, runs = ran('semgrep', 'gitleaks')): Promise<string[]> {
+  return inIsolatedRepo(async (row) => {
+    for (const [path, text] of Object.entries(base)) row.put(path, text);
+    change(row, files);
+    return named(await scannerConfigChanges(row.dir, { base: 'main', against: 'worktree', refApplied: false }, runs));
+  });
+}
+const medium = (path: string): string => `scanner-config-changed medium ${path}`;
+
+describe('scannerConfigChanges — a file a .semgrepignore at the merge base includes is Semgrep configuration (R2-DGHD-04)', () => {
+  it(":include .gitignore at the base: the change's .gitignore is named, read by Semgrep — not when no Semgrep ran", async () => {
+    const base = { '.semgrepignore': ':include .gitignore\n', '.gitignore': 'node_modules/\n' };
+    expect(await namedOver(base, { '.gitignore': 'node_modules/\nsrc/new.js\n' })).toEqual([medium('.gitignore')]);
+    const r = await inIsolatedRepo(async (row) => {
+      for (const [path, text] of Object.entries(base)) row.put(path, text);
+      change(row, { '.gitignore': 'node_modules/\nsrc/new.js\n' });
+      return scannerConfigChanges(row.dir, { base: 'main', against: 'worktree', refApplied: false }, ran('semgrep'));
+    });
+    expect(r.findings[0]?.message).toContain('semgrep (a .semgrepignore includes it) read it from the tree');
+    expect(await namedOver(base, { '.gitignore': 'node_modules/\nsrc/new.js\n' }, ran('bandit'))).toEqual([]);
+    // No include at the base: .gitignore is no scanner's configuration (it cannot hide committed code without one).
+    expect(await namedOver({ '.gitignore': 'node_modules/\n' }, { '.gitignore': 'node_modules/\nsrc/new.js\n' })).toEqual([]);
+  });
+
+  it("the path as Semgrep resolves it: from the including file's own folder, `..` inside the project, blanks around the keyword", async () => {
+    const nested = { 'sub/.semgrepignore': ':include local.ignore\n', 'sub/local.ignore': 'a.js\n', 'local.ignore': 'a.js\n' };
+    expect(await namedOver(nested, { 'sub/local.ignore': 'a.js\nb.js\n', 'local.ignore': 'a.js\nb.js\n' })).toEqual([medium('sub/local.ignore')]);
+    const spaced = { '.semgrepignore': `  :include${String.fromCharCode(9)}config/extra.ignore  \n`, 'config/extra.ignore': 'x\n', 'sub/.semgrepignore': ':include ../up.ignore\n', 'up.ignore': 'x\n' };
+    expect(await namedOver(spaced, { 'config/extra.ignore': 'x\ny\n', 'up.ignore': 'x\ny\n' })).toEqual([medium('config/extra.ignore'), medium('up.ignore')]);
+    // Never an absolute path, out of the project, or an included file's own include (Semgrep follows none of them).
+    const notRead = { '.semgrepignore': ':include /abs.ignore\n:include ../out.ignore\n:include one.ignore\n', 'abs.ignore': 'x\n', 'one.ignore': ':include two.ignore\n', 'two.ignore': 'x\n' };
+    expect(await namedOver(notRead, { 'abs.ignore': 'y\n', 'two.ignore': 'y\n' })).toEqual([]);
+  });
+
+  it('read at the merge base: a change dropping the include and editing the included file names both', async () => {
+    const base = { '.semgrepignore': 'vendor/\n:include extra.ignore\n', 'extra.ignore': 'x\n' };
+    expect(await namedOver(base, { '.semgrepignore': 'vendor/\n', 'extra.ignore': 'x\nsrc/new.js\n' })).toEqual([medium('.semgrepignore'), medium('extra.ignore')]);
+  });
+});
+
+describe('scannerConfigChanges — case variants, compared as a file system that folds case opens them (R2-DGHD-07)', () => {
+  it('.SemgrepIgnore, .GuardianIgnore, a gitignored .GitleaksIgnore and an included .GitIgnore are named', async () => {
+    const rows = await inIsolatedRepo(async (row) => {
+      row.put('.semgrepignore', ':include .gitignore\n');
+      row.put('.GitIgnore', 'node_modules/\n');
+      change(row, { 'sub/.SemgrepIgnore': 'src/new.js\n', '.GuardianIgnore': 'src/new.js\n', '.GitIgnore': 'node_modules/\n.GitleaksIgnore\n' });
+      row.put('.GitleaksIgnore', 'abc:src/x.js:generic-api-key:1\n');
+      return named(await scannerConfigChanges(row.dir, { base: 'main', against: 'worktree', refApplied: false }, ran('semgrep', 'gitleaks')));
+    });
+    expect(rows).toEqual([medium('.GitIgnore'), medium('.GitleaksIgnore'), medium('.GuardianIgnore'), medium('sub/.SemgrepIgnore')]);
+  });
+});
