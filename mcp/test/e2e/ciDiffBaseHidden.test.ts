@@ -7,7 +7,10 @@
  *     medium; an own-line directive covers the next line; a file the base `.semgrepignore`s is not restored (explicit
  *     targets bypass it); a finding an older directive hides is not the change's; a path the base's `.gitleaks.toml`
  *     allowlists stays allowlisted; one more of a baselined group of identical lines is one new finding; a second run
- *     that fails is a gap (exit 2), never "nothing hidden".
+ *     that fails is a gap (exit 2), never "nothing hidden". Review 2: a directive after closing punctuation or in a
+ *     block comment before code covers the next line (Semgrep's reading), the code after a block comment is no reason, a
+ *     mocks folder's finding comes back at medium, gitleaks' allow covers every line of its match (a key block's END
+ *     line), and no text of a directive's line reaches the JSON verdict, the SARIF report or the project database.
  *   - HD-4: one `scanner-config-changed` medium per configuration file the change edits whose reader ran — never a
  *     JavaScript project's `.editorconfig` (no .NET step ran); under `--rules-ref` only what the gate still read from
  *     the tree.
@@ -17,7 +20,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GITLEAKS_INSTALLED, RUN_REAL } from '../helpers/ciRefGate.js';
@@ -128,6 +132,113 @@ describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3: w
     expect(status).toBe(1);
     expect(listed(v, 'gitleaks')).toEqual(['generic-api-key high src/c9b.js:1 hidden']);
     expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added'))).toEqual(['suppressed-finding-added medium src/c9.js:1']);
+  });
+});
+
+describe.skipIf(!RUN_REAL)("HD-3 (review 2): Semgrep's own reading of the line above, a reason in comment text only, a file not judged at medium", () => {
+  let v: Verdict;
+  let status: number | null = null;
+
+  beforeAll(() => {
+    const r = diffBaseRepo('ci-hidden-r2-semgrep-');
+    r.write('src/app.js', CLEAN_JS);
+    r.write('.guardian/baseline.json', EMPTY_BASELINE);
+    r.commit('base');
+    r.git('switch', '-q', '-c', 'feature');
+    // The line above ends a callback: closing punctuation before the directive, which Semgrep reads for the next line.
+    r.write('src/punct.js', `export function run(input) {\n  [1].map((v) => {\n    return v;\n  }); // ${SEM}\n  return eval(input);\n}\n`);
+    r.write('src/punctreasoned.js', `export function run(input) {\n  [1].map((v) => {\n    return v;\n  }); // ${SEM}: dg321-eval -- the input is a constant here\n  return eval(input);\n}\n`);
+    // A block comment holding the directive, then code — on the line above, and on the eval's own line.
+    r.write('src/blockabove.js', `export function run(input) {\n  /* ${SEM} */ const v = 1;\n  return eval(input + v);\n}\n`);
+    r.write('src/blocksame.js', `export function run(input) {\n  /* ${SEM} */ return eval(input);\n}\n`);
+    // A mocks folder the suppressions step does not read: its reasoned directive's high comes back at medium.
+    r.write('src/mocks/handler.js', `export function run(input) {\n  return eval(input); // ${SEM}: dg321-eval -- the mock server evaluates a constant\n}\n`);
+    r.commit('feature');
+    const run = r.scan('--diff-base', 'main');
+    status = run.status;
+    v = run.report;
+  });
+
+  it("a directive after closing punctuation, or in a block comment before code, covers the next line: the high back, blocking", () => {
+    expect(status).toBe(1);
+    expect(listed(v, 'semgrep')).toEqual(
+      expect.arrayContaining(['dg321-eval high src/punct.js:5 hidden', 'dg321-eval high src/blockabove.js:3 hidden']),
+    );
+    expect(blockingOf(v)).toEqual(expect.arrayContaining(['dg321-eval src/punct.js', 'dg321-eval src/blockabove.js']));
+    // Reasoned there: the medium, never the high.
+    expect(listed(v, 'guardian-suppressions')).toContain('suppressed-finding-added medium src/punctreasoned.js:4');
+    expect(listed(v, 'semgrep').filter((l) => l.includes('punctreasoned.js'))).toEqual([]);
+  });
+
+  it('the code after a closed block comment is no reason: the high back, beside the bare directive\'s medium', () => {
+    expect(listed(v, 'semgrep')).toContain('dg321-eval high src/blocksame.js:2 hidden');
+    expect(listed(v, 'guardian-suppressions')).toContain('scanner-suppression-added medium src/blocksame.js:2');
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.includes('blocksame.js') && l.startsWith('suppressed-finding-added'))).toEqual([]);
+  });
+
+  it('in a file the suppressions step does not read (a mocks folder), the finding comes back at medium, marked — not blocking', () => {
+    expect(listed(v, 'semgrep')).toContain('dg321-eval medium src/mocks/handler.js:2 hidden');
+    expect(blockingOf(v).filter((b) => b.includes('mocks/'))).toEqual([]);
+  });
+});
+
+describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (review 2): no text of a directive or its line in any output; gitleaks covers every line of its match', () => {
+  let r: DiffBaseRepo;
+  let v: Verdict;
+  let status: number | null = null;
+  let stdout = '';
+  let sarif = '';
+  const value = (seed: string): string => /"([^"]+)"/.exec(secretJs(seed))?.[1] ?? seed;
+  const values = ['leak-block', 'leak-above', 'leak-reason', 'leak-sem', 'leak-sem-above'].map(value);
+
+  beforeAll(() => {
+    r = diffBaseRepo('ci-hidden-r2-leak-');
+    r.write('src/app.js', CLEAN_JS);
+    r.write('.guardian/baseline.json', EMPTY_BASELINE);
+    r.commit('base');
+    r.git('switch', '-q', '-c', 'feature');
+    const [block, above, reason, sem, semAbove] = values;
+    // Each shape holds an invented value (no provider's prefix) on, after or above the directive's line.
+    r.write('src/block.js', `/* ${ALLOW} */ export const auth_token = "${block ?? ''}";\n`);
+    r.write('src/above.js', `// fixture value: ${above ?? ''}\nexport const auth_token = "${above ?? ''}"; // ${ALLOW}\n`);
+    r.write('src/reason.js', `export const auth_token = "${reason ?? ''}"; // ${ALLOW} -- ${reason ?? ''} is a test value\n`);
+    r.write('src/sem.js', `export function run(input) {\n  return eval(input); // ${SEM}: dg321-eval -- ${sem ?? ''}\n}\n`);
+    r.write('src/semabove.js', `export function run(input) {\n  // ${SEM} -- ${semAbove ?? ''}\n  return eval(input);\n}\n`);
+    // A key block in a template, the allow on its END line: gitleaks honours it there (any line of the match).
+    const body = Array.from({ length: 6 }, (_, i) => createHash('sha256').update(`fx2-pem-${String(i)}`).digest('base64'));
+    const [head, tail] = [['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' '), ['-----END', 'RSA', 'PRIVATE', 'KEY-----'].join(' ')];
+    r.write('src/key.js', `export const key = \`${head}\n${body.join('\n')}\n${tail}\`; // ${ALLOW}\n`);
+    values.push(...body);
+    r.commit('feature');
+    const sarifPath = join(r.dir, '..', 'out.sarif');
+    const run = r.scan('--diff-base', 'main', '--sarif', sarifPath);
+    status = run.status;
+    v = run.report;
+    stdout = JSON.stringify(run.report) + run.stderr;
+    sarif = readFileSync(sarifPath, 'utf8');
+  });
+
+  it('bare (a block comment before the code, a key block\'s END line): the key back; reasoned (above, in its comment): one medium each', () => {
+    expect(status).toBe(1);
+    expect(listed(v, 'gitleaks')).toEqual(expect.arrayContaining(['generic-api-key high src/block.js:1 hidden']));
+    expect(listed(v, 'gitleaks').filter((l) => l.startsWith('private-key'))).toEqual(['private-key high src/key.js:1 hidden']);
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added'))).toEqual([
+      'suppressed-finding-added medium src/above.js:2',
+      'suppressed-finding-added medium src/reason.js:1',
+      'suppressed-finding-added medium src/sem.js:2',
+      'suppressed-finding-added medium src/semabove.js:2',
+    ]);
+  });
+
+  it('none of the values is in the JSON verdict, the SARIF report or the project database', () => {
+    const db = readdirSync(join(r.dir, '.guardian')).filter((n) => n.startsWith('guardian.db'));
+    expect(db.length).toBeGreaterThan(0);
+    const stored = db.map((n) => readFileSync(join(r.dir, '.guardian', n)));
+    for (const x of values) {
+      expect(stdout.includes(x), `JSON: ${x.slice(0, 6)}`).toBe(false);
+      expect(sarif.includes(x), `SARIF: ${x.slice(0, 6)}`).toBe(false);
+      expect(stored.some((b) => b.includes(x)), `DB: ${x.slice(0, 6)}`).toBe(false);
+    }
   });
 });
 

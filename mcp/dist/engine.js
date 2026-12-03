@@ -58984,7 +58984,29 @@ function literal2(rel2) {
   return `:(literal)${rel2}`;
 }
 function pathspecsOf(file2, nested) {
-  return nested ? [`:(glob)**/${file2}`] : [literal2(file2)];
+  return nested ? [`:(glob,icase)**/${file2}`] : [`:(literal,icase)${file2}`];
+}
+function isConfigPath(path3, file2, nested) {
+  const name = nested ? path3.split("/").pop() ?? path3 : path3;
+  return name.toLowerCase() === file2.toLowerCase();
+}
+async function semgrepIncludes(projectPath, at) {
+  const listed2 = await git(projectPath, ["ls-tree", "-r", "-z", "--name-only", at.commit]);
+  if (listed2.exitCode !== 0) throw new CiRefError(`git ls-tree ${at.ref} failed: ${firstLine5(listed2.stderr)}`);
+  const out = /* @__PURE__ */ new Set();
+  for (const path3 of splitNul(listed2.stdout)) {
+    if (!isConfigPath(path3, SEMGREP_IGNORE, true)) continue;
+    const bytes = await readAtRef(projectPath, at, path3, CONFIG_MAX_BYTES).catch(() => null);
+    if (bytes === null) continue;
+    const dir = posix4.dirname(path3);
+    for (const line of bytes.toString("utf8").split(/\r?\n/)) {
+      const target = SEMGREP_INCLUDE.exec(line)?.[1];
+      if (target === void 0 || target.startsWith("/")) continue;
+      const rel2 = posix4.normalize(posix4.join(dir, target));
+      if (safeRelative(rel2)) out.add(rel2);
+    }
+  }
+  return [...out].sort();
 }
 async function changedAgainst(projectPath, at, pathspecs, staged = false) {
   const out = /* @__PURE__ */ new Map();
@@ -59030,6 +59052,9 @@ async function configChanges(projectPath, at, fromRef, opts) {
   }
   specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: "ref", reader: "semgrep (timeouts), the gate (accept_timeouts)", runners: ["semgrep", "gate"] });
   specs.push({ file: ".gitattributes", nested: true, applied: "tree", reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)", runners: ["git"] });
+  for (const file2 of await semgrepIncludes(projectPath, at)) {
+    specs.push({ file: file2, nested: false, applied: "tree", reader: "semgrep (a .semgrepignore includes it)", runners: ["semgrep"] });
+  }
   const pathspecs = [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))];
   const against = opts.against;
   const changed = typeof against === "object" ? await changedBetween(projectPath, at, against.commit, pathspecs) : await changedAgainst(projectPath, at, pathspecs, against === "index");
@@ -59039,8 +59064,7 @@ async function configChanges(projectPath, at, fromRef, opts) {
   }
   const out = [];
   for (const [path3, change] of changed) {
-    const base2 = path3.split("/").pop() ?? path3;
-    const matching = specs.filter((s) => s.nested ? base2 === s.file : path3 === s.file);
+    const matching = specs.filter((s) => isConfigPath(path3, s.file, s.nested));
     if (matching.length === 0) continue;
     const applied = !opts.refApplied || matching.some((s) => s.applied === "tree") ? "tree" : "ref";
     out.push({ path: path3, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort(), runners: [...new Set(matching.flatMap((s) => s.runners))].sort() });
@@ -59067,7 +59091,7 @@ function readNameStatus(stdout, out) {
 async function ignoredButPresent(projectPath, at, files) {
   const out = /* @__PURE__ */ new Map();
   if (files.length === 0) return out;
-  const r = await git(projectPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...files.map(literal2)]);
+  const r = await git(projectPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...files.flatMap((f) => pathspecsOf(f, false))]);
   if (r.exitCode !== 0) throw new CiRefError(`git ls-files --ignored failed: ${firstLine5(r.stderr)}`);
   for (const path3 of splitNul(r.stdout)) {
     const tree = readProjectText(projectPath, path3, CONFIG_MAX_BYTES);
@@ -59185,7 +59209,7 @@ async function resetExclusionsFromRef(projectPath, at, env = process.env) {
 function firstLine5(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var CiRefError, BASELINE_MAX_BYTES, CONFIG_MAX_BYTES, FROM_REF_FILES, GATE_CONFIG, ALWAYS_RUNS, RESET_ROOT_FILES, RESET_NESTED_FILE;
+var CiRefError, BASELINE_MAX_BYTES, CONFIG_MAX_BYTES, FROM_REF_FILES, GATE_CONFIG, SEMGREP_INCLUDE, SEMGREP_IGNORE, ALWAYS_RUNS, RESET_ROOT_FILES, RESET_NESTED_FILE;
 var init_refConfig = __esm({
   "src/ci/refConfig.ts"() {
     "use strict";
@@ -59243,6 +59267,8 @@ var init_refConfig = __esm({
       // review_pr only (runners/squawkRun.ts): the CLI gate runs no squawk.
       squawk: "not_in_gate"
     };
+    SEMGREP_INCLUDE = /^[ \t]*:include[ \t]+(.+?)[ \t]*$/;
+    SEMGREP_IGNORE = ".semgrepignore";
     ALWAYS_RUNS = /* @__PURE__ */ new Set(["git", "guardian", "gate"]);
     RESET_ROOT_FILES = [".gitleaksignore", ".gitleaks.toml"];
     RESET_NESTED_FILE = ".semgrepignore";
