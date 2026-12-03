@@ -361,19 +361,15 @@ describe('server startup in a folder that holds no project (3.21.1)', () => {
       expect((await callTool(rpc, 'init_project', { project_path: project, apply: false })).ok).toBe(true);
       expect((await callTool(rpc, 'health_status', {})).ok).toBe(true);
       expect(readdirSync(sys32)).toEqual(['.git']);
+
+      // A home working directory is unchanged: its .guardian database.
+      const inHome = startServer(home, [], { windir: join(base, 'Windows'), USERPROFILE: home, HOME: home, GUARDIAN_DATA_DIR: data });
+      await inHome.waitFor(/listening on stdio/);
+      expect(inHome.stderr()).toContain(`db opened: ${join(home, '.guardian', 'guardian.db')}`);
+      expect(inHome.stderr()).not.toMatch(/is no project/);
     },
     90_000,
   );
-
-  it('a home working directory is unchanged: its .guardian database', async () => {
-    const base = makeTempDir('guardian-server-homecwd-');
-    const home = join(base, 'home');
-    mkdirSync(home);
-    const server = startServer(home, [], { USERPROFILE: home, HOME: home });
-    await server.waitFor(/listening on stdio/);
-    expect(server.stderr()).toContain(`db opened: ${join(home, '.guardian', 'guardian.db')}`);
-    expect(server.stderr()).not.toMatch(/is no project/);
-  }, 60_000);
 });
 
 describe('server exits', () => {

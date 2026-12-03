@@ -112,11 +112,14 @@ describe('a tool given no project_path in a working directory that is no project
     expect(readdirSync(sys32)).toEqual([]);
   });
 
-  it('scan_skill with no target in home is refused too: home is no skill and no project', async () => {
+  it('scan_skill in home: with no target refused too (home is no skill and no project); with one, its reports stay in home', async () => {
     const r = await call('scan_skill', { check_deps: false }, home);
     expect(r.ok).toBe(false);
     expect(r.error?.message).toContain('(root_or_home)');
     expect(r.error?.message).toContain('target was not given');
+    const named = await call('scan_skill', { target: skill(), check_deps: false }, home);
+    expect(named.ok).toBe(true);
+    expect(named.report_paths?.[0]?.startsWith(join(home, '.guardian', 'reports') + sep)).toBe(true);
   });
 
   it.runIf(isWindows)('scan_skill with a target, run from the system folder, writes its reports to the temp directory, never there', async () => {
@@ -128,12 +131,6 @@ describe('a tool given no project_path in a working directory that is no project
     expect(dir).toContain('guardian-reports-skill-audit-');
   });
 
-  it('scan_skill with a target, run from home, keeps its reports in home as before', async () => {
-    const r = await call('scan_skill', { target: skill(), check_deps: false }, home);
-    expect(r.ok).toBe(true);
-    expect(r.report_paths?.[0]?.startsWith(join(home, '.guardian', 'reports') + sep)).toBe(true);
-  });
-
   it.runIf(isWindows)("vet_packages in the system folder: refused, never that folder's registry configuration", async () => {
     const r = await call('vet_packages', { ecosystem: 'npm', packages: ['left-pad'] }, sys32);
     expect(r.ok).toBe(false);
@@ -141,16 +138,12 @@ describe('a tool given no project_path in a working directory that is no project
     expect(r.error?.message).toContain(`${ASK} project_path on every call`);
   });
 
-  it('vet_packages in a filesystem root: refused the same way', async () => {
+  it('vet_packages in a filesystem root: refused the same way; in home it still answers (a lookup, as wp_plugin_check)', async () => {
     const r = await call('vet_packages', { ecosystem: 'npm', packages: ['left-pad'] }, parse(base).root);
     expect(r.ok).toBe(false);
     expect(r.error?.message).toContain('(root_or_home)');
     expect(r.error?.message).toContain(`${ASK} project_path on every call`);
-  });
-
-  it('vet_packages in home still answers: a lookup, as wp_plugin_check', async () => {
-    const r = await call('vet_packages', { ecosystem: 'npm', packages: ['left-pad'] }, home);
-    expect(r.ok).toBe(true);
+    expect((await call('vet_packages', { ecosystem: 'npm', packages: ['left-pad'] }, home)).ok).toBe(true);
   });
 
   it.runIf(isWindows)('wp_audit {mode: "cron"} names its own argument', async () => {

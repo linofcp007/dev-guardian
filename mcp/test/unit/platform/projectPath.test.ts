@@ -261,11 +261,12 @@ describe("the operating system's own folder, and a project_path that was not giv
     expect(r === 'resolved' ? r : r.reason).toBe('system_folder');
   });
 
-  it.runIf(isWindows)('accepts a sibling that only shares the prefix, and an ordinary folder', () => {
+  it.runIf(isWindows)('refuses the folder, yet accepts a sibling that only shares its prefix and an ordinary folder', () => {
     const { base, win } = standIn();
     vi.stubEnv('windir', win);
     const ordinary = join(base, 'proj');
     mkdirSync(ordinary);
+    expect(refusalOf(() => resolveProjectPath(win))).not.toBe('resolved');
     for (const p of [join(base, 'Windows.old'), ordinary]) expect(resolveProjectPath(p).path).toBe(realpathSync.native(p));
   });
 
@@ -284,11 +285,13 @@ describe("the operating system's own folder, and a project_path that was not giv
     expect(refusalOf(() => resolveProjectPath(join(sys32, 'drivers')))).not.toBe('resolved');
   });
 
-  it.runIf(isWindows)('a variable that names no absolute path names nothing', () => {
-    const { base, sys32 } = standIn();
+  it.runIf(isWindows)('a variable that names no absolute path names nothing; the absolute one does', () => {
+    const { base, win, sys32 } = standIn();
     vi.spyOn(process, 'cwd').mockReturnValue(base);
     vi.stubEnv('windir', 'Windows');
     expect(resolveProjectPath(sys32).path).toBe(sys32);
+    vi.stubEnv('windir', win);
+    expect(refusalOf(() => resolveProjectPath(sys32))).not.toBe('resolved');
   });
 
   it.runIf(isWindows)('with project_path not given, the working directory is refused and the refusal says what to do', () => {
