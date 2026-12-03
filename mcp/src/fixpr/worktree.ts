@@ -129,8 +129,8 @@ export async function createWorktree(opts: {
   // from git itself, NOT reused verbatim from `dir` above, because the two
   // are not reliably the same string. Confirmed on this Windows host: `dir`
   // came back as a short (8.3) path segment
-  // (`C:\Users\ADMINI~1\AppData\Local\Temp\...`), while `git worktree list`
-  // reports the SAME directory as `C:/Users/Administrator/AppData/Local/
+  // (`C:\Users\FIXTUR~1\AppData\Local\Temp\...`), while `git worktree list`
+  // reports the SAME directory as `C:/Users/fixture-user/AppData/Local/
   // Temp/...` — long form, forward slashes. `git worktree list --porcelain`
   // would not contain `dir`'s own string, and neither would a `git worktree
   // remove <dir>` argument reliably be treated as identical text by a

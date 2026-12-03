@@ -27,8 +27,8 @@
  * **How a check_id is matched to a local rule.** Semgrep names a rule loaded
  * from a file by the dotted path of that file's DIRECTORY plus the rule id,
  * with characters outside `[A-Za-z0-9._-]` dropped — measured:
- * `C:\Users\ADMINI~1\…\my rules.d\sub\r.yml`'s `my-eval` reports as
- * `C.Users.ADMINI1.….myrules.d.sub.my-eval`. A target matches a rule when its
+ * `C:\Users\FIXTUR~1\…\my rules.d\sub\r.yml`'s `my-eval` reports as
+ * `C.Users.FIXTUR1.….myrules.d.sub.my-eval`. A target matches a rule when its
  * id is the rule id, or ends with `.<id>` after a prefix whose last segment
  * is that directory's name (normalised the same way) — which keeps a
  * registry rule such as `javascript.lang.security.audit.eval-detected` from

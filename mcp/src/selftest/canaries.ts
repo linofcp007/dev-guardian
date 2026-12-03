@@ -63,7 +63,7 @@ export interface Workspace {
 
 /** A new, empty, private directory under `tmpRoot`. Throws when it cannot be made. */
 export function createWorkspace(tmpRoot: string = tmpdir()): Workspace {
-  // The long, link-free spelling: a scanner handed `C:\Users\ADMINI~1\…` reports other paths than it was given.
+  // The long, link-free spelling: a scanner handed `C:\Users\FIXTUR~1\…` reports other paths than it was given.
   const dir = realpathSync.native(mkdtempSync(join(tmpRoot, WORKSPACE_PREFIX)));
   const project = join(dir, 'project');
   const reports = join(project, '.guardian', 'reports');

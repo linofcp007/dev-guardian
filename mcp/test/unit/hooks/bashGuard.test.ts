@@ -4134,10 +4134,10 @@ describe('assessBashCommand — every reader of a fed script (review of 3.4.0, f
 // against what they name — each of these only warned.
 describe('assessBashCommand — a delete target read where the command runs (review of 3.4.0, finding 9)', () => {
   const win = {
-    homeDir: 'C:\\Users\\Administrator',
+    homeDir: 'C:\\Users\\fixture-user',
     platform: 'win32' as const,
-    cwd: 'C:\\Users\\Administrator\\proj',
-    env: { TEMP: 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp', LOCALAPPDATA: 'C:\\Users\\Administrator\\AppData\\Local' },
+    cwd: 'C:\\Users\\fixture-user\\proj',
+    env: { TEMP: 'C:\\Users\\FIXTUR~1\\AppData\\Local\\Temp', LOCALAPPDATA: 'C:\\Users\\fixture-user\\AppData\\Local' },
   };
   const linux = { homeDir: '/home/alice', platform: 'linux' as const, cwd: '/home/alice/proj', env: { TMPDIR: '/tmp' } };
 
@@ -4195,8 +4195,8 @@ describe('assessBashCommand — a delete target read where the command runs (rev
   });
 
   it("the home directory's 8.3 name is the home directory", () => {
-    expect(assessBashCommand('rm -rf C:/Users/ADMINI~1', { ...win }).rules).toContain('rm-rf-root');
-    expect(assessBashCommand('rm -rf C:/Users/ADMINI~1/proj', { ...win }).rules).toEqual(['rm-rf-broad']);
+    expect(assessBashCommand('rm -rf C:/Users/FIXTUR~1', { ...win }).rules).toContain('rm-rf-root');
+    expect(assessBashCommand('rm -rf C:/Users/FIXTUR~1/proj', { ...win }).rules).toEqual(['rm-rf-broad']);
     expect(assessBashCommand('rm -rf C:/Users/BOB~1', { ...win }).rules).toEqual(['rm-rf-broad']);
   });
 
@@ -4213,10 +4213,10 @@ describe('assessBashCommand — a delete target read where the command runs (rev
 // Review 12, findings 5, 7, 8 and 16.
 describe('assessBashCommand — review 12: the tracker, managed settings, more readers', () => {
   const win = {
-    homeDir: 'C:\\Users\\Administrator',
+    homeDir: 'C:\\Users\\fixture-user',
     platform: 'win32' as const,
-    cwd: 'C:\\Users\\Administrator\\proj',
-    env: { TEMP: 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp' },
+    cwd: 'C:\\Users\\fixture-user\\proj',
+    env: { TEMP: 'C:\\Users\\FIXTUR~1\\AppData\\Local\\Temp' },
   };
 
   it.each([
@@ -4374,7 +4374,7 @@ describe('assessBashCommand — links: a second name for a guarded file (review 
 // the program itself accepts — GNU getopt's unambiguous prefixes and clusters
 // of any length, PowerShell's parameter prefixes, cmd's stacked switches.
 describe('assessBashCommand — review of 3.6.0: recursion in every spelling the deleter accepts (findings 1-3)', () => {
-  const win = { homeDir: 'C:\\Users\\Administrator', platform: 'win32' as const, cwd: 'C:\\Users\\Administrator\\proj' };
+  const win = { homeDir: 'C:\\Users\\fixture-user', platform: 'win32' as const, cwd: 'C:\\Users\\fixture-user\\proj' };
 
   it.each(['rm --rec ~', 'rm --recur ~', 'rm --r -f ~', 'rm -rfvd ~', 'rm -fvdr /*', 'rm -Rfv /', 'rm --no-preserve /', 'rm -r --no-p /'])(
     '%s is denied (finding 1)',
@@ -4391,8 +4391,8 @@ describe('assessBashCommand — review of 3.6.0: recursion in every spelling the
   );
 
   it.each([
-    ['cmd /c "rd /s/q C:\\Users\\Administrator"', 'bash'],
-    ['cmd /c "rmdir /q/s C:\\Users\\Administrator"', 'bash'],
+    ['cmd /c "rd /s/q C:\\Users\\fixture-user"', 'bash'],
+    ['cmd /c "rmdir /q/s C:\\Users\\fixture-user"', 'bash'],
     ["cmd //c 'rd /S/Q C:\\'", 'bash'],
     ['rd /s/q C:\\', 'powershell'],
     ['rmdir /Q/S %USERPROFILE%', 'powershell'],
@@ -4571,7 +4571,7 @@ describe('assessBashCommand — review of 3.6.0: ANSI-C quoting and parameter de
 // Review of 3.6.0, finding 10: a mass deletion through a pipe whose deleter has
 // no recursive flag — find's walk or a recursive listing does the recursing.
 describe('assessBashCommand — review of 3.6.0: a mass deletion handed over a pipe (finding 10)', () => {
-  const win = { homeDir: 'C:\\Users\\Administrator', platform: 'win32' as const, cwd: 'C:\\Users\\Administrator\\proj' };
+  const win = { homeDir: 'C:\\Users\\fixture-user', platform: 'win32' as const, cwd: 'C:\\Users\\fixture-user\\proj' };
 
   it.each([
     ['find ~ -type f | xargs rm -f', 'bash', 'find-delete-root'],

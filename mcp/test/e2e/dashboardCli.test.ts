@@ -779,7 +779,7 @@ describe('dev-guardian status / dashboard — the root/home guard every MCP tool
   });
 
   // The 8.3 short name of home, derived from the suite's raw temp directory
-  // (`C:\Users\ADMINI~1\AppData\Local\Temp` — test/setup/canonicalTmpdir.ts);
+  // (`C:\Users\FIXTUR~1\AppData\Local\Temp` — test/setup/canonicalTmpdir.ts);
   // where the OS has no such alias the case cannot arise.
   const rawTmp = process.env['GUARDIAN_TEST_RAW_TMPDIR'];
   const underHome = relative(homedir(), tmpdir());

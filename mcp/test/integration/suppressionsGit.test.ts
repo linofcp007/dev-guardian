@@ -406,6 +406,24 @@ describe('runSuppressionCheck: bounds and failures are notes, never a gap', () =
     expect(r?.notes).toEqual(['the change could not be listed for suppressions (fatal: invalid regular expression): no file was read for them']);
   });
 
+  // 3.21.0 (the shared token-pass reader, `readTokenChanges`): a parity row — it holds on 3.20.0 as well — for the one
+  // note of the reader no other row pinned. The tracked files are still read; the untracked one is not.
+  it('the untracked files cannot be listed: a note, the tracked files still read — no gap', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.ts`, 'export {};\n');
+      row.branch();
+      for (const n of ['a', 'b', 'c']) row.put(`src/${n}.ts`, `${caseText(BLANKET)}export {};\n`);
+      row.put('src/new.ts', caseText(BLANKET));
+      const refusing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args[0] === 'ls-files' && args.includes('--others') ? { exitCode: 128, stdout: '', stderr: 'fatal: refused\n' } : realGit(cwd, args);
+      return runSuppressionCheck(row.dir, { ...row.at('worktree'), git: refusing });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(r?.findings.map((f) => f.file_path).sort()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    expect(r?.notes).toEqual(['the untracked files could not be listed (fatal: refused): none was read for suppressions']);
+    expect(r?.toolRun.reason).toContain(r?.notes[0] ?? '-');
+  });
+
   it('a base that names no commit: skipped, no note (the test-integrity pass says it, as its gap)', async () => {
     const dir = threeFiles();
     const r = await runSuppressionCheck(dir, { base: 'no-such-ref', target: { kind: 'worktree', untracked: true } });
@@ -1288,6 +1306,23 @@ describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree'
       return runSuppressionCheck(row.dir, row.at('worktree'));
     });
     expect(r?.notes).toContain('src/b.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions');
+  });
+
+  // 3.21.0 (the shared token-pass reader, `readTokenChanges`): a parity row — it holds on 3.20.0 as well — for the
+  // counted form of U7's note, which no other row pinned: past the first three named, the rest are counted.
+  it('U7b four files over 2 MiB under such a declaration: three named, the fourth counted in a note', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      const big = ['a', 'b', 'c', 'd'].map((n) => ({ path: `src/${n}.ts`, base: `export const a = 1;\n${pad}`, next: even(`export const a = 1;\n${D}\n${pad}`) }));
+      attributedChange(row, 'change', '*.ts working-tree-encoding=UTF-16LE\n', big);
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.notes).toEqual([
+      'src/a.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions',
+      'src/b.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions',
+      'src/c.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions',
+      '1 more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions',
+    ]);
   });
 });
 

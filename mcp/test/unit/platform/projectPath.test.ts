@@ -66,8 +66,8 @@ describe('resolveProjectPath', () => {
 });
 
 // Every scan, finding and snapshot is keyed by the project_path string. The
-// live database held the same project twice — `C:\Users\ADMINI~1\…` and
-// `C:\Users\Administrator\…` — so a project's history split in two, and a
+// live database held the same project twice — `C:\Users\FIXTUR~1\…` and
+// `C:\Users\fixture-user\…` — so a project's history split in two, and a
 // project-scoped lookup through one spelling missed everything stored under
 // the other.
 describe('resolveProjectPath returns one canonical spelling per project', () => {
@@ -83,7 +83,7 @@ describe('resolveProjectPath returns one canonical spelling per project', () => 
   });
 
   // os.tmpdir() is itself an 8.3 short name on many Windows machines
-  // (C:\Users\ADMINI~1\…), and a symlink on macOS. test/setup/canonicalTmpdir.ts
+  // (C:\Users\FIXTUR~1\…), and a symlink on macOS. test/setup/canonicalTmpdir.ts
   // canonicalises it for the suite and keeps the original spelling here; where
   // the OS has no such alias the case cannot arise, and the test is skipped.
   const rawTmpdir = process.env['GUARDIAN_TEST_RAW_TMPDIR'];
