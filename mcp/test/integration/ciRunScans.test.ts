@@ -863,6 +863,88 @@ describe('runScans', () => {
     expect(renderJson(at('low'), { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|person@example\.net/i);
   });
 
+  // Review 1 of 3.21.0, R1-DGNEW-01: a private list holding a NUL made Node refuse git's argv, the scan threw (the
+  // CLI's exit 3, "scan failed to run", the folded values in the message). Such a list is not read, said in a note;
+  // the step still reads the change for the home.
+  it('with diffBase: a private list holding a NUL — the personal-data step runs, its note, the home reported, no value', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, Buffer.from(`acme.corp\nClient${String.fromCharCode(0)}Corp\n`, 'utf8'), async (home) => {
+        row.put('README.md', 'x\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('README.md', `x\ncd ${home}\nhost build.acme.corp\n`);
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const step = got.steps.find((s) => s.tool === 'guardian-personal-data');
+    expect(step?.tools_run[0]?.status).toBe('ok');
+    expect(step?.notes).toEqual(['guardian-personal-data: your private list (personal-terms.txt) was not read (not text: it holds a NUL character): none of its terms was looked for']);
+    expect(got.findings.filter((f) => f.tool === 'guardian-personal-data').map(rowOf)).toEqual(['home-path-added README.md:2 medium']);
+    const verdict = evaluateGate({ findings: got.findings, baseline: null, failOn: 'high', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect(renderJson(verdict, { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|acme\.corp|clientcorp/i);
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-08: on a shallow clone the deferral step finds no merge base and did not read the
+  // change — with no note, dev-spec-driven's deferral-markers blocker was silently off. Its skip is a coverage note now
+  // (the `guardian-deferrals: ` prefix dev-spec-driven reads as the pass's partial coverage), never a gap.
+  it('with diffBase: a shallow clone with no merge base — the deferral step says so in coverage_notes', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', 'export {};\n');
+      row.branch();
+      row.put('src/a.ts', 'export {};\n// TODO: the empty input\n');
+      row.sh('add', '-A');
+      row.sh('commit', '-qm', 'feature');
+      const clone = join(row.root, 'shallow');
+      const gitIn = (cwd: string, ...args: string[]): string => {
+        const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, env: process.env, encoding: 'utf8' });
+        if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+        return r.stdout.trim();
+      };
+      gitIn(row.root, 'clone', '-q', '--depth', '1', '--branch', 'feature', `file:///${row.dir.split(String.fromCharCode(92)).join('/')}`, clone);
+      gitIn(clone, 'fetch', '-q', '--depth', '1', 'origin', 'main:refs/remotes/origin/main');
+      const commit = gitIn(clone, 'rev-parse', 'origin/main');
+      return runScans({ projectPath: resolveProjectPath(clone).path, diffBase: { ref: 'origin/main', commit, prefix: '' } });
+    });
+    const note = 'guardian-deferrals: no merge base of origin/main and HEAD in this clone: the change was not read for deferral markers';
+    const step = got.steps.find((s) => s.tool === 'guardian-deferrals');
+    expect(step?.tools_run[0]?.status).toBe('skipped');
+    expect(step?.notes).toEqual([note]);
+    const verdict = evaluateGate({ findings: got.findings, baseline: null, failOn: 'high', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(verdict.coverageNotes).toContain(note);
+    expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-05: the deferral-marker and personal-data steps skip what .guardianignore lists, as
+  // the suppressions step does: not listed before the bounds (the reasons count the files read), and a file renamed
+  // INTO a listed directory is not reported — only the control file under src/ is.
+  it('with diffBase: the deferral-marker and personal-data steps skip a path .guardianignore lists, a rename into it too', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async (home) => {
+        // Enough kept lines that git reads the move as a rename (`-M`, half the bytes kept) beside the long home path.
+        const kept = Array.from({ length: 80 }, (_, i) => `v${String(i)} = ${String(i)}\n`).join('');
+        const added = `# TODO: later\nROOT = "${home}"\n`;
+        row.put('.guardianignore', 'vendor/\n');
+        row.put('src/moved.py', kept);
+        row.put('vendor/lib/x.py', 'y = 1\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('vendor/lib/x.py', `y = 1\n${added}`);
+        rmSync(join(row.dir, 'src', 'moved.py'));
+        row.put('vendor/moved.py', `${kept}${added}`);
+        row.put('src/b.py', added);
+        row.sh('add', '-A');
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const of = (tool: string): string[] => got.findings.filter((f) => f.tool === tool).map(rowOf).sort();
+    expect(of('guardian-deferrals')).toEqual(['deferral-added src/b.py:1 medium']);
+    expect(of('guardian-personal-data')).toEqual(['home-path-added src/b.py:2 medium']);
+    // Two files read by each: src/b.py and the rename's old path (kept) — never vendor/lib/x.py.
+    expect(got.steps.find((s) => s.tool === 'guardian-deferrals')?.tools_run[0]?.reason).toMatch(/^read 2 changed file\(s\) with a deferral marker /);
+    expect(got.steps.find((s) => s.tool === 'guardian-personal-data')?.tools_run[0]?.reason).toMatch(/^read 2 changed file\(s\) that may hold your personal data /);
+  });
+
   // Review 1 of 3.20.0, R1-DGMX-01: past its 500-file bound the weakened-tests step said how many flagged test files it
   // did not read in its reason alone, which no CLI output prints (the suppressions step's notes are coverage_notes): a
   // .only in the 501st went unread with no word, in the human report and the JSON alike. The note is one of the step's

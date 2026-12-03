@@ -10,7 +10,8 @@
  * users who have them, and this does not forbid that. A file names the PR
  * delivery when a paragraph that names `create_fix_pr` also passes
  * `apply: true`, or when it gives `--pr --apply` / `--pr [--apply]` (the
- * command's and the READMEs' spellings). Such a file must name
+ * command's and the READMEs' spellings) or a bare `/guardian-fix --pr` (the
+ * skills' 3.20.0 spelling, review 1 of 3.21.0). Such a file must name
  * `local_branch` or `--branch`.
  *
  * The surface: every skill, reference and command file, the three READMEs
@@ -23,7 +24,7 @@ import { allDocs, REPO_ROOT } from './pluginDocs.js';
 
 /** Whether a text offers the pull-request delivery of `create_fix_pr`. */
 function namesPullRequestDelivery(text: string): boolean {
-  if (/--pr\s+(?:\[--apply\]|--apply\b)/.test(text)) return true;
+  if (/--pr\s+(?:\[--apply\]|--apply\b)/.test(text) || /\/guardian-fix\s+--pr\b/.test(text)) return true;
   return text.split(/\r?\n[ \t]*\r?\n/).some((paragraph) => /\bcreate_fix_pr\b/.test(paragraph) && /\bapply:\s*true\b/.test(paragraph));
 }
 
@@ -54,7 +55,8 @@ describe('the local delivery is offered wherever the pull-request delivery is', 
     expect(namesPullRequestDelivery('- `create_fix_pr` defaults to a dry run;\n  `apply: true` opens pull requests.')).toBe(true);
     // Another tool's apply, and create_fix_pr in another paragraph: not the PR delivery.
     expect(namesPullRequestDelivery('`init_project { apply: true }` installs them.\n\n`create_fix_pr` runs a dry run.')).toBe(false);
-    expect(namesPullRequestDelivery('`/guardian-fix --pr` is for dependency bumps.')).toBe(false);
+    // The bare command is the PR delivery too (3.20.0's guardian-security, -bugfix and -init said only that).
+    expect(namesPullRequestDelivery('`/guardian-fix --pr` is for dependency bumps.')).toBe(true);
     expect(namesLocalDelivery('commit it with `local_branch: true`')).toBe(true);
     expect(namesLocalDelivery('`/guardian-fix --branch`')).toBe(true);
     expect(namesLocalDelivery('| `/guardian-fix` | hint, `--branch`, `--pr [--apply]` |')).toBe(true);

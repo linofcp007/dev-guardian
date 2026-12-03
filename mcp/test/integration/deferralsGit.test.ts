@@ -163,6 +163,19 @@ describe('the null rule, the carry, the bounds and the failures', () => {
     expect(r?.findings).toHaveLength(2);
   });
 
+  // Review 1 of 3.21.0, R1-DGNEW-06: the pass lists only the files it reads — never a fixture — before its bound, so a
+  // fixture's marker (first in path order) never takes the bound's place from a source file's.
+  it('G6b a fixture never fills the bound: the source file is read, no note', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      for (const p of ['fixtures/a.ts', 'src/b.ts']) row.put(p, 'export {};\n');
+      row.branch();
+      for (const p of ['fixtures/a.ts', 'src/b.ts']) row.put(p, `export {};\n${TODO}`);
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), maxFiles: 1 });
+    });
+    expect(findingRows(r)).toEqual(['deferral-added src/b.ts:2']);
+    expect(r?.notes).toEqual([]);
+  });
+
   it('G7 a file moved without git mv (deleted, then untracked) keeps its marker: carried, not new', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.put('src/old.ts', `export const a = 1;\n${TODO}`);
@@ -186,13 +199,32 @@ describe('the null rule, the carry, the bounds and the failures', () => {
     expect(r?.notes).toEqual(['1 changed file(s) over 2 MiB or unreadable were not read for deferral markers']);
   });
 
-  it('G9 a base that names no commit: skipped, no note', async () => {
+  // Review 1 of 3.21.0, R1-DGNEW-08: a step that does not read the change says so in a note too (never a gap) —
+  // dev-spec-driven's finish reads a `guardian-deferrals: ` coverage note as the pass's partial coverage, and with no
+  // note its deferral-markers blocker was silently off.
+  it('G9 a base that names no commit: skipped, its note', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.put('src/a.ts', TODO);
       row.branch();
       return runDeferralCheck(row.dir, { base: 'no-such-ref', target: { kind: 'worktree', untracked: true } });
     });
-    expect(r).toEqual({ toolRun: { name: 'guardian-deferrals', status: 'skipped', reason: 'no-such-ref names no commit: the change was not read for deferral markers' }, findings: [], notes: [] });
+    const note = 'no-such-ref names no commit: the change was not read for deferral markers';
+    expect(r).toEqual({ toolRun: { name: 'guardian-deferrals', status: 'skipped', reason: note }, findings: [], notes: [note] });
+  });
+
+  it('G9b no merge base of the base and HEAD (a shallow clone, unrelated histories): skipped, its note', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', 'export {};\n');
+      row.branch();
+      row.sh('checkout', '-q', '--orphan', 'elsewhere');
+      row.sh('rm', '-rfq', '--cached', '.');
+      row.put('src/a.ts', `export {};\n${TODO}`);
+      row.sh('add', '-A');
+      row.sh('commit', '-qm', 'unrelated');
+      return runDeferralCheck(row.dir, { base: 'main', target: { kind: 'worktree', untracked: true } });
+    });
+    const note = 'no merge base of main and HEAD in this clone: the change was not read for deferral markers';
+    expect(r).toEqual({ toolRun: { name: 'guardian-deferrals', status: 'skipped', reason: note }, findings: [], notes: [note] });
   });
 
   it('G10 a listing git refuses: skipped, its note', async () => {

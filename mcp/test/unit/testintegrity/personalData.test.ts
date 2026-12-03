@@ -51,6 +51,16 @@ describe('personalValues: the home, the temporary folder, the addresses, the lis
     }
   });
 
+  // Review 1 of 3.21.0, R1-DGNEW-04: the second value is the 8.3 short name (a `~` and a digit), never whatever the
+  // temporary folder holds at the home's place — a shared folder's TEMP, or another profile's.
+  it('P7c a TEMP under Users that is not the 8.3 name (Public, Default, Shared, another profile): the account alone', () => {
+    for (const tmp of [`C:${BS}Users${BS}Public${BS}Temp`, `C:${BS}Users${BS}Default${BS}AppData${BS}Local${BS}Temp`, `C:${BS}Users${BS}fixture-person-admin${BS}AppData${BS}Local${BS}Temp`]) {
+      expect(homeAccounts(`C:${BS}Users${BS}fixture-person`, tmp), tmp).toEqual(['fixture-person']);
+    }
+    expect(homeAccounts('/Users/fixture-person', '/Users/Shared/tmp')).toEqual(['fixture-person']);
+    expect(homeAccounts(`C:${BS}Users${BS}fixture-person`, `C:${BS}Users${BS}FIXTUR~12${BS}AppData${BS}Local${BS}Temp`)).toEqual(['fixture-person', 'FIXTUR~12']);
+  });
+
   it('P2b the address of a git identity line; none for a noreply domain or a line without one', () => {
     expect(identEmail('Fixture <person@example.net> 1796262374 +0000\n')).toBe('person@example.net');
     expect(identEmail('Fixture <1+fixture@users.noreply.github.com> 1 +0000')).toBeNull();
@@ -116,6 +126,40 @@ describe('detectPersonalData: the rule', () => {
     const found = detectPersonalData([added('a.md', 'by Fixture Person at acme.corp')], personalRules(two)).findings;
     expect(found.map((x) => x.title)).toEqual(['a.md:1 adds the term on line 3 of your private list']);
     expect(found[0]?.severity).toBe('medium');
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-03: a term is matched as a token, as withoutValues matches a value — no letter or
+  // digit beside an end that is one — so a first name or a short client name no longer reports every word holding it.
+  it('P3c a term as a token: in an identifier, a host or a sentence, never inside a longer word', () => {
+    const terms = (...t: string[]): PersonalValues => ({ accounts: [], emails: [], terms: t.map((term, i) => ({ term, line: i + 1 })) });
+    const yes: Array<[string, string]> = [
+      ['acme', 'deploy to acme-prod'],
+      ['acme', 'ACME_API_URL=x'],
+      ['acme', 'see https://acme.corp/api'],
+      ['acme.corp', 'host: jenkins.acme.corp'],
+      ['Mark', "Mark's review"],
+      ['Fixture Person', 'by Fixture Person, 2026'],
+      ['sara', '(sara)'],
+    ];
+    for (const [term, line] of yes) expect(rows('a.md', line, terms(term)), `${term} in ${line}`).toEqual(['private-term-added a.md:1']);
+    const no: Array<[string, string]> = [
+      ['acme', 'the pacmen sprites'],
+      ['Mark', 'Render the markdown table'],
+      ['Mark', 'a bookmark'],
+      ['Olaf', 'the Olafsson import'],
+      ['Rita', 'the margarita recipe'],
+      ['acme.corp', 'acme.corporate.example'],
+      ['sara', 'the saraí corpus'],
+      ['acme', 'acme2 is another one'],
+    ];
+    for (const [term, line] of no) expect(rows('a.md', line, terms(term)), `${term} in ${line}`).toEqual([]);
+  });
+
+  it('P3d an end of the term that is no letter or digit takes any neighbour: a domain after the account, a folder before a name', () => {
+    const terms = (term: string): PersonalValues => ({ accounts: [], emails: [], terms: [{ term, line: 1 }] });
+    expect(rows('a.md', 'mail ops@acme.example now', terms('@acme.example'))).toEqual(['private-term-added a.md:1']);
+    expect(rows('a.md', `C:${BS}Clients${BS}acme${BS}x`, terms(`C:${BS}Clients${BS}`))).toEqual(['private-term-added a.md:1']);
+    expect(rows('a.md', 'mail ops@acme.examples', terms('@acme.example'))).toEqual([]);
   });
 
   it('P4 the property: no finding, title or message holds a value or its folded form', () => {

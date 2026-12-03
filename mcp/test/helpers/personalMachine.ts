@@ -13,8 +13,8 @@ import type { GitRow } from './attributeRepos.js';
 /** The invented home's account. */
 export const FIXTURE_ACCOUNT = 'fixture-person';
 
-/** Runs `fn` with the row's invented home and data directory (the private list `list`, or none). */
-export async function withPersonalMachine<T>(row: GitRow, list: string | null, fn: (home: string) => Promise<T>): Promise<T> {
+/** Runs `fn` with the row's invented home and data directory (the private list `list` — text, or its bytes —, or none). */
+export async function withPersonalMachine<T>(row: GitRow, list: string | Buffer | null, fn: (home: string) => Promise<T>): Promise<T> {
   const home = join(row.root, 'Users', FIXTURE_ACCOUNT);
   const data = join(row.root, 'data');
   mkdirSync(home, { recursive: true });

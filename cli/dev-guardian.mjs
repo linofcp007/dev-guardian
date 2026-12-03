@@ -547,9 +547,10 @@ scan — headless CI: run the scan pipeline, gate against the baseline, report
   --fail-on <severity>  info|low|medium|high|critical (default: high)
   --format human|json   Report format on stdout (default: human)
   --compact             With --format json: new_findings holds only the blocking
-                         findings, beside new_findings_count and
-                         new_findings_by_severity — the same keys, small enough
-                         to hand to a tool call. Without --format json: exit 3.
+                         findings and every deferral-added one, beside
+                         new_findings_count and new_findings_by_severity — the
+                         same keys, small enough to hand to a tool call.
+                         Without --format json: exit 3.
   --sarif <path>        Also write a SARIF 2.1.0 report to this path, its URIs
                          relative to the repository root (a --project below it
                          is put in front). Written after the verdict is printed;
@@ -2058,7 +2059,7 @@ async function cmdScan(argv) {
     return usageError(`--format must be 'human' or 'json' (got '${opts.format}')`);
   }
   if (opts.compact && opts.format !== 'json') {
-    return usageError('--compact applies to --format json (it cuts new_findings to the blocking ones)');
+    return usageError('--compact applies to --format json (it cuts new_findings to the blocking ones and every deferral-added one)');
   }
 
   if (opts.buildPr && opts.baselineRef === undefined && opts.rulesRef === undefined) {

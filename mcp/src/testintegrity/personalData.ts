@@ -18,7 +18,8 @@
  * author and committer addresses, configured ones only (`user.useConfigOnly`:
  * never the address git makes up from the account and the host), none for a
  * domain with a `noreply.` label; the terms of the private list in
- * dev-guardian's data directory, four characters or more. Kept in memory: no
+ * dev-guardian's data directory, four characters or more, each matched as a
+ * token ({@link termTest}). Kept in memory: no
  * finding, reason or note holds one ({@link withoutValues}), and a finding is
  * keyed with nothing of its line (`fingerprint/findingIdentity.ts`).
  *
@@ -58,7 +59,8 @@ const SEGMENTS = /[\\/]+/;
 
 /**
  * The home's account and the 8.3 short name `tmp` holds in its place: the home's last segment when the segment above
- * it is `Users` or `home` (any case) — none for a home elsewhere (`/root`, `/srv/app`, a test's temporary home).
+ * it is `Users` or `home` (any case) — none for a home elsewhere (`/root`, `/srv/app`, a test's temporary home). The
+ * short name has the 8.3 shape, a `~` and a digit: a TEMP under `C:\Users\Public` or `/Users/Shared` names no account.
  */
 export function homeAccounts(home: string, tmp: string): string[] {
   const parts = home.split(SEGMENTS).filter((s) => s !== '');
@@ -69,7 +71,7 @@ export function homeAccounts(home: string, tmp: string): string[] {
   const above = parts.slice(0, -1).map((s) => s.toLowerCase());
   const t = tmp.split(SEGMENTS).filter((s) => s !== '');
   const short = t[above.length];
-  if (short !== undefined && above.every((s, i) => t[i]?.toLowerCase() === s) && short.toLowerCase() !== account.toLowerCase()) out.push(short);
+  if (short !== undefined && /~\d/.test(short) && above.every((s, i) => t[i]?.toLowerCase() === s) && short.toLowerCase() !== account.toLowerCase()) out.push(short);
   return out;
 }
 
@@ -143,6 +145,22 @@ interface PersonalRule {
 /** A value's end: no character that continues a name (a letter, a digit, `_`, `-`, or `.` before one of them). */
 const NAME_ENDS = '(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])';
 
+/** A letter or a digit: what a term's word continues with. */
+const WORD = /[\p{L}\p{N}]/u;
+
+/**
+ * A term as a token: at an end that is a letter or a digit, no letter or digit beside it — the token
+ * {@link withoutValues} cleans by, and the part the home's and the address's ends share (`_`, `-` and `.` continue an
+ * account or an address, never a term: `acme-prod`, `ACME_KEY` and `acme.corp` hold the term `acme`; `pacmen`, and
+ * `Mark` in `markdown`, do not). An end that is neither (`@acme.corp`, `C:\Clients\`) takes any neighbour.
+ */
+function termTest(term: string): RegExp {
+  const chars = [...term];
+  const left = WORD.test(chars[0] ?? '') ? '(?<![\\p{L}\\p{N}])' : '';
+  const right = WORD.test(chars[chars.length - 1] ?? '') ? '(?![\\p{L}\\p{N}])' : '';
+  return new RegExp(`${left}${escaped(term)}${right}`, 'iu');
+}
+
 /** The rules of `v`, in the order a line is judged: the home, the addresses, then each term. */
 export function personalRules(v: PersonalValues): PersonalRule[] {
   const out: PersonalRule[] = [];
@@ -152,7 +170,7 @@ export function personalRules(v: PersonalValues): PersonalRule[] {
   for (const e of v.emails) {
     out.push({ rule: 'git-email-added', at: null, test: new RegExp(`(?<![A-Za-z0-9._+-])${escaped(e)}(?![A-Za-z0-9_+-]|\\.[A-Za-z0-9])`, 'i') });
   }
-  for (const t of v.terms) out.push({ rule: 'private-term-added', at: t.line, test: new RegExp(escaped(t.term), 'iu') });
+  for (const t of v.terms) out.push({ rule: 'private-term-added', at: t.line, test: termTest(t.term) });
   return out;
 }
 
