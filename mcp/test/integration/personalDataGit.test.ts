@@ -195,6 +195,17 @@ describe('runPersonalDataCheck: the values, the listing, the reason', () => {
     expect(r?.notes).toEqual(['1 changed file(s) over 2 MiB or unreadable were not read for personal data']);
   });
 
+  it('Q10b a changed tracked file over 2 MiB holding the path: read on its diff, whatever its size', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('out/big.log', 'y\n');
+      row.branch();
+      row.put('out/big.log', `y\n${IN_HOME}\n${'y\n'.repeat(1_200_000)}`);
+      return runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: seams(row, null) });
+    });
+    expect(findingRows(r)).toEqual(['home-path-added out/big.log:2']);
+    expect(r?.notes).toEqual([]);
+  });
+
   it('Q11 a base that names no commit: skipped, no note', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.put('a.txt', `${IN_HOME}\n`);

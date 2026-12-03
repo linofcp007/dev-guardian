@@ -90,6 +90,10 @@ describe('detectDeferrals: the rule', () => {
     for (const [p, t] of texts) expect(rows(p, t), t).toEqual([]);
   });
 
+  it('D5b a line that starts inside a template an earlier line opened is not read, the comment after its close too (as the suppressions pass)', () => {
+    expect(rows('a.ts', `const t = ${BT}\nabc${BT}; // TODO: after the close\n// TODO: the next line`)).toEqual(['a.ts:3 TODO']);
+  });
+
   it('D6 read in context: a JSDoc line, a block comment before code, HTML and hash comments, a Rust inner doc', () => {
     expect(rows('a.ts', '/**\n * TODO: document the options\n */')).toEqual(['a.ts:2 TODO']);
     expect(rows('a.ts', '/* FIXME */ run();')).toEqual(['a.ts:1 FIXME']);
