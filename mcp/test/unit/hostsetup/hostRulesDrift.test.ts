@@ -180,7 +180,8 @@ describe('what the rules files cost the host', () => {
   it('the safety rules come before the intent map', () => {
     const intent = RULES_BODY.indexOf('## Intent');
     expect(intent).toBeGreaterThan(0);
-    for (const rule of ['Never run `db adopt` yourself', '`vet_packages`', '`apply: false`', '`verify_live: true`', '`audit_mcp_tools` STARTS']) {
+    // create_fix_pr's rule is found by its own words: the dry run first, then on the user's yes the local branch.
+    for (const rule of ['Never run `db adopt` yourself', '`vet_packages`', '`create_fix_pr` defaults to a dry run', '`local_branch: true`', '`verify_live: true`', '`audit_mcp_tools` STARTS']) {
       const at = RULES_BODY.indexOf(rule);
       expect(at, rule).toBeGreaterThan(0);
       expect(at, rule).toBeLessThan(intent);

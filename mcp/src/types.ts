@@ -824,6 +824,9 @@ export const DOMAIN_ERROR_CODES = [
   'store_failed',
   // Another process held the database's lock past the wait (tools/index.ts).
   'database_busy',
+  // A call the user's own policy refuses (create_fix_pr's apply under GUARDIAN_PULL_REQUESTS=off, fixpr/policy.ts):
+  // its own code, so a host can tell a policy from a mistyped argument.
+  'policy_refused',
 ] as const;
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[number];
 

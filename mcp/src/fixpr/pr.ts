@@ -1,9 +1,14 @@
 /**
- * `branchName` / `prExists` / `openPr` — the part of `create_fix_pr` that
- * leaves the machine (the design of record).
+ * `branchName` / `prExists` / `commitFix` / `openPr` — the part of
+ * `create_fix_pr` that commits the fix and, for a pull request, leaves the
+ * machine (the design of record).
  * Everything before this module runs entirely inside a disposable worktree;
  * this module is the first (and only) place in that flow that talks to the
- * user's own GitHub remote — a branch push and a `gh pr create`.
+ * user's own GitHub remote — a branch push and a `gh pr create`, in `openPr`
+ * only. `commitFix` (the real-change check, the scope check, `git add`,
+ * `git commit`) is `openPr`'s commit step and the whole of the local
+ * delivery (`create_fix_pr { local_branch: true }`): it never pushes and
+ * never runs `gh`.
  *
  * **Two known defects in `../tools/createGithubIssues.ts` are not repeated
  * here** (the design of record), and both are binding requirements, not aspirations:
@@ -230,6 +235,149 @@ export async function prExists(opts: {
 }
 
 /**
+ * What `commitFix` did on the worktree's branch. `notApplied`: the keys of the
+ * repository's own git configuration the `git add` and `git commit` did not
+ * apply (`platform/gitSafety.ts`), raw — the caller says them by the rule.
+ */
+export type CommitOutcome =
+  | { status: 'committed'; notApplied: string[] }
+  | { status: 'no_changes' }
+  /** The worktree changed beyond the scope: `extra` is every such path; nothing was staged. */
+  | { status: 'refused'; extra: string[] }
+  | { status: 'failed'; step: 'status' | 'add' | 'commit'; reason: string; notApplied: string[] };
+
+/**
+ * The fix, committed on the worktree's branch and nothing else: the
+ * real-change check, the scope check, `git add` of exactly the changed paths
+ * the scope allows and `git commit` — every git call `cwd: worktreePath`. It
+ * never pushes and never runs `gh`: `openPr` does both after it, and
+ * `create_fix_pr { local_branch: true }` stops here (the branch is the
+ * delivery; the user merges it).
+ */
+export async function commitFix(opts: {
+  worktreePath: string;
+  title: string;
+  /** What the commit may hold (`commitScope.ts`): exactly these paths are staged. */
+  scope: CommitScope;
+  run?: typeof runProcess;
+}): Promise<CommitOutcome> {
+  const run = opts.run ?? runProcess;
+  const { worktreePath, title, scope } = opts;
+
+  // Explicit empty-diff check — see the module comment (C1). Excludes
+  // .guardian the same way the `git add` below does, so the re-scan's own
+  // report is never what makes an otherwise-unchanged tree look non-empty.
+  // `git status --porcelain` needs no `--quiet`/exit-code interpretation:
+  // empty stdout IS "nothing staged, nothing unstaged, nothing untracked".
+  const status = await run({
+    command: GIT_COMMAND,
+    // No submodule is initialised in the worktree; `dirty` keeps git out of
+    // one all the same (platform/gitSafety.ts). `-z`: a path is printed as
+    // it is, never quoted or escaped.
+    args: ['status', '--porcelain=v1', '-z', '--ignore-submodules=dirty', '--', EXCLUDE_GUARDIAN_DIR],
+    cwd: worktreePath,
+  });
+  if (hasFailed(status)) {
+    return { status: 'failed', step: 'status', reason: describeFailure(status, 'git status'), notApplied: [] };
+  }
+  const changed = changedPaths(status.stdout);
+  if (changed.length === 0) return { status: 'no_changes' };
+  // The commit is the fix and nothing else (`commitScope.ts`): anything else
+  // the install, the re-scan or the project's tests left in the worktree is
+  // named, and nothing is committed.
+  const extra = changed.filter((path) => !scope.allows(path));
+  if (extra.length > 0) return { status: 'refused', extra };
+
+  const add = await run({
+    command: GIT_COMMAND,
+    // Exactly the paths checked above, each literal (no glob, no magic).
+    args: ['add', '--', ...changed.map((path) => `:(literal)${path}`)],
+    cwd: worktreePath,
+  });
+  if (hasFailed(add)) {
+    return { status: 'failed', step: 'add', reason: describeFailure(add, 'git add'), notApplied: [] };
+  }
+
+  // `--no-verify`: no pre-commit or commit-msg hook. It is not enough on its
+  // own — git still runs prepare-commit-msg, post-commit and
+  // reference-transaction (measured) — so `runProcess` also points
+  // core.hooksPath where no hook can exist (`platform/gitSafety.ts`).
+  const commit = await run({ command: GIT_COMMAND, args: ['commit', '--no-verify', '-m', title], cwd: worktreePath });
+  const notApplied = [...new Set<string>([...(add.gitNotApplied ?? []), ...(commit.gitNotApplied ?? [])])];
+  if (hasFailed(commit)) {
+    return { status: 'failed', step: 'commit', reason: describeFailure(commit, 'git commit'), notApplied };
+  }
+  return { status: 'committed', notApplied };
+}
+
+/** The paths a scope refusal names: the first five, then how many more. */
+function namedPaths(extra: readonly string[]): string {
+  return extra.slice(0, 5).join(', ') + (extra.length > 5 ? `, and ${extra.length - 5} more` : '');
+}
+
+/** The detail of a `commitFix` step that failed — the same words for a pull request and a local commit. */
+function failedStepDetail(branch: string, failed: { step: 'status' | 'add' | 'commit'; reason: string }): string {
+  switch (failed.step) {
+    case 'status':
+      return `Could not determine whether branch '${branch}' has real changes to commit: ${failed.reason}`;
+    case 'add':
+      return `Could not stage the fix on branch '${branch}': ${failed.reason}`;
+    case 'commit':
+      return `Could not commit the fix on branch '${branch}': ${failed.reason}`;
+  }
+}
+
+/**
+ * `create_fix_pr { local_branch: true }`'s per-group result: the fix
+ * committed on its branch in the user's repository, never pushed.
+ */
+export interface LocalOutcome {
+  status: 'committed' | 'no_changes' | 'refused' | 'commit_failed';
+  branch: string;
+  /** The branch's tip after the commit; null when nothing was committed, or the tip could not be read. */
+  commit: string | null;
+  /** Always set when status !== 'committed'. */
+  detail: string | null;
+  /** As `PrOutcome.git_config_not_applied`. Absent when there were none. */
+  git_config_not_applied?: string[];
+}
+
+/**
+ * `commitFix`'s outcome as the local delivery reports it. `tip` is the
+ * branch's commit read after a `committed` (null when it could not be read).
+ * No word of it proposes a pull request: the branch is the delivery.
+ */
+export function localOutcomeOf(outcome: CommitOutcome, branch: string, tip: string | null): LocalOutcome {
+  const said = (keys: readonly string[]): { git_config_not_applied?: string[] } =>
+    keys.length > 0 ? { git_config_not_applied: gitKeysSaid([...keys].sort()) } : {};
+  switch (outcome.status) {
+    case 'committed':
+      return { status: 'committed', branch, commit: tip, detail: null, ...said(outcome.notApplied) };
+    case 'no_changes':
+      return {
+        status: 'no_changes',
+        branch,
+        commit: null,
+        detail:
+          `The fix produced no changes to commit on branch '${branch}' (dev-guardian's own scan report is excluded ` +
+          'from this check, so it cannot mask a no-op fix). Nothing was committed.',
+      };
+    case 'refused':
+      return {
+        status: 'refused',
+        branch,
+        commit: null,
+        detail:
+          `The worktree changed beyond the fix's own files (${namedPaths(outcome.extra)}) — left by the install, the ` +
+          `re-scan or the project's tests, and not git-ignored. Nothing was committed to branch '${branch}'; ` +
+          'git-ignore what they are, or make the change by hand.',
+      };
+    case 'failed':
+      return { status: 'commit_failed', branch, commit: null, detail: failedStepDetail(branch, outcome), ...said(outcome.notApplied) };
+  }
+}
+
+/**
  * Branch, commit, push, and open the pull request — in that order, stopping
  * at the first thing that does not succeed. See the module comment for why
  * the existence check runs first and unconditionally, and for the `cwd`
@@ -265,30 +413,8 @@ export async function openPr(opts: {
     return existsOutcome(branch);
   }
 
-  // Explicit empty-diff check — see the module comment (C1). Excludes
-  // .guardian the same way the `git add` below does, so the re-scan's own
-  // report is never what makes an otherwise-unchanged tree look non-empty.
-  // `git status --porcelain` needs no `--quiet`/exit-code interpretation:
-  // empty stdout IS "nothing staged, nothing unstaged, nothing untracked".
-  const status = await run({
-    command: GIT_COMMAND,
-    // No submodule is initialised in the worktree; `dirty` keeps git out of
-    // one all the same (platform/gitSafety.ts). `-z`: a path is printed as
-    // it is, never quoted or escaped.
-    args: ['status', '--porcelain=v1', '-z', '--ignore-submodules=dirty', '--', EXCLUDE_GUARDIAN_DIR],
-    cwd: worktreePath,
-  });
-  if (hasFailed(status)) {
-    return {
-      status: 'push_failed',
-      url: null,
-      detail:
-        `Could not determine whether branch '${branch}' has real changes to commit: ` +
-        `${describeFailure(status, 'git status')}`,
-    };
-  }
-  const changed = changedPaths(status.stdout);
-  if (changed.length === 0) {
+  const committed = await commitFix({ worktreePath, title, scope, run });
+  if (committed.status === 'no_changes') {
     return {
       status: 'no_changes',
       url: null,
@@ -297,50 +423,23 @@ export async function openPr(opts: {
         `report is excluded from this check, so it cannot mask a no-op fix). No pull request was opened.`,
     };
   }
-  // The commit is the fix and nothing else (`commitScope.ts`): anything else
-  // the install, the re-scan or the project's tests left in the worktree is
-  // named, and nothing is committed.
-  const extra = changed.filter((path) => !scope.allows(path));
-  if (extra.length > 0) {
-    const named = extra.slice(0, 5).join(', ') + (extra.length > 5 ? `, and ${extra.length - 5} more` : '');
+  if (committed.status === 'refused') {
     return {
       status: 'refused',
       url: null,
       detail:
-        `The worktree changed beyond the fix's own files (${named}) — left by the install, the re-scan or ` +
+        `The worktree changed beyond the fix's own files (${namedPaths(committed.extra)}) — left by the install, the re-scan or ` +
         `the project's tests, and not git-ignored. Nothing was committed or pushed for branch '${branch}'; ` +
         'git-ignore what they are, or open the pull request by hand.',
     };
   }
-
-  const add = await run({
-    command: GIT_COMMAND,
-    // Exactly the paths checked above, each literal (no glob, no magic).
-    args: ['add', '--', ...changed.map((path) => `:(literal)${path}`)],
-    cwd: worktreePath,
-  });
-  if (hasFailed(add)) {
-    return {
-      status: 'push_failed',
-      url: null,
-      detail: `Could not stage the fix on branch '${branch}': ${describeFailure(add, 'git add')}`,
-    };
-  }
-
-  // `--no-verify`: no pre-commit or commit-msg hook. It is not enough on its
-  // own — git still runs prepare-commit-msg, post-commit and
-  // reference-transaction (measured) — so `runProcess` also points
-  // core.hooksPath where no hook can exist (`platform/gitSafety.ts`).
-  const commit = await run({ command: GIT_COMMAND, args: ['commit', '--no-verify', '-m', title], cwd: worktreePath });
-  const notApplied = new Set<string>([...(add.gitNotApplied ?? []), ...(commit.gitNotApplied ?? [])]);
+  const notApplied = new Set<string>(committed.notApplied);
   const withNotApplied = (outcome: PrOutcome): PrOutcome =>
     notApplied.size > 0 ? { ...outcome, git_config_not_applied: gitKeysSaid([...notApplied].sort()) } : outcome;
-  if (hasFailed(commit)) {
-    return withNotApplied({
-      status: 'push_failed',
-      url: null,
-      detail: `Could not commit the fix on branch '${branch}': ${describeFailure(commit, 'git commit')}`,
-    });
+  if (committed.status === 'failed') {
+    // Only a failed commit reports the keys: `commitFix` hands none back for
+    // a failed status or add, as openPr never did before the commit ran.
+    return withNotApplied({ status: 'push_failed', url: null, detail: failedStepDetail(branch, committed) });
   }
 
   // `--receive-pack`: the repository's own `remote.origin.receivepack` is the

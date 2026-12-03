@@ -1,6 +1,16 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { branchName, deleteLocalBranch, EXCLUDE_GUARDIAN_DIR, existsOutcome, prExists, openPr } from '../../../src/fixpr/pr.js';
+import {
+  branchName,
+  commitFix,
+  deleteLocalBranch,
+  EXCLUDE_GUARDIAN_DIR,
+  existsOutcome,
+  localOutcomeOf,
+  prExists,
+  openPr,
+  type CommitOutcome,
+} from '../../../src/fixpr/pr.js';
 import type { CommitScope } from '../../../src/fixpr/commitScope.js';
 
 /**
@@ -674,5 +684,120 @@ describe('deps-tools-host-other-texts T-07 openPr says a remote, a key and an er
     expect(r.status).toBe('push_failed');
     expect(t07PartsIn(r.detail ?? ''), r.detail ?? '').toEqual([]);
     expect(r.detail).toContain(`https://${T07_HOST}/org/repo.git/`);
+  });
+});
+
+// `commitFix` — openPr's commit step and the whole of create_fix_pr's local delivery (`local_branch: true`): the
+// real-change check, the scope check, `git add` and `git commit`, and nothing that leaves the machine.
+describe('commitFix (the local delivery)', () => {
+  const base = { worktreePath: '/wt', title: 'dev-guardian: automated Semgrep fix (1 finding)', scope: { allows: (path: string) => path === 'app.js' } };
+
+  it('records exactly git status, git add and git commit — never a push, never gh', async () => {
+    const { run, calls } = fakeRunNotApplied({
+      'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0' },
+      'git commit': { outcome: 'completed', exitCode: 0, gitNotApplied: ['core.hooksPath'] },
+    });
+    const r = await commitFix({ ...base, run });
+    expect(r).toEqual({ status: 'committed', notApplied: ['core.hooksPath'] });
+    expect(calls).toEqual([
+      ['git', 'status', '--porcelain=v1', '-z', '--ignore-submodules=dirty', '--', EXCLUDE_GUARDIAN_DIR],
+      ['git', 'add', '--', ':(literal)app.js'],
+      ['git', 'commit', '--no-verify', '-m', base.title],
+    ]);
+  });
+
+  it('refuses, naming every path beyond the scope, and stages and commits nothing', async () => {
+    const { run, calls } = fakeRunNotApplied({
+      'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0?? coverage/lcov.info\0?? obj/project.assets.json\0' },
+    });
+    const r = await commitFix({ ...base, run });
+    expect(r).toEqual({ status: 'refused', extra: ['coverage/lcov.info', 'obj/project.assets.json'] });
+    expect(calls.map((c) => c[1])).toEqual(['status']);
+  });
+
+  it('reports no_changes after git status alone when the fix changed nothing', async () => {
+    const { run, calls } = fakeRunNotApplied({});
+    expect(await commitFix({ ...base, run })).toEqual({ status: 'no_changes' });
+    expect(calls.map((c) => c[1])).toEqual(['status']);
+  });
+
+  it('names the step that failed: status, add or commit — and only the commit carries the keys git did not apply', async () => {
+    const status = await commitFix({ ...base, run: fakeRunNotApplied({ 'git status': { outcome: 'failed', exitCode: 128, stderr: 'fatal: not a git repository\n' } }).run });
+    expect(status).toEqual({ status: 'failed', step: 'status', reason: 'fatal: not a git repository', notApplied: [] });
+    const add = await commitFix({
+      ...base,
+      run: fakeRunNotApplied({
+        'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0' },
+        'git add': { outcome: 'failed', exitCode: 128, stderr: 'fatal: index.lock exists\n' },
+      }).run,
+    });
+    expect(add).toEqual({ status: 'failed', step: 'add', reason: 'fatal: index.lock exists', notApplied: [] });
+    const commit = await commitFix({
+      ...base,
+      run: fakeRunNotApplied({
+        'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0' },
+        'git commit': { outcome: 'failed', exitCode: 1, stderr: 'error: gpg failed to sign the data\n', gitNotApplied: ['gpg.program'] },
+      }).run,
+    });
+    expect(commit).toEqual({ status: 'failed', step: 'commit', reason: 'error: gpg failed to sign the data', notApplied: ['gpg.program'] });
+  });
+
+  it("openPr still reports a failed add as push_failed without the keys, and a failed commit with them", async () => {
+    const pr = { projectPath: '/p', worktreePath: '/w', branch: 'dev-guardian/fix-semgrep-abc', title: 'T', body: 'B', scope: base.scope };
+    const add = await openPr({
+      ...pr,
+      run: fakeRunNotApplied({
+        'gh pr list': { outcome: 'completed', exitCode: 0, stdout: '[]' },
+        'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0' },
+        'git add': { outcome: 'failed', exitCode: 128, stderr: 'fatal: index.lock exists\n', gitNotApplied: ['core.fsmonitor'] },
+      }).run,
+    });
+    expect(add).toEqual({
+      status: 'push_failed',
+      url: null,
+      detail: "Could not stage the fix on branch 'dev-guardian/fix-semgrep-abc': fatal: index.lock exists",
+    });
+    const commit = await openPr({
+      ...pr,
+      run: fakeRunNotApplied({
+        'gh pr list': { outcome: 'completed', exitCode: 0, stdout: '[]' },
+        'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0' },
+        'git commit': { outcome: 'failed', exitCode: 1, stderr: 'error: gpg failed to sign the data\n', gitNotApplied: ['gpg.program'] },
+      }).run,
+    });
+    expect(commit.status).toBe('push_failed');
+    expect(commit.detail).toBe("Could not commit the fix on branch 'dev-guardian/fix-semgrep-abc': error: gpg failed to sign the data");
+    expect(commit.git_config_not_applied).toEqual(['gpg.program']);
+  });
+});
+
+describe('localOutcomeOf — the local delivery never proposes a pull request', () => {
+  const branch = 'dev-guardian/fix-semgrep-abc';
+  const cases: Array<[string, CommitOutcome]> = [
+    ['no_changes', { status: 'no_changes' }],
+    ['refused', { status: 'refused', extra: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }],
+    ['failed', { status: 'failed', step: 'commit', reason: 'error: x', notApplied: [] }],
+  ];
+
+  it('a commit: its branch and tip, no detail', () => {
+    expect(localOutcomeOf({ status: 'committed', notApplied: [] }, branch, 'a'.repeat(40))).toEqual({
+      status: 'committed',
+      branch,
+      commit: 'a'.repeat(40),
+      detail: null,
+    });
+    expect(localOutcomeOf({ status: 'committed', notApplied: ['core.hooksPath'] }, branch, null).git_config_not_applied).toEqual(['core.hooksPath']);
+  });
+
+  it.each(cases)('%s: a detail naming the branch, and no word of a pull request', (_name, outcome) => {
+    const r = localOutcomeOf(outcome, branch, null);
+    expect(r.status).not.toBe('committed');
+    expect(r.commit).toBeNull();
+    expect(r.detail).toContain(branch);
+    expect(r.detail).not.toMatch(/pull request|\bPR\b|push/i);
+  });
+
+  it('a scope refusal names the first five paths and how many more', () => {
+    expect(localOutcomeOf({ status: 'refused', extra: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }, branch, null).detail).toContain('(a, b, c, d, e, and 2 more)');
   });
 });

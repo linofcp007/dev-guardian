@@ -165,7 +165,7 @@ Sempre prioriza por impacto/esforço. Útil > completo. Estrutura:
 - [ ] Subir coverage de payment.py de 28% → 70%
 
 ## Longo prazo (planeamento)
-- [ ] Avaliar migração de Redux → Zustand (3 PRs a abrir uso de Redux em 6 meses)
+- [ ] Avaliar migração de Redux → Zustand (3 alterações com Redux em 6 meses)
 ```
 
 ## Não fazer

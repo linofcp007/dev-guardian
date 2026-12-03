@@ -151,8 +151,8 @@ endpoint, a clear rollback and smoke tests.
 ## Discussion, not application
 
 By default this skill discusses and proposes; it applies nothing. When the user says "apply the fixes you
-listed", apply them one at a time, showing each diff first. Offer a PR description (What · Why · Testing · Risk)
-when the user writes one.
+listed", apply them one at a time, showing each diff first. When the user writes up the change, offer a summary
+(What · Why · Testing · Risk) — for the merge commit, or the PR when there is one.
 
 ## Don't
 

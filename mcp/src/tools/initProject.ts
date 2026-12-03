@@ -46,6 +46,10 @@
  *                  allowlist, and no automerge anywhere. Genuinely stricter,
  *                  not an alias — see the tool description for exactly what
  *                  differs.
+ *
+ * With pull requests off (`GUARDIAN_PULL_REQUESTS=off`, `fixpr/policy.ts`)
+ * every profile installs no `renovate.json`: Renovate's job is opening pull
+ * requests. It is reported in `files_skipped` (`pull_requests_off`).
  */
 
 import { existsSync } from 'node:fs';
@@ -68,6 +72,7 @@ import {
   type ConfigManifest,
 } from '../configdrift/manifest.js';
 import type { PluginContext } from '../context.js';
+import { pullRequestsOff } from '../fixpr/policy.js';
 import { configsDirFromScriptsDir } from '../platform/configsDir.js';
 import { projectEntryKind } from '../platform/projectFs.js';
 import { resolveVersion } from '../platform/version.js';
@@ -126,6 +131,16 @@ const PROFILE_FILES: Record<Profile, FileProposal[]> = {
   paranoid: [GITLEAKS_PARANOID, RENOVATE_PARANOID, SEMGREP, PRECOMMIT],
 };
 
+/**
+ * The installed files whose job is opening pull requests — Renovate's config,
+ * whichever profile's source — keyed by where they are installed. With
+ * `GUARDIAN_PULL_REQUESTS=off` (`fixpr/policy.ts`) they are held back:
+ * reported in `files_skipped` as `pull_requests_off`, never written,
+ * refreshed or adopted, and an existing copy is left exactly as it is (it is
+ * the user's file).
+ */
+const OPENS_PULL_REQUESTS: ReadonlySet<string> = new Set(['renovate.json']);
+
 const inputSchema = {
   project_path: ProjectPath,
   profile: z
@@ -173,7 +188,10 @@ async function handler(
   const refresh = inp.refresh === true;
 
   const configsDir = configsDirFromScriptsDir(ctx.scriptsDir);
-  const proposals = PROFILE_FILES[profile];
+  // Read on every call. What the policy holds back never reaches the copy,
+  // the refresh or the adoption below; it is reported after them.
+  const heldBack = pullRequestsOff() === null ? [] : PROFILE_FILES[profile].filter((p) => OPENS_PULL_REQUESTS.has(p.target));
+  const proposals = PROFILE_FILES[profile].filter((p) => !heldBack.includes(p));
   const version = resolveVersion();
 
   const written: FileProposal[] = [];
@@ -324,7 +342,7 @@ async function handler(
     applied: apply,
     plugin_version: version,
     files_written: written,
-    files_skipped: skipped,
+    files_skipped: [...skipped, ...heldBack.map((p) => ({ ...p, reason_skipped: 'pull_requests_off' }))],
     files_failed: failed,
     files_adopted: adopted,
     ...(refreshResult ? { refresh: refreshResult } : {}),

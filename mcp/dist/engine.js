@@ -15560,7 +15560,10 @@ var init_types2 = __esm({
       "too_large",
       "store_failed",
       // Another process held the database's lock past the wait (tools/index.ts).
-      "database_busy"
+      "database_busy",
+      // A call the user's own policy refuses (create_fix_pr's apply under GUARDIAN_PULL_REQUESTS=off, fixpr/policy.ts):
+      // its own code, so a host can tell a policy from a mistyped argument.
+      "policy_refused"
     ];
   }
 });
@@ -77439,6 +77442,21 @@ var init_refresh = __esm({
   }
 });
 
+// src/fixpr/policy.ts
+function pullRequestsOff(env = process.env) {
+  const raw = env[PULL_REQUESTS_ENV]?.trim();
+  if (raw === void 0) return null;
+  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
+}
+var PULL_REQUESTS_ENV, OFF_VALUES;
+var init_policy = __esm({
+  "src/fixpr/policy.ts"() {
+    "use strict";
+    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
+    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
+  }
+});
+
 // src/platform/pathTranslate.ts
 function toWsl(input2) {
   if (input2.startsWith("\\\\") || input2.startsWith("//")) return input2;
@@ -77501,7 +77519,8 @@ async function handler4(inp, ctx) {
   const apply = inp.apply ?? true;
   const refresh = inp.refresh === true;
   const configsDir = configsDirFromScriptsDir(ctx.scriptsDir);
-  const proposals = PROFILE_FILES[profile];
+  const heldBack = pullRequestsOff() === null ? [] : PROFILE_FILES[profile].filter((p) => OPENS_PULL_REQUESTS.has(p.target));
+  const proposals = PROFILE_FILES[profile].filter((p) => !heldBack.includes(p));
   const version2 = resolveVersion();
   const written = [];
   const skipped2 = [];
@@ -77605,7 +77624,7 @@ async function handler4(inp, ctx) {
     applied: apply,
     plugin_version: version2,
     files_written: written,
-    files_skipped: skipped2,
+    files_skipped: [...skipped2, ...heldBack.map((p) => ({ ...p, reason_skipped: "pull_requests_off" }))],
     files_failed: failed,
     files_adopted: adopted,
     ...refreshResult ? { refresh: refreshResult } : {},
@@ -77652,7 +77671,7 @@ async function computeSecretsStatusLine(projectPath) {
     return null;
   }
 }
-var GITLEAKS, GITLEAKS_PARANOID, RENOVATE, RENOVATE_PARANOID, SEMGREP, PRECOMMIT, PROFILE_FILES, inputSchema7, tool7;
+var GITLEAKS, GITLEAKS_PARANOID, RENOVATE, RENOVATE_PARANOID, SEMGREP, PRECOMMIT, PROFILE_FILES, OPENS_PULL_REQUESTS, inputSchema7, tool7;
 var init_initProject = __esm({
   "src/tools/initProject.ts"() {
     "use strict";
@@ -77660,6 +77679,7 @@ var init_initProject = __esm({
     init_refresh();
     init_hash();
     init_manifest();
+    init_policy();
     init_configsDir();
     init_projectFs();
     init_version();
@@ -77708,6 +77728,7 @@ var init_initProject = __esm({
       // pre-commit are unchanged: their content is not profile-dependent.
       paranoid: [GITLEAKS_PARANOID, RENOVATE_PARANOID, SEMGREP, PRECOMMIT]
     };
+    OPENS_PULL_REQUESTS = /* @__PURE__ */ new Set(["renovate.json"]);
     inputSchema7 = {
       project_path: ProjectPath,
       profile: external_exports.enum(["minimal", "standard", "paranoid"]).optional().describe(
@@ -110820,6 +110841,76 @@ async function prExists(opts) {
   }
   return { known: true, exists: rows2.length > 0 };
 }
+async function commitFix(opts) {
+  const run2 = opts.run ?? runProcess;
+  const { worktreePath, title, scope } = opts;
+  const status = await run2({
+    command: GIT_COMMAND,
+    // No submodule is initialised in the worktree; `dirty` keeps git out of
+    // one all the same (platform/gitSafety.ts). `-z`: a path is printed as
+    // it is, never quoted or escaped.
+    args: ["status", "--porcelain=v1", "-z", "--ignore-submodules=dirty", "--", EXCLUDE_GUARDIAN_DIR],
+    cwd: worktreePath
+  });
+  if (hasFailed(status)) {
+    return { status: "failed", step: "status", reason: describeFailure3(status, "git status"), notApplied: [] };
+  }
+  const changed = changedPaths(status.stdout);
+  if (changed.length === 0) return { status: "no_changes" };
+  const extra = changed.filter((path3) => !scope.allows(path3));
+  if (extra.length > 0) return { status: "refused", extra };
+  const add2 = await run2({
+    command: GIT_COMMAND,
+    // Exactly the paths checked above, each literal (no glob, no magic).
+    args: ["add", "--", ...changed.map((path3) => `:(literal)${path3}`)],
+    cwd: worktreePath
+  });
+  if (hasFailed(add2)) {
+    return { status: "failed", step: "add", reason: describeFailure3(add2, "git add"), notApplied: [] };
+  }
+  const commit = await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath });
+  const notApplied = [.../* @__PURE__ */ new Set([...add2.gitNotApplied ?? [], ...commit.gitNotApplied ?? []])];
+  if (hasFailed(commit)) {
+    return { status: "failed", step: "commit", reason: describeFailure3(commit, "git commit"), notApplied };
+  }
+  return { status: "committed", notApplied };
+}
+function namedPaths(extra) {
+  return extra.slice(0, 5).join(", ") + (extra.length > 5 ? `, and ${extra.length - 5} more` : "");
+}
+function failedStepDetail(branch, failed) {
+  switch (failed.step) {
+    case "status":
+      return `Could not determine whether branch '${branch}' has real changes to commit: ${failed.reason}`;
+    case "add":
+      return `Could not stage the fix on branch '${branch}': ${failed.reason}`;
+    case "commit":
+      return `Could not commit the fix on branch '${branch}': ${failed.reason}`;
+  }
+}
+function localOutcomeOf(outcome, branch, tip) {
+  const said = (keys) => keys.length > 0 ? { git_config_not_applied: gitKeysSaid([...keys].sort()) } : {};
+  switch (outcome.status) {
+    case "committed":
+      return { status: "committed", branch, commit: tip, detail: null, ...said(outcome.notApplied) };
+    case "no_changes":
+      return {
+        status: "no_changes",
+        branch,
+        commit: null,
+        detail: `The fix produced no changes to commit on branch '${branch}' (dev-guardian's own scan report is excluded from this check, so it cannot mask a no-op fix). Nothing was committed.`
+      };
+    case "refused":
+      return {
+        status: "refused",
+        branch,
+        commit: null,
+        detail: `The worktree changed beyond the fix's own files (${namedPaths(outcome.extra)}) \u2014 left by the install, the re-scan or the project's tests, and not git-ignored. Nothing was committed to branch '${branch}'; git-ignore what they are, or make the change by hand.`
+      };
+    case "failed":
+      return { status: "commit_failed", branch, commit: null, detail: failedStepDetail(branch, outcome), ...said(outcome.notApplied) };
+  }
+}
 async function openPr(opts) {
   const run2 = opts.run ?? runProcess;
   const { projectPath, worktreePath, branch, title, body, scope } = opts;
@@ -110834,60 +110925,25 @@ async function openPr(opts) {
   if (check2.exists) {
     return existsOutcome(branch);
   }
-  const status = await run2({
-    command: GIT_COMMAND,
-    // No submodule is initialised in the worktree; `dirty` keeps git out of
-    // one all the same (platform/gitSafety.ts). `-z`: a path is printed as
-    // it is, never quoted or escaped.
-    args: ["status", "--porcelain=v1", "-z", "--ignore-submodules=dirty", "--", EXCLUDE_GUARDIAN_DIR],
-    cwd: worktreePath
-  });
-  if (hasFailed(status)) {
-    return {
-      status: "push_failed",
-      url: null,
-      detail: `Could not determine whether branch '${branch}' has real changes to commit: ${describeFailure3(status, "git status")}`
-    };
-  }
-  const changed = changedPaths(status.stdout);
-  if (changed.length === 0) {
+  const committed = await commitFix({ worktreePath, title, scope, run: run2 });
+  if (committed.status === "no_changes") {
     return {
       status: "no_changes",
       url: null,
       detail: `The fix produced no changes to commit on branch '${branch}' (dev-guardian's own scan report is excluded from this check, so it cannot mask a no-op fix). No pull request was opened.`
     };
   }
-  const extra = changed.filter((path3) => !scope.allows(path3));
-  if (extra.length > 0) {
-    const named3 = extra.slice(0, 5).join(", ") + (extra.length > 5 ? `, and ${extra.length - 5} more` : "");
+  if (committed.status === "refused") {
     return {
       status: "refused",
       url: null,
-      detail: `The worktree changed beyond the fix's own files (${named3}) \u2014 left by the install, the re-scan or the project's tests, and not git-ignored. Nothing was committed or pushed for branch '${branch}'; git-ignore what they are, or open the pull request by hand.`
+      detail: `The worktree changed beyond the fix's own files (${namedPaths(committed.extra)}) \u2014 left by the install, the re-scan or the project's tests, and not git-ignored. Nothing was committed or pushed for branch '${branch}'; git-ignore what they are, or open the pull request by hand.`
     };
   }
-  const add2 = await run2({
-    command: GIT_COMMAND,
-    // Exactly the paths checked above, each literal (no glob, no magic).
-    args: ["add", "--", ...changed.map((path3) => `:(literal)${path3}`)],
-    cwd: worktreePath
-  });
-  if (hasFailed(add2)) {
-    return {
-      status: "push_failed",
-      url: null,
-      detail: `Could not stage the fix on branch '${branch}': ${describeFailure3(add2, "git add")}`
-    };
-  }
-  const commit = await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath });
-  const notApplied = /* @__PURE__ */ new Set([...add2.gitNotApplied ?? [], ...commit.gitNotApplied ?? []]);
+  const notApplied = new Set(committed.notApplied);
   const withNotApplied = (outcome) => notApplied.size > 0 ? { ...outcome, git_config_not_applied: gitKeysSaid([...notApplied].sort()) } : outcome;
-  if (hasFailed(commit)) {
-    return withNotApplied({
-      status: "push_failed",
-      url: null,
-      detail: `Could not commit the fix on branch '${branch}': ${describeFailure3(commit, "git commit")}`
-    });
+  if (committed.status === "failed") {
+    return withNotApplied({ status: "push_failed", url: null, detail: failedStepDetail(branch, committed) });
   }
   const receivePack = await receivePackFor(worktreePath, run2);
   if ("refused" in receivePack) {
@@ -111918,13 +111974,33 @@ import { isAbsolute as isAbsolute22, join as join111, relative as relative36 } f
 async function handler43(inp, ctx, callMeta) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
+  const apply = inp.apply === true;
+  const local = inp.local_branch === true;
+  if (apply && local) {
+    return failDomain16(
+      "invalid_input",
+      "apply opens a pull request and local_branch commits locally without pushing \u2014 pass one of them."
+    );
+  }
+  const pullRequestsOffBy = pullRequestsOff();
+  if (apply && pullRequestsOffBy !== null) {
+    const { apply: _refused, ...rest } = inp;
+    return {
+      ok: false,
+      error: {
+        code: "policy_refused",
+        message: `Pull requests are off for this user (${PULL_REQUESTS_ENV}=${pullRequestsOffBy}): nothing was applied. Commit the verified fixes to local branches instead (local_branch: true), then merge them yourself.`,
+        // The whole call to make instead, so it reads the same merged over the refused call or on its own.
+        retry_with: { ...rest, apply: false, local_branch: true }
+      }
+    };
+  }
   if (!await isGitRepo(projectPath)) {
     return failDomain16("not_a_git_repo", `'${projectPath}' is not inside a git working tree.`);
   }
   const severityMin = inp.severity_min ?? DEFAULT_SEVERITY_MIN;
   const sources = inp.sources ?? DEFAULT_SOURCES;
   const maxPrs = inp.max_prs ?? DEFAULT_MAX_PRS;
-  const apply = inp.apply === true;
   const openSet = openSetForProject(ctx.storage, projectPath);
   const allFindings = openSet.findings;
   const scansById = new Map(openSet.scans.map((s) => [s.scan_id, s]));
@@ -111997,6 +112073,8 @@ async function handler43(inp, ctx, callMeta) {
             projectPath,
             prefix: tree.prefix,
             apply,
+            local,
+            pullRequestsOff: pullRequestsOffBy !== null,
             ctx,
             callMeta,
             earlierCommands: commands,
@@ -112037,6 +112115,7 @@ async function handler43(inp, ctx, callMeta) {
   return {
     ok: true,
     applied: apply,
+    ...local ? { local_branch: true } : {},
     project_path: projectPath,
     severity_min: severityMin,
     sources,
@@ -112129,7 +112208,7 @@ function projectRelative(projectPath, filePath) {
   return rel2.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
 }
 async function processGroup(opts) {
-  const { group, allFindings, origins, projectPath, prefix, apply, ctx, callMeta } = opts;
+  const { group, allFindings, origins, projectPath, prefix, apply, local, ctx, callMeta } = opts;
   const earlier2 = [...opts.earlierCommands ?? []];
   const trying = opts.trying ?? [];
   const raised = trying.length > 0 ? { raised: [...trying] } : {};
@@ -112138,26 +112217,31 @@ async function processGroup(opts) {
   const targets = group.candidates.flatMap((c) => c.fingerprints);
   const findings = findingsForGroup(allFindings, group);
   const base2 = { key: group.key, source: group.source, severity: group.severity, branch, findings };
-  if (!apply && await localBranchExists(projectPath, branch)) {
-    const existing = await prExists({ projectPath, branch });
-    if (existing.known && existing.exists) {
-      const pr = existsOutcome(branch);
-      return { ...base2, commands: earlier2, outcome: PR_STATUS_OUTCOME[pr.status], scan: null, tests: null, pr, note: prNote(pr) };
+  if (!apply) {
+    const tip = await localBranchTip(projectPath, branch);
+    if (tip !== null) {
+      if (!local && !opts.pullRequestsOff) {
+        const existing = await prExists({ projectPath, branch });
+        if (existing.known && existing.exists) {
+          const pr = existsOutcome(branch);
+          return { ...base2, commands: earlier2, outcome: PR_STATUS_OUTCOME[pr.status], scan: null, tests: null, pr, note: prNote(pr) };
+        }
+      }
+      return {
+        ...base2,
+        commands: earlier2,
+        outcome: "local_branch_exists",
+        scan: null,
+        tests: null,
+        pr: null,
+        note: `local_branch_exists: branch '${branch}' already holds a fix from an earlier run (${shortSha(tip)}): merge it (git merge --no-ff ${branch}) or delete it \u2014 nothing was applied`
+      };
     }
-    return {
-      ...base2,
-      commands: earlier2,
-      outcome: "worktree_failed",
-      scan: null,
-      tests: null,
-      pr: null,
-      note: `worktree_failed: branch '${branch}' already exists locally (kept by an earlier run) and no pull request was found for it \u2014 apply=true would collide on it`
-    };
   }
-  const created = await createWorktree({ projectPath, branch: apply ? branch : null });
+  const created = await createWorktree({ projectPath, branch: apply || local ? branch : null });
   if (!created.ok) {
-    const existing = await prExists({ projectPath, branch });
-    if (existing.known && existing.exists) {
+    const existing = local || opts.pullRequestsOff ? null : await prExists({ projectPath, branch });
+    if (existing !== null && existing.known && existing.exists) {
       const pr = existsOutcome(branch);
       return {
         ...base2,
@@ -112181,7 +112265,7 @@ async function processGroup(opts) {
   }
   const { worktree } = created;
   if (worktree.notApplied.length > 0) base2.git_config_not_applied = gitKeysSaid(worktree.notApplied);
-  let keepBranch = !apply;
+  let keepBranch = !apply && !local;
   let semgrepFix;
   let setAside = null;
   try {
@@ -112300,7 +112384,7 @@ async function processGroup(opts) {
         note: `not_verified: ${why} \u2014 no pull request opened${trying.length > 0 ? ` (after raising ${describeRaised(trying)})` : ""}`
       };
     }
-    if (!apply) {
+    if (!apply && !local) {
       return {
         ...base2,
         commands,
@@ -112308,12 +112392,29 @@ async function processGroup(opts) {
         scan: scanVerdict,
         tests: testVerdict,
         pr: null,
-        note: `verified: dry run (apply=false) \u2014 re-run with apply=true to open a pull request${raisedNote}`,
+        note: `verified: dry run \u2014 re-run with local_branch=true to commit it to a local branch${opts.pullRequestsOff ? "" : ", or apply=true to open a pull request"}${raisedNote}`,
         ...raised
       };
     }
     setAside.restore();
     const title = buildPrTitle(group, targets.length);
+    if (!apply) {
+      const committed = await commitFix({ worktreePath: worktree.path, title, scope: commitScopeFor(group, prefix) });
+      const tip = committed.status === "committed" ? await localBranchTip(projectPath, branch) : null;
+      const localResult = localOutcomeOf(committed, branch, tip);
+      keepBranch = localResult.status === "committed";
+      return {
+        ...base2,
+        commands,
+        outcome: LOCAL_STATUS_OUTCOME[localResult.status],
+        scan: scanVerdict,
+        tests: testVerdict,
+        pr: null,
+        local: localResult,
+        note: `${localNote(localResult)}${raisedNote}`,
+        ...raised
+      };
+    }
     const body = buildPrBody({ group, findings, commands, scan: scanVerdict, tests: testVerdict, raised: trying });
     const pr = await openPr({ projectPath, worktreePath: worktree.path, branch, title, body, scope: commitScopeFor(group, prefix) });
     keepBranch = KEEPS_BRANCH.has(pr.status);
@@ -112335,13 +112436,19 @@ async function processGroup(opts) {
     }
   }
 }
-async function localBranchExists(projectPath, branch) {
+async function localBranchTip(projectPath, branch) {
   const r = await runProcess({
     command: GIT_COMMAND,
     args: ["-C", projectPath, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
     cwd: projectPath
   });
-  return r.outcome === "completed";
+  return r.outcome === "completed" ? r.stdout.trim() : null;
+}
+function shortSha(sha) {
+  return sha !== null && sha !== "" ? sha.slice(0, 12) : "unknown commit";
+}
+function localNote(local) {
+  return local.status === "committed" ? `committed locally: commit ${shortSha(local.commit)} on branch '${local.branch}' \u2014 nothing was pushed. Review it, then merge it yourself (git merge --no-ff ${local.branch}).` : `nothing committed (${local.status}): ${local.detail ?? "no further detail"}`;
 }
 function baseTreeProvider(projectPath, prefix, derived2) {
   return async () => {
@@ -112533,7 +112640,7 @@ function errorMessage4(e) {
 function failDomain16(code, message3) {
   return { ok: false, error: { code, message: message3 } };
 }
-var DEFAULT_SOURCES, DEFAULT_SEVERITY_MIN, DEFAULT_MAX_PRS, PR_STATUS_OUTCOME, KEEPS_BRANCH, inputSchema45, tool46;
+var DEFAULT_SOURCES, DEFAULT_SEVERITY_MIN, DEFAULT_MAX_PRS, PR_STATUS_OUTCOME, LOCAL_STATUS_OUTCOME, KEEPS_BRANCH, inputSchema45, tool46;
 var init_createFixPr = __esm({
   "src/tools/createFixPr.ts"() {
     "use strict";
@@ -112543,6 +112650,7 @@ var init_createFixPr = __esm({
     init_candidates();
     init_exclusions();
     init_pr();
+    init_policy();
     init_semgrepFix();
     init_testCommand();
     init_testEnv();
@@ -112580,6 +112688,12 @@ var init_createFixPr = __esm({
       push_failed: "pr_push_failed",
       create_failed: "pr_create_failed"
     };
+    LOCAL_STATUS_OUTCOME = {
+      committed: "committed_locally",
+      no_changes: "local_no_changes",
+      refused: "local_refused",
+      commit_failed: "local_commit_failed"
+    };
     KEEPS_BRANCH = /* @__PURE__ */ new Set([
       "created",
       "push_failed",
@@ -112600,16 +112714,21 @@ var init_createFixPr = __esm({
       ),
       sources: external_exports.array(external_exports.enum(["deps", "semgrep"])).optional().describe("Which fix sources to consider. Default: both ('deps' and 'semgrep')."),
       max_prs: external_exports.number().int().min(1).max(10).optional().describe(
-        "Pull requests per run, highest severity first; the rest in `deferred`. Default 3."
+        "Fixes per run, highest severity first; the rest in `deferred`. Default 3."
+      ),
+      // Its own argument, never a value of `apply`: a host's rule that denies
+      // `apply: true` (a user's PreToolUse hook) lets this through unchanged.
+      local_branch: external_exports.boolean().optional().describe(
+        "true: commit each verified fix to a local branch dev-guardian/fix-\u2026; never pushes. Not with apply."
       ),
       apply: external_exports.boolean().optional().describe(
-        "true: commit, push, open the PRs. Default false: a dry run (still runs the test command)."
+        "true: commit, push, open the PRs; a dry run still runs the test command. Not with local_branch."
       )
     };
     tool46 = defineTool({
       name: "create_fix_pr",
-      title: "Apply scanner fixes as pull requests",
-      description: "Apply scanner-made fixes \u2014 deps_update_plan upgrades, the rules' own Semgrep autofixes \u2014 in a disposable worktree, verify them by re-running the scan and a test differential, and open one pull request per ecosystem or scanner. apply defaults to false: a dry run pushes nothing, but runs the project's own test command \u2014 the project's code, run as you. The repo's .npmrc/.yarnrc and like configs are set aside; a non-plain pip requirement, an npm network path or a Composer repository refuses the fix. `raised`: a version installed above a fix with its own advisory. `filtered` explains the rest.",
+      title: "Apply verified scanner fixes",
+      description: "Apply scanner-made fixes \u2014 deps_update_plan upgrades, the rules' own Semgrep autofixes \u2014 in a disposable worktree, verify them by re-running the scan and a test differential, then commit each to a local branch (local_branch) or open a pull request (apply). Default: a dry run, which still runs the project's own test command \u2014 the project's code, run as you. The repo's .npmrc/.yarnrc and like configs are set aside; a non-plain pip requirement, an npm network path or a Composer repository refuses the fix. `raised`: a version above a fix with its own advisory. `filtered` explains the rest.",
       inputSchema: inputSchema45,
       handler: async (input2, ctx, callMeta) => handler43(input2, ctx, callMeta)
     });
@@ -128209,9 +128328,9 @@ Semgrep's registry mode sends metrics \u2014 pass \`local_only: true\` to avoid 
   scan is complete. \`severity_filter\` on the result says how many were held back.
 - About to add a package? \`vet_packages\` BEFORE the install: the name exists, OSV malware and
   vulnerabilities, publish age, install scripts, typosquatting. \`unknown\` means a check could not run \u2014 never ok.
-- \`create_fix_pr\` defaults to a dry run (\`apply: false\`); it opens a pull request only with \`apply: true\`, after
-  the user agrees. It applies only fixes a scanner emitted \u2014 \`deps_update_plan\` bumps and Semgrep autofixes
-  (\`fix_available\`) \u2014 and \`filtered\` / \`filtered_reason\` say what it skipped and why.
+- \`create_fix_pr\` defaults to a dry run; on the user's yes, \`local_branch: true\` commits the verified fixes to
+  local branches (no push), \`apply: true\` opens pull requests. It applies only fixes a scanner emitted \u2014
+  \`deps_update_plan\` bumps, Semgrep autofixes (\`fix_available\`); \`filtered_reason\` says what it skipped.
 - \`scan_secrets\` with \`verify_live: true\` sends each secret to its provider: ask the user first.
 - \`audit_mcp_tools\` STARTS the servers it audits: pass only the names the user gave.
 - \`scan_dast\` probes an app that is already running, after \`map_attack_surface\`; loopback only unless the user
@@ -128255,7 +128374,7 @@ Semgrep's registry mode sends metrics \u2014 pass \`local_only: true\` to avoid 
   setup posture).
 - **History and reports** \u2014 full audit: \`audit_executive\` \xB7 \`risk_score\` \xB7 what is new: \`diff_scans\` \xB7
   regressions: \`diff_scans\` with \`mode: "regression"\` \xB7 \`set_baseline\` \xB7 order: \`prioritize_findings\`, noise:
-  its \`view: "triage"\` \xB7 how to fix X: \`suggest_fix\` (context; you write the patch) \xB7 scanner fixes as PRs:
+  its \`view: "triage"\` \xB7 how to fix X: \`suggest_fix\` (context; you write the patch) \xB7 scanner fixes:
   \`create_fix_pr\` \xB7 \`report_export\` \xB7 GitHub issues: \`create_github_issues\` \xB7 server health: \`health_status\`.
 - **CLI** \u2014 a one-screen summary: \`node ${CLI_PATH_PLACEHOLDER} status\`; the same as an HTML page:
   \`node ${CLI_PATH_PLACEHOLDER} dashboard\` (both read-only) \xB7 another AI host: \`node ${CLI_PATH_PLACEHOLDER} mcp-config <host>\`.
