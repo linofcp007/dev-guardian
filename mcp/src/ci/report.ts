@@ -43,6 +43,7 @@ import {
   type RulesSource,
 } from './types.js';
 import type { GateVerdict, RepoSuppressionEntry } from './gate.js';
+import { DEFERRAL_RULE } from '../testintegrity/deferrals.js';
 
 /**
  * How the CLI is run, in the commands a report tells its reader to run. A
@@ -312,13 +313,16 @@ export interface JsonVerdict {
   coverage_gap_details: CoverageGapDetail[];
   /** Reported, never gating (taint fixpoint timeouts); not in `coverage_gaps`. */
   coverage_notes: string[];
-  /** Every new finding — with `compact`, only the blocking ones. */
+  /**
+   * Every new finding — with `compact`, only the blocking ones and every `deferral-added` one (3.21.0: dev-spec-driven's
+   * finish blocks on those, whatever `--fail-on` is, and reads them here).
+   */
   new_findings: Finding[];
   /** How many new findings there are, whatever `new_findings` holds. */
   new_findings_count: number;
   /** New findings per severity, every severity named. */
   new_findings_by_severity: Record<Severity, number>;
-  /** `new_findings` holds only the blocking findings (`--compact`). */
+  /** `new_findings` holds only the blocking findings and the `deferral-added` ones (`--compact`). */
   compact: boolean;
   blocking_findings: Finding[];
   /**
@@ -355,12 +359,22 @@ export interface JsonOptions {
   /** The version that judged; `0.0.0` when the caller cannot tell. */
   toolVersion?: string;
   /**
-   * `--compact`: the same keys, `new_findings` cut to the blocking ones.
+   * `--compact`: the same keys, `new_findings` cut to the blocking ones — and every `deferral-added` one (3.21.0),
+   * the input of dev-spec-driven's deferral-markers blocker, which a compact report hid.
    * 623 KB of JSON for 487 new findings did not fit an MCP call, nor a
    * terminal tool's output (review 8, C4); the blocking ones and the counts
    * are what a finish gate needs.
    */
   compact?: boolean;
+}
+
+/**
+ * `--compact`'s `new_findings`, in the verdict's order: the blocking findings, and every finding of the deferral-marker
+ * rule ({@link DEFERRAL_RULE}, by its rule id alone — the key dev-spec-driven reads them by) whatever its severity.
+ */
+function compactFindings(v: GateVerdict): Finding[] {
+  const blocking = new Set(v.blocking);
+  return v.newFindings.filter((f) => blocking.has(f) || f.rule_id === DEFERRAL_RULE);
 }
 
 /**
@@ -381,7 +395,7 @@ export function renderJson(v: GateVerdict, opts: JsonOptions = {}): string {
     coverage_gaps: v.coverageGaps,
     coverage_gap_details: v.coverageGapDetails,
     coverage_notes: v.coverageNotes,
-    new_findings: compact ? v.blocking : v.newFindings,
+    new_findings: compact ? compactFindings(v) : v.newFindings,
     new_findings_count: v.newFindings.length,
     new_findings_by_severity: bySeverity,
     compact,

@@ -28,6 +28,8 @@ import { TOOLS } from '../../src/tools/index.js';
 import { scannerAvailable } from '../../src/tools/scanHelpers.js';
 import type { ToolRun } from '../../src/types.js';
 import { CAP_REASON, CAP_REPORTED, capBase, capChange, DELETED_TREE, deletedTreeBase, deletedTreeChange } from '../helpers/ignoredChange.js';
+import { inIsolatedRepo } from '../helpers/attributeRepos.js';
+import { withPersonalMachine } from '../helpers/personalMachine.js';
 import { caseText, suppressionCase } from '../helpers/suppressionCases.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -168,5 +170,45 @@ describe('scan_sast with a change scope reports the suppressions it adds, as gua
     const { rows, run } = await scan(dir, { diff: {} }, 'guardian-suppressions');
     expect(rows).toEqual(CAP_REPORTED.map((r) => r.replace(/ medium$/, '')));
     expect(run?.reason).toMatch(CAP_REASON);
+  });
+});
+
+// 3.21.0: the deferral markers the change adds, a pass of its own on the same scopes (git isolated for the row).
+describe('scan_sast with a change scope reports the deferral markers it adds, as guardian-deferrals', () => {
+  it('scope.diff {} and { staged: true }: the uncommitted and the staged change; scope.paths: no pass', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/app.ts', 'export const x = 1;\n');
+      row.branch();
+      row.put('src/app.ts', 'export const x = 1;\n// HACK: until the API settles\n');
+      row.put('src/new.py', 'x = 1  # TODO tune\n');
+      const worktree = await scan(row.dir, { diff: {} }, 'guardian-deferrals');
+      const paths = await scan(row.dir, { paths: ['src'] }, 'guardian-deferrals');
+      row.sh('add', 'src/app.ts');
+      const staged = await scan(row.dir, { diff: { staged: true } }, 'guardian-deferrals');
+      return { worktree, paths, staged };
+    });
+    expect(got.worktree.run?.status).toBe('ok');
+    expect(got.worktree.rows).toEqual(['deferral-added src/app.ts:2', 'deferral-added src/new.py:1']);
+    expect(got.staged.rows).toEqual(['deferral-added src/app.ts:2']);
+    expect(got.paths.run).toBeUndefined();
+    expect(got.paths.rows).toEqual([]);
+  });
+});
+
+// 3.21.0: this machine's personal data the change adds, a pass of its own on the same scopes — an invented home
+// (test/helpers/personalMachine.ts), git isolated for the row.
+describe("scan_sast with a change scope reports this machine's personal data it adds, as guardian-personal-data", () => {
+  it('scope.diff {}: a home path in a fixture and in an untracked notebook, both read', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async (home) => {
+        row.put('test/fixtures/paths.json', '{}\n');
+        row.branch();
+        row.put('test/fixtures/paths.json', `{}\n${JSON.stringify({ root: home })}\n`);
+        row.put('notebook.ipynb', `${JSON.stringify({ trace: `${home}/lib/x.py` })}\n`);
+        return scan(row.dir, { diff: {} }, 'guardian-personal-data');
+      }),
+    );
+    expect(got.run?.status).toBe('ok');
+    expect(got.rows).toEqual(['home-path-added notebook.ipynb:1', 'home-path-added test/fixtures/paths.json:2']);
   });
 });

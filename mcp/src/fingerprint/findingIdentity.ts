@@ -718,6 +718,7 @@ function contentSource(
   // Checked before anything reads the file, so a credential line is not even
   // loaded for this finding.
   if (isSuppressionsFinding(f)) return `suppression\n${f.rule_id ?? ''}\n${f.subcategory ?? ''}`;
+  if (isPersonalDataFinding(f)) return `personal\n${f.rule_id ?? ''}`;
   if (isCredentialFinding(f)) {
     const locator = isHistoryLocator(f) && f.snippet !== undefined ? `\n${collapse(f.snippet)}` : '';
     return `secret\n${f.rule_id ?? ''}${locator}`;
@@ -796,13 +797,25 @@ function isSuppressionsFinding(f: Pick<IdentitySubject, 'tool'>): boolean {
 }
 
 /**
+ * A finding of the diff's personal-data pass (3.21.0) — its `tool`, spelled as
+ * `testintegrity/personalData.ts#PERSONAL_DATA_TOOL` does, for the same reason.
+ * Its line holds the value it reports (a home path, an address, a private
+ * term): hashed into the identity, a committed baseline or a SARIF file would
+ * be an offline oracle for it.
+ */
+function isPersonalDataFinding(f: Pick<IdentitySubject, 'tool'>): boolean {
+  return f.tool.toLowerCase() === 'guardian-personal-data';
+}
+
+/**
  * A finding keyed with nothing of its line, told from another of its rule (and,
  * for the suppressions pass, its kind) in its file by its place and their
- * count alone ({@link sharedSecretCount}): a credential, and a
- * suppressions-pass finding (its line may hold a secret).
+ * count alone ({@link sharedSecretCount}): a credential, a suppressions-pass
+ * finding (its line may hold a secret) and a personal-data one (its line holds
+ * the value).
  */
 function keyedWithoutLine(f: IdentitySubject): boolean {
-  return isSuppressionsFinding(f) || isCredentialFinding(f);
+  return isSuppressionsFinding(f) || isPersonalDataFinding(f) || isCredentialFinding(f);
 }
 
 /** A gitleaks finding whose snippet names the commit it was found in. */

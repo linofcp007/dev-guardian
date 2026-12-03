@@ -95,8 +95,9 @@ other, and a new rule pack needs a canary (`configs/selftest/README.md`).
 
 ## The diff's own passes (`mcp/src/testintegrity/`)
 
-`review_pr`, a diff-scoped `scan_sast` and the CLI's `scan --diff-base` read the change itself in two passes, each
-its own `tools_run` name (`history/runNames.ts`):
+`review_pr`, a diff-scoped `scan_sast` and the CLI's `scan --diff-base` read the change itself in four passes, each
+its own `tools_run` name (`history/runNames.ts`), in this order (3.21.0: weakened tests, suppressions, deferral markers,
+personal data):
 
 - `guardian-test-integrity` (`detect.ts`, `gitChanges.ts#runTestIntegrityCheck`): weakened tests. Null when the
   change touches no test file, `package.json` or Rust source; a change git cannot read is a failed run, a gap. A
@@ -110,6 +111,30 @@ its own `tools_run` name (`history/runNames.ts`):
   `guardian-test-integrity` finding a weakened test) never takes one for the other. It never gates: no finding is high, a failed listing or
   a base with no merge base is `skipped`, and its bounds (500 listed files, 500 untracked ones, 2 MiB of text) are
   `ScanStepResult.notes` — the verdict's `coverage_notes`, never `missing_tools`.
+- `guardian-deferrals` (3.21.0, `deferrals.ts`, `gitChanges.ts#runDeferralCheck`): a comment the change adds that
+  starts with a deferral marker and names no issue or task, medium. The suppressions lexer reads it in the file's
+  context; its own `reads` (`DEFERRAL_PASS`: the lexed languages, never `NOT_TESTS` — the same expression as the
+  suppressions pass's today, two rules, two predicates); `read.files` only (the extra readings exist to keep a
+  security read never below 3.18.0, and a new quality pass has no shipped reading to stay above). Its one accept read
+  from git is the BASE's: a file the merge base marks `linguist-generated` / `linguist-vendored`
+  (`generatedInBase`, `check-attr --source=<from>`, git 2.40+; a failed call reads every file) — never the working
+  tree's, where the change could mark its own file. dev-spec-driven reads it by its rule id (`deferral-added`), and
+  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report.
+- `guardian-personal-data` (3.21.0, `personalData.ts`, `gitChanges.ts#runPersonalDataCheck`): this machine's values
+  (the home's account under `Users` / `home` and the 8.3 name, git's configured addresses, the private list in the data
+  directory) on any added line of any path — generated files included: DEF's skip is DEF's alone. Its pickaxe is built
+  from the values (the account anchored on `users` / `home` and a separator, never alone: a short account would list
+  every file), at most `ERE_MAX` characters, the home and addresses first. Every reason and note goes through
+  `withoutValues` (a value as a token, or its folded form); its findings are keyed without their line
+  (`fingerprint/findingIdentity.ts#keyedWithoutLine`).
+
+The three token passes share ONE change reader, `gitChanges.ts#readTokenChanges(…, pass: TokenPass)` (3.21.0's R-1,
+landed alone with a differential against 3.20's results): a `TokenPass` is its only pass-specific input — the `-G`
+pattern (`ere`), the same tokens in JS (`holds`), the paths read before `member` (`reads`) and the two words of its
+notes (`forPass`, `tokenName`) — and each pass makes its own listing, bound and notes (never a shared cap: 600 files
+of one pass's tokens must not push another's past its 500). A pass's merge base is `runners/git.ts#mergeBase`, the
+one resolver (`tokenPassFrom`). Cost, stated rather than memoised: about +0.3 s a pass on a commit target, +0.6 s on a
+10,000-file working tree.
 
 The suppressions pass lists only the paths `.guardianignore` does not ignore: its three callers hand it
 `(p) => !exclusions.ignores(p)` as `member`, applied before its bounds, so a left-out tree never fills them — one the

@@ -56,6 +56,10 @@
  * when given — before its bounds, as `review_pr`'s and a diff-scoped
  * `scan_sast`'s pass do (3.17.0). The weakened-tests step reads every path,
  * as it always has: a focused test in a path the file lists still blocks.
+ * Then, the same way (3.21.0), `guardian-deferrals` (the deferral markers the
+ * change adds, `testintegrity/deferrals.ts`: medium) and
+ * `guardian-personal-data` (this machine's personal data it adds,
+ * `testintegrity/personalData.ts`: medium, low for the git email).
  *
  * A run's own notes (`ToolRun.notes`: what the secrets working-tree pass left
  * unread past a bound that is no gap — a file under a `working-tree-encoding`
@@ -85,8 +89,10 @@ import { configDifferences, copyConfigFromRef, type ResolvedRef } from './refCon
 import { filesChangedFrom } from './changedSince.js';
 import { acceptedByHistoryIgnores } from './gitleaksIgnore.js';
 import { readInHistoryHunks } from './historyHunks.js';
+import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
-import { runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 import { rememberSecretValues, secretValueFormsOf } from './secretValues.js';
 import type { PartialParseRef, RulesSource, ScanStepResult } from './types.js';
@@ -153,6 +159,12 @@ export const TEST_INTEGRITY_STEP = TEST_INTEGRITY_TOOL;
 
 /** The step that reads the same change for the suppressions it adds: its pass's own name. */
 const SUPPRESSIONS_STEP = SUPPRESSIONS_TOOL;
+
+/** The step that reads the same change for the deferral markers it adds (3.21.0): its pass's own name. */
+const DEFERRALS_STEP = DEFERRALS_TOOL;
+
+/** The step that reads the same change for this machine's personal data it adds (3.21.0): its pass's own name. */
+const PERSONAL_DATA_STEP = PERSONAL_DATA_TOOL;
 
 /**
  * The extra step under a ref: `scan_secrets` with `scope.paths` — the files
@@ -239,6 +251,13 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const declared = opts.diffBase !== undefined ? await declaredPaths(opts.projectPath, ctx) : null;
       const suppressions = opts.diffBase !== undefined ? await suppressionsStep(opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (suppressions !== null) steps.push(suppressions.step);
+      // The same change's deferral markers (3.21.0): a step of their own, the same member and result filter.
+      const deferrals = opts.diffBase !== undefined ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
+      if (deferrals !== null) steps.push(deferrals.step);
+      // This machine's personal data the change adds (3.21.0): its own step, every path, the same member and filter.
+      const personal = opts.diffBase !== undefined ? await tokenStep(PERSONAL_DATA_STEP, runPersonalDataCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
+      if (personal !== null) steps.push(personal.step);
+      const notIgnored = (f: Finding): boolean => declared === null || f.file_path === undefined || f.file_path === '' || declared.kept(f.file_path);
 
       const read = fullContentFindings(storage, opts.projectPath);
       const accepted = await acceptedByHistoryIgnores(scannedProject(opts.projectPath), read);
@@ -247,7 +266,9 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         ...collectFindings(storage, opts.projectPath),
         ...wholeFiles,
         ...(integrity?.findings ?? []),
-        ...(suppressions?.findings ?? []).filter((f) => declared === null || f.file_path === undefined || f.file_path === '' || declared.kept(f.file_path)),
+        ...(suppressions?.findings ?? []).filter(notIgnored),
+        ...(deferrals?.findings ?? []).filter(notIgnored),
+        ...(personal?.findings ?? []).filter(notIgnored),
       ]);
       // The gate keys secrets by their values, read in memory from where
       // gitleaks' reports of this run locate them (ci/secretValues.ts): a
@@ -319,7 +340,22 @@ async function suppressionsStep(
   ref: ResolvedRef,
   member: ((path: string) => boolean) | null,
 ): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
-  const result = await runSuppressionCheck(projectPath, {
+  return tokenStep(SUPPRESSIONS_STEP, runSuppressionCheck, projectPath, ref, member);
+}
+
+/**
+ * One of the change's token passes (`testintegrity/gitChanges.ts#readTokenChanges`' callers: the suppressions, the
+ * deferral-marker and the personal-data passes) as the step `step`, over the change since `ref` (the working tree,
+ * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name.
+ */
+async function tokenStep(
+  step: string,
+  check: typeof runSuppressionCheck,
+  projectPath: string,
+  ref: ResolvedRef,
+  member: ((path: string) => boolean) | null,
+): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
+  const result = await check(projectPath, {
     base: ref.commit,
     target: { kind: 'worktree', untracked: true },
     label: ref.ref,
@@ -328,11 +364,11 @@ async function suppressionsStep(
   if (result === null) return null;
   return {
     step: {
-      tool: SUPPRESSIONS_STEP,
+      tool: step,
       ran: true,
       tools_run: [result.toolRun],
       missing_tools: [],
-      ...(result.notes.length > 0 ? { notes: result.notes.map((n) => `${SUPPRESSIONS_STEP}: ${n}`) } : {}),
+      ...(result.notes.length > 0 ? { notes: result.notes.map((n) => `${step}: ${n}`) } : {}),
     },
     findings: result.findings,
   };
