@@ -50,8 +50,10 @@ line) and, with dev-spec-driven, `spec_next_action`'s `.specs/<slug>/`
    of changed `.go` files (its findings kept to those files), cppcheck on changed C/C++ files, and Trivy when a
    dependency manifest changed. It also reads the changed `.env*` files and Supabase migrations
    (`guardian-client-trust`: a secret behind a browser prefix such as `NEXT_PUBLIC_`, a table without RLS, a
-   write policy open to anyone) and the diff itself for weakened tests (`guardian-test-integrity`) and for
-   suppressions added with no reason (`guardian-suppressions`); with a root `.squawk.toml`, squawk on changed `.sql`
+   write policy open to anyone) and the diff itself for weakened tests (`guardian-test-integrity`), for
+   suppressions added with no reason (`guardian-suppressions`), for new TODO / FIXME / XXX / HACK comments
+   (`guardian-deferrals`) and this machine's personal data (`guardian-personal-data`); with a root
+   `.squawk.toml`, squawk on changed `.sql`
    files (low: a lock or rewrite on a table holding data is 🟡 — ask). Files
    are read at `head` — the working tree when it is checked out, otherwise a temporary checkout. An unknown ref is an error, never "no changed files". `local_only: true` avoids Semgrep's
    registry.
@@ -89,6 +91,11 @@ line) and, with dev-spec-driven, `spec_next_action`'s `.specs/<slug>/`
   review's included: fix the code, or give the scanner's own reason form. A linter's (`suppression-added`) is a
   question, not a blocker. Ask the author why in the thread: a cause in the guidance or in a copied example is
   fixed at its source.
+- **Deferrals** — every `guardian-deferrals` finding is a **Blocker 🔴** until its comment names what tracks the
+  work right after the word (`TODO(#<issue>)`, `TODO(<KEY>-<n>)`, `TODO(T-<n>)`; the id is not looked up) or is
+  gone. dev-spec-driven's finish blocks on it.
+- **Personal data** — every `guardian-personal-data` finding is answered before a push: a relative, `~` / `$HOME`
+  or invented path; an invented or no-reply address.
 - **Quality** — small functions, clear names; no commented-out code or leftover debug prints; imports used;
   consistent with the project's style.
 - **Dependencies** — each new dependency is needed; licences compatible (no GPL in a closed commercial

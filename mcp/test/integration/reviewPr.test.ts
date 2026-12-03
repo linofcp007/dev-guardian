@@ -67,6 +67,7 @@ import {
   rowOf,
 } from '../helpers/ignoredChange.js';
 import { inIsolatedRepo } from '../helpers/attributeRepos.js';
+import { withPersonalMachine } from '../helpers/personalMachine.js';
 import { caseText, suppressionCase } from '../helpers/suppressionCases.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -869,6 +870,31 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
       expect(s.reason).toMatch(/: 2 added — 1 naming no issue or task reported, 1 naming one$/);
       expect(s.rows).toEqual(['deferral-added src/sum.ts:3 medium']);
     }
+  });
+
+  // 3.21.0: this machine's personal data the diff adds, a pass of its own after the deferral one — an invented home,
+  // address and private list (test/helpers/personalMachine.ts), git isolated for the row.
+  it("this machine's home path, address and private term added: findings of guardian-personal-data, read at head", async () => {
+    const seen = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, 'acme.corp\n', async (home) => {
+        row.sh('config', 'user.name', 'Fixture Person');
+        row.sh('config', 'user.email', 'person@example.net');
+        row.put('docs/setup.md', 'x\n');
+        row.branch();
+        row.put('docs/setup.md', `x\nrun it from ${home}\nwrite to person@example.net\n// TODO: the host build.acme.corp\n`);
+        row.sh('add', '-A');
+        row.sh('commit', '-qm', 'notes');
+        row.sh('checkout', '-q', 'main');
+        const { r, p } = await review(row.dir, { base_ref: 'main', head_ref: 'feature' });
+        expect(r.ok).toBe(true);
+        const res = r as unknown as ReviewResult;
+        return { res, rows: rowsOf(p, res.scan_id, 'guardian-personal-data') };
+      }),
+    );
+    expect(seen.res.tools_run.map((t) => t.name).filter((n) => n.startsWith('guardian-'))).toEqual(['guardian-personal-data']);
+    expect(seen.rows).toEqual(['git-email-added docs/setup.md:3 low', 'home-path-added docs/setup.md:2 medium', 'private-term-added docs/setup.md:4 medium']);
+    expect(seen.res.tools_run.find((t) => t.name === 'guardian-personal-data')?.reason).toMatch(/\(looked for: your home path, your git email, 1 term\(s\) of your private list\): 3 added value\(s\) reported$/);
+    expect(JSON.stringify(seen.res)).not.toMatch(/fixture-person|person@example\.net|acme\.corp/i);
   });
 
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions pass skips the paths the

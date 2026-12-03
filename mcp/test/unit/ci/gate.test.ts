@@ -627,6 +627,19 @@ describe('evaluateGate — --accept-partial-parse (follow-up X1)', () => {
     ]);
   });
 
+  it("the personal-data step's note: not gating, its own remedy", () => {
+    const note = 'guardian-personal-data: 1 changed file(s) over 2 MiB or unreadable were not read for personal data';
+    const v = evaluateGate(input({ steps: [step(), step({ tool: 'guardian-personal-data', tools_run: [{ name: 'guardian-personal-data', status: 'ok' }], notes: [note] })] }));
+    expect(v.exitCode).toBe(CI_EXIT.PASS);
+    expect(v.coverageGapDetails).toEqual([
+      expect.objectContaining({
+        tool: 'guardian-personal-data',
+        gating: false,
+        remedy: 'Nothing to do for the gate (not gating): the files the note counts were not read for your personal data — check their added lines before you push.',
+      }),
+    ]);
+  });
+
   it('a Fixpoint timeout beside an unaccepted parse gap: the parse gap gates, the timeout is still a note', () => {
     const v = evaluateGate(input({
       steps: [partialStep([WP, 'b.js'], {

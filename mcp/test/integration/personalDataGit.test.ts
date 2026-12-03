@@ -75,6 +75,20 @@ describe('runPersonalDataCheck: the values, the listing, the reason', () => {
     expect(JSON.stringify(r)).not.toContain(folded('fixture-person'));
   });
 
+  it("Q2b a reader note quoting git's trace (the --numstat listing refused) is the fixed sentence; the findings still made", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.txt', 'x\n');
+      row.branch();
+      row.put('a.txt', `x\n${IN_HOME}\n`);
+      const refusing = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+        args.includes('--numstat') ? { exitCode: 128, stdout: '', stderr: `trace: run_command: git diff --numstat ${folded('fixture-person')}\n` } : realGit(cwd, args);
+      return runPersonalDataCheck(row.dir, { ...row.at('worktree'), git: refusing, machine: seams(row, null) });
+    });
+    expect(findingRows(r)).toEqual(['home-path-added a.txt:2']);
+    expect(r?.notes).toEqual([VALUE_LEFT_OUT, 'the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for personal data']);
+    expect(JSON.stringify(r)).not.toContain(folded('fixture-person'));
+  });
+
   it('Q3 a machine with no value (a home elsewhere, no configured address, no list): null — the pass does not apply', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.put('a.txt', 'x\n');
@@ -188,5 +202,14 @@ describe('runPersonalDataCheck: the values, the listing, the reason', () => {
       return runPersonalDataCheck(row.dir, { base: 'no-such-ref', target: { kind: 'worktree', untracked: true }, machine: seams(row, null) });
     });
     expect(r).toEqual({ toolRun: { name: 'guardian-personal-data', status: 'skipped', reason: 'no-such-ref names no commit: the change was not read for personal data' }, findings: [], notes: [] });
+  });
+
+  it('Q11b a base whose name holds a value: the skip reason is the fixed sentence', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.txt', `${IN_HOME}\n`);
+      row.branch();
+      return runPersonalDataCheck(row.dir, { base: 'fixture-person/gone', target: { kind: 'worktree', untracked: true }, machine: seams(row, null) });
+    });
+    expect(r?.toolRun).toEqual({ name: 'guardian-personal-data', status: 'skipped', reason: VALUE_LEFT_OUT });
   });
 });
