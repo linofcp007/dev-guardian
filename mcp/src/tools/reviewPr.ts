@@ -76,7 +76,8 @@ import {
 } from '../runners/git.js';
 import { applySemgrepCoverageGaps, markMissing, semgrepCoverageGaps } from '../runners/semgrepCoverageGaps.js';
 import { semgrepScanFlags } from '../runners/semgrepRun.js';
-import { runGitleaksScan } from '../runners/gitleaksScan.js';
+import { gitleaksWithoutAllow, runGitleaksScan } from '../runners/gitleaksScan.js';
+import { restoreSemgrep, type SemgrepRunTrace } from '../runners/semgrepRestore.js';
 import {
   judgeTrivyFs,
   PROJECT_TRIVYIGNORE,
@@ -100,12 +101,13 @@ import { planSemgrepConfigs, semgrepEngineNote } from '../runners/semgrepConfigs
 import { semgrepEngineOf } from '../runners/semgrepReport.js';
 import { mayHoldTaintRules, pluginPackCheckIds } from '../runners/semgrepRuleIds.js';
 import { Force, ProjectPath, SeverityMin } from '../schemas.js';
-import type { DomainError, ToolResult, ToolRun } from '../types.js';
+import type { DomainError, Finding, ToolResult, ToolRun } from '../types.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
 import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
 import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
-import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
+import { filesToRerun, hiddenFindings } from '../testintegrity/hiddenByDirective.js';
+import { SUPPRESSIONS_TOOL, type DirectiveHandOff } from '../testintegrity/suppressions.js';
 import { defineTool, registerToolModule } from './index.js';
 import { ensureReportDir, readJsonSafe, scannerAvailable } from './scanHelpers.js';
 import { gitKeysSaid } from '../redaction/urlSaid.js';
@@ -190,6 +192,9 @@ const reviewPr = makeScanTool({
     // the checkout: a change that only deletes is never checked out, and the git passes run either way. A
     // listing git does not answer keeps the working tree's answer, the 3.17 rule.
     let inProject: ScannerInvocation['inProject'];
+    // 3.21.0 (HD-3): Semgrep's run as made, and what the suppressions pass hands on — for the second runs.
+    let semgrepTrace: SemgrepRunTrace | null = null;
+    let handOff: DirectiveHandOff | null = null;
     if (!headIsCheckedOut) {
       const top = await headTopLevel(ctx.projectPath, head);
       if (top !== null) inProject = treePathTest(top);
@@ -234,7 +239,7 @@ const reviewPr = makeScanTool({
         // another version of each file, or none.
         if (tree !== null) readSource = snapshotSources(scanRoot, present);
         const submodules = await gitlinksAmong(ctx.projectPath, head, changed);
-        await runSemgrep(ctx, input, out, { scanRoot, reportDir, changed, present, where, submodules });
+        semgrepTrace = await runSemgrep(ctx, input, out, { scanRoot, reportDir, changed, present, where, submodules });
         if (!out.cancelled) await runBandit(ctx, out, { scanRoot, reportDir, files: present.filter(isPython) });
         if (!out.cancelled) await runGosec(ctx, out, { scanRoot, reportDir, files: present.filter(isGoSource) });
         if (!out.cancelled) await runCppcheck(ctx, out, { scanRoot, reportDir, files: cppSources(present) });
@@ -265,6 +270,13 @@ const reviewPr = makeScanTool({
           out.tools_run.push(suppressions.toolRun);
           const added = suppressions.findings;
           out.parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: added, cves: [] }) }, input: null });
+          handOff = suppressions.handOff ?? null;
+        }
+        // What a Semgrep directive the change adds hides (3.21.0): Semgrep again over those files, its own arguments.
+        if (handOff !== null && semgrepTrace !== null) {
+          const r = await restoreSemgrep(semgrepTrace, handOff, { reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...(ctx.onLog ? { onLog: ctx.onLog } : {}) });
+          if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
+          out.cancelled ||= r.cancelled;
         }
         // The deferral markers the change adds (3.21.0): the same reader, its own pass and name, the same member.
         const deferrals = await runDeferralCheck(ctx.projectPath, { base, head, target, ...(member !== null ? { member } : {}) });
@@ -298,6 +310,15 @@ const reviewPr = makeScanTool({
         out.missing_tools.push(...secrets.missing_tools);
         out.parser_inputs.push(...secrets.parser_inputs);
         out.cancelled ||= secrets.cancelled;
+        // What a gitleaks directive the change adds hides (3.21.0): gitleaks again over a copy of those files.
+        const leaks = handOff !== null ? filesToRerun(handOff, 'gitleaks', () => true) : [];
+        if (handOff !== null && leaks.length > 0 && !out.cancelled) {
+          const g = await gitleaksWithoutAllow({ projectPath: ctx.projectPath, readFrom: scanRoot, reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...(ctx.onLog ? { onLog: ctx.onLog } : {}) }, leaks);
+          const normal = secrets.parser_inputs.flatMap((t) => t.parser.parse(t.input, { project_path: ctx.projectPath }).findings);
+          const h = hiddenFindings(handOff, 'gitleaks', normal, g.findings);
+          restoredInto(out, g.toolRun, g.gap, [...h.restored, ...h.reasoned]);
+          out.cancelled ||= g.cancelled;
+        }
       }
     } finally {
       if (tree) cleanupNote = await tree.remove();
@@ -371,6 +392,17 @@ interface Collected {
   preexistingGaps?: TrivyFsJudgement['gaps'];
 }
 
+/**
+ * A second run's entry and what it restored (3.21.0, `testintegrity/hiddenByDirective.ts`): its `tools_run` entry —
+ * a gap when it failed, was cancelled or read its files only in part — and its findings, judged like the others.
+ */
+function restoredInto(out: Collected, toolRun: ToolRun, gap: boolean, findings: readonly Finding[]): void {
+  out.tools_run.push(toolRun);
+  if (gap) markMissing(out.missing_tools, toolRun.name);
+  const found = [...findings];
+  out.parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: found, cves: [] }) }, input: null });
+}
+
 /** The most a head checkout's snapshot holds; a file past it reads as unreadable (the snippet stands in). */
 const SOURCE_SNAPSHOT_MAX_CHARS = 64 * 1024 * 1024;
 
@@ -414,7 +446,7 @@ async function runSemgrep(
     /** The submodules the diff bumped (`git.ts#gitlinksAmong`): their new commits are read by nothing here. */
     submodules: readonly string[];
   },
-): Promise<void> {
+): Promise<SemgrepRunTrace | null> {
   // The shared Semgrep coverage gaps (runners/semgrepCoverageGaps.ts): the
   // changed files over the size limit, the submodules the diff bumped — on
   // the entry just pushed, for a Semgrep that ran or was meant to.
@@ -431,18 +463,18 @@ async function runSemgrep(
   const gap = missing > 0 ? `${missing} changed file(s) not in ${args.where} were not scanned` : null;
   if (args.changed.length === 0) {
     out.tools_run.push({ name: 'semgrep', status: 'skipped', reason: 'no changed file between base and head' });
-    return;
+    return null;
   }
   if (args.present.length === 0) {
     out.tools_run.push({ name: 'semgrep', status: 'skipped', reason: gap ?? 'nothing to scan' });
     out.missing_tools.push('semgrep');
     await withGaps(false);
-    return;
+    return null;
   }
   if (!(await scannerAvailable('semgrep'))) {
     out.tools_run.push({ name: 'semgrep', status: 'skipped', reason: 'not_installed' });
     out.missing_tools.push('semgrep');
-    return;
+    return null;
   }
   const plan = planSemgrepConfigs(ctx.projectPath, ctx.plugin, input.local_only === true);
   if (plan.nothingToRun) {
@@ -452,25 +484,27 @@ async function runSemgrep(
       reason: 'local_only=true but this project has no local Semgrep rules — nothing to run',
     });
     out.missing_tools.push('semgrep');
-    return;
+    return null;
   }
+  // `.guardian/scan.yml`'s timeouts and jobs, `.guardian/` excluded (runners/semgrepRun.ts).
+  const configArgs = [...plan.args, ...semgrepScanFlags(args.scanRoot).args];
+  const rules = {
+    configs: plan.rulePacks,
+    ctx: { projectPath: ctx.projectPath, cwd: args.scanRoot },
+    loadedFrom: plan.ruleConfigs,
+    // The plugin's pack's own fixpoint timeouts are its gap, not the review's.
+    packCheckIds: pluginPackCheckIds(plan.pluginPacks, { cwd: args.scanRoot }),
+    nonPackTaintRules: mayHoldTaintRules(plan.ruleConfigs),
+  };
   const run = await semgrepOnFiles({
-    // `.guardian/scan.yml`'s timeouts and jobs, `.guardian/` excluded (runners/semgrepRun.ts).
-    configArgs: [...plan.args, ...semgrepScanFlags(args.scanRoot).args],
+    configArgs,
     files: args.present,
     cwd: args.scanRoot,
     reportDir: args.reportDir,
     env: ctx.scriptEnv,
     signal: ctx.signal,
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
-    rules: {
-      configs: plan.rulePacks,
-      ctx: { projectPath: ctx.projectPath, cwd: args.scanRoot },
-      loadedFrom: plan.ruleConfigs,
-      // The plugin's pack's own fixpoint timeouts are its gap, not the review's.
-      packCheckIds: pluginPackCheckIds(plan.pluginPacks, { cwd: args.scanRoot }),
-      nonPackTaintRules: mayHoldTaintRules(plan.ruleConfigs),
-    },
+    rules,
   });
   // Run from `scanRoot` (a temporary tree for a ref), Semgrep names the
   // project's rules by their absolute path; stored canonical, as scan_sast's.
@@ -490,6 +524,8 @@ async function runSemgrep(
   if (run.nothingScanned || gap !== null || partial) out.missing_tools.push('semgrep');
   await withGaps(run.nothingScanned);
   out.cancelled ||= run.cancelled;
+  // The run as made (3.21.0): what the second run over the files holding a directive the change adds repeats.
+  return { configArgs, cwd: args.scanRoot, rules, reports: run.reports };
 }
 
 /** Bandit over the changed `.py` files present in `scanRoot`. */

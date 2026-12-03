@@ -1139,6 +1139,69 @@ async function filesPass(
   }
 }
 
+/** gitleaks' own off switch for its allow directive. */
+export const GITLEAKS_IGNORE_ALLOW = '--ignore-gitleaks-allow';
+
+/**
+ * gitleaks over a copy of `files` with {@link GITLEAKS_IGNORE_ALLOW} (3.21.0, HD-3 —
+ * `testintegrity/hiddenByDirective.ts`): the files holding an allow directive the change adds, read from the working
+ * tree with the working-tree pass's own configuration — the project's `.gitleaks.toml` and `.gitleaksignore`, the size
+ * bounds and the excluded directories — so a path the project allowlists stays allowlisted. Its findings are located
+ * in the working tree. A run that does not finish, writes no report, or leaves a file unread is a gap (`gap`): a
+ * change must not decide whether the restoration happens. No count bound.
+ */
+export async function gitleaksWithoutAllow(
+  opts: Pick<GitleaksScanOptions, 'projectPath' | 'reportDir' | 'env' | 'signal' | 'onLog' | 'limits'> & {
+    /** Where the files are read (review_pr's head checkout); the configuration stays the project's. Default: the project. */
+    readFrom?: string;
+  },
+  files: readonly string[],
+): Promise<{ toolRun: ToolRun; findings: Finding[]; gap: boolean; cancelled: boolean }> {
+  const run: ScanRun = { ...opts, projectPath: opts.readFrom ?? opts.projectPath, scope: { kind: 'project' }, raw: null };
+  const result: GitleaksScanResult = { tools_run: [], missing_tools: [], parser_inputs: [], cancelled: false };
+  const name = GITLEAKS_WORKING_TREE;
+  const candidates = files.filter((f) => !isExcluded(f));
+  const done = (): { toolRun: ToolRun; findings: Finding[]; gap: boolean; cancelled: boolean } => {
+    const entry = result.tools_run[0] ?? { name, status: 'skipped' as const, reason: 'no file to read' };
+    const findings = result.parser_inputs.flatMap((t) => t.parser.parse(t.input, { project_path: opts.projectPath }).findings);
+    const toolRun: ToolRun = { ...entry, reason: `again with ${GITLEAKS_IGNORE_ALLOW}, over the file(s) holding a directive this change adds: ${entry.reason ?? entry.status}` };
+    return { toolRun, findings, gap: entry.status !== 'ok' || result.missing_tools.length > 0 || result.cancelled, cancelled: result.cancelled };
+  };
+  if (!(await scannerAvailable('gitleaks'))) {
+    result.tools_run.push({ name, status: 'skipped', reason: 'not_installed' });
+    return done();
+  }
+  let tmp: string;
+  try {
+    tmp = mkdtempSync(join(tmpdir(), 'guardian-gitleaks-'));
+  } catch (e) {
+    result.tools_run.push({ name, status: 'failed', reason: `no temporary directory: ${message(e)}` });
+    return done();
+  }
+  try {
+    const limits = { maxFile: opts.limits?.maxFileBytes ?? MAX_FILE_BYTES, maxTotal: opts.limits?.maxTotalBytes ?? MAX_TOTAL_BYTES };
+    const { copied, gaps, notes } = copyForScan(run, candidates, tmp, limits, new Set(), new Set());
+    if (copied === 0) {
+      result.tools_run.push({ name, status: gaps.length > 0 ? 'failed' : 'skipped', reason: ['no file to scan', ...gaps, ...notes].join('; ') });
+      return done();
+    }
+    const outFile = join(opts.reportDir, 'secrets-restore.json');
+    rmSync(outFile, { force: true });
+    const args = ['detect', '--no-git', '--no-banner', '--report-format=json', `--report-path=${outFile}`, '--redact', '-s', '.', `--gitleaks-ignore-path=${opts.projectPath}`, GITLEAKS_IGNORE_ALLOW];
+    if (presentInProject(opts.projectPath, '.gitleaks.toml')) args.push(`--config=${join(opts.projectPath, '.gitleaks.toml')}`);
+    const p = await runProcess({ command: 'gitleaks', args, cwd: tmp, env: opts.env, signal: opts.signal, onLog: opts.onLog });
+    if (p.outcome === 'cancelled') result.cancelled = true;
+    recordFilesRun(result, name, p, takeReport(run, outFile, outFile), 'working_tree', `${copied} file(s) scanned`, gaps, notes);
+    return done();
+  } finally {
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // A directory left behind; never the results.
+    }
+  }
+}
+
 /**
  * gitleaks over a directory that is not (readable as) a repository, in place:
  * `--no-git -s .` in the project, with a generated config that extends the

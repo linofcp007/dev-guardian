@@ -88,10 +88,13 @@ import {
   detectSuppressions,
   inPieces,
   louderOutcome,
+  mayHoldRestorable,
   mayHoldSuppression,
   PICKAXE_ERE,
   SUPPRESSIONS_TOOL,
   suppressionLanguageOf,
+  mergedDirectives,
+  type DirectiveHandOff,
   type DirectiveOutcome,
   type SuppressionCounts,
   type SuppressionFile,
@@ -965,6 +968,14 @@ interface SuppressionRead {
   unread: number;
   /** What a bound or a failed listing left out. */
   notes: string[];
+  /**
+   * A pass with {@link TokenPass.handOff} (the suppressions pass, 3.21.0): every changed path the `-G` listing holds,
+   * or untracked one that may hold a restorable scanner directive, whose added lines this read did not judge — past
+   * the {@link MAX_FILES} bound, over 2 MiB or unreadable, outside `reads` (`NOT_TESTS`, a language not lexed) —
+   * the scope's member filter applied, no count bound. `hiddenByDirective.ts` takes every finding the scanner's off
+   * switch adds in one (no known line: louder only). Empty for the other passes.
+   */
+  notJudged: string[];
 }
 
 function firstLineOf(r: Pick<GitResult, 'exitCode' | 'stderr'>): string {
@@ -1016,6 +1027,11 @@ interface TokenPass {
   forPass: string;
   /** The bound's note: 'a suppression token'. */
   tokenName: string;
+  /**
+   * The suppressions pass alone (3.21.0): whether an untracked file this read does not judge may hold a restorable
+   * scanner directive — the files {@link SuppressionRead.notJudged} hands on are collected only for a pass with it.
+   */
+  handOff?: (text: string) => boolean;
 }
 
 /** The suppressions pass's inputs (`suppressions.ts`): its languages' files, never a fixture's. */
@@ -1025,6 +1041,7 @@ const SUPPRESSIONS_PASS: TokenPass = {
   reads: (p) => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p),
   forPass: ' for suppressions',
   tokenName: 'a suppression token',
+  handOff: mayHoldRestorable,
 };
 
 /** A suppressions-pass candidate: a listed change, and whether only a reading beyond git's own listing brought it in. */
@@ -1106,7 +1123,12 @@ async function readTokenChanges(
   const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', pass.ere, ...range, '--']);
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
   const wanted = (p: string): boolean => pass.reads(p) && (member === undefined || member(p));
-  const listed: SuppressionCandidate[] = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
+  const inScope = (p: string): boolean => member === undefined || member(p);
+  const everyListed = parseNameStatus(listing.stdout);
+  const listed: SuppressionCandidate[] = everyListed.filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
+  // The hand-off (3.21.0): what the `-G` listing holds, before `reads` and the bounds; what this read judges leaves it.
+  const handed = new Set(pass.handOff === undefined ? [] : everyListed.filter((l) => l.status !== 'deleted' && inScope(l.path)).map((l) => l.path));
+  const judgedPaths = new Set<string>();
   const notes: string[] = [];
   const judgedBinary = await binaryJudged(cwd, range, wanted, run, notes, pass);
   listed.push(...judgedBinary.candidates);
@@ -1195,11 +1217,17 @@ async function readTokenChanges(
     }
     // A file whose added lines hold no token adds nothing to judge: its text is not read (its removals still carry).
     const judged = l.status !== 'deleted' && lines.added.some((a) => pass.holds(a.text));
-    if (l.unlisted === true && !judged) continue;
+    if (l.unlisted === true && !judged) {
+      judgedPaths.add(l.path);
+      continue;
+    }
     if (l.unlisted === true) kept += 1;
     if (judged && afterRead === undefined) afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
     const file: SuppressionFile = { path: l.path, added: judged ? lines.added : [], removed, ...(own.length > 0 ? { removedOwn: own } : {}), after: judged ? textOfRead(afterRead ?? null) : null };
     files.push(file);
+    // Its added lines judged — none holds a token, or its text was read — when the pass reads its path at all (a rename
+    // into a fixture or a language not lexed is listed by its old path, and never judged).
+    if ((!judged || file.after !== null) && pass.reads(l.path)) judgedPaths.add(l.path);
     // The after side carries the mark, its base read early (or new to git): its two UTF-8 readings compared line by
     // line, the lines that removes own-only (`asUtf8Lines`); every other file as the decoded set reads it.
     const after18 = isUtf16(afterRead ?? null) ? utf8OfRead(afterRead ?? null) : null;
@@ -1230,13 +1258,15 @@ async function readTokenChanges(
     if (u.exitCode !== 0) {
       notes.push(`the untracked files could not be listed (${firstLineOf(u)}): none was read${pass.forPass}`);
     } else {
-      const untracked = splitNul(u.stdout).filter(wanted);
+      const every = splitNul(u.stdout);
+      const untracked = every.filter(wanted);
       for (const path of untracked.slice(0, cap)) {
         const t = readProjectText(cwd, path, MAX_TEXT_BYTES);
         if (t.status !== 'ok') {
           unread += 1;
           continue;
         }
+        judgedPaths.add(path);
         if (!pass.holds(t.text)) continue;
         fresh += 1;
         // Read from disk as UTF-8, as 3.18.0 read it: one reading.
@@ -1246,16 +1276,30 @@ async function readTokenChanges(
         asUtf8Lines.push(file);
       }
       if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read${pass.forPass}`);
+      // The hand-off's untracked files: each one this read did not judge (past the bound, outside `reads`, unreadable)
+      // that may hold a restorable directive — every directive of an untracked file is the change's. No count bound.
+      const mayHold = pass.handOff;
+      if (mayHold !== undefined) {
+        for (const path of every) {
+          if (judgedPaths.has(path) || !inScope(path)) continue;
+          const t = readProjectText(cwd, path, MAX_TEXT_BYTES);
+          if (t.status === 'absent') continue;
+          if (t.status !== 'ok' || mayHold(t.text)) handed.add(path);
+        }
+      }
     }
   }
   const listedByGit = listed.filter((l) => l.unlisted !== true).length;
+  if (pass.handOff !== undefined) for (const l of [...listed, ...unlisted]) if (l.status !== 'deleted' && inScope(l.path)) handed.add(l.path);
+  const notJudged = [...handed].filter((p) => !judgedPaths.has(p)).sort();
   return {
     files,
     asUtf8: decodedAny ? asUtf8 : null,
     asUtf8Lines: swapped ? asUtf8Lines : null,
-    empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0,
+    empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0 && notJudged.length === 0,
     unread,
     notes,
+    notJudged,
   };
 }
 
@@ -1265,6 +1309,11 @@ interface SuppressionResult {
   findings: Finding[];
   /** What a bound or a failed listing left out: the CLI's `coverage_notes`, never `missing_tools` (nothing new gates). */
   notes: string[];
+  /**
+   * The suppressions pass alone (3.21.0): what it hands on for the scanners' second runs
+   * (`hiddenByDirective.ts`) — the restorable directives it read, the paths it did not judge. Absent for the others.
+   */
+  handOff?: DirectiveHandOff;
 }
 
 type Detected = ReturnType<typeof detectSuppressions>;
@@ -1364,10 +1413,16 @@ export async function runSuppressionCheck(
   const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : [])];
   const where =
     opts.target.kind === 'index' ? 'the staged changes' : opts.target.kind === 'commit' ? opts.target.sha.slice(0, 12) : 'the working tree';
+  // Every reading's restorable directives, once each (3.21.0): what the scanners' second runs restore.
+  const handOff: DirectiveHandOff = {
+    directives: mergedDirectives([decodedRead.scannerDirectives, ...others.map((o) => o.scannerDirectives)]),
+    notJudged: read.notJudged,
+  };
   return {
     toolRun: { name: SUPPRESSIONS_TOOL, status: 'ok', reason: [suppressionSummary(counts, from, where), ...notes].join('; ') },
     findings,
     notes,
+    handOff,
   };
 }
 

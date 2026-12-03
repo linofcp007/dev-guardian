@@ -12,6 +12,7 @@
 
 import type { ShellChoice } from './platform/shellProbe.js';
 import type { ProgressEmitter, ProgressNotifier } from './progress/progressEmitter.js';
+import type { SemgrepRunTrace } from './runners/semgrepRestore.js';
 import type { Storage } from './storage/index.js';
 
 export interface PluginContext {
@@ -61,6 +62,12 @@ export interface PluginContext {
    * the .NET analyzers a gap with this reason instead of building.
    */
   buildRefused?: string;
+  /**
+   * The CLI gate under `--diff-base` only (`ci/runScans.ts`, 3.21.0) — never the MCP server: every whole-project
+   * Semgrep run scan_sast made natively in this context, as it made it (`runners/semgrepRestore.ts#SemgrepRunTrace`),
+   * so the second run over the files holding a directive the change adds repeats its exact arguments.
+   */
+  semgrepRuns?: SemgrepRunTrace[];
 }
 
 export interface ToolContext {
