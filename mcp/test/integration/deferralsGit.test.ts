@@ -1,7 +1,7 @@
 /**
  * The deferral-marker pass on real git repositories (`runDeferralCheck`, `testintegrity/gitChanges.ts`, 3.21.0): the
- * worktree, commit and index targets, untracked files, the base's linguist-generated / -vendored files left out (and a
- * change that marks its own file is read), a file git judges binary, the null rule, the bound and the failures as notes
+ * worktree, commit and index targets, untracked files, the base's linguist-generated / -vendored files left out (git
+ * 2.40+; an older git reads them; a change that marks its own file is read), a file git judges binary, the null rule, the bound and the failures as notes
  * or skips, never a gap. Every row's git is isolated (`test/helpers/attributeRepos.ts`). The markers are spelled in
  * strings: a comment of this file that started with one would be a finding of the pass on dev-guardian's own branches.
  */
@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
 import { runDeferralCheck } from '../../src/testintegrity/gitChanges.js';
 import { findingRows, inIsolatedRepo, type GitRow } from '../helpers/attributeRepos.js';
+import { gitAtLeast } from '../helpers/gitVersion.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
 
 vi.setConfig({ testTimeout: 300_000 });
@@ -97,13 +98,24 @@ describe('generated and vendored files: the base decides (DEF-2)', () => {
       return runDeferralCheck(row.dir, { ...row.at('worktree'), ...(opts.git !== undefined ? { git: opts.git } : {}) });
     });
   const NOT_READ = '; 1 file(s) the base marks generated or vendored (linguist-generated, linguist-vendored) not read';
-
-  it('G4 the base marks the file linguist-generated (set, or =true): not read, counted; without the attribute reported', async () => {
-    for (const line of ['dist/x.js linguist-generated', 'dist/** -diff linguist-generated=true']) {
-      const r = await marked(line);
+  // The base's attributes are asked with `check-attr --source`, which git takes from 2.40. An older one (Debian 12's
+  // 2.39.5, the node:*-bookworm images) refuses it: every file is read — louder —, nothing counted, no note.
+  const BASE_ATTRS = gitAtLeast(2, 40);
+  /** What a change whose base marks dist/x.js generated or vendored (`line`) reports, on this git. */
+  const baseMarked = (line: string, r: Awaited<ReturnType<typeof marked>>): void => {
+    if (BASE_ATTRS) {
       expect(findingRows(r), line).toEqual(['deferral-added src/a.ts:2']);
       expect(r?.toolRun.reason, line).toMatch(new RegExp(`: 1 added — 1 naming no issue or task reported${NOT_READ.replace(/[()]/g, '\\$&')}$`));
+    } else {
+      expect(findingRows(r), line).toEqual(['deferral-added dist/x.js:2', 'deferral-added src/a.ts:2']);
+      expect(r?.toolRun.status, line).toBe('ok');
+      expect(r?.toolRun.reason, line).toMatch(/: 2 added — 2 naming no issue or task reported$/);
     }
+    expect(r?.notes, line).toEqual([]);
+  };
+
+  it('G4 the base marks the file linguist-generated (set, or =true): not read, counted (git 2.40+; an older git reads it); without the attribute reported', async () => {
+    for (const line of ['dist/x.js linguist-generated', 'dist/** -diff linguist-generated=true']) baseMarked(line, await marked(line));
     expect(findingRows(await marked(null))).toEqual(['deferral-added dist/x.js:2', 'deferral-added src/a.ts:2']);
     // `=false` and `-linguist-generated` declare it written by hand.
     for (const line of ['dist/x.js linguist-generated=false', 'dist/x.js -linguist-generated']) {
@@ -111,8 +123,8 @@ describe('generated and vendored files: the base decides (DEF-2)', () => {
     }
   });
 
-  it('G4v linguist-vendored in the base: not read', async () => {
-    expect(findingRows(await marked('dist/** linguist-vendored'))).toEqual(['deferral-added src/a.ts:2']);
+  it('G4v linguist-vendored in the base: not read (git 2.40+; an older git reads it)', async () => {
+    baseMarked('dist/** linguist-vendored', await marked('dist/** linguist-vendored'));
   });
 
   it('G4b a file git judges binary (-diff), no linguist attribute: its new marker is reported', async () => {
