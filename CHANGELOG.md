@@ -8,6 +8,213 @@ version bump.
 
 ## [Unreleased]
 
+## [3.21.0] - 2026-12-03
+
+The batuta round, shared with dev-spec-driven 1.45.0 (whose `/spec-finish` blocks on a TODO / FIXME the change adds
+that names no task, and shows the new mediums for you to confirm). Three security fixes: a diff gate judges what a
+change accepts against its merge base, so an accept the change itself adds no longer hides that change's findings; a
+key a commit adds by turning a link (or a submodule) into a file is now reported; and so is a key in a file under a
+`working-tree-encoding` attribute whose stored line does not hold the rule's whole match. Two new passes of the diff —
+deferral markers and this machine's personal data —, verified scanner fixes committed to a local branch
+(`create_fix_pr { local_branch: true }`, nothing pushed), and `GUARDIAN_PULL_REQUESTS=off` for a user who opens no pull
+requests. No tool, resource, skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Security
+
+- **A diff gate no longer lets a change accept its own findings.** `scan --diff-base <ref>` (dev-spec-driven's finish
+  gate runs it), the CI gate under a ref, `review_pr` and a diff-scoped `scan_sast` judged a change with the accepts
+  that change holds. An accept the change adds is now judged against the merge base of `<ref>` and HEAD (when the two
+  share history) — the one commit the diff passes compare with:
+  - **The baseline.** `scan --diff-base` without `--baseline-ref` reads `.guardian/baseline.json` at the merge base as
+    well as in the scanned tree: a finding either copy does not accept is new. Each copy matches through its own
+    renames and relaxes by its own taint-incomplete records; identical lines are counted per group, and two secrets of
+    one rule in one file are never traded for one another. The verdict says what it read: `baseline_source.merge_base`
+    (`ref`, `commit`, `present`, `not_applied`, and `error` when it was not read; keys only added), and the human
+    report's `baseline:` line names the merge base, with a `not applied:` line giving the remedy for each kind of
+    finding.
+  - **An accepted timeout.** A `semgrep.accept_timeouts` acceptance is judged against that merge base too: in a
+    `--diff-base` gate a listed file the change edits is not accepted (exit 2, `cause: "accepted_file_changed"`), and
+    the cause's remedy names the merge base.
+  - **What a scanner directive the change adds (not one it moves) hides.** Semgrep runs once more with
+    `--disable-nosem` — the normal run's own rules, settings and exclusions, over the files holding a directive the
+    change adds and the changed files the suppressions step does not read, that the normal run scanned — and gitleaks
+    once more over a copy of them with `--ignore-gitleaks-allow` and the project's own configuration (the CLI gate and
+    `review_pr`). A finding only that run reports, where the scanner honours an added directive — Semgrep's on the
+    finding's first line or on the line above as Semgrep reads that line, gitleaks' on any line of the finding: with no
+    reason, the scanner's own finding at its own severity, marked `hidden_by_added_directive`; with a reason in the
+    directive's own comment or a comment line above it, a `suppressed-finding-added` finding at the hidden one's
+    severity, medium at most, naming the rule, the file and the lines it hides — never the directive's text nor any text
+    of its line. In a changed file the suppressions step does not read (a fixture, a mocks folder, a file past its
+    bounds), such a finding comes back at medium at most. A second run that fails or reads its files only in part is a
+    gap (exit 2).
+  - **The scanner configuration the change edits.** One `guardian-suppressions` `scanner-config-changed` medium per
+    configuration file of a gate scanner — and per file a `.semgrepignore` at the merge base includes — that the change
+    adds, edits or deletes against its merge base, its name compared in any case, when its reader ran in that gate;
+    under `--rules-ref`, only the files the gate still read from the tree. Named, not undone.
+  - docs/ci.md "A diff cannot gate itself" says what each reading covers.
+- **A key a commit adds by turning a link (or a submodule) into a file is now reported, at its commit.** The
+  whole-project history pass and its merges' run read the commits that change a file's type, with every installed
+  gitleaks.
+- **A key in a file under a `working-tree-encoding` attribute is now reported unless the commit's stored line holds
+  the rule's whole match.** A working-tree finding in such a file is left to the history pass only where the commit's
+  stored line holds the whole match — what the rule matched, the secret in it —, never the secret alone. Louder only:
+  a line that holds the whole match holds the secret. Such a key in a commit a `.gitleaks.toml` allowlist accepts is
+  reported too; its `.gitleaksignore` history fingerprint accepts it.
+
+### Added
+
+- **New TODO / FIXME / XXX / HACK comments in the change** (`guardian-deferrals`, rule `deferral-added`, medium). A
+  third step of `scan --diff-base` (and a pass of `review_pr` and of a diff-scoped `scan_sast`, after the suppressions
+  pass) reads the comments the change adds, with the suppressions step's lexer, and reports one whose text starts with
+  a marker word — in capitals, or in any case right before `:` or `(` — and names no issue or task. Name what tracks it
+  right after the word — `TODO(#<issue>)`, `TODO(<KEY>-<n>)`, `TODO(T-<n>)` (a dev-spec-driven test ID), `TODO(b/<n>)`,
+  `TODO(<org>/<repo>#<n>)` — and it is counted, not reported; the id is not looked up. Strings, Markdown, JSON, the
+  languages the lexer does not read and fixtures are not read; a marker the change only moves is not new. A file the
+  base marks `linguist-generated` or `linguist-vendored` is not read — the base's attributes (git 2.40 or later), never
+  the change's own. A step that cannot read the change (no merge base in a shallow clone) says so in
+  `coverage_notes`. docs/ci.md "Deferral markers in the change" lists what it reads and what it does not.
+- **This machine's personal data in the change** (`guardian-personal-data`): your home directory's account as a path
+  segment after `Users` / `home` in any spelling (and, on Windows, the 8.3 short name), medium (`home-path-added`); a
+  term of your own private list, as a word, a camelCase hump included (`AcmeClient`, `fetchAcmeOrders`) —
+  `personal-terms.txt` in dev-guardian's data directory, never in a repository, in UTF-8 or UTF-16 with its byte-order
+  mark (what PowerShell 5.1's `>` writes): your internal host names, a client's name —, medium (`private-term-added`);
+  the address git commits under here, low (`git-email-added`). Every added line of every changed file is read,
+  generated bundles and fixtures included. A list it cannot read — a NUL or another control character, a character
+  its encoding could not decode (a UTF-8 list PowerShell 5.1's `>>` extended, an ANSI `Set-Content` one), over
+  64 KiB — is not read, and its note is in every run's report, whatever the change holds. No finding, reason or note
+  holds a value, a finding's identity holds nothing of its line, and an error of the step's own is a note that shows
+  nothing of it — never a failed scan or review. The lines already in a repository are not read: docs/ci.md "Personal
+  data in the change" gives the `git grep` to run before you make one public.
+- **`create_fix_pr { local_branch: true }` — verified fixes committed to a local branch, nothing pushed.** The same
+  worktree, re-scan and test differential as the pull request; each verified fix is committed to its branch
+  `dev-guardian/fix-…` in your repository (the fix's files only, the group's title as the message) and the branch is
+  kept. Nothing is pushed and `gh` is never started — not even to ask about a branch that already exists, which stops
+  the group before any worktree (`local_branch_exists`). The merge is yours (`git merge --no-ff <branch>`). Outcomes
+  `committed_locally`, `local_branch_exists`, `local_no_changes`, `local_refused`, `local_commit_failed`; the group's
+  `local` holds the branch and the commit. `local_branch` with `apply` is refused before anything runs
+  (`invalid_input`). `/guardian-fix --branch` runs it.
+- **`GUARDIAN_PULL_REQUESTS=off`** (also `0`, `false`, `no`, any case) — dev-guardian opens no pull request and installs
+  no pull-request bot: `create_fix_pr { apply: true }` is refused before anything runs (`policy_refused`, a code of its
+  own, with `retry_with` naming `local_branch: true`), its dry run asks `gh` nothing and drops the `apply` half of its
+  note, `local_branch: true` is unaffected, and `init_project` installs no `renovate.json` in any profile (listed in
+  `files_skipped` as `pull_requests_off`; an existing one is left as it is, never adopted). Read by the MCP server on
+  every call. Set it in your user `settings.json` `env` (Claude Code) or your host's MCP config. It is a second layer,
+  not a guarantee: in Claude Code a project's own `.claude/settings.json` `env` outranks the user's (measured), so the
+  guarantee there is a PreToolUse hook of yours (docs/env.md).
+  - What it does not change: `risk_score` and the dashboard still count a project with no dependency bot against its
+    compliance score, and a config-drift notice for a `renovate.json` installed before the policy stays until you
+    remove the file or its entry in `.dev-guardian/configs.json`.
+
+### Changed
+
+- **`--compact` keeps every `deferral-added` finding in `new_findings`**, beside the blocking ones, whatever
+  `--fail-on` is: dev-spec-driven 1.45's finish blocks on them (its deferral-markers blocker) and reads them there.
+  `new_findings_count` and `blocking_findings` are unchanged.
+- **The guardian-review skill**: a `guardian-deferrals` finding is a blocker of `review_pr`'s verdict until its comment
+  names what tracks the work or is gone; a `guardian-personal-data` finding is answered before a push.
+- **The prose offers the local delivery wherever it offers a pull request**: `/guardian-fix`, the router, guardian-deps
+  (its description: "verified upgrades (a local branch or a PR)"), guardian-init's next steps (`/guardian-fix --branch`;
+  Renovate only when `renovate.json` was written, and no longer "recommended" over Dependabot), guardian-security,
+  guardian-bugfix, the rules template and the three READMEs. guardian-review offers a change summary for the merge
+  commit, or the PR when there is one; the cadence lines of guardian-deps, -compliance and -performance say "every
+  dependency change" / "before each merge" instead of "every PR". A test holds it: a file that offers `create_fix_pr`'s
+  pull request — `apply: true` in a `create_fix_pr` paragraph, `/guardian-fix --pr`, `--pr --apply` or `--pr [--apply]`
+  — also names `local_branch` or `/guardian-fix --branch`.
+- **A shellcheck finding on or below a line with a lone carriage return is keyed on the line shellcheck reports.**
+  shellcheck numbers lines by LF alone (measured, 0.11.0): a lone CR inside a string or a heredoc does not stop its
+  parse, and every later line is numbered by LF; one in code or a comment stops it at that line, where it reports
+  SC1017 on the whole line. The identity split such a file on the CR too, so the finding was keyed on another line's
+  text. Such a finding, SC1017 on the lone CR's own line included, shows as new once (Upgrading); shellcheck joins
+  Semgrep on the LF split, marked so no new key equals an old one.
+- **The MCP instructions route a `.specs/` project to `spec_next_action {name}`**, the call dev-spec-driven requires
+  (it takes the feature's name); they were 899 characters of the 900 allowed and are now 887 (`tools/list` and the
+  instructions: 71,935 of 72,000).
+- (maintainers) The diff's three token passes — suppressions, deferral markers, personal data — read through one change
+  reader, `readTokenChanges(…, pass: TokenPass)` in `mcp/src/testintegrity/gitChanges.ts`, each handed what it reads as
+  a `TokenPass` (its `-G` expression, the same tokens in JavaScript, the paths it reads, the words its notes use) and
+  each with its own listing, bound and notes. The suppressions step reads with `SUPPRESSIONS_PASS`, so its listing, its
+  reads, its counts and its notes are byte for byte 3.20.0's (checked on 128 release ranges of three repositories and
+  on dirty working trees, both readers on the same bytes); the two notes no test pinned (the untracked files could not
+  be listed; the count of `working-tree-encoding` files over 2 MiB past the three it names) have their rows.
+- (maintainers) The comments and test fixtures that spelt a real home directory (a Windows account below `C:\Users`
+  and its 8.3 short name) now spell an invented one, `C:\Users\fixture-user` / `FIXTUR~1`.
+
+### Fixed
+
+- **The weakened-tests step's notes reached no CLI output.** Its reason held them all — a test file over 2 MiB, one
+  under a `working-tree-encoding` over 2 MiB (a focused test in it went unread, unsaid), the `ident` bounds, a cut move
+  search — but only the index-flags note reached the verdict. Each is now in `coverage_notes` and under
+  `notes (not gating):`, as the suppressions step's are; dev-spec-driven's finish relays them as notes.
+- **A failed Trivy run's reason no longer quotes the source Trivy could not parse.** Trivy logs a broken file's line in
+  its error's `cause="…"` field (measured, 0.74.0's Terraform parser), and a value on that line reached `tools_run`,
+  the database, the reports and the CLI's gap line when the run failed with no `FATAL` line or crash (a timeout, a
+  kill). The field is dropped from the reason; the file and Trivy's own error stay.
+
+### Upgrading from 3.20.0
+
+- **In a `scan --diff-base` gate, entries a branch added to `.guardian/baseline.json` on its own are no longer
+  applied** — a `baseline update` run on the feature branch, on purpose or not: record the baseline on the base branch
+  and merge it in (code the base already holds), or fix the finding, or suppress it inline with a reason (the change's
+  own code). A baseline first recorded on a feature branch makes every finding of that branch's gate new until it is on
+  the base. No merge base — a shallow clone, or a branch that shares no commit with the base — or a merge base whose
+  baseline cannot be read keeps the tree's reading with a `coverage_notes` line (`baseline at the merge base: …`, never
+  a gap).
+- **A Semgrep or gitleaks directive a change adds with no reason — bare, or naming only its rule (`nosemgrep: <rule>`)
+  — over a high now fails the gate at `--fail-on high`, CI included**: give it a reason in its comment
+  (`nosemgrep: <rule> -- <reason>`) or fix the code. For these two directives a reason is in the comment that holds the
+  directive (or a comment line above it): code after a block comment holding one is no reason, so the suppressions
+  step's own `scanner-suppression-added` medium now reports such a directive too.
+- **New findings below the default `--fail-on high`.** `scanner-config-changed` and `suppressed-finding-added` (the
+  suppressions step; the second at the hidden finding's severity, medium at most), `deferral-added`, `home-path-added`
+  and `private-term-added` are mediums, `git-email-added` is low. At the default `--fail-on high` none of them blocks
+  (exit 0); at `--fail-on medium` or lower they do (exit 1), the git address at `low`. The push gate keeps its
+  threshold: dev-spec-driven's finish, not this gate, is what fails on a new deferral marker at `--fail-on high`.
+- **`--compact`'s `new_findings` can now hold findings under the gate**: the `deferral-added` ones. A reader that took
+  `new_findings` of a compact report to be the blocking findings reads `blocking_findings` instead.
+- **A key a past type change added is now reported, at its commit.** The whole-project history pass now reads the
+  commits that turn a link (or a submodule) into a file. A repository whose history holds such a commit with a key gets
+  a new history finding there, so its next push gate or PR gate can fail with nothing new in the push: rotate the key,
+  or accept its `.gitleaksignore` fingerprint.
+- **A shellcheck finding on or below a line with a lone carriage return** (a CR not followed by LF) **is now keyed on
+  the line shellcheck reports: it may be reported as new once.** A file with CRLF ends and no lone CR keeps every
+  identity.
+- **In the CLI gate, a Semgrep that ran through the Docker fallback leaves no run to repeat**: a Semgrep directive the
+  change adds is then a gap of the suppressions step (exit 2) — install Semgrep where the gate runs. A scanner the gate
+  did not run is not run again (its own step is already the gap).
+- **What the new readings cost.** The deferral and personal-data steps' git listings cost about 0.3 s each on a commit
+  target and 0.6 s on a 10,000-file working tree (one more `git diff -G` and `--numstat` listing of the range each); the
+  personal-data step needs a home under `Users` / `home`, a configured git address (with a name) or a private list, and
+  with none it does not run. A change that adds a directive, or touches a file the suppressions step does not read (a
+  fixture, a mocks folder, a file past its bounds, a language it does not read), costs one more Semgrep process per
+  batch of about 400 such files (without `--local-only` the registry rules load again) and one gitleaks run over a copy
+  of them — about 8 s for 500 files each with a directive, measured once on Windows.
+- **`create_fix_pr`'s dry run now offers a local branch first.** Its note reads "re-run with local_branch=true to commit
+  it to a local branch, or apply=true to open a pull request". A dry run or a `local_branch` run now reports a group
+  whose branch already exists locally (a branch an earlier run kept) as `local_branch_exists` ("merge it (git merge
+  --no-ff …) or delete it — nothing was applied"), never as `worktree_failed` and never with "apply=true would
+  collide"; `apply: true` still stops such a group at `worktree_failed`, with git's reason, and pushes nothing. A branch
+  that already has a pull request is still `pr_exists`. A host that read a dry run's `worktree_failed` for that case
+  reads the new outcome. Its title is "Apply verified scanner fixes", and `max_prs` counts fixes ("Fixes per run") —
+  the argument keeps its name.
+- **`/guardian-fix --branch`** is the new mode for scanner-made fixes; `--pr` / `--pr --apply` stay, for a user who asks
+  for a pull request. A user's own PreToolUse rule that denies `create_fix_pr` with `apply: true` needs no change:
+  `local_branch` is its own argument and never needs `apply`.
+- **With dev-spec-driven, update it to 1.45 too**: 1.44's finish lists the two new mediums of the suppressions step as
+  an added suppression and advises giving it a reason — a `suppressed-finding-added` already has one, and an edited
+  scanner configuration file takes none (a warning there, never a block).
+
+### Compatibility
+
+- **dev-spec-driven 1.45.0** reads what this release adds: its finish's deferral-markers blocker reads every
+  `deferral-added` finding from the verdict's `new_findings` (`--compact` keeps them), and it keys its two deferral
+  warnings on the verdict's `tool_version`, 3.21.0 or later; its one dev-guardian warning names the personal-data
+  findings and keeps a `suppressed-finding-added` or `scanner-config-changed` medium for you to confirm, never a block.
+  With dev-spec-driven 1.44 or older the gate is the same, but its finish names no deferral or personal-data finding
+  below it, and lists the suppressions step's two new mediums as an added suppression (Upgrading, above).
+- The verdict JSON's keys are only added: `baseline_source.merge_base` and a finding's `hidden_by_added_directive`; the
+  findings of the two new steps carry their own `tool` (`guardian-deferrals`, `guardian-personal-data`), and their notes
+  are in `coverage_notes`. No tool argument is removed; `create_fix_pr` gains `local_branch`.
+
 ## [3.20.0] - 2026-12-02
 
 The follow-up round, shared with dev-spec-driven 1.44.0 (whose `/spec-finish` relays the new notes as notes, never as
