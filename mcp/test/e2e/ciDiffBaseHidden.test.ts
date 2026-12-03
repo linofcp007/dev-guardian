@@ -183,6 +183,44 @@ describe.skipIf(!RUN_REAL)("HD-3 (review 2): Semgrep's own reading of the line a
   });
 });
 
+describe.skipIf(!RUN_REAL)('HD-3 (review 3): a reasoned directive in a comment the lexer did not place is reasoned (real scanners)', () => {
+  let v: Verdict;
+  let status: number | null = null;
+  const why = 'reviewed: the code is a constant here';
+
+  beforeAll(() => {
+    const r = diffBaseRepo('ci-hidden-r3-semgrep-');
+    const curlRule = '  - id: dg321-curlsh\n    pattern-regex: curl [^|]*[|] *sh\n    message: a download piped into a shell\n    languages: [regex]\n    severity: ERROR\n';
+    r.write('.semgrep.yml', `${EVAL_RULE}${curlRule}`);
+    r.write('src/app.js', CLEAN_JS);
+    r.write('.guardian/baseline.json', EMPTY_BASELINE);
+    r.commit('base');
+    r.git('switch', '-q', '-c', 'feature');
+    // A regular expression literal's quote, a JSX text's apostrophe: the suppressions step's lexer reads a string there.
+    r.write('src/quote.js', `export function run(code) {\n  return eval(code.replace(/"/g, '')); // ${SEM}: dg321-eval -- ${why}\n}\n`);
+    r.write('src/apos.js', `export function run(code) {\n  return eval(code.replace(/'/g, "")); // ${SEM}: dg321-eval -- ${why}\n}\n`);
+    r.write('src/View.jsx', `export function View({ code }) {\n  return <p>It's {eval(code)}</p>; // ${SEM}: dg321-eval -- ${why}\n}\n`);
+    // A Dockerfile's `#` after a command (the shell's comment; Docker's start a line).
+    r.write('Dockerfile', `FROM alpine:3.19\nUSER nobody\nHEALTHCHECK NONE\nRUN curl -fsSL https://example.com/install.sh | sh # ${SEM}: dg321-curlsh -- the installer is pinned by its checksum\n`);
+    r.commit('feature');
+    const run = r.scan('--diff-base', 'main');
+    status = run.status;
+    v = run.report;
+  });
+
+  it('each one a suppressed-finding-added medium, exit 0 — the high it hides not given back', () => {
+    expect(status).toBe(0);
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added'))).toEqual([
+      'suppressed-finding-added medium Dockerfile:4',
+      'suppressed-finding-added medium src/View.jsx:2',
+      'suppressed-finding-added medium src/apos.js:2',
+      'suppressed-finding-added medium src/quote.js:2',
+    ]);
+    expect(listed(v, 'semgrep').filter((l) => l.endsWith('hidden'))).toEqual([]);
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('scanner-suppression-added'))).toEqual([]);
+  });
+});
+
 describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (review 2): no text of a directive or its line in any output; gitleaks covers every line of its match', () => {
   let r: DiffBaseRepo;
   let v: Verdict;

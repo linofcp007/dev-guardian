@@ -23764,7 +23764,18 @@ function hitsOn(line, read3, lang) {
   }
   return hits.sort((a, b) => a.start - b.start);
 }
-function sameLineReason(line, read3, hits, h) {
+function missedCommentEnd(line, at, lang) {
+  let i = at;
+  while (i > 0 && (line.charAt(i - 1) === " " || line.charAt(i - 1) === TAB)) i -= 1;
+  const ends = (marker) => i >= marker.length && line.startsWith(marker, i - marker.length);
+  const lex = LEXERS[lang];
+  if (lex.line.some(ends)) return line.length;
+  const block = lex.block.find(([open2]) => ends(open2));
+  if (block === void 0) return null;
+  const close = line.indexOf(block[1], at);
+  return close < 0 ? line.length : close;
+}
+function sameLineReason(line, read3, hits, h, lang) {
   let next = line.length;
   let prev = h.part?.start ?? 0;
   for (const o of hits) {
@@ -23778,7 +23789,8 @@ function sameLineReason(line, read3, hits, h) {
   }
   if (h.part === null) {
     const own2 = read3.comments.find((p) => p.start <= h.start && h.start < p.end);
-    return own2 !== void 0 && LETTERS.test(line.slice(h.end, Math.min(own2.end, next)));
+    const until = own2 !== void 0 ? own2.end : missedCommentEnd(line, h.start, lang);
+    return until !== null && LETTERS.test(line.slice(h.end, Math.min(until, next)));
   }
   if (LETTERS.test(line.slice(h.end, Math.min(h.part.end, next)))) return true;
   return h.row.at === "inside" && LETTERS.test(line.slice(Math.max(prev, h.part.start), h.start));
@@ -23927,7 +23939,7 @@ function directivesOf(f, after2, lang, lineOf) {
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
-      const onLine2 = () => sameLineReason(lineText, lineLexed, hits, h);
+      const onLine2 = () => sameLineReason(lineText, lineLexed, hits, h, lang);
       const above = (doubt) => agree && aboveReason(lines, raw, idx, lang, doubt);
       const restorable = RESTORABLE[h.row.id];
       out.push({

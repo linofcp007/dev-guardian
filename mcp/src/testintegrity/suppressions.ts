@@ -30,7 +30,9 @@
  * ends there too: {@link inPieces} reads each piece after one as a line of its
  * own, a reading added to the line's own. A reason is three letters in a row: after the
  * directive and its arguments in the same comment (the tool's own field —
- * `-- why`, `reason = "why"`, `Justification = "why"` — or free text), or in
+ * `-- why`, `reason = "why"`, `Justification = "why"` — or free text; for
+ * Semgrep's and gitleaks' rows, where the lexer placed no comment around the
+ * directive, the one a comment marker directly before it opens), or in
  * a whole-line comment directly above that is not itself a directive (nor
  * the file's shebang or a line-1/2 coding or magic comment). The
  * reason is never judged, and a doubt never is: a line inside a multi-line
@@ -1177,8 +1179,27 @@ function hitsOn(line: string, read: LineRead, lang: SuppressionLang): Hit[] {
 /** Three letters in a row: a reason, never judged. */
 const LETTERS = /\p{L}{3}/u;
 
+/**
+ * Where a comment the lexer did not place ends, when one of `lang`'s comment markers comes directly before the directive
+ * that starts at `at` (blanks between): a line comment's at the line's end, a block comment's at its first closer from
+ * the directive on (a closer inside what reads as its rule list ends it too), else the line's end — null when no marker
+ * does (a string, code). The lexer reads no regular expression literal nor JSX text, so a quote there opens a string to
+ * the line's end, and a Dockerfile's `#` after a command is the shell's comment, not Docker's (3.21.0, review 3).
+ */
+function missedCommentEnd(line: string, at: number, lang: SuppressionLang): number | null {
+  let i = at;
+  while (i > 0 && (line.charAt(i - 1) === ' ' || line.charAt(i - 1) === TAB)) i -= 1;
+  const ends = (marker: string): boolean => i >= marker.length && line.startsWith(marker, i - marker.length);
+  const lex = LEXERS[lang];
+  if (lex.line.some(ends)) return line.length;
+  const block = lex.block.find(([open]) => ends(open));
+  if (block === undefined) return null;
+  const close = line.indexOf(block[1], at);
+  return close < 0 ? line.length : close;
+}
+
 /** Whether the line itself gives `h` a reason (see the module comment). */
-function sameLineReason(line: string, read: LineRead, hits: readonly Hit[], h: Hit): boolean {
+function sameLineReason(line: string, read: LineRead, hits: readonly Hit[], h: Hit, lang: SuppressionLang): boolean {
   let next = line.length;
   let prev = h.part?.start ?? 0;
   for (const o of hits) {
@@ -1192,10 +1213,12 @@ function sameLineReason(line: string, read: LineRead, hits: readonly Hit[], h: H
   }
   if (h.part === null) {
     // A row read anywhere on the line (Semgrep's, gitleaks'): its reason is the rest of the comment that holds it — never
-    // the code after a closed block comment holding the directive, and none when no comment holds it (a string, code, a
-    // line the lexer reads as inside a string) — 3.21.0.
+    // the code after a closed block comment holding the directive (3.21.0). Where no comment the lexer placed holds it,
+    // the rest of the comment a marker directly before it opens ({@link missedCommentEnd}); none after no marker (a
+    // string, code, a line the lexer reads as inside a string).
     const own = read.comments.find((p) => p.start <= h.start && h.start < p.end);
-    return own !== undefined && LETTERS.test(line.slice(h.end, Math.min(own.end, next)));
+    const until = own !== undefined ? own.end : missedCommentEnd(line, h.start, lang);
+    return until !== null && LETTERS.test(line.slice(h.end, Math.min(until, next)));
   }
   if (LETTERS.test(line.slice(h.end, Math.min(h.part.end, next)))) return true;
   return h.row.at === 'inside' && LETTERS.test(line.slice(Math.max(prev, h.part.start), h.start));
@@ -1546,7 +1569,7 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
-      const onLine = (): boolean => sameLineReason(lineText, lineLexed, hits, h);
+      const onLine = (): boolean => sameLineReason(lineText, lineLexed, hits, h, lang);
       const above = (doubt: boolean): boolean => agree && aboveReason(lines, raw, idx, lang, doubt);
       const restorable = RESTORABLE[h.row.id];
       out.push({
