@@ -80,7 +80,7 @@ import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 import { SEMGREP_TOOL_NAME } from '../runners/scannerParsers/semgrep.js';
-import { newFindings } from './baseline.js';
+import { newAgainstBoth, newFindings } from './baseline.js';
 import { BASELINE_RELATIVE_PATH } from './baseline.js';
 import type { GateTaintIncomplete } from './taintIncomplete.js';
 import {
@@ -93,6 +93,7 @@ import {
   type ExclusionReset,
   type GapCause,
   type GapKind,
+  type MergeBaseBaselineSource,
   type PartialParseRef,
   type RulesSource,
   type ScanStepResult,
@@ -100,6 +101,26 @@ import {
 } from './types.js';
 
 export type { AcceptedGapDetail, CoverageGapDetail, GapCause, GapKind } from './types.js';
+
+/**
+ * The baseline at the merge base of `scan --diff-base <ref>` with HEAD (3.21.0, {@link MergeBaseBaselineSource}),
+ * read as the tree's is: its entries (`baseline`; null — none there, every finding new against it), how many could
+ * not be read (`dropped`), the files renamed since the merge base and the merge base's own taint-incomplete records
+ * still unchanged — or why it was not read (`error`): then the tree's reading alone, and a note.
+ */
+export type MergeBaseReading =
+  | {
+      ref: string;
+      commit: string;
+      baseline: BaselineFile | null;
+      dropped: number;
+      renamedFrom?: ReadonlyMap<string, string>;
+      taintIncomplete?: GateTaintIncomplete;
+    }
+  | { ref: string; commit: string | null; error: string };
+
+/** The start of every note about the baseline at the merge base — never `baseline: `, the dropped-entries note's (SARIF). */
+const MERGE_BASE_NOTE = 'baseline at the merge base';
 
 export interface GateInput {
   findings: readonly Finding[];
@@ -170,6 +191,13 @@ export interface GateInput {
    * ({@link GateVerdict.taintIncompleteAtBaseline}). Omitted: none.
    */
   taintIncomplete?: GateTaintIncomplete;
+  /**
+   * `scan --diff-base` with the tree's baseline (3.21.0): the baseline at the merge base too ({@link MergeBaseReading}).
+   * A finding is new when either reading says so (`ci/baseline.ts#newAgainstBoth`) — never fewer than the tree's alone —
+   * and the tree's `baselineSource` carries `merge_base`. Each reading relaxes by its own taint-incomplete records: one
+   * only the tree has relaxes nothing. Omitted: the tree's reading alone.
+   */
+  mergeBaseBaseline?: MergeBaseReading;
 }
 
 export interface GateVerdict {
@@ -553,12 +581,14 @@ const INSTALL_HINT: Readonly<Record<string, string>> = {
 export function remedyFor(kind: GapKind, tool: string, detail: string, cause?: GapCause): string {
   const scanner = tool.split(':')[0] ?? tool;
   if (cause === 'accepted_file_changed') {
-    // The file IS listed (review 12, finding 10): "list it" would say nothing.
+    // The file IS listed (review 12, finding 10): "list it" would say nothing. Under --diff-base (3.21.0) the merge base
+    // is compared too, so a file the change adds or edits is accepted only once it is on the base, as under a ref.
     return (
       'The file is listed in .guardian/scan.yml semgrep.accept_timeouts, but it changed since that acceptance was reviewed ' +
-      '(the --baseline-ref / --rules-ref ref, or without one the last commit of .guardian/scan.yml): review the change as if no ' +
-      'SAST ran on it, then raise semgrep.timeout so the file is analysed — or, after review, commit .guardian/scan.yml again ' +
-      '(on the base branch, under --rules-ref) to accept the file as it is now.'
+      '(the --baseline-ref / --rules-ref ref; without one the last commit of .guardian/scan.yml and, under --diff-base, the ' +
+      'merge base): review the change as if no SAST ran on it, then raise semgrep.timeout so the file is analysed — or, after ' +
+      'review, commit .guardian/scan.yml again to accept the file as it is now (under a ref or --diff-base, on the base ' +
+      'branch, once the file is there as it is now).'
     );
   }
   switch (kind) {
@@ -648,6 +678,17 @@ export function remedyFor(kind: GapKind, tool: string, detail: string, cause?: G
         return (
           'Nothing to do for the gate (not gating): these findings are in code unchanged since the baseline was recorded; ' +
           'review them, then re-record the baseline on the base commit to accept them.'
+        );
+      }
+      // The baseline at the merge base (3.21.0): before the shallow test, as the ref it names may hold any word.
+      if (tool === 'baseline' && detail.startsWith(`${MERGE_BASE_NOTE}: no merge base `)) {
+        return 'Fetch the history between the --diff-base ref and HEAD (`git fetch --unshallow`, or fetch-depth: 0 in CI) and rerun, so the baseline is read at the merge base too.';
+      }
+      if (tool === 'baseline' && detail.startsWith(MERGE_BASE_NOTE)) {
+        return (
+          "Nothing to do for the gate (not gating): the merge base's .guardian/baseline.json is the base branch's own — " +
+          "regenerate it there with a dev-guardian that reads it; meanwhile review this change's own edits to " +
+          '.guardian/baseline.json by hand.'
         );
       }
       // `ci/runScans.ts`: the setting only lowers the domains (platform/scanSettings.ts).
@@ -845,10 +886,35 @@ export function evaluateGate(input: GateInput): GateVerdict {
   // A Semgrep finding the baseline does not know, in a file its run gave up
   // the taint analysis of and unchanged since, is not the change's
   // (`ci/taintIncomplete.ts`): listed, never new, never blocking.
-  const unknown = newFindings(findings, baseline, input.renamedFrom);
-  const atBaseline = taintIncompleteAtBaseline(unknown, input.taintIncomplete);
-  const newlyFound = atBaseline.length === 0 ? unknown : unknown.filter((f) => !atBaseline.includes(f));
+  const tree = readAgainst(findings, baseline, input.renamedFrom, input.taintIncomplete);
+  let newlyFound = tree.newFindings;
+  let atBaseline = tree.atBaseline;
+  // 3.21.0: under --diff-base, the merge base's baseline too — a finding new to either reading is new.
+  let mergeBase: MergeBaseBaselineSource | undefined;
+  const mb = input.mergeBaseBaseline;
+  if (mb !== undefined && 'error' in mb) {
+    pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} — only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, 'baseline', 'other');
+    mergeBase = { ref: mb.ref, commit: mb.commit, present: false, not_applied: 0, error: mb.error };
+  } else if (mb !== undefined) {
+    if (mb.dropped > 0) {
+      pushNote(
+        t,
+        `${MERGE_BASE_NOTE} with ${mb.ref} (${mb.commit.slice(0, 12)}): ${mb.dropped} ${mb.dropped === 1 ? 'entry' : 'entries'} ` +
+          'could not be read and accept nothing there',
+        'baseline',
+        'other',
+      );
+    }
+    const base = readAgainst(findings, mb.baseline, mb.renamedFrom, mb.taintIncomplete);
+    const both = newAgainstBoth(findings, tree.newFindings, base.newFindings);
+    newlyFound = both.newFindings;
+    const relaxed = new Set([...tree.atBaseline, ...base.atBaseline]);
+    const counted = new Set(newlyFound);
+    atBaseline = findings.filter((f) => relaxed.has(f) && !counted.has(f));
+    mergeBase = { ref: mb.ref, commit: mb.commit, present: mb.baseline !== null, not_applied: both.notApplied.length };
+  }
   if (atBaseline.length > 0) pushNote(t, describeTaintIncompleteAtBaseline(atBaseline), SEMGREP_TOOL_NAME, 'other');
+  const source: BaselineSource = input.baselineSource ?? { from: 'tree', path: BASELINE_RELATIVE_PATH };
   const blocking = newlyFound.filter(
     (finding) => SEVERITY_ORDER[finding.severity] >= SEVERITY_ORDER[failOn],
   );
@@ -877,8 +943,23 @@ export function evaluateGate(input: GateInput): GateVerdict {
     unusedPartialParseAcceptances: [...accept.parse].filter((path) => !t.reported.has(path)),
     unusedTimeoutAcceptances: [...accept.timeouts].filter((path) => !t.timedOut.has(path)),
     suppressedByRepoConfig: t.suppressedByRepoConfig,
-    baselineSource: input.baselineSource ?? { from: 'tree', path: BASELINE_RELATIVE_PATH },
+    baselineSource: source.from === 'tree' && mergeBase !== undefined ? { ...source, merge_base: mergeBase } : source,
     rulesSource: input.rulesSource ?? { from: 'tree' },
     exclusionsReset: input.exclusionsReset ?? null,
   };
+}
+
+/**
+ * One reading of the baseline: the findings it does not accept — less those its taint-incomplete records relax, which
+ * are listed apart (`atBaseline`).
+ */
+function readAgainst(
+  findings: readonly Finding[],
+  baseline: BaselineFile | null,
+  renamedFrom: ReadonlyMap<string, string> | undefined,
+  taint: GateTaintIncomplete | undefined,
+): { newFindings: Finding[]; atBaseline: Finding[] } {
+  const unknown = newFindings(findings, baseline, renamedFrom);
+  const atBaseline = taintIncompleteAtBaseline(unknown, taint);
+  return { newFindings: atBaseline.length === 0 ? unknown : unknown.filter((f) => !atBaseline.includes(f)), atBaseline };
 }

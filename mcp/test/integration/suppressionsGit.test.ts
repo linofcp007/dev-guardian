@@ -219,17 +219,26 @@ describe('runSuppressionCheck: moves, scope, the null rule', () => {
     expect(r?.findings.map((f) => f.file_path)).toEqual(['src/a.ts']);
   });
 
-  it('null when no changed file of a read language holds a token: code with none, prose naming a directive', async () => {
+  // 3.21.0 (HD-3): a changed file the pass does not read is no longer nothing — the `-G` listing hands it on whole, prose
+  // included (gitleaks reads every file; suppressionsHandOff.test.ts): the pass applies, with no finding. An untracked
+  // one is handed on only when it may hold a Semgrep or gitleaks directive. Null stays the rule when nothing is judged
+  // and nothing handed on.
+  it('null when no changed file holds a token to judge or hand on: code with none; prose naming a directive handed on', async () => {
     const dir = newRepo('suppressions-null-');
     write(dir, 'src/a.ts', 'export const a = 1;\n');
     branch(dir);
     write(dir, 'src/a.ts', 'export const a = 2;\n');
-    write(dir, 'README.md', `x\n${suppressionCase('Semgrep: a comment').lines.join('\n')}\n`);
     expect(await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true } })).toBeNull();
-    // A fixture folder is not read either, nor an untracked file that holds no token.
+    // A fixture folder is not read either, nor an untracked file that holds no token — nor handed on: neither holds a
+    // Semgrep or gitleaks token.
     write(dir, 'test/fixtures/bad.ts', caseText(BLANKET));
     write(dir, 'src/new.ts', 'export const b = 1;\n');
     expect(await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true } })).toBeNull();
+    // The README (tracked) naming a directive: in the `-G` listing, not read, handed on whole.
+    write(dir, 'README.md', `x\n${suppressionCase('Semgrep: a comment').lines.join('\n')}\n`);
+    const handed = await runSuppressionCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: true } });
+    expect(handed?.findings).toEqual([]);
+    expect(handed?.handOff).toEqual({ directives: [], notJudged: ['README.md'] });
   });
 
   it("a scope's member filter: only its files are read", async () => {

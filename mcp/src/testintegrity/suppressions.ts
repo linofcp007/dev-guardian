@@ -557,6 +557,14 @@ const CODES = String.raw`[a-z]+\d+(?:[\s,]+[a-z]+\d+)*`;
 const SEMGREP_SHORT = ['no', 'sem'].join('');
 const GITLEAKS_ALLOW = ['gitleaks', 'allow'].join(':');
 
+/**
+ * The scanners whose directives dev-guardian can undo (3.21.0, `testintegrity/hiddenByDirective.ts`), by their row's
+ * id: Semgrep's and gitleaks' — each scanner has an off switch for its own (`--disable-nosem`,
+ * `--ignore-gitleaks-allow`). Bandit's and gosec's are not undone (their bare ones stay this pass's medium).
+ */
+export type ScannerDirectiveKind = 'semgrep' | 'gitleaks';
+const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = { ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks' };
+
 const ROWS: readonly Row[] = [
   // ---- the scanners dev-guardian runs: hidden from its own scans and gate
   {
@@ -1043,6 +1051,14 @@ export function mayHoldSuppression(text: string): boolean {
   return PICKAXE_JS.test(text);
 }
 
+/** The tokens of the restorable scanner directives' rows ({@link ScannerDirectiveKind}): every one of their matches holds one. */
+const RESTORABLE_JS = new RegExp(ROWS.filter((r) => RESTORABLE[r.id] !== undefined).flatMap((r) => r.tokens).join('|'));
+
+/** Whether `text` may hold a restorable scanner directive (a Semgrep or gitleaks token) — for a file this pass does not read. */
+export function mayHoldRestorable(text: string): boolean {
+  return RESTORABLE_JS.test(text);
+}
+
 interface Compiled {
   row: Row;
   /** Tried where it is read (`y`): start, segment. */
@@ -1430,6 +1446,54 @@ interface Judged {
   gitLine: number;
   /** A reason on its line or above it: asked only of a directive no removed one carries. */
   reasoned: () => boolean;
+  /** The reason's text — the directive's own comment from it on, else the comment above — when {@link reasoned}. */
+  reasonText: () => string | null;
+  /** Nothing but comments and blanks on its line: Semgrep then reads it for the next line too. */
+  alone: boolean;
+}
+
+/** The longest reason kept on a directive the change adds, for the text of what it hides. */
+const REASON_TEXT_MAX = 200;
+
+/** One restorable scanner directive the change adds — never one a removed directive carries. */
+export interface AddedScannerDirective {
+  /** Project-relative, `/`-separated. */
+  file: string;
+  /** Its git line in the file after the change. */
+  line: number;
+  /** The scanner it silences. */
+  kind: ScannerDirectiveKind;
+  /** The directive as its row names it in a finding's text. */
+  label: string;
+  /** Nothing but comments on its line: it covers the next line too (Semgrep's reading; gitleaks' covers its own). */
+  alone: boolean;
+  /** Its reason, as written (at most {@link REASON_TEXT_MAX} characters); null — no reason. */
+  reason: string | null;
+}
+
+/**
+ * What the suppressions pass hands on for the scanners' second runs (3.21.0, `hiddenByDirective.ts`): the restorable
+ * directives the change adds in the files it read, and the paths whose added lines it did not judge
+ * (`gitChanges.ts#readTokenChanges`' `notJudged`) — no known line there.
+ */
+export interface DirectiveHandOff {
+  directives: AddedScannerDirective[];
+  notJudged: string[];
+}
+
+/** The directives of several readings of one change, once each (kind, file, line) — with no reason when any reading gave it none. */
+export function mergedDirectives(readings: ReadonlyArray<readonly AddedScannerDirective[]>): AddedScannerDirective[] {
+  const byKey = new Map<string, AddedScannerDirective>();
+  for (const r of readings) {
+    for (const d of r) {
+      const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
+      const was = byKey.get(key);
+      if (was === undefined) byKey.set(key, d);
+      else if (was.reason !== null && d.reason === null) byKey.set(key, { ...was, reason: null, alone: was.alone || d.alone });
+      else if (d.alone && !was.alone) byKey.set(key, { ...was, alone: true });
+    }
+  }
+  return [...byKey.values()];
 }
 
 /** Every directive the added lines of `f` (read with its text, `after`) hold, in order — the hits `readHit` keeps. */
@@ -1455,7 +1519,20 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
-      out.push({ h, what, key: keyOf(h, lineText), gitLine, reasoned: () => sameLineReason(lineText, lineLexed, hits, h) || (agree && aboveReason(lines, raw, idx, lang)) });
+      const onLine = (): boolean => sameLineReason(lineText, lineLexed, hits, h);
+      const above = (): boolean => agree && aboveReason(lines, raw, idx, lang);
+      out.push({
+        h,
+        what,
+        key: keyOf(h, lineText),
+        gitLine,
+        reasoned: () => onLine() || above(),
+        reasonText: () => {
+          const text = onLine() ? lineText.slice(h.start, h.part !== null ? h.part.end : lineText.length) : above() ? (raw[idx - 1] ?? '') : null;
+          return text === null ? null : text.trim().replace(/\s+/g, ' ').slice(0, REASON_TEXT_MAX);
+        },
+        alone: !lineLexed.substance,
+      });
     }
   }
   return out;
@@ -1484,11 +1561,14 @@ export function detectSuppressions(
   findings: Finding[];
   counts: SuppressionCounts;
   outcomes: Map<string, DirectiveOutcome>;
+  /** The restorable scanner directives the change adds (3.21.0), reasoned or not, in order. */
+  scannerDirectives: AddedScannerDirective[];
 } {
   const lineOf = opts.lineOf ?? ((_file: SuppressionFile, line: number): number => line);
   const counts: SuppressionCounts = { files: 0, added: 0, reported: 0, named: 0, reasoned: 0, carried: 0, unread: 0 };
   const findings: Finding[] = [];
   const outcomes = new Map<string, DirectiveOutcome>();
+  const scannerDirectives: AddedScannerDirective[] = [];
   const read = files.filter((f) => !NOT_TESTS.test(f.path));
   // Every removed directive of the change, by its text: each carries one added directive.
   const carried = new Map<string, number>();
@@ -1535,6 +1615,11 @@ export function detectSuppressions(
         continue;
       }
       const reasoned = d.reasoned();
+      const restorable = RESTORABLE[h.row.id];
+      if (restorable !== undefined) {
+        const label = typeof h.row.label === 'string' ? h.row.label : h.row.label(h.groups);
+        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label, alone: d.alone, reason: reasoned ? d.reasonText() : null });
+      }
       const outcome = what.doubt && !reasoned ? 'named' : outcomeOf(h.row.cls, what.names, what.file, reasoned);
       counts.added += 1;
       if (outcome === 'named') counts.named += 1;
@@ -1546,7 +1631,7 @@ export function detectSuppressions(
       outcomes.set(directive, louderOutcome(outcomes.get(directive), outcome === 'named' || outcome === 'reasoned' ? outcome : 'reported'));
     }
   }
-  return { findings, counts, outcomes };
+  return { findings, counts, outcomes, scannerDirectives };
 }
 
 const LF = '\n';

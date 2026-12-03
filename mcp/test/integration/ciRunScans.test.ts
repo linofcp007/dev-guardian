@@ -798,6 +798,41 @@ describe('runScans', () => {
     expect(verdict.exitCode).toBe(CI_EXIT.PASS);
   });
 
+  // 3.21.0 (HD-3): what a directive the change adds hides is looked for only in a scanner the gate's security scan ran.
+  // Semgrep that ran with no run of its own to repeat (through Docker) is the suppressions step's gap; a scanner that
+  // did not run there (gitleaks here, not installed) is not run again — its own step already says it did not run. The
+  // attack-surface map's own Semgrep run reports no finding of the gate: it is not the one a directive hides from.
+  it('with diffBase: a directive over the Semgrep the security scan ran through Docker is a gap; a scanner it did not run is not run again', async () => {
+    mockTool('map_attack_surface', async () => ok({ tools_run: [{ name: 'semgrep', status: 'ok' }], missing_tools: [] }));
+    const SEM = ['no', 'semgrep'].join('');
+    const ALLOW = ['gitleaks', 'allow'].join(':');
+    const scan = (semgrep: 'ok' | 'skipped'): ReturnType<typeof runScans> =>
+      inIsolatedRepo(async (row) => {
+        row.put('src/app.py', 'print(1)\n');
+        row.branch();
+        const projectPath = resolveProjectPath(row.dir).path;
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('src/app.py', `print(1)\nx = 1  # ${SEM}\ny = 2  # ${ALLOW}\n`);
+        mockTool('security_scan_full', async () =>
+          ok({
+            tools_run: [
+              { name: 'semgrep', status: semgrep, reason: semgrep === 'ok' ? 'docker (an image)' : 'not_installed' },
+              { name: 'gitleaks', status: 'skipped', reason: 'not_installed' },
+            ],
+            missing_tools: semgrep === 'ok' ? ['gitleaks'] : ['semgrep', 'gitleaks'],
+          }),
+        );
+        return runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      });
+    const docker = (await scan('ok')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(docker?.missing_tools).toEqual(['semgrep']);
+    expect(docker?.tools_run.map((r) => `${r.name} ${r.status}`)).toEqual(['guardian-suppressions ok', 'semgrep skipped']);
+    expect(docker?.tools_run[1]?.reason).toMatch(/through Docker/);
+    const absent = (await scan('skipped')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(absent?.missing_tools).toEqual([]);
+    expect(absent?.tools_run.map((r) => r.name)).toEqual(['guardian-suppressions']);
+  });
+
   // 3.21.0: the deferral-marker step reads the same change, after the suppressions step. A new unreferenced marker is
   // medium: it blocks at --fail-on medium, never at the default high — and a --compact report still lists it (the
   // input of dev-spec-driven's deferral-markers blocker). Git isolated for the row.
@@ -1031,9 +1066,11 @@ describe('runScans', () => {
 
     // The change adds its own directory to .guardianignore: read from the tree, src/ is left out of the
     // suppressions step; read from the base (--rules-ref), it is reported. The weakened-tests step reads either way.
+    // 3.21.0 (HD-4): read from the tree, the edit itself is said — a medium on .guardianignore (what it leaves out was
+    // not judged as the merge base would); under --rules-ref the ref's copy decides, and nothing more is said.
     write('.guardianignore', `${IGNORED_BASE['.guardianignore'] ?? ''}src/\n`);
     const fromTree = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
-    expect(of(fromTree, 'guardian-suppressions')).toEqual([]);
+    expect(of(fromTree, 'guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore:- medium']);
     expect(of(fromTree, 'guardian-test-integrity')).toEqual(REPORTED.integrityCli);
     const fromRef = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' }, rulesRef: { ref: 'BASE', commit, prefix: '' } });
     expect(of(fromRef, 'guardian-suppressions')).toEqual(REPORTED.suppressions);

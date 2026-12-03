@@ -67,6 +67,7 @@
  * each prefixed with the run's name (3.20.0, fix round 3).
  */
 
+import { mkdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,7 +76,11 @@ import { isScopedScan } from '../history/scanRoles.js';
 import { keptByExclusions, loadProjectExclusions } from '../platform/guardianIgnore.js';
 import { canonicalPath, resolveProjectPath } from '../platform/projectPath.js';
 import { resolveScriptsDir } from '../platform/scriptsDir.js';
+import { assignIdentities, makeSourceReader } from '../fingerprint/findingIdentity.js';
 import { dedupeFindings } from '../runners/findingMerge.js';
+import { GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, gitleaksWithoutAllow } from '../runners/gitleaksScan.js';
+import { gitleaksParser } from '../runners/scannerParsers/gitleaks.js';
+import { restoreSemgrep } from '../runners/semgrepRestore.js';
 import { FIXPOINT_TIMEOUT_PACK_TYPE } from '../runners/semgrepReport.js';
 import { probeShell } from '../platform/shellProbe.js';
 import { jobsAboveDefaultNote, loadScanSettings, type ScanSettingsLoad } from '../platform/scanSettings.js';
@@ -85,7 +90,8 @@ import { runMigrations } from '../storage/migrations/runner.js';
 import { Storage } from '../storage/index.js';
 import { TOOLS } from '../tools/index.js';
 import type { Finding, ToolRun } from '../types.js';
-import { configDifferences, copyConfigFromRef, type ResolvedRef } from './refConfig.js';
+import { scannerConfigChanges } from './configChanged.js';
+import { configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
 import { filesChangedFrom } from './changedSince.js';
 import { acceptedByHistoryIgnores } from './gitleaksIgnore.js';
 import { readInHistoryHunks } from './historyHunks.js';
@@ -93,7 +99,8 @@ import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
 import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
-import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
+import { filesToRerun, hiddenFindings } from '../testintegrity/hiddenByDirective.js';
+import { SUPPRESSIONS_TOOL, type DirectiveHandOff } from '../testintegrity/suppressions.js';
 import { rememberSecretValues, secretValueFormsOf } from './secretValues.js';
 import type { PartialParseRef, RulesSource, ScanStepResult } from './types.js';
 
@@ -212,12 +219,17 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         // ProgressNotifier shape server.ts wires to the real MCP transport.
         progressNotifier: { send: () => {} },
         ...(opts.buildRefused !== undefined ? { buildRefused: opts.buildRefused } : {}),
+        // 3.21.0: scan_sast's whole-project run, as made — what the second run over the files holding a directive the
+        // change adds repeats (runners/semgrepRestore.ts).
+        ...(opts.diffBase !== undefined ? { semgrepRuns: [] } : {}),
       };
 
       let rulesSource: RulesSource = { from: 'tree' };
+      let refCopy: Pick<RefConfigCopy, 'copied' | 'absent'> | undefined;
       const at = opts.rulesRef;
       if (at !== undefined) {
         const copy = await copyConfigFromRef(opts.projectPath, at, join(tmpDir, 'config-from-ref'));
+        refCopy = copy;
         ctx.repoConfigFromRef = { root: copy.root, ref: at.ref, commit: at.commit };
         rulesSource = {
           from: 'ref',
@@ -259,11 +271,22 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       if (personal !== null) steps.push(personal.step);
       const notIgnored = (f: Finding): boolean => declared === null || f.file_path === undefined || f.file_path === '' || declared.kept(f.file_path);
 
+      const collected = collectFindings(storage, opts.projectPath);
+      // 3.21.0 (HD-3): what a directive the change adds hides — Semgrep and gitleaks again, each with its off switch, over
+      // the files the suppressions step hands on; their runs join that step (one that failed is its gap).
+      const restore =
+        suppressions !== null && suppressions.handOff !== undefined
+          ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join(tmpDir, 'restore'), collected, suppressions.step, steps)
+          : null;
+      // 3.21.0 (HD-4), last of the diff's passes: the scanner configuration the change edits, read by a reader that ran.
+      const configs = opts.diffBase !== undefined ? await configChangesStep(opts, refCopy, steps, suppressions?.step ?? null) : [];
       const read = fullContentFindings(storage, opts.projectPath);
       const accepted = await acceptedByHistoryIgnores(scannedProject(opts.projectPath), read);
       const wholeFiles = read.filter((f) => !accepted.has(f));
       const all = dedupeFindings([
-        ...collectFindings(storage, opts.projectPath),
+        ...collected.map((f) => restore?.rekeyed.get(f) ?? f),
+        ...(restore?.findings ?? []).filter(notIgnored),
+        ...configs.filter(notIgnored),
         ...wholeFiles,
         ...(integrity?.findings ?? []),
         ...(suppressions?.findings ?? []).filter(notIgnored),
@@ -339,7 +362,7 @@ async function suppressionsStep(
   projectPath: string,
   ref: ResolvedRef,
   member: ((path: string) => boolean) | null,
-): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
+): Promise<{ step: ScanStepResult; findings: Finding[]; handOff?: DirectiveHandOff } | null> {
   return tokenStep(SUPPRESSIONS_STEP, runSuppressionCheck, projectPath, ref, member);
 }
 
@@ -354,7 +377,7 @@ async function tokenStep(
   projectPath: string,
   ref: ResolvedRef,
   member: ((path: string) => boolean) | null,
-): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
+): Promise<{ step: ScanStepResult; findings: Finding[]; handOff?: DirectiveHandOff } | null> {
   const result = await check(projectPath, {
     base: ref.commit,
     target: { kind: 'worktree', untracked: true },
@@ -371,7 +394,107 @@ async function tokenStep(
       ...(result.notes.length > 0 ? { notes: result.notes.map((n) => `${step}: ${n}`) } : {}),
     },
     findings: result.findings,
+    ...(result.handOff !== undefined ? { handOff: result.handOff } : {}),
   };
+}
+
+/**
+ * The scanner configuration files the change edits (3.21.0, HD-4 — `ci/configChanged.ts`), against the merge base of
+ * the change's base with HEAD (the diff passes' one resolver), each read by a reader that ran in one of `steps`: under
+ * `--rules-ref` the files the gate still read from the tree, without one every file. Their findings join the scan's;
+ * the suppressions step — or a step of that name, made for them — carries a note when the files could not be compared.
+ */
+async function configChangesStep(
+  opts: RunScansOptions,
+  refCopy: Pick<RefConfigCopy, 'copied' | 'absent'> | undefined,
+  steps: ScanStepResult[],
+  suppressions: ScanStepResult | null,
+): Promise<Finding[]> {
+  const base = opts.diffBase;
+  if (base === undefined) return [];
+  const r = await scannerConfigChanges(
+    opts.projectPath,
+    { base: base.commit, against: 'worktree', refApplied: opts.rulesRef !== undefined, ...(refCopy !== undefined ? { fromRef: refCopy } : {}) },
+    steps.flatMap((s) => s.tools_run),
+  );
+  if (r.note !== null) {
+    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
+    if (suppressions === null) steps.push(step);
+  }
+  return r.findings;
+}
+
+/**
+ * What the directives the change adds hide (3.21.0, `testintegrity/hiddenByDirective.ts`), for the suppressions step
+ * `step`: Semgrep again with its whole-project run's own arguments (`PluginContext.semgrepRuns`) and `--disable-nosem`,
+ * and gitleaks again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds — each only when the
+ * security scan of `steps` ran it (one that did not run hid nothing; its own step says so); `collected`, the scan's
+ * findings, is what each normal run reported. Each run joins `step` — one that failed, was cancelled or read its files
+ * only in part is the step's gap, never "nothing hidden" — and so is a Semgrep directive when that Semgrep ran but
+ * left no run to repeat (through Docker). `findings`: the restored ones, their identities counted with the normal
+ * findings of their tool and file (`rekeyed`: those, keyed again — one more of a group of identical lines is one more
+ * new), and the reasoned directives' mediums.
+ */
+async function restoreStep(
+  projectPath: string,
+  ctx: PluginContext,
+  handOff: DirectiveHandOff,
+  reportDir: string,
+  collected: readonly Finding[],
+  step: ScanStepResult,
+  steps: readonly ScanStepResult[],
+): Promise<{ findings: Finding[]; rekeyed: Map<Finding, Finding> }> {
+  mkdirSync(reportDir, { recursive: true });
+  const io = { reportDir, env: process.env, signal: new AbortController().signal };
+  const runs: ToolRun[] = [];
+  const gaps: string[] = [];
+  const restored: Finding[] = [];
+  const reasoned: Finding[] = [];
+  // A scanner the gate's security scan did not run hid nothing: only what ran there is run again.
+  const ran = (...names: string[]): boolean =>
+    steps.some((s) => s.tool === 'security_scan_full' && s.tools_run.some((r) => names.includes(r.name) && r.status !== 'skipped'));
+  const trace = ctx.semgrepRuns?.at(-1);
+  if (trace !== undefined) {
+    const r = await restoreSemgrep(trace, handOff, io);
+    if (r.toolRun !== null) {
+      runs.push(r.toolRun);
+      if (r.gap) gaps.push(r.toolRun.name);
+      restored.push(...r.restored);
+      reasoned.push(...r.reasoned);
+    }
+  } else if (handOff.directives.some((d) => d.kind === 'semgrep') && ran(SEMGREP_TOOL_NAME)) {
+    runs.push({
+      name: SEMGREP_TOOL_NAME,
+      status: 'skipped',
+      reason: 'this scan ran Semgrep with no run of its own to repeat (through Docker): what a directive this change adds hides was not looked for',
+    });
+    gaps.push(SEMGREP_TOOL_NAME);
+  }
+  const leaks = ran(GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE) ? filesToRerun(handOff, 'gitleaks', () => true) : [];
+  if (leaks.length > 0) {
+    const g = await gitleaksWithoutAllow({ projectPath: scannedProject(projectPath), ...io }, leaks);
+    runs.push(g.toolRun);
+    if (g.gap) gaps.push(g.toolRun.name);
+    const h = hiddenFindings(handOff, 'gitleaks', collected.filter((f) => f.tool === gitleaksParser.name), g.findings);
+    restored.push(...h.restored);
+    reasoned.push(...h.reasoned);
+  }
+  step.tools_run.push(...runs);
+  for (const name of gaps) if (!step.missing_tools.includes(name)) step.missing_tools.push(name);
+  const partial = partialParsesOf(step.tool, {}, step.tools_run, step.missing_tools);
+  if (partial !== null) step.partial_parses = partial;
+  // One batch for the identities: the restored findings with their tool's normal ones in their files.
+  const key = (f: Finding): string => `${f.tool}\0${(f.file_path ?? '').replace(/\\/g, '/')}`;
+  const touched = new Set(restored.map(key));
+  const peers = collected.filter((f) => touched.has(key(f)));
+  const batch = assignIdentities([...peers, ...restored], { projectPath, readSource: makeSourceReader(projectPath) });
+  const rekeyed = new Map<Finding, Finding>();
+  peers.forEach((p, i) => {
+    const again = batch[i];
+    if (again !== undefined) rekeyed.set(p, again);
+  });
+  return { findings: [...batch.slice(peers.length), ...reasoned], rekeyed };
 }
 
 /**

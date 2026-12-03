@@ -301,6 +301,12 @@ export interface Finding {
    * when the scanner gave none, and on every row stored before migration 014.
    */
   vuln_aliases?: string[];
+  /**
+   * A scanner's finding a directive the change adds had hidden (3.21.0, `testintegrity/hiddenByDirective.ts`): the
+   * directive's file, line and label — reported as the scanner finds it, judged like any other. Carried by the CI
+   * verdict and the diff tools' responses; not stored (the finding's message says it).
+   */
+  hidden_by_added_directive?: { file: string; line: number; kind: string };
 }
 
 export interface ScanRecord {

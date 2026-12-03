@@ -284,6 +284,8 @@ export function semgrepOnFiles(args: {
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
   onLog?: (line: string) => void;
+  /** Its report files' prefix in `reportDir` (default `sast`): a second run beside the first keeps its own. */
+  reportPrefix?: string;
   /**
    * The configs the run passed, and how its rule ids are stored
    * (`runners/semgrepRuleIds.ts`): a rule that did not load is named as its
@@ -325,7 +327,7 @@ export function semgrepOnFiles(args: {
     ...(long.mapReport !== undefined ? { mapReport: long.mapReport } : {}),
     cwd: args.cwd,
     reportDir: args.reportDir,
-    reportPrefix: 'sast',
+    reportPrefix: args.reportPrefix ?? 'sast',
     signal: args.signal,
     ...(args.onLog ? { onLog: args.onLog } : {}),
     // The shared judge's `partial` verdict is no failure of the batch, and

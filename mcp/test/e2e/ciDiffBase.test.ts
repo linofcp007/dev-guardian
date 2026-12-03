@@ -65,7 +65,9 @@ describe.skipIf(!RUN_REAL)('scan --diff-base: weakened tests in the change gate 
 
 // 3.17.0: a bare scanner suppression the change adds is a medium of its own step (guardian-suppressions) — new, never
 // blocking at the default --fail-on high, blocking at --fail-on medium. Here it hides the rule's own high finding (the
-// `eval` on its line), so at --fail-on high the scan passes where, without the directive, it would block.
+// `eval` on its line): up to 3.20 the scan passed at --fail-on high where, without the directive, it would block.
+// 3.21.0 (HD-3): the directive no longer hides it from the gate that reads the change — Semgrep runs again over that
+// file with its off switch, and the high blocks at --fail-on high, beside the medium (ciDiffBaseHidden.test.ts).
 describe.skipIf(!RUN_REAL)('scan --diff-base: a suppression added with no reason (real scanners)', () => {
   let repo = '';
   let base = '';
@@ -80,18 +82,22 @@ describe.skipIf(!RUN_REAL)('scan --diff-base: a suppression added with no reason
     await commitAll(repo, 'silence it');
   });
 
-  it('--fail-on high: exit 0, the bare nosemgrep a new medium of guardian-suppressions', () => {
+  it('--fail-on high: exit 1, the high the bare nosemgrep hides blocking; the directive a new medium of guardian-suppressions', () => {
     const { status, report } = scanJson(repo, '--diff-base', base);
-    expect(status).toBe(0);
+    expect(status).toBe(1);
+    const blocking = report.blocking_findings as Array<{ rule_id?: string; file_path?: string; line_start?: number }>;
+    expect(blocking.map((f) => `${f.rule_id ?? ''} ${(f.file_path ?? '').replace(/\\/g, '/')}:${String(f.line_start ?? '')}`)).toEqual([
+      'guardian-test-no-eval index.js:3',
+    ]);
     const added = (report.new_findings as Array<{ tool?: string; rule_id?: string; severity?: string }>)
       .filter((f) => f.tool === 'guardian-suppressions')
       .map((f) => `${f.rule_id ?? ''} ${f.severity ?? ''}`);
     expect(added).toEqual(['scanner-suppression-added medium']);
   });
 
-  it('--fail-on medium: exit 1, blocked by it', () => {
+  it('--fail-on medium: exit 1, blocked by both', () => {
     const { status, report } = scanJson(repo, '--diff-base', base, '--fail-on', 'medium');
     expect(status).toBe(1);
-    expect(report.blocking_findings.map((f) => f.rule_id)).toEqual(['scanner-suppression-added']);
+    expect(report.blocking_findings.map((f) => f.rule_id).sort()).toEqual(['guardian-test-no-eval', 'scanner-suppression-added']);
   });
 });

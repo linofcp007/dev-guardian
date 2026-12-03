@@ -272,6 +272,47 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
     expect(CONTRACT_GAP_KINDS).toContain(note?.['kind']);
   });
 
+  // 3.21.0 (HD-1): `scan --diff-base` with the tree's baseline reads it at the merge base too — keys only added to the
+  // tree's `baseline_source`: dev-spec-driven reads none of them (its finish blocks on the findings it already reads),
+  // and a report without them is the shipped one.
+  // 3.21.0 (HD-3): a finding a directive the change added had hidden carries `hidden_by_added_directive` — a key added
+  // to that finding only; it blocks through `blocking_findings` as any other (dev-spec-driven reads that).
+  it('a restored finding carries hidden_by_added_directive {file, line, kind} in new_findings and blocking_findings (3.21.0)', () => {
+    const restored = finding({ hidden_by_added_directive: { file: 'src/checkout.js', line: 4, kind: 'nosemgrep' } });
+    const out = JSON.parse(renderJson(evaluateGate({ findings: [restored], baseline: null, failOn: 'high', steps: [], droppedBaselineEntries: 0 }))) as Record<string, unknown>;
+    expect(out['exit_code']).toBe(CI_EXIT.GATE_FAILED);
+    for (const key of ['new_findings', 'blocking_findings']) {
+      expect((out[key] as Array<Record<string, unknown>>)[0]?.['hidden_by_added_directive']).toEqual({ file: 'src/checkout.js', line: 4, kind: 'nosemgrep' });
+    }
+  });
+
+  it('baseline_source.merge_base {ref, commit, present, not_applied} (+ error when not read), the tree source keys kept (3.21.0)', () => {
+    expect(json['baseline_source']).toEqual({ from: 'tree', path: '.guardian/baseline.json' });
+    const f = finding();
+    const read = (mergeBaseBaseline: Parameters<typeof evaluateGate>[0]['mergeBaseBaseline']) =>
+      JSON.parse(
+        renderJson(
+          evaluateGate({
+            findings: [f],
+            baseline: { version: 1, generated_at: 'x', entries: [{ fingerprint: 'fp-1', severity: 'high', title: f.title, added: 'x' }] },
+            failOn: 'high',
+            steps: [],
+            droppedBaselineEntries: 0,
+            ...(mergeBaseBaseline !== undefined ? { mergeBaseBaseline } : {}),
+          }),
+        ),
+      ) as Record<string, unknown>;
+    const commit = 'a'.repeat(40);
+    const applied = read({ ref: 'main', commit, baseline: { version: 1, generated_at: 'x', entries: [] }, dropped: 0 });
+    expect(applied['exit_code']).toBe(CI_EXIT.GATE_FAILED);
+    const source = applied['baseline_source'] as Record<string, unknown>;
+    expect(Object.keys(source).sort()).toEqual(['from', 'merge_base', 'path']);
+    expect(source['merge_base']).toEqual({ ref: 'main', commit, present: true, not_applied: 1 });
+    const unread = (read({ ref: 'main', commit: null, error: 'no merge base' })['baseline_source'] as Record<string, unknown>)['merge_base'];
+    expect(Object.keys(unread as object).sort()).toEqual(['commit', 'error', 'not_applied', 'present', 'ref']);
+    expect(unread).toMatchObject({ commit: null, present: false, not_applied: 0 });
+  });
+
   it('the GapKind set is exactly the contract’s', () => {
     expect([...GAP_KINDS].sort()).toEqual([...CONTRACT_GAP_KINDS].sort());
   });
