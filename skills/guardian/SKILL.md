@@ -23,7 +23,7 @@ such as SAST, CVE or secrets in English.
 | Command | Modes / arguments | What it does |
 | --- | --- | --- |
 | `/guardian-scan` | none, `--staged`, `--uncommitted`, `--unpushed`, `--branch`, `--since`, `--incoming`, paths | Security scan, whole or only what changed |
-| `/guardian-fix` | hint, fingerprint, `--pr [--apply]`, `--verify` | Find and fix bugs, scanner fixes as PRs, prove a fix |
+| `/guardian-fix` | hint, fingerprint, `--branch`, `--pr [--apply]`, `--verify` | Fix bugs, scanner fixes on a branch or as PRs, prove a fix |
 | `/guardian-report` | `exec`, `handoff`, `trend`, `debt`, `changelog`, `soc2` | Reports from the scans and the history |
 | `/guardian-incident` | `panic`, `leak`, `rollback`, `postmortem` | Incident response |
 | `/guardian-release` | `predeploy`, `prerelease` | Go / no-go before a deploy or a release |

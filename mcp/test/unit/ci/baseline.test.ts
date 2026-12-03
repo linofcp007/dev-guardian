@@ -3,8 +3,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  parseBaseline, serialiseBaseline, buildBaseline, newFindings,
+  parseBaseline, serialiseBaseline, buildBaseline, newFindings, newAgainstBoth,
 } from '../../../src/ci/baseline.js';
+import type { BaselineFile } from '../../../src/ci/types.js';
 import { evaluateGate } from '../../../src/ci/gate.js';
 import { CI_EXIT } from '../../../src/ci/types.js';
 import { assignIdentities } from '../../../src/fingerprint/findingIdentity.js';
@@ -506,5 +507,129 @@ describe('taint_incomplete records in the baseline', () => {
     expect(parsed?.dropped).toBe(0);
     expect(parsed?.file.entries).toHaveLength(findings().length);
     expect(v200.newFindings(findings(), parsed?.file ?? null)).toEqual([]);
+  });
+});
+
+// 3.21.0 (HD-1): `scan --diff-base` reads the baseline at the merge base too — a finding is new when either reading says
+// so, counted per group of findings the identity tells apart by their order alone.
+describe('newAgainstBoth — the tree\'s reading and the merge base\'s', () => {
+  /** Entries matching `fs` by identity alone (a fingerprint of their own) — by fingerprint for a finding with no identity. */
+  const entriesOf = (fs: readonly Finding[]): BaselineFile => ({
+    version: 1,
+    generated_at: 'x',
+    entries: fs.map((f, i) =>
+      f.identity !== undefined
+        ? { identity: f.identity, fingerprint: `entry-${i}-${f.fingerprint}`, severity: f.severity, title: f.title, added: 'd' }
+        : { fingerprint: f.fingerprint, severity: f.severity, title: f.title, added: 'd' },
+    ),
+  });
+  /** Both readings over `fs`: the findings each baseline does not accept, then the union. */
+  const both = (fs: Finding[], tree: readonly Finding[], base: readonly Finding[]) =>
+    newAgainstBoth(fs, newFindings(fs, entriesOf(tree)), newFindings(fs, entriesOf(base)));
+  /** `n` identical `eval(a);` lines of one file: one group, told apart by their order alone. */
+  const identicalLines = (n: number): Finding[] => {
+    const fs = assignIdentities(
+      Array.from({ length: n }, (_, i) => finding({ fingerprint: `fp-L${i + 1}`, rule_id: 'no-eval', file_path: 'src/x.js', line_start: i + 1, line_end: i + 1 })),
+      { readSource: () => 'eval(a);\n'.repeat(n) },
+    );
+    // The fixture's own premise: one content key (the line's text), n identities (the order).
+    expect(new Set(fs.map((f) => f.content_key)).size).toBe(1);
+    expect(new Set(fs.map((f) => f.identity)).size).toBe(n);
+    return fs;
+  };
+  const lines = (fs: readonly Finding[]) => fs.map((f) => f.line_start);
+
+  it('accepted by the tree only → new (the entry the change added is not applied); by both → not; by the base only → new', () => {
+    const [f] = assignIdentities([finding({ rule_id: 'no-eval', line_start: 1 })], { readSource: () => 'eval(a);\n' });
+    if (f === undefined) throw new Error('no finding');
+    expect(both([f], [f], [])).toEqual({ newFindings: [f], notApplied: [f] });
+    expect(both([f], [f], [f])).toEqual({ newFindings: [], notApplied: [] });
+    // The change removed the entry, the finding still there: new, as the shipped reading says — and the tree's own.
+    expect(both([f], [], [f])).toEqual({ newFindings: [f], notApplied: [] });
+  });
+
+  it('three identical lines, the merge base\'s baseline two of them, the tree\'s three → exactly one new', () => {
+    const fs = identicalLines(3);
+    const r = both(fs, fs, fs.slice(0, 2));
+    expect(lines(r.newFindings)).toEqual([3]);
+    expect(r.notApplied).toHaveLength(1);
+  });
+
+  it('the two readings name different members of one group (tree {1,2}, base {2,3}) → one new, the tree\'s — never two', () => {
+    const fs = identicalLines(3);
+    const r = both(fs, [fs[0], fs[1]].flatMap((f) => (f ? [f] : [])), [fs[1], fs[2]].flatMap((f) => (f ? [f] : [])));
+    expect(lines(r.newFindings)).toEqual([3]);
+    expect(r.notApplied).toEqual([]);
+  });
+
+  it('the base names more of a group than the tree: the tree\'s, then the base\'s others up to its count', () => {
+    const fs = identicalLines(3);
+    // tree {2,3} names line 1; base {2} names lines 1 and 3: two new, line 3 the merge base's alone.
+    const r = both(fs, [fs[1], fs[2]].flatMap((f) => (f ? [f] : [])), [fs[1]].flatMap((f) => (f ? [f] : [])));
+    expect(lines(r.newFindings)).toEqual([1, 3]);
+    expect(lines(r.notApplied)).toEqual([3]);
+  });
+
+  it('the base names fewer of a group than the tree: the tree\'s count, none of the base\'s added', () => {
+    const fs = identicalLines(5);
+    // tree {1,2} names lines 3, 4, 5; base {3,4,5} names lines 1 and 2: three new, the tree's.
+    const r = both(fs, fs.slice(0, 2), fs.slice(2));
+    expect(lines(r.newFindings)).toEqual([3, 4, 5]);
+    expect(r.notApplied).toEqual([]);
+  });
+
+  it('two secrets of one rule in one file are not copies: tree names one, base the other → both new', () => {
+    const secrets = assignIdentities(
+      ['A', 'B'].map((v, i) =>
+        finding({ fingerprint: `fp-${v}`, tool: 'gitleaks', rule_id: 'generic-api-key', subcategory: 'secret', file_path: 'src/config.js', line_start: i + 1, line_end: i + 1 }),
+      ),
+    );
+    const [a, b] = secrets;
+    if (a === undefined || b === undefined) throw new Error('no secrets');
+    // The premise: one content key (nothing of the line) — as one group, a count would let B stand for A.
+    expect(a.content_key).toBe(b.content_key);
+    // The base accepted A; the change removed A's entry and added B's.
+    const r = both(secrets, [b], [a]);
+    expect(r.newFindings).toEqual([a, b]);
+    expect(r.notApplied).toEqual([b]);
+  });
+
+  it('two directives of one kind the suppressions pass reports in one file are not copies either → both new', () => {
+    const fs = assignIdentities(
+      [1, 2].map((line) => finding({ fingerprint: `fp-d${line}`, tool: 'guardian-suppressions', rule_id: 'scanner-suppression-added', subcategory: 'nosemgrep', severity: 'medium', file_path: 'src/x.js', line_start: line, line_end: line })),
+      { readSource: () => 'a(); // nosemgrep\nb(); // nosemgrep\n' },
+    );
+    const [a, b] = fs;
+    if (a === undefined || b === undefined) throw new Error('no findings');
+    expect(a.content_key).toBe(b.content_key);
+    expect(both(fs, [b], [a]).newFindings).toEqual([a, b]);
+  });
+
+  it('two findings keyed on nothing (no file, no snippet) are not copies → both new', () => {
+    const fs = assignIdentities([1, 2].map((n) => finding({ fingerprint: `fp-none-${n}`, tool: 'zap', rule_id: 'dast-header', file_path: undefined, snippet: undefined, line_start: n })));
+    const [a, b] = fs;
+    if (a === undefined || b === undefined) throw new Error('no findings');
+    expect(a.content_key).toBe(b.content_key);
+    expect(both(fs, [b], [a]).newFindings).toEqual([a, b]);
+  });
+
+  it('two findings stored without a content key are not one group → both new', () => {
+    const a = finding({ fingerprint: 'fp-a', rule_id: 'no-eval', line_start: 1 });
+    const b = finding({ fingerprint: 'fp-b', rule_id: 'no-eval', line_start: 2 });
+    expect(both([a, b], [b], [a]).newFindings).toEqual([a, b]);
+  });
+
+  it('a dependency finding is keyed on its package and version even when its rule names a credential: copies, one group', () => {
+    const fs = assignIdentities(
+      [1, 2].map((n) =>
+        finding({ fingerprint: `fp-dep-${n}`, tool: 'trivy', rule_id: 'api-key-exposure', subcategory: 'cve', file_path: 'package-lock.json', snippet: 'lodash@4.17.20->4.17.21' }),
+      ),
+    );
+    const [a, b] = fs;
+    if (a === undefined || b === undefined) throw new Error('no findings');
+    expect(a.content_key).toBe(b.content_key);
+    expect(a.identity).not.toBe(b.identity);
+    // One package at one version in one manifest, twice: which is "the one more" cannot be told — one new.
+    expect(both(fs, [b], [a]).newFindings).toHaveLength(1);
   });
 });

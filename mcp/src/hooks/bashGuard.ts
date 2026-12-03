@@ -730,7 +730,7 @@ function homeDirFor(home: string | undefined, platform: string): HomeDir | undef
 /**
  * The home directory named outright — `C:\Users\alice`, `/c/Users/alice/`,
  * `/home/alice/*` — compared with `os.homedir()`, case-insensitively on
- * Windows (review I2), where its 8.3 name counts too (`C:\Users\ADMINI~1`, what
+ * Windows (review I2), where its 8.3 name counts too (`C:\Users\FIXTUR~1`, what
  * `%TEMP%` is often spelled with — review of 3.4.0, finding 9). A path below it
  * is not the home directory.
  */

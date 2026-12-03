@@ -39,11 +39,19 @@
  * token, one `--numstat` listing for the files git judges binary
  * ({@link binaryJudged}), then a `-U0` diff and the text of each one listed.
  * Its bounds and a failed listing are notes, never a gap: nothing it adds
- * gates a scan.
+ * gates a scan. Two more passes (3.21.0) read the change through the same
+ * reader ({@link readTokenChanges}), each with its own {@link TokenPass}, its
+ * own listing, bound and notes: the deferral markers it adds
+ * ({@link runDeferralCheck}, `deferrals.ts`) and this machine's personal data
+ * it adds ({@link runPersonalDataCheck}, `personalData.ts`).
  */
 
 import { createHash } from 'node:crypto';
-import { decodeUtf16 } from '../hooks/textEncoding.js';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readBoundedBytes } from '../hooks/configFile.js';
+import { decodeMarked, decodeUtf16 } from '../hooks/textEncoding.js';
+import { userDataDir } from '../hooks/userDataDir.js';
 import { storedAs } from '../platform/gitBlob.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
 import { readProjectBytes, readProjectText } from '../platform/projectFs.js';
@@ -60,15 +68,33 @@ import {
   type NameStatusEntry,
 } from '../runners/git.js';
 import type { Finding, ToolRun } from '../types.js';
+import { DEFERRAL_PASS, DEFERRALS_TOOL, detectDeferrals, type DeferralCounts } from './deferrals.js';
 import { detectTestWeakening, isRelevantPath, NOT_TESTS, TEST_INTEGRITY_TOOL, type ChangedFile, type DiffLine } from './detect.js';
+import {
+  detectPersonalData,
+  everyValue,
+  holdsPersonal,
+  homeAccounts,
+  identEmail,
+  PERSONAL_DATA_TOOL,
+  personalPickaxe,
+  personalRules,
+  privateTerms,
+  withoutValues,
+  type PersonalCounts,
+  type PersonalValues,
+} from './personalData.js';
 import {
   detectSuppressions,
   inPieces,
   louderOutcome,
+  mayHoldRestorable,
   mayHoldSuppression,
   PICKAXE_ERE,
   SUPPRESSIONS_TOOL,
   suppressionLanguageOf,
+  mergedDirectives,
+  type DirectiveHandOff,
   type DirectiveOutcome,
   type SuppressionCounts,
   type SuppressionFile,
@@ -239,7 +265,7 @@ function utf16Mark(bytes: Buffer): 'le' | 'be' | null {
  * comment's). The mark is no proof of what the file's tools read either — C# and `tsc` decode it, PHP prints the bytes
  * before its open tag and runs the UTF-8 code after them, a shell runs on after a failed first line —, so a file decoded
  * by it is judged in both readings (and, its after side marked, as its UTF-8 sides line by line), never fewer findings
- * than 3.18.0's in any language (`readChangeSet`'s `asUtf8` / `asUtf8Lines`, `readSuppressionChanges`'s). A file in
+ * than 3.18.0's in any language (`readChangeSet`'s `asUtf8` / `asUtf8Lines`, `readTokenChanges`'s). A file in
  * UTF-16 with no mark reads as 3.18.0 read it, and so does a
  * `working-tree-encoding` one on the working tree (a change can declare one for a UTF-8 file that its runner still
  * reads as UTF-8). UTF-32LE's mark starts with UTF-16LE's: decoded so, it reads as NUL-interleaved text, as 3.18.0's
@@ -828,8 +854,10 @@ interface TestIntegrityResult {
   missing: string[];
   findings: Finding[];
   /**
-   * The flagged test files left unread past the bound (3.20.0), as a note — also in the reason: the CLI's
-   * `coverage_notes` (`ci/runScans.ts#testIntegrityStep`), which print where no reason is. Absent without one.
+   * Every note of the reason (3.21.0) — what a bound or a read left unread that is no gap (`ChangeSetRead.notes`:
+   * the flagged files past the bound, the `ident` bounds, a file over 2 MiB, one under a working-tree-encoding over
+   * 2 MiB, a cut move search) — also in the reason: the CLI's `coverage_notes` (`ci/runScans.ts#testIntegrityStep`),
+   * which print where no reason is. The gaps are not notes (`missing`). Absent without one.
    */
   notes?: string[];
 }
@@ -908,7 +936,9 @@ export async function runTestIntegrityCheck(
     },
     missing: read.skipped > 0 || read.unread.length > 0 || read.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings,
-    ...(read.flagsUnread > 0 ? { notes: [flagsUnreadNote(read.flagsUnread, cap, '')] } : {}),
+    // Every clause of the reason that is no gap, by its type (the gaps are `skipped`, `unread` and `gaps`, which turn
+    // `missing` on): a note a later reader pushes reaches coverage_notes with no list to update (3.21.0).
+    ...(read.notes.length > 0 ? { notes: [...read.notes] } : {}),
   };
 }
 
@@ -938,6 +968,14 @@ interface SuppressionRead {
   unread: number;
   /** What a bound or a failed listing left out. */
   notes: string[];
+  /**
+   * A pass with {@link TokenPass.handOff} (the suppressions pass, 3.21.0): every changed path the `-G` listing holds,
+   * or untracked one that may hold a restorable scanner directive, whose added lines this read did not judge — past
+   * the {@link MAX_FILES} bound, over 2 MiB or unreadable, outside `reads` (`NOT_TESTS`, a language not lexed) —
+   * the scope's member filter applied, no count bound. `hiddenByDirective.ts` takes every finding the scanner's off
+   * switch adds in one (no known line: louder only). Empty for the other passes.
+   */
+  notJudged: string[];
 }
 
 function firstLineOf(r: Pick<GitResult, 'exitCode' | 'stderr'>): string {
@@ -977,6 +1015,41 @@ export function parseNumstat(stdout: string): NumstatEntry[] {
 /** How many entries one `check-attr` or one listing restricted to named paths takes: a bounded command line. */
 const BATCH = 100;
 
+/**
+ * What one {@link binaryJudged} listing may spend on its pattern and its paths: Windows refuses a command line over
+ * 32,767 characters, and a pass's pattern takes up to 8,000 of them (`personalData.ts#ERE_MAX`).
+ */
+const COMMAND_ROOM = 30_000;
+
+/** What one of the diff's token passes reads — {@link readTokenChanges}' only pass-specific inputs. */
+interface TokenPass {
+  /** `git diff -G` (POSIX ERE: literals, bracket classes, groups, `|`): a file whose added or removed lines hold none is not read. */
+  ere: string;
+  /** The same tokens in JS: asked of an added line (is the file's text read?) and of an untracked file. */
+  holds: (text: string) => boolean;
+  /** The paths the pass reads, before `member` (.guardianignore / the scope). */
+  reads: (path: string) => boolean;
+  /** Appended to every note that names the pass: ' for suppressions'. */
+  forPass: string;
+  /** The bound's note: 'a suppression token'. */
+  tokenName: string;
+  /**
+   * The suppressions pass alone (3.21.0): whether an untracked file this read does not judge may hold a restorable
+   * scanner directive — the files {@link SuppressionRead.notJudged} hands on are collected only for a pass with it.
+   */
+  handOff?: (text: string) => boolean;
+}
+
+/** The suppressions pass's inputs (`suppressions.ts`): its languages' files, never a fixture's. */
+const SUPPRESSIONS_PASS: TokenPass = {
+  ere: PICKAXE_ERE,
+  holds: mayHoldSuppression,
+  reads: (p) => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p),
+  forPass: ' for suppressions',
+  tokenName: 'a suppression token',
+  handOff: mayHoldRestorable,
+};
+
 /** A suppressions-pass candidate: a listed change, and whether only a reading beyond git's own listing brought it in. */
 interface SuppressionCandidate extends NameStatusEntry {
   /** Its removed lines carry only its own added ones ({@link SuppressionFile.removedOwn}). */
@@ -989,8 +1062,8 @@ interface SuppressionCandidate extends NameStatusEntry {
  * The changed files of the pass's languages git judges binary — a `binary` or `-diff` attribute from any
  * attributes file, a diff driver's `binary`, a NUL byte — which the `-G` listing never searches. One `--numstat`
  * listing of the range (no `-G`, no `--text`: nothing is diffed as text to find them) picks the entries git reports
- * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, {@link BATCH}
- * entries a call) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
+ * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, at most {@link BATCH}
+ * entries a call, within {@link COMMAND_ROOM} characters with the pattern) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
  * Each comes back with `ownCarry`: its removed lines carry only its own added lines, never a directive added in
  * another file. `changed`: every changed entry of a read language the `--numstat` listing names, a rename with its old
  * path (null when it failed).
@@ -1001,9 +1074,10 @@ async function binaryJudged(
   wanted: (p: string) => boolean,
   run: GitRunner,
   notes: string[],
+  pass: TokenPass,
 ): Promise<{ candidates: SuppressionCandidate[]; changed: NumstatEntry[] | null }> {
   const failed = (r: GitResult, left: string): void => {
-    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left} for suppressions`);
+    notes.push(`the files git reads as binary could not be listed (${firstLineOf(r)}): ${left}${pass.forPass}`);
   };
   const numstat = await run(cwd, ['diff', '-z', '--numstat', '-M', '--relative', '--no-ext-diff', '--no-textconv', ...range, '--']);
   if (numstat.exitCode !== 0) {
@@ -1015,9 +1089,21 @@ async function binaryJudged(
   // the pairs `--numstat` reports `-\t-` — so the two listings never share one.
   const picked = entries.filter((e) => e.binary);
   const out: SuppressionCandidate[] = [];
-  for (let i = 0; i < picked.length; i += BATCH) {
-    const specs = picked.slice(i, i + BATCH).flatMap((e) => (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path])).map((p) => `:(literal)${p}`);
-    const asText = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '--text', '-G', PICKAXE_ERE, ...range, '--', ...specs]);
+  for (let i = 0; i < picked.length; ) {
+    // At most BATCH entries a call, and within COMMAND_ROOM with the pattern (one entry at least): each path costs its
+    // characters, a blank and a quote pair.
+    const specs: string[] = [];
+    let room = COMMAND_ROOM - pass.ere.length;
+    let n = 0;
+    for (const e of picked.slice(i, i + BATCH)) {
+      const own = (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path]).map((p) => `:(literal)${p}`);
+      const cost = own.reduce((sum, s) => sum + s.length + 3, 0);
+      if (n > 0 && cost > room) break;
+      specs.push(...own);
+      room -= cost;
+      n += 1;
+    }
+    const asText = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '--text', '-G', pass.ere, ...range, '--', ...specs]);
     if (asText.exitCode !== 0) {
       failed(asText, i === 0 ? 'none of them was read' : `${picked.length - i} of them were not read`);
       break;
@@ -1025,13 +1111,15 @@ async function binaryJudged(
     // Only the picked paths are listed: never one the first listing holds. A deletion adds nothing to judge, and its
     // removed lines would carry nothing (they are its own): not diffed.
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== 'deleted') out.push({ ...e, ownCarry: true });
+    i += n;
   }
   return { candidates: out, changed: entries };
 }
 
 /**
- * The change's files that may add a suppression: one `git diff -G` listing
- * of the files whose added or removed lines hold a token (`PICKAXE_ERE` —
+ * The change's files that may add one of `pass`'s tokens (the suppressions
+ * pass: {@link SUPPRESSIONS_PASS}): one `git diff -G` listing of the files
+ * whose added or removed lines hold a token (`pass.ere` —
  * the same work as one `-U0` diff of the range: git diffs every pair once),
  * a deletion included (its removed directives carry the added ones), and the
  * files git judges binary, which `-G` never searches ({@link binaryJudged}),
@@ -1040,22 +1128,28 @@ async function binaryJudged(
  * target that asks for them) are read from disk and kept when they hold one.
  * At most `cap` of each are read; past that, a note.
  */
-async function readSuppressionChanges(
+async function readTokenChanges(
   cwd: string,
   from: string,
   target: ChangeTarget,
   member: ((path: string) => boolean) | undefined,
   pg: PassGit,
   cap: number,
+  pass: TokenPass,
 ): Promise<SuppressionRead | { error: string }> {
   const run = pg.run;
   const range = diffRange(from, target);
-  const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', PICKAXE_ERE, ...range, '--']);
+  const listing = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '-G', pass.ere, ...range, '--']);
   if (listing.exitCode !== 0) return { error: firstLineOf(listing) };
-  const wanted = (p: string): boolean => suppressionLanguageOf(p) !== null && !NOT_TESTS.test(p) && (member === undefined || member(p));
-  const listed: SuppressionCandidate[] = parseNameStatus(listing.stdout).filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
+  const wanted = (p: string): boolean => pass.reads(p) && (member === undefined || member(p));
+  const inScope = (p: string): boolean => member === undefined || member(p);
+  const everyListed = parseNameStatus(listing.stdout);
+  const listed: SuppressionCandidate[] = everyListed.filter((l) => wanted(l.path) || (l.oldPath !== undefined && wanted(l.oldPath)));
+  // The hand-off (3.21.0): what the `-G` listing holds, before `reads` and the bounds; what this read judges leaves it.
+  const handed = new Set(pass.handOff === undefined ? [] : everyListed.filter((l) => l.status !== 'deleted' && inScope(l.path)).map((l) => l.path));
+  const judgedPaths = new Set<string>();
   const notes: string[] = [];
-  const judgedBinary = await binaryJudged(cwd, range, wanted, run, notes);
+  const judgedBinary = await binaryJudged(cwd, range, wanted, run, notes, pass);
   listed.push(...judgedBinary.candidates);
   // On the working tree, the changed files git converts on their way in and the `ident` files git shows unchanged
   // although their bytes changed: read as their bytes too (a token git's conversion hides is never in a `-G` listing).
@@ -1067,13 +1161,13 @@ async function readSuppressionChanges(
     const wb = await worktreeBytes(cwd, changed.map((e) => e.path), wanted, run, cap);
     encoded = wb.encoded;
     if (judgedBinary.changed === null) {
-      notes.push('the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes for suppressions');
+      notes.push(`the changed files git converts on their way in could not be listed either (--numstat failed): none was read as its bytes${pass.forPass}`);
     }
-    if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes for suppressions`);
-    if (wb.flagsError !== null) notes.push(flagsErrorLine(wb.flagsError, ' for suppressions'));
-    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, ' for suppressions'));
+    if (wb.error !== null) notes.push(`the files git converts on their way in could not be listed (${wb.error}): none was read as its bytes${pass.forPass}`);
+    if (wb.flagsError !== null) notes.push(flagsErrorLine(wb.flagsError, pass.forPass));
+    if (wb.flagsUnread > 0) notes.push(flagsUnreadNote(wb.flagsUnread, cap, pass.forPass));
     notes.push(...wb.notes);
-    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions`));
+    notes.push(...named(wb.encodedOver, (p) => `${p} has a working-tree-encoding and is over 2 MiB: it was not read as its bytes${pass.forPass}`, (n) => `${n} more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes${pass.forPass}`));
     asBytes = wb.read;
     const inListing = new Set(listed.map((l) => l.path));
     const bytesOnly = new Set(wb.unlisted);
@@ -1141,19 +1235,25 @@ async function readSuppressionChanges(
       }
     }
     // A file whose added lines hold no token adds nothing to judge: its text is not read (its removals still carry).
-    const judged = l.status !== 'deleted' && lines.added.some((a) => mayHoldSuppression(a.text));
-    if (l.unlisted === true && !judged) continue;
+    const judged = l.status !== 'deleted' && lines.added.some((a) => pass.holds(a.text));
+    if (l.unlisted === true && !judged) {
+      judgedPaths.add(l.path);
+      continue;
+    }
     if (l.unlisted === true) kept += 1;
     if (judged && afterRead === undefined) afterRead = await afterDecoded(cwd, target, l.path, pg.bytes);
     const file: SuppressionFile = { path: l.path, added: judged ? lines.added : [], removed, ...(own.length > 0 ? { removedOwn: own } : {}), after: judged ? textOfRead(afterRead ?? null) : null };
     files.push(file);
+    // Its added lines judged — none holds a token, or its text was read — when the pass reads its path at all (a rename
+    // into a fixture or a language not lexed is listed by its old path, and never judged).
+    if ((!judged || file.after !== null) && pass.reads(l.path)) judgedPaths.add(l.path);
     // The after side carries the mark, its base read early (or new to git): its two UTF-8 readings compared line by
     // line, the lines that removes own-only (`asUtf8Lines`); every other file as the decoded set reads it.
     const after18 = isUtf16(afterRead ?? null) ? utf8OfRead(afterRead ?? null) : null;
     const before18 = utf8OfRead(b);
     if (after18 !== null && (before18 !== null || l.status === 'added')) {
       const js = before18 !== null ? lineChanges(before18, after18) : { added: numbered(after18), removed: [] };
-      const judgedJs = js.added.some((a) => mayHoldSuppression(a.text));
+      const judgedJs = js.added.some((a) => pass.holds(a.text));
       asUtf8Lines.push({ path: l.path, added: judgedJs ? js.added : [], removed: [], ...(js.removed.length > 0 ? { removedOwn: js.removed } : {}), after: judgedJs ? after18 : null });
       swapped = true;
     } else {
@@ -1167,24 +1267,26 @@ async function readSuppressionChanges(
     // (`-G`, no `--text`) held it; a pair git judges binary or a file git does not list it never read.
     decodedAny = true;
     if (l.ownCarry === true || l.unlisted === true) continue;
-    const judged18 = l.status !== 'deleted' && byGit.added.some((a) => mayHoldSuppression(a.text));
+    const judged18 = l.status !== 'deleted' && byGit.added.some((a) => pass.holds(a.text));
     asUtf8.push({ path: l.path, added: judged18 ? byGit.added : [], removed: byGit.removed, after: judged18 ? utf8OfRead(afterRead ?? null) : null });
   }
-  if (listed.length > cap) notes.push(`${listed.length - cap} more changed file(s) with a suppression token past the first ${cap} were not read`);
+  if (listed.length > cap) notes.push(`${listed.length - cap} more changed file(s) with ${pass.tokenName} past the first ${cap} were not read`);
   let fresh = 0;
   if (target.kind === 'worktree' && target.untracked) {
     const u = await run(cwd, ['ls-files', '-z', '--others', '--exclude-standard']);
     if (u.exitCode !== 0) {
-      notes.push(`the untracked files could not be listed (${firstLineOf(u)}): none was read for suppressions`);
+      notes.push(`the untracked files could not be listed (${firstLineOf(u)}): none was read${pass.forPass}`);
     } else {
-      const untracked = splitNul(u.stdout).filter(wanted);
+      const every = splitNul(u.stdout);
+      const untracked = every.filter(wanted);
       for (const path of untracked.slice(0, cap)) {
         const t = readProjectText(cwd, path, MAX_TEXT_BYTES);
         if (t.status !== 'ok') {
           unread += 1;
           continue;
         }
-        if (!mayHoldSuppression(t.text)) continue;
+        judgedPaths.add(path);
+        if (!pass.holds(t.text)) continue;
         fresh += 1;
         // Read from disk as UTF-8, as 3.18.0 read it: one reading.
         const file: SuppressionFile = { path, added: numbered(t.text), removed: [], after: t.text };
@@ -1192,17 +1294,31 @@ async function readSuppressionChanges(
         asUtf8.push(file);
         asUtf8Lines.push(file);
       }
-      if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read for suppressions`);
+      if (untracked.length > cap) notes.push(`${untracked.length - cap} more untracked file(s) past the first ${cap} were not read${pass.forPass}`);
+      // The hand-off's untracked files: each one this read did not judge (past the bound, outside `reads`, unreadable)
+      // that may hold a restorable directive — every directive of an untracked file is the change's. No count bound.
+      const mayHold = pass.handOff;
+      if (mayHold !== undefined) {
+        for (const path of every) {
+          if (judgedPaths.has(path) || !inScope(path)) continue;
+          const t = readProjectText(cwd, path, MAX_TEXT_BYTES);
+          if (t.status === 'absent') continue;
+          if (t.status !== 'ok' || mayHold(t.text)) handed.add(path);
+        }
+      }
     }
   }
   const listedByGit = listed.filter((l) => l.unlisted !== true).length;
+  if (pass.handOff !== undefined) for (const l of [...listed, ...unlisted]) if (l.status !== 'deleted' && inScope(l.path)) handed.add(l.path);
+  const notJudged = [...handed].filter((p) => !judgedPaths.has(p)).sort();
   return {
     files,
     asUtf8: decodedAny ? asUtf8 : null,
     asUtf8Lines: swapped ? asUtf8Lines : null,
-    empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0,
+    empty: listedByGit === 0 && kept === 0 && fresh === 0 && unread === 0 && notes.length === 0 && notJudged.length === 0,
     unread,
     notes,
+    notJudged,
   };
 }
 
@@ -1212,6 +1328,11 @@ interface SuppressionResult {
   findings: Finding[];
   /** What a bound or a failed listing left out: the CLI's `coverage_notes`, never `missing_tools` (nothing new gates). */
   notes: string[];
+  /**
+   * The suppressions pass alone (3.21.0): what it hands on for the scanners' second runs
+   * (`hiddenByDirective.ts`) — the restorable directives it read, the paths it did not judge. Absent for the others.
+   */
+  handOff?: DirectiveHandOff;
 }
 
 type Detected = ReturnType<typeof detectSuppressions>;
@@ -1285,7 +1406,7 @@ export async function runSuppressionCheck(
     const why = (await resolveCommit(cwd, opts.base)) === null ? `${label} names no commit` : `no merge base of ${label} and ${head} in this clone`;
     return skipped(`${why}: the change was not read for suppressions`, []);
   }
-  const read = await readSuppressionChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES);
+  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, SUPPRESSIONS_PASS);
   if ('error' in read) {
     const note = `the change could not be listed for suppressions (${read.error}): no file was read for them`;
     return skipped(note, [note]);
@@ -1311,9 +1432,248 @@ export async function runSuppressionCheck(
   const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read for suppressions`] : [])];
   const where =
     opts.target.kind === 'index' ? 'the staged changes' : opts.target.kind === 'commit' ? opts.target.sha.slice(0, 12) : 'the working tree';
+  // Every reading's restorable directives, once each (3.21.0): what the scanners' second runs restore.
+  const handOff: DirectiveHandOff = {
+    directives: mergedDirectives([decodedRead.scannerDirectives, ...others.map((o) => o.scannerDirectives)]),
+    notJudged: read.notJudged,
+  };
   return {
     toolRun: { name: SUPPRESSIONS_TOOL, status: 'ok', reason: [suppressionSummary(counts, from, where), ...notes].join('; ') },
     findings,
+    notes,
+    handOff,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The deferral-marker and personal-data passes (3.21.0): the same reader, their own TokenPass and name.
+// ---------------------------------------------------------------------------
+
+/** What {@link runDeferralCheck} and {@link runPersonalDataCheck} take: the suppressions pass's options. */
+interface TokenPassOptions {
+  base: string;
+  head?: string;
+  target: ChangeTarget;
+  member?: (path: string) => boolean;
+  label?: string;
+  git?: GitRunner;
+  gitBytes?: GitBytesRunner;
+  maxFiles?: number;
+}
+
+/**
+ * The merge base a token pass reads its change from, or the result it returns without one: `skipped` (no gap, no note),
+ * `${label} names no commit` / `no merge base …`, `: the change was not read${forPass}`.
+ */
+async function tokenPassFrom(cwd: string, opts: TokenPassOptions, run: GitRunner, tool: string, forPass: string): Promise<string | SuppressionResult> {
+  const head = opts.head ?? 'HEAD';
+  const from = await mergeBase(cwd, opts.base, head, run);
+  if (from !== null) return from;
+  const label = opts.label ?? opts.base;
+  const why = (await resolveCommit(cwd, opts.base)) === null ? `${label} names no commit` : `no merge base of ${label} and ${head} in this clone`;
+  return { toolRun: { name: tool, status: 'skipped', reason: `${why}: the change was not read${forPass}` }, findings: [], notes: [] };
+}
+
+/** Where a token pass's change ends, in its reason: the staged changes, head's commit, the working tree. */
+function targetWhere(target: ChangeTarget): string {
+  return target.kind === 'index' ? 'the staged changes' : target.kind === 'commit' ? target.sha.slice(0, 12) : 'the working tree';
+}
+
+/**
+ * Of `paths` (relative to `cwd`), the ones the BASE marks generated or vendored: `linguist-generated` /
+ * `linguist-vendored` `set` or `true`, asked of the merge base's own attributes (`check-attr --source=<from>`, git 2.40
+ * and later; `$GIT_DIR/info/attributes` and `core.attributesFile` still apply — the user's own, never a change's) in
+ * batches of {@link BATCH}. Never the working tree's or head's: a change that marks its own file generated would hide
+ * the markers it adds there. A failed call — an older git among them — leaves every file read (louder), with no note.
+ */
+async function generatedInBase(cwd: string, from: string, paths: readonly string[], run: GitRunner): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < paths.length; i += BATCH) {
+    const r = await run(cwd, ['check-attr', '-z', `--source=${from}`, 'linguist-generated', 'linguist-vendored', '--', ...paths.slice(i, i + BATCH)]);
+    if (r.exitCode !== 0) return new Set();
+    // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
+    const f = r.stdout.split('\0');
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] === 'set' || f[j + 2] === 'true') out.add(f[j] ?? '');
+  }
+  return out;
+}
+
+function deferralSummary(c: DeferralCounts, generated: number, from: string, where: string): string {
+  const head = `read ${c.files} changed file(s) with a deferral marker from ${from.slice(0, 12)} to ${where}`;
+  const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : '';
+  const left = generated > 0 ? `; ${generated} file(s) the base marks generated or vendored (linguist-generated, linguist-vendored) not read` : '';
+  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}`;
+  const parts = [`${c.reported} naming no issue or task reported`, `${c.referenced} naming one`].filter((p) => !p.startsWith('0 '));
+  return `${head}: ${c.added} added — ${parts.join(', ')}${carried}${left}`;
+}
+
+/**
+ * The deferral-marker pass over the change from `base` (its merge base with `head`) to `target` — see `deferrals.ts`.
+ * Null when no changed file of a lexed language holds a marker's token on an added or removed line (none untracked
+ * either): the pass does not apply. A file the merge base marks generated or vendored is not read
+ * ({@link generatedInBase}). It never gates by itself: a base with no merge base, or a change git cannot list, is
+ * `skipped`; a bound that leaves files unread is a note. Its findings are medium: they block at `--fail-on medium`.
+ * Every skip is a note too (a shallow clone's missing merge base among them): dev-spec-driven's finish blocks on this
+ * pass's findings, and reads a `guardian-deferrals: ` coverage note as the pass's partial coverage.
+ */
+export async function runDeferralCheck(cwd: string, opts: TokenPassOptions): Promise<SuppressionResult | null> {
+  const pg = passGit(opts);
+  const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
+  if (typeof from !== 'string') return { ...from, notes: [from.toolRun.reason ?? ''] };
+  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
+  if ('error' in read) {
+    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read.error}): no file was read for them`;
+    return { toolRun: { name: DEFERRALS_TOOL, status: 'skipped', reason: note }, findings: [], notes: [note] };
+  }
+  if (read.empty) return null;
+  const marked = read.files.filter((f) => f.added.length > 0 && f.after !== null).map((f) => f.path);
+  const generated = await generatedInBase(cwd, from, marked, pg.run);
+  const detected = detectDeferrals(read.files.filter((f) => !generated.has(f.path)));
+  const unread = detected.counts.unread + read.unread;
+  const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${DEFERRAL_PASS.forPass}`] : [])];
+  return {
+    toolRun: { name: DEFERRALS_TOOL, status: 'ok', reason: [deferralSummary(detected.counts, generated.size, from, targetWhere(opts.target)), ...notes].join('; ') },
+    findings: detected.findings,
+    notes,
+  };
+}
+
+/** Where the personal-data pass's values come from; each defaults to this machine's (a test's seams). */
+interface MachineSeams {
+  home?: string;
+  tmp?: string;
+  /** The private list's path; null: none. Default: `personal-terms.txt` in dev-guardian's data directory. */
+  termsFile?: string | null;
+}
+
+/** The private list's name, in dev-guardian's per-user data directory (never in a repository). */
+const PRIVATE_LIST = 'personal-terms.txt';
+/** The private list's bounded read. */
+const PRIVATE_LIST_MAX_BYTES = 64 * 1024;
+/** What a term its encoding gave never holds: a control character but the tab, or U+FFFD (a byte that decoded to none). */
+const NOT_DECODED = /[\u0000-\u0008\u000a-\u001f\ufffd]/u;
+
+/**
+ * This machine's personal values ({@link personalValues}'s inputs read): the home and the temporary folder, git's
+ * configured author and committer addresses in the project (`-c user.useConfigOnly=true var`: exit 128 when none is
+ * set — never the address git makes up, whose error line holds the account and the host; no output of it reaches a
+ * note), and the private list, read bounded and decoded by its byte-order mark (`decodeMarked`: UTF-16 by its mark —
+ * what PowerShell 5.1's `>` writes —, else UTF-8; never the hooks' NUL-interleaving guess, which read a UTF-8 list a
+ * PowerShell 5.1 `>>` extended in UTF-16 as one garbage term). A list that still holds a NUL is not text, and not read:
+ * a NUL in git's argv makes Node refuse the call with the argument quoted; nor is one whose term holds another control
+ * character or U+FFFD — a term its encoding did not give (an ANSI list's `ü`, a list another encoding extended), never
+ * looked for as garbage. A tab is text. Its notes: the list's short lines, or why it was not read.
+ */
+async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): Promise<{ values: PersonalValues; notes: string[] }> {
+  let home = seams.home;
+  if (home === undefined) {
+    try {
+      home = homedir();
+    } catch {
+      home = '';
+    }
+  }
+  const emails = new Set<string>();
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    const r = await run(cwd, ['-c', 'user.useConfigOnly=true', 'var', ident]);
+    const email = r.exitCode === 0 ? identEmail(r.stdout) : null;
+    if (email !== null) emails.add(email);
+  }
+  let file = seams.termsFile;
+  if (file === undefined) {
+    try {
+      file = join(userDataDir(), PRIVATE_LIST);
+    } catch {
+      file = null;
+    }
+  }
+  const notes: string[] = [];
+  let terms: PersonalValues['terms'] = [];
+  const list = file === null ? ({ status: 'absent' } as const) : readBoundedBytes(file, PRIVATE_LIST_MAX_BYTES);
+  const text = list.status === 'ok' ? decodeMarked(list.bytes) : '';
+  if (list.status === 'ok' && text.includes('\0')) {
+    notes.push(`your private list (${PRIVATE_LIST}) was not read (not text: it holds a NUL character): none of its terms was looked for`);
+  } else if (list.status === 'ok') {
+    const read = privateTerms(text);
+    const garbled = read.terms.find((t) => NOT_DECODED.test(t.term));
+    if (garbled !== undefined) {
+      notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
+    } else {
+      terms = read.terms;
+      notes.push(...read.notes);
+    }
+  } else if (list.status === 'refused') {
+    notes.push(`your private list (${PRIVATE_LIST}) was not read (${list.reason === 'too-large' ? 'over 64 KiB' : 'not a regular file, or unreadable'}): none of its terms was looked for`);
+  }
+  return { values: { accounts: homeAccounts(home, seams.tmp ?? tmpdir()), emails: [...emails], terms }, notes };
+}
+
+function personalSummary(c: PersonalCounts, looked: string, from: string, where: string): string {
+  const head = `read ${c.files} changed file(s) that may hold your personal data from ${from.slice(0, 12)} to ${where} (looked for: ${looked})`;
+  const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : '';
+  return c.reported === 0 ? `${head}: none added${carried}` : `${head}: ${c.reported} added value(s) reported${carried}`;
+}
+
+/** The personal-data pass's note when it stopped on an error of its own: a fixed sentence, the error never in it. */
+export const PERSONAL_DATA_FAILED =
+  'the change could not be read for personal data (the pass failed; its error is not shown, as it may hold your values): no file was read for it';
+
+/**
+ * The personal-data pass over the change from `base` (its merge base with `head`) to `target` — see `personalData.ts`.
+ * Null when this machine has no value to look for (no home under `Users` / `home`, no configured address, no private
+ * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply
+ * — unless the private list has a note (not read, a short line, terms past the pattern's bound): said on every run.
+ * Every path is read — fixtures, generated and vendored files included —, `member` aside. Its reason and notes never
+ * hold a value ({@link withoutValues}); its listing holds them, folded, on git's command line for the run. It never
+ * gates by itself: a skip or a bound is a note, and so is an error of its own ({@link PERSONAL_DATA_FAILED}) — never
+ * thrown, never shown: Node's refusal of an argument quotes it, the folded values with it. `machine`: a test's home,
+ * temporary folder and private list.
+ */
+export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions & { machine?: MachineSeams }): Promise<SuppressionResult | null> {
+  try {
+    return await personalDataCheck(cwd, opts);
+  } catch {
+    return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
+  }
+}
+
+/** {@link runPersonalDataCheck}'s body, which may throw. */
+async function personalDataCheck(cwd: string, opts: TokenPassOptions & { machine?: MachineSeams }): Promise<SuppressionResult | null> {
+  const pg = passGit(opts);
+  const forPass = ' for personal data';
+  const found = await machineValues(cwd, pg.run, opts.machine ?? {});
+  const values = found.values;
+  const pick = personalPickaxe(values);
+  // What of the private list was not looked for is said on every run, whatever the change holds (review 2 of 3.21.0):
+  // a run the pass would otherwise not apply to carries these notes.
+  const listNotes = [...found.notes, ...(pick.leftOut > 0 ? [`${pick.leftOut} term(s) of your private list were not looked for: the list is longer than one git call holds`] : [])];
+  if (everyValue(values).length === 0) {
+    return listNotes.length === 0 ? null : { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: listNotes.join('; ') }, findings: [], notes: listNotes };
+  }
+  const clean = (text: string): string => withoutValues(text, values);
+  const from = await tokenPassFrom(cwd, opts, pg.run, PERSONAL_DATA_TOOL, forPass);
+  if (typeof from !== 'string') return { ...from, toolRun: { ...from.toolRun, reason: [clean(from.toolRun.reason ?? ''), ...listNotes].join('; ') }, notes: listNotes };
+  const rules = personalRules({ ...values, terms: pick.terms });
+  const pass: TokenPass = { ere: pick.ere, holds: (text) => holdsPersonal(rules, text), reads: () => true, forPass, tokenName: 'a value of your personal data' };
+  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, pass);
+  if ('error' in read) {
+    const notes = [clean(`the change could not be listed${forPass} (${read.error}): no file was read for it`), ...listNotes];
+    return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: notes.join('; ') }, findings: [], notes };
+  }
+  if (read.empty && listNotes.length === 0) return null;
+  const detected = detectPersonalData(read.files, rules);
+  const unread = read.unread > 0 ? [`${read.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
+  // The reader's notes may quote git or a path: cleaned. The pass's own sentences hold counts and line numbers only,
+  // so a value that is one of their words (an account `git`, `read`, `data`) never replaces them.
+  const notes = [...read.notes.map(clean), ...unread, ...listNotes];
+  const looked = [
+    ...(values.accounts.length > 0 ? ['your home path'] : []),
+    ...(values.emails.length > 0 ? ['your git email'] : []),
+    ...(pick.terms.length > 0 ? [`${pick.terms.length} term(s) of your private list`] : []),
+  ].join(', ');
+  return {
+    toolRun: { name: PERSONAL_DATA_TOOL, status: 'ok', reason: [personalSummary(detected.counts, looked, from, targetWhere(opts.target)), ...notes].join('; ') },
+    findings: detected.findings,
     notes,
   };
 }

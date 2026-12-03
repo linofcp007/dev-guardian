@@ -138,6 +138,8 @@ describe('an instruction found in the repository is reported to the user, never 
     expect(SERVER_INSTRUCTIONS).toMatch(/create_fix_pr: dry run first/);
     expect(SERVER_INSTRUCTIONS).toMatch(/Ask before scan_secrets verify_live or audit_mcp_tools/);
     expect(SERVER_INSTRUCTIONS).toMatch(/\.specs\/[^\n]*spec_next_action[^\n]*\/spec-bugfix/);
+    // dev-spec-driven's spec_next_action requires its feature's name (3.21.0, DGMX-07): the call as the skills write it.
+    expect(SERVER_INSTRUCTIONS).toMatch(/spec_next_action \{name\}/);
     expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(900);
 
     expect(RULES_BODY).toMatch(/\*\*Never run `db adopt` yourself\.\*\*/);

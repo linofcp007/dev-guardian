@@ -88,7 +88,7 @@ scenarios:
 
 ### Quando correr
 
-- **Em CI** após cada PR contra ambiente de teste — apanha regressões cedo
+- **Antes de cada merge** (localmente, ou na CI do projeto se a tiver), contra um ambiente de teste — apanha regressões cedo
 - **Antes de releases** importantes — confirma SLAs
 - **Periodicamente** (nightly) em staging — deteta degradação lenta
 

@@ -627,6 +627,52 @@ describe('assignIdentities — a lone carriage return: a finding keyed on the li
     expect(twice[1]?.identity).not.toBe(MAIN_TWICE[0]);
     expect(twice[0]?.identity).not.toBe(MAIN_TWICE[1]);
   });
+
+  // 3.21.0: shellcheck numbers lines by LF alone (measured, 0.11.0, `-f json1`). A lone CR inside a quoted string or a
+  // heredoc does not stop its parse, and the lines below it are numbered by LF: `echo $x` below `echo "a<CR>b"` is its
+  // line 3, the universal split's `b"`. A lone CR in code or a comment stops the parse at that line, where it reports
+  // SC1017 / SC1072 on the whole LF line. Each finding on or below such a line was keyed on another line's text; it is
+  // keyed on the line shellcheck flags now (`text-lf`) — shown as new once. A file with CRLF ends and no lone CR is not
+  // re-keyed: SHELL_MAIN holds its identities as 3.20.0 computed them (recorded on release/3.21.0, a293bea4).
+  const SHELL: Record<string, string> = {
+    'lonecr.sh': `#!/bin/sh\necho "a${CR}b"\necho $x\n`,
+    'lonecr-comment.sh': `#!/bin/sh\n# note${CR}more\necho $x\n`,
+    'crlf.sh': `#!/bin/sh${CR}\necho $x${CR}\necho $y${CR}\n`,
+  };
+  const sc = (path: string, line: number, code: string): Finding => hit('shellcheck', path, line, { rule_id: code, category: 'quality' });
+  const SHELL_FINDINGS: Finding[] = [
+    sc('lonecr.sh', 3, 'SC2086'),
+    sc('lonecr-comment.sh', 2, 'SC1017'),
+    sc('crlf.sh', 1, 'SC1017'),
+    sc('crlf.sh', 2, 'SC2086'),
+    sc('crlf.sh', 3, 'SC2154'),
+  ];
+  const SHELL_MAIN: readonly string[] = [
+    '0d9db7c5e3d8cd962f9dccab65ca4f3b7b4c12e86e160b22b4833386f3f41a20',
+    'f386133096d49616641a38c2e07c58373cf77db7a7094496f701d232cd71cf9a',
+    '9b5e23b8a18edc92833fe2a302bcd15211ff208d81801c815fe96b16588f129b',
+    'c661e508e6f29b40ffc28a55f060e86f8c423350e2763e2647ca9c461724568e',
+    'cb9790c8f9c1c0d1b2984ea808006e217f233ed0ef7d9c446b6a2b9ec1fdf06b',
+  ];
+
+  const shellIds = (): Finding[] => identify(project(SHELL), SHELL_FINDINGS);
+
+  it('shellcheck below a lone CR in a string: SC2086 on line 3 is keyed on `echo $x`, the line it flags (text-lf)', () => {
+    const out = shellIds();
+    expect(out[0]?.content_key).toBe(key('text-lf\necho $x'));
+    expect(out[0]?.identity).not.toBe(SHELL_MAIN[0]);
+  });
+
+  it("shellcheck on a lone CR's own line in a comment (its parse stops there): SC1017 is keyed on the whole LF line (text-lf)", () => {
+    const out = shellIds();
+    expect(out[1]?.content_key).toBe(key('text-lf\n# note more'));
+    expect(out[1]?.identity).not.toBe(SHELL_MAIN[1]);
+  });
+
+  it('shellcheck in a CRLF file with no lone CR: every identity is the one 3.20.0 computed', () => {
+    expect(SHELL_MAIN).toHaveLength(SHELL_FINDINGS.length);
+    expect(shellIds().slice(2).map((f) => f.identity)).toEqual(SHELL_MAIN.slice(2));
+  });
 });
 
 describe('assignIdentities — paths', () => {

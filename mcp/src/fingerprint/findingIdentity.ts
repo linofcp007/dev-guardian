@@ -100,10 +100,15 @@ type SourceReader = (filePath: string) => string | null;
  * tool nobody measured re-keys its findings onto the wrong line.
  * Trivy measured (0.74.0, 0.76.2): Dockerfile, Terraform and JSON (CloudFormation, Kubernetes) count LF; a YAML file
  * with a lone CR above a flagged node makes it panic (measured) — not added: one tool name covers formats whose
- * readers differ. gosec and staticcheck (go/token counts LF: `go vet` measured), shellcheck and hadolint: not
- * measured (no binary available), not added.
+ * readers differ. gosec and staticcheck (go/token counts LF: `go vet` measured) and hadolint: not measured (no
+ * binary available), not added.
+ * shellcheck measured (0.11.0, `-f json1`, 3.21.0): it numbers lines by LF alone. A lone CR inside a quoted string or a
+ * heredoc does not stop its parse, and every line below is numbered by LF (`echo $x` below `echo "a<CR>b"` is its line
+ * 3); one in code or a comment stops the parse at the CR's line, where it reports SC1017 / SC1072 on the whole LF line.
+ * So a finding on or below a lone-CR line, SC1017 on that line included, is re-keyed once onto the line shellcheck
+ * flags; a file with CRLF ends and no lone CR keeps every identity (its LF split is never taken).
  */
-const LF_COUNTED_TOOLS: ReadonlySet<string> = new Set(['semgrep']);
+const LF_COUNTED_TOOLS: ReadonlySet<string> = new Set(['semgrep', 'shellcheck']);
 
 /** A CR not followed by LF: where the two splits number a file's lines differently. */
 const LONE_CR = /\r(?!\n)/;
@@ -378,6 +383,22 @@ export function resolutionKey(f: IdentitySubject & { content_key?: string }): st
     locate(f.file_path, undefined).key,
     f.content_key,
   ]);
+}
+
+/**
+ * The findings the identity tells apart by their ORDER alone (3.21.0): the identity's recipe minus its occurrence —
+ * tool, rule, path and content key — for a finding whose content key holds what it flags, so the members are copies of
+ * one thing (identical lines, one package at one version in one manifest) and which of them is "the one more" cannot be
+ * told (docs/ci.md, "Two limits of matching by identity"). `ci/baseline.ts#newAgainstBoth` counts new findings per such
+ * group. Null — a group of its own — for one keyed with nothing of its line ({@link keyedWithoutLine}: a credential, a
+ * suppressions-pass finding) or with nothing at all, or stored without a content key: there the order tells DIFFERENT
+ * things apart (two secrets of one rule in one file), and a count per group would let one stand for another. The
+ * branches are {@link contentSource}'s, in its order.
+ */
+export function interchangeableGroupOf(f: IdentitySubject & { content_key?: string }): string | null {
+  if (f.content_key === undefined) return null;
+  if (dependencyCoordinates(f) === null && (keyedWithoutLine(f) || f.content_key === sha256('none'))) return null;
+  return JSON.stringify([f.tool.toLowerCase(), f.rule_id ?? '', locate(f.file_path, undefined).key, f.content_key]);
 }
 
 /** Anything a match can be made on. */
@@ -697,6 +718,7 @@ function contentSource(
   // Checked before anything reads the file, so a credential line is not even
   // loaded for this finding.
   if (isSuppressionsFinding(f)) return `suppression\n${f.rule_id ?? ''}\n${f.subcategory ?? ''}`;
+  if (isPersonalDataFinding(f)) return `personal\n${f.rule_id ?? ''}`;
   if (isCredentialFinding(f)) {
     const locator = isHistoryLocator(f) && f.snippet !== undefined ? `\n${collapse(f.snippet)}` : '';
     return `secret\n${f.rule_id ?? ''}${locator}`;
@@ -775,13 +797,25 @@ function isSuppressionsFinding(f: Pick<IdentitySubject, 'tool'>): boolean {
 }
 
 /**
+ * A finding of the diff's personal-data pass (3.21.0) — its `tool`, spelled as
+ * `testintegrity/personalData.ts#PERSONAL_DATA_TOOL` does, for the same reason.
+ * Its line holds the value it reports (a home path, an address, a private
+ * term): hashed into the identity, a committed baseline or a SARIF file would
+ * be an offline oracle for it.
+ */
+function isPersonalDataFinding(f: Pick<IdentitySubject, 'tool'>): boolean {
+  return f.tool.toLowerCase() === 'guardian-personal-data';
+}
+
+/**
  * A finding keyed with nothing of its line, told from another of its rule (and,
  * for the suppressions pass, its kind) in its file by its place and their
- * count alone ({@link sharedSecretCount}): a credential, and a
- * suppressions-pass finding (its line may hold a secret).
+ * count alone ({@link sharedSecretCount}): a credential, a suppressions-pass
+ * finding (its line may hold a secret) and a personal-data one (its line holds
+ * the value).
  */
 function keyedWithoutLine(f: IdentitySubject): boolean {
-  return isSuppressionsFinding(f) || isCredentialFinding(f);
+  return isSuppressionsFinding(f) || isPersonalDataFinding(f) || isCredentialFinding(f);
 }
 
 /** A gitleaks finding whose snippet names the commit it was found in. */

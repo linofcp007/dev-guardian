@@ -155,7 +155,7 @@ export function buildHostileRepo(): HostileRepo {
   writeFileSync(join(root, 'd.itv'), 'inc2\n');
   must(['commit', '-qam', 'two']);
   // A commit that carries a (fake) signature: `log.showSignature` hands it to
-  // gpg.program. It changes a file — gitleaks' `--diff-filter=tuxdb` drops a
+  // gpg.program. It changes a file — the history pass's `--diff-filter` drops a
   // commit with an empty diff, and gpg with it.
   writeFileSync(join(root, 'sig.txt'), 'signed\n');
   must(['add', 'sig.txt']);

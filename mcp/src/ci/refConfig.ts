@@ -99,13 +99,13 @@ import { execGitBuffer } from '../platform/gitSafety.js';
 import '../runners/gitExec.js';
 import { readProjectText } from '../platform/projectFs.js';
 import { CONVENTIONAL_TARGETS, SEMGREP_SOURCE_PREFIX } from '../platform/projectSemgrepConfig.js';
-import { git, repoState, resolveCommit, showPrefix, splitNul } from '../runners/git.js';
+import { git, mergeBase, repoState, resolveCommit, showPrefix, splitNul } from '../runners/git.js';
 import { REPO_CONFIG, type RepoConfigRunner } from '../runners/repoConfig.js';
 import { PROJECT_TRIVYIGNORE } from '../runners/trivyRun.js';
 import { GUARDIAN_IGNORE_FILE } from '../platform/guardianIgnore.js';
 import { SCAN_SETTINGS_RELATIVE_PATH } from '../platform/scanSettings.js';
-import { BASELINE_RELATIVE_PATH } from './baseline.js';
-import type { ConfigDifference, ExclusionReset } from './types.js';
+import { BASELINE_RELATIVE_PATH, readBaselineText } from './baseline.js';
+import type { BaselineParseResult, ConfigDifference, ExclusionReset } from './types.js';
 
 export type { ConfigDifference, ExclusionReset } from './types.js';
 
@@ -301,6 +301,41 @@ export async function readBaselineAtRef(projectPath: string, at: ResolvedRef): P
   return { text: bytes === null ? null : bytes.toString('utf8'), treeDiffers: changed.size > 0 };
 }
 
+/**
+ * The merge base of a `--diff-base` ref with HEAD: the call the diff passes make (`testintegrity/gitChanges.ts`,
+ * `runners/git.ts#mergeBase` over the ref's commit and HEAD), with their inputs — so the baseline, the accepted
+ * timeouts and the passes read one commit, never the ref's tip or a second resolution of it (3.21.0). Null: none in
+ * this clone.
+ */
+export function changeMergeBase(projectPath: string, diffBase: ResolvedRef): Promise<string | null> {
+  return mergeBase(projectPath, diffBase.commit, 'HEAD');
+}
+
+/**
+ * What `scan --diff-base <ref>` reads at that ref's merge base with HEAD (3.21.0, `ci/types.ts#MergeBaseBaselineSource`):
+ * the baseline there, parsed (null: none there), or why it was not read — no merge base, or a file that is not one
+ * the reader takes (over {@link BASELINE_MAX_BYTES}, a link out of the repository, not a document) — and then the tree's
+ * reading stands alone: what is read there only ever adds findings, so not reading it is a note, never a gap.
+ */
+export type BaselineAtMergeBase =
+  | { commit: string; parsed: BaselineParseResult | null }
+  | { commit: string | null; error: string };
+
+export async function readBaselineAtMergeBase(projectPath: string, diffBase: ResolvedRef): Promise<BaselineAtMergeBase> {
+  const commit = await changeMergeBase(projectPath, diffBase);
+  if (commit === null) return { commit: null, error: `no merge base of ${diffBase.ref} and HEAD in this clone (a shallow fetch?)` };
+  const at: ResolvedRef = { ref: `the merge base with ${diffBase.ref} (${commit.slice(0, 12)})`, commit, prefix: diffBase.prefix };
+  let bytes: Buffer | null;
+  try {
+    bytes = await readAtRef(projectPath, at, BASELINE_RELATIVE_PATH, BASELINE_MAX_BYTES);
+  } catch (e) {
+    return { commit, error: e instanceof Error ? e.message : String(e) };
+  }
+  const read = readBaselineText(bytes === null ? null : bytes.toString('utf8'));
+  if (read.status === 'invalid') return { commit, error: `${BASELINE_RELATIVE_PATH} at ${at.ref} cannot be read: ${read.error}` };
+  return { commit, parsed: read.status === 'ok' ? read.parsed : null };
+}
+
 /** A path with nothing a scanner could be pointed out of the copy with: relative, no `..`, no drive. */
 function safeRelative(path: string): boolean {
   if (path.length === 0 || path.includes('\0') || path.includes('\\')) return false;
@@ -354,9 +389,52 @@ function literal(rel: string): string {
   return `:(literal)${rel}`;
 }
 
-/** The pathspec(s) of one REPO_CONFIG file: at any depth when it is `nested`. */
+/**
+ * The pathspec(s) of one configuration file: at any depth when it is `nested` — in any case (3.21.0): a scanner opens
+ * its file by one spelling, and a file system that folds case (Windows', macOS') serves it a case variant
+ * (`.SemgrepIgnore`, measured with Semgrep 1.182; `.GuardianIgnore`, read by dev-guardian itself). On one that does not,
+ * a variant is named too: louder only, never a file the scanner read left out.
+ */
 function pathspecsOf(file: string, nested: boolean): string[] {
-  return nested ? [`:(glob)**/${file}`] : [literal(file)];
+  return nested ? [`:(glob,icase)**/${file}`] : [`:(literal,icase)${file}`];
+}
+
+/** Whether `path` (project-relative) is the configuration file `file` — `nested`: at any depth — compared in any case ({@link pathspecsOf}). */
+function isConfigPath(path: string, file: string, nested: boolean): boolean {
+  const name = nested ? (path.split('/').pop() ?? path) : path;
+  return name.toLowerCase() === file.toLowerCase();
+}
+
+/** A `.semgrepignore` line including another file's patterns: Semgrep's `:include <file>` (blanks around it allowed, measured on 1.182). */
+const SEMGREP_INCLUDE = /^[ \t]*:include[ \t]+(.+?)[ \t]*$/;
+const SEMGREP_IGNORE = '.semgrepignore';
+
+/**
+ * The project-relative files the `.semgrepignore` files at `at` include (3.21.0): Semgrep reads their patterns as that
+ * `.semgrepignore`'s own, so an edit to one decides what Semgrep scans as an edit to the `.semgrepignore` would —
+ * `:include .gitignore` (Semgrep's documented form) makes the change's `.gitignore` drop a TRACKED file from a directory
+ * scan (measured on 1.182). Read where the change cannot write them, at the merge base (a `.semgrepignore` the change
+ * edits is named itself); each path as Semgrep resolves it — from the including file's own folder, one level (an
+ * included file's own `:include` is not followed), never out of the project or from an absolute path. A
+ * `.semgrepignore` there that cannot be read (over {@link CONFIG_MAX_BYTES}, a link out) adds nothing: it is the base's.
+ */
+async function semgrepIncludes(projectPath: string, at: ResolvedRef): Promise<string[]> {
+  const listed = await git(projectPath, ['ls-tree', '-r', '-z', '--name-only', at.commit]);
+  if (listed.exitCode !== 0) throw new CiRefError(`git ls-tree ${at.ref} failed: ${firstLine(listed.stderr)}`);
+  const out = new Set<string>();
+  for (const path of splitNul(listed.stdout)) {
+    if (!isConfigPath(path, SEMGREP_IGNORE, true)) continue;
+    const bytes = await readAtRef(projectPath, at, path, CONFIG_MAX_BYTES).catch(() => null);
+    if (bytes === null) continue;
+    const dir = posix.dirname(path);
+    for (const line of bytes.toString('utf8').split(/\r?\n/)) {
+      const target = SEMGREP_INCLUDE.exec(line)?.[1];
+      if (target === undefined || target.startsWith('/')) continue;
+      const rel = posix.normalize(posix.join(dir, target));
+      if (safeRelative(rel)) out.add(rel);
+    }
+  }
+  return [...out].sort();
 }
 
 /**
@@ -369,11 +447,14 @@ async function changedAgainst(
   projectPath: string,
   at: ResolvedRef,
   pathspecs: readonly string[],
+  /** The index instead (`--cached`, a staged scope): no untracked file is one of its changes. */
+  staged = false,
 ): Promise<Map<string, ConfigDifference['change']>> {
   const out = new Map<string, ConfigDifference['change']>();
   if (pathspecs.length === 0) return out;
   const diff = await git(projectPath, [
     'diff',
+    ...(staged ? ['--cached'] : []),
     '--name-status',
     '-z',
     '--no-renames',
@@ -384,13 +465,8 @@ async function changedAgainst(
     ...pathspecs,
   ]);
   if (diff.exitCode !== 0) throw new CiRefError(`git diff ${at.ref} failed: ${firstLine(diff.stderr)}`);
-  const fields = splitNul(diff.stdout);
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const status = fields[i];
-    const path = fields[i + 1];
-    if (status === undefined || path === undefined) continue;
-    out.set(path, status.startsWith('A') ? 'added' : status.startsWith('D') ? 'deleted' : 'modified');
-  }
+  readNameStatus(diff.stdout, out);
+  if (staged) return out;
   const untracked = await git(projectPath, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...pathspecs]);
   if (untracked.exitCode !== 0) throw new CiRefError(`git ls-files failed: ${firstLine(untracked.stderr)}`);
   for (const path of splitNul(untracked.stdout)) if (!out.has(path)) out.set(path, 'added');
@@ -409,12 +485,41 @@ export async function configDifferences(
   at: ResolvedRef,
   fromRef: RefConfigCopy,
 ): Promise<ConfigDifference[]> {
+  return (await configChanges(projectPath, at, fromRef, { refApplied: true, against: 'worktree' })).map(({ runners: _runners, ...d }) => d);
+}
+
+/**
+ * Who reads a configuration file, by the name its run takes in `tools_run` (`trivy` is every `trivy:<kind>` run too) —
+ * or a reader with no such run, which every gate has: git (`.gitattributes`), dev-guardian itself (`.guardianignore`,
+ * the gate's `accept_timeouts`).
+ */
+export const ALWAYS_RUNS: ReadonlySet<string> = new Set(['git', 'guardian', 'gate']);
+
+/** A {@link ConfigDifference} with the names of its readers' runs ({@link ALWAYS_RUNS}). */
+export interface ConfigChange extends ConfigDifference {
+  runners: string[];
+}
+
+/**
+ * {@link configDifferences}' reading, with what the 3.21.0 diff gates add (HD-4, `testintegrity/configChanged.ts`):
+ * each file's readers by their runs' names, and two choices. `refApplied`: false in a gate that takes nothing from a
+ * ref (dev-spec-driven's `--diff-base`, `review_pr`, a diff-scoped `scan_sast`): every file is then the tree's
+ * (`applied: 'tree'`) — the `--rules-ref` labels say what the gate does under a ref, and only there. `against`: what
+ * is compared with `at` — the working tree (untracked files and the ignored files gitleaks reads by path included),
+ * the index (a staged scope), or a commit (`review_pr`'s head when it is not checked out).
+ */
+export async function configChanges(
+  projectPath: string,
+  at: ResolvedRef,
+  fromRef: Pick<RefConfigCopy, 'copied' | 'absent'>,
+  opts: { refApplied: boolean; against: 'worktree' | 'index' | { commit: string } },
+): Promise<ConfigChange[]> {
   // path spec -> (applied, readers), for the classification afterwards.
-  const specs: Array<{ file: string; nested: boolean; applied: 'tree' | 'ref'; reader: string }> = [];
+  const specs: Array<{ file: string; nested: boolean; applied: 'tree' | 'ref'; reader: string; runners: string[] }> = [];
   for (const [runner, where] of Object.entries(GATE_CONFIG) as Array<[RepoConfigRunner, 'ref' | 'tree' | 'not_in_gate']>) {
     if (where === 'not_in_gate') continue;
     for (const spec of REPO_CONFIG[runner]) {
-      specs.push({ file: spec.file, nested: spec.nested === true, applied: where, reader: runner });
+      specs.push({ file: spec.file, nested: spec.nested === true, applied: where, reader: runner, runners: [runner] });
     }
   }
   // The tree's own manifest is not read, but a rule file it adds is a change
@@ -427,31 +532,59 @@ export async function configDifferences(
   ];
   for (const file of semgrepRules) {
     if (specs.some((s) => !s.nested && s.file === file)) continue;
-    specs.push({ file, nested: false, applied: 'ref', reader: file === MANIFEST_RELATIVE_PATH ? 'semgrep (rule files it records)' : 'semgrep' });
+    specs.push({ file, nested: false, applied: 'ref', reader: file === MANIFEST_RELATIVE_PATH ? 'semgrep (rule files it records)' : 'semgrep', runners: ['semgrep'] });
   }
-  specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: 'ref', reader: 'semgrep (timeouts), the gate (accept_timeouts)' });
+  specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: 'ref', reader: 'semgrep (timeouts), the gate (accept_timeouts)', runners: ['semgrep', 'gate'] });
   // No scanner's, but it decides how git shows a file's changes: `binary` or
   // `-diff` made them "Binary files differ" to the history pass — which reads
   // none of the tree's since (`runners/git.ts#withoutTreeAttributes`) — and
   // still collapses the file's diff in a reviewer's view of the pull request.
-  specs.push({ file: '.gitattributes', nested: true, applied: 'tree', reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)" });
-  const changed = await changedAgainst(projectPath, at, [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))]);
+  specs.push({ file: '.gitattributes', nested: true, applied: 'tree', reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)", runners: ['git'] });
+  // A file a `.semgrepignore` includes is Semgrep's configuration too, read from the tree like the `.semgrepignore`.
+  for (const file of await semgrepIncludes(projectPath, at)) {
+    specs.push({ file, nested: false, applied: 'tree', reader: 'semgrep (a .semgrepignore includes it)', runners: ['semgrep'] });
+  }
+  const pathspecs = [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))];
+  const against = opts.against;
+  const changed = typeof against === 'object' ? await changedBetween(projectPath, at, against.commit, pathspecs) : await changedAgainst(projectPath, at, pathspecs, against === 'index');
   // A file the tree's scanners read by its path whether git ignores it or not
   // — gitleaks reads `<source>/.gitleaksignore` — is named when it is there
   // and gitignored too: neither `git diff` nor the untracked listing shows it.
-  const byPath = specs.filter((spec) => spec.applied === 'tree' && !spec.nested).map((spec) => spec.file);
-  for (const [path, change] of await ignoredButPresent(projectPath, at, byPath)) changed.set(path, change);
-  const out: ConfigDifference[] = [];
+  if (against === 'worktree') {
+    const byPath = specs.filter((spec) => spec.applied === 'tree' && !spec.nested).map((spec) => spec.file);
+    for (const [path, change] of await ignoredButPresent(projectPath, at, byPath)) changed.set(path, change);
+  }
+  const out: ConfigChange[] = [];
   for (const [path, change] of changed) {
-    const base = path.split('/').pop() ?? path;
-    const matching = specs.filter((s) => (s.nested ? base === s.file : path === s.file));
+    const matching = specs.filter((s) => isConfigPath(path, s.file, s.nested));
     if (matching.length === 0) continue;
     // A file read from the ref by one scanner and from the tree by another
     // (none today) would still have been applied: the tree wins the label.
-    const applied = matching.some((s) => s.applied === 'tree') ? 'tree' : 'ref';
-    out.push({ path, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort() });
+    const applied = !opts.refApplied || matching.some((s) => s.applied === 'tree') ? 'tree' : 'ref';
+    out.push({ path, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort(), runners: [...new Set(matching.flatMap((s) => s.runners))].sort() });
   }
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Project-relative paths (among `pathspecs`) a commit holds differently from the ref: `git diff <ref> <commit>`. */
+async function changedBetween(projectPath: string, at: ResolvedRef, commit: string, pathspecs: readonly string[]): Promise<Map<string, ConfigDifference['change']>> {
+  const out = new Map<string, ConfigDifference['change']>();
+  if (pathspecs.length === 0) return out;
+  const diff = await git(projectPath, ['diff', '--name-status', '-z', '--no-renames', '--relative', '--ignore-submodules=dirty', at.commit, commit, '--', ...pathspecs]);
+  if (diff.exitCode !== 0) throw new CiRefError(`git diff ${at.ref} ${commit.slice(0, 12)} failed: ${firstLine(diff.stderr)}`);
+  readNameStatus(diff.stdout, out);
+  return out;
+}
+
+/** A `--name-status -z --no-renames` listing into `out`: added, deleted, or modified. */
+function readNameStatus(stdout: string, out: Map<string, ConfigDifference['change']>): void {
+  const fields = splitNul(stdout);
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const status = fields[i];
+    const path = fields[i + 1];
+    if (status === undefined || path === undefined) continue;
+    out.set(path, status.startsWith('A') ? 'added' : status.startsWith('D') ? 'deleted' : 'modified');
+  }
 }
 
 /**
@@ -466,7 +599,7 @@ async function ignoredButPresent(
 ): Promise<Map<string, ConfigDifference['change']>> {
   const out = new Map<string, ConfigDifference['change']>();
   if (files.length === 0) return out;
-  const r = await git(projectPath, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...files.map(literal)]);
+  const r = await git(projectPath, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', ...files.flatMap((f) => pathspecsOf(f, false))]);
   if (r.exitCode !== 0) throw new CiRefError(`git ls-files --ignored failed: ${firstLine(r.stderr)}`);
   for (const path of splitNul(r.stdout)) {
     // The pull request's own file: bounded, regular files only, never through

@@ -198,7 +198,7 @@ function refusalText(reason: string): string {
  * `path` in the project's own spelling, when only its spelling put it
  * outside (review 10, a 3.3.0 regression): the CLI resolves `--file` from its
  * working directory, which may be spelt with an 8.3 short name
- * (`C:\Users\ADMINI~1\…`) while the project path is canonical, so a log
+ * (`C:\Users\FIXTUR~1\…`) while the project path is canonical, so a log
  * inside the project read as outside it. The DIRECTORY is canonicalised, never
  * the file — a linked log is still judged by the read — and a network path is
  * never asked of the filesystem. A path still outside is returned unchanged.

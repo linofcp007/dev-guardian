@@ -138,6 +138,8 @@ import { semgrepParserFor } from '../runners/scannerParsers/semgrep.js';
 import { runProcess, type ProcessRunResult } from '../runners/processRunner.js';
 import { nameRepoConfig } from '../runners/repoConfig.js';
 import { longDirsNote, metricsEnvProblem, runSemgrep as spawnSemgrep, semgrepErrorLine, semgrepScanFlags } from '../runners/semgrepRun.js';
+import { restoreSemgrep, type SemgrepRunTrace } from '../runners/semgrepRestore.js';
+import { scannerConfigChanges } from '../ci/configChanged.js';
 import {
   localRuleIdNormalizer,
   mayHoldTaintRules,
@@ -180,8 +182,10 @@ import {
 import { legacyRegistrationNote, legacyRegistrationsNotApplied } from '../platform/customRules.js';
 import { CLIENT_TRUST_TOOL, clientTrustParser, envFilesState, runClientTrustChecks } from '../clienttrust/clientTrustPass.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
-import { runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
-import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
+import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
+import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
+import { SUPPRESSIONS_TOOL, type DirectiveHandOff } from '../testintegrity/suppressions.js';
 import { inspectProjectSemgrepConfigs } from '../platform/projectSemgrepConfig.js';
 import { listProjectDir, presentInProject, readProjectTextOrUndefined, realpathInProject } from '../platform/projectFs.js';
 import { readSmallTextFile } from '../hooks/configFile.js';
@@ -281,8 +285,20 @@ registerToolModule(
       let passes: ScannerPass[];
       if (ctx.scope !== null) {
         const files = ctx.scope.files;
+        // The restore pass's inputs (3.21.0): Semgrep's run as made, and what the suppressions pass hands on.
+        let trace: SemgrepRunTrace | null = null;
+        let handOff: DirectiveHandOff | null = null;
         passes = [
-          { name: 'semgrep', run: (c) => runSemgrepOnScope({ ctx, reportDir, autoFix, localOnly, files, ...c }) },
+          {
+            name: 'semgrep',
+            run: (c) =>
+              runSemgrepOnScope({
+                ctx, reportDir, autoFix, localOnly, files, ...c,
+                trace: (t) => {
+                  trace = t;
+                },
+              }),
+          },
           { name: 'bandit', after: afterSemgrep, run: (c) => runBanditOnScope({ ctx, reportDir, files: files.filter(isPython), ...c }) },
           { name: 'gosec', after: afterSemgrep, run: (c) => runGosec({ ctx, reportDir, files: files.filter(isGoSource), ...c }) },
           { name: 'cppcheck', after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), scoped: true, ...c }) },
@@ -305,7 +321,20 @@ registerToolModule(
           { name: 'dotnet-analyzers', run: async (c) => dotnetNotApplicableToScope({ ctx, files, ...c }) },
           { name: CLIENT_TRUST_TOOL, run: (c) => runClientTrust({ ctx, files, ...c }) },
           { name: TEST_INTEGRITY_TOOL, run: (c) => runTestIntegrity({ ctx, ...c }) },
-          { name: SUPPRESSIONS_TOOL, run: (c) => runSuppressions({ ctx, ...c }) },
+          {
+            name: SUPPRESSIONS_TOOL,
+            run: (c) =>
+              runSuppressions({
+                ctx, ...c,
+                handOff: (h) => {
+                  handOff = h;
+                },
+              }),
+          },
+          // What a directive the change adds hides (3.21.0): after both, never side by side with them.
+          { name: RESTORE_PASS, after: ['semgrep', SUPPRESSIONS_TOOL], run: (c) => runRestore({ ctx, reportDir, trace, handOff, ...c }) },
+          { name: DEFERRALS_TOOL, run: (c) => runDeferrals({ ctx, ...c }) },
+          { name: PERSONAL_DATA_TOOL, run: (c) => runPersonalData({ ctx, ...c }) },
         ];
       } else {
         passes = [
@@ -340,6 +369,15 @@ registerToolModule(
         ];
       }
       const { tools_run, missing_tools, parser_inputs } = await runScannerPasses(passes, maxParallelScanners());
+      // A scope over a change (3.21.0, HD-4), once every pass is done: the scanner configuration it edits that a reader
+      // which ran here read.
+      const changes = ctx.scope?.changes ?? null;
+      if (changes !== null) {
+        const cfg = await scannerConfigChanges(ctx.projectPath, { base: changes.base, against: changes.target === 'index' ? 'index' : 'worktree', refApplied: false }, tools_run);
+        const named = cfg.findings;
+        if (named.length > 0) parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: named, cves: [] }) }, input: null });
+        if (cfg.note !== null) tools_run.push({ name: SUPPRESSIONS_TOOL, status: 'ok', reason: cfg.note });
+      }
 
       // `failed` only when something failed and nothing ran: a scope with
       // no file in it skips every scanner, which is not a failure.
@@ -371,6 +409,9 @@ interface Collect {
  * (`platform/customRules.ts`), and every CLI run works in a throwaway one
  * (`ci/runScans.ts`): registering never gives the CLI rules.
  */
+/** The scope's pass that runs Semgrep again over the files holding a directive the change adds (3.21.0). */
+const RESTORE_PASS = 'semgrep-restore';
+
 const NO_LOCAL_RULES =
   'local_only=true but this project has no local Semgrep rules — no .semgrep.yml, nothing registered with ' +
   "register_custom_rules in this database (the CLI's runs never read a registration: each uses a fresh database)";
@@ -404,7 +445,8 @@ async function runSemgrep(args: Collect & {
   const notes = [...plan.notes, ...(flags.warning !== null ? [flags.warning] : [])];
   const semgrepBin = await scannerAvailable('semgrep');
   if (semgrepBin) {
-    const argv = [...plan.args, ...flags.args, ...semgrepExcludeArgs(ctx.exclusions), '--json', '--quiet', '--output', outFile];
+    const configArgs = [...plan.args, ...flags.args, ...semgrepExcludeArgs(ctx.exclusions)];
+    const argv = [...configArgs, '--json', '--quiet', '--output', outFile];
     if (autoFix) argv.push('--autofix');
     argv.push(ctx.projectPath);
     // UTF-8 mode comes with the helper: a non-ASCII file name otherwise makes
@@ -416,6 +458,12 @@ async function runSemgrep(args: Collect & {
       signal: ctx.signal,
       onLog: ctx.onLog,
     });
+    // The CI gate under --diff-base (3.21.0): the run as made, for its second run over the files holding a directive
+    // the change adds (runners/semgrepRestore.ts) — the same arguments, never a fresh plan.
+    const report = readJsonSafe(outFile);
+    if (ctx.plugin.semgrepRuns !== undefined && !autoFix && report !== null) {
+      ctx.plugin.semgrepRuns.push({ configArgs, cwd: ctx.projectPath, rules: semgrepRulesOf(plan, ctx), reports: [report] });
+    }
     // Windows: directories its walk could not list, left out on a second run (runners/semgrepLongDirs.ts).
     const longDirs = longDirsNote(result);
     recordSemgrepRun({
@@ -522,6 +570,33 @@ async function runSemgrep(args: Collect & {
     tools_run, missing_tools, parser_inputs,
   });
   if (unseen.length > 0) markMissing(missing_tools, 'semgrep');
+}
+
+/** How a run of `plan` names and judges its rules (`semgrepOnFiles`' `rules`): the whole-project run's and a scope's alike. */
+function semgrepRulesOf(plan: ReturnType<typeof planSemgrepConfigs>, ctx: InvokeContext): SemgrepRunTrace['rules'] {
+  return {
+    configs: plan.rulePacks,
+    ctx: { projectPath: ctx.rulesProjectPath, cwd: ctx.projectPath },
+    loadedFrom: plan.ruleConfigs,
+    packCheckIds: pluginPackCheckIds(plan.pluginPacks, { cwd: ctx.projectPath }),
+    nonPackTaintRules: mayHoldTaintRules(plan.ruleConfigs),
+  };
+}
+
+/**
+ * A scope's restore pass (3.21.0, `runners/semgrepRestore.ts`): once Semgrep and the suppressions pass are done,
+ * Semgrep again over the scope's files holding a directive the change adds, `--disable-nosem`, its run's own
+ * arguments; what it restores joins the scan's findings, and a run that failed is a gap. Nothing without both.
+ */
+async function runRestore(args: Collect & { ctx: InvokeContext; reportDir: string; trace: SemgrepRunTrace | null; handOff: DirectiveHandOff | null }): Promise<void> {
+  const { ctx, trace, handOff, tools_run, missing_tools, parser_inputs } = args;
+  if (trace === null || handOff === null) return;
+  const r = await restoreSemgrep(trace, handOff, { reportDir: args.reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...(ctx.onLog ? { onLog: ctx.onLog } : {}) });
+  if (r.toolRun === null) return;
+  tools_run.push(r.toolRun);
+  if (r.gap) markMissing(missing_tools, r.toolRun.name);
+  const found = [...r.restored, ...r.reasoned];
+  parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: found, cves: [] }) }, input: null });
 }
 
 /**
@@ -934,6 +1009,8 @@ async function runSemgrepOnScope(args: Collect & {
   autoFix: boolean;
   localOnly: boolean;
   files: readonly string[];
+  /** Given the run as made, when it ran (3.21.0): what the scope's restore pass repeats. */
+  trace?: (t: SemgrepRunTrace) => void;
 }): Promise<void> {
   const { ctx, reportDir, autoFix, localOnly, files, tools_run, missing_tools, parser_inputs } = args;
   if (files.length === 0) {
@@ -963,22 +1040,20 @@ async function runSemgrepOnScope(args: Collect & {
     return;
   }
   const flags = semgrepScanFlags(ctx.configRoot);
+  const configArgs = [...plan.args, ...flags.args];
+  const rules = semgrepRulesOf(plan, ctx);
   const run = await semgrepOnFiles({
-    configArgs: [...plan.args, ...flags.args, ...(autoFix ? ['--autofix'] : [])],
+    configArgs: [...configArgs, ...(autoFix ? ['--autofix'] : [])],
     files,
     cwd: ctx.projectPath,
     reportDir,
     env: ctx.scriptEnv,
     signal: ctx.signal,
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
-    rules: {
-      configs: plan.rulePacks,
-      ctx: { projectPath: ctx.rulesProjectPath, cwd: ctx.projectPath },
-      loadedFrom: plan.ruleConfigs,
-      packCheckIds: pluginPackCheckIds(plan.pluginPacks, { cwd: ctx.projectPath }),
-      nonPackTaintRules: mayHoldTaintRules(plan.ruleConfigs),
-    },
+    rules,
   });
+  // For the second run over the files holding a directive the change adds (3.21.0): the run as made.
+  if (!autoFix) args.trace?.({ configArgs, cwd: ctx.projectPath, rules, reports: run.reports });
   const parser = semgrepParserFor(plan.rulePacks, { projectPath: ctx.rulesProjectPath, cwd: ctx.projectPath });
   for (const raw of run.reports) parser_inputs.push({ parser, input: raw });
   const entry: ToolRun = { ...run.toolRun };
@@ -1196,21 +1271,41 @@ async function runTestIntegrity(args: Collect & { ctx: InvokeContext }): Promise
  * tree never fills them — one the change deletes whole too (a git listing
  * holds only project paths). The factory's result filter keeps its rule.
  */
-async function runSuppressions(args: Collect & { ctx: InvokeContext }): Promise<void> {
+async function runSuppressions(args: Collect & { ctx: InvokeContext; handOff?: (h: DirectiveHandOff) => void }): Promise<void> {
+  const handOff = await runTokenPass(args, SUPPRESSIONS_TOOL, runSuppressionCheck);
+  if (handOff !== undefined) args.handOff?.(handOff);
+}
+
+/** The deferral markers the same change set adds (`testintegrity/deferrals.ts`, 3.21.0): as {@link runSuppressions}. */
+async function runDeferrals(args: Collect & { ctx: InvokeContext }): Promise<void> {
+  await runTokenPass(args, DEFERRALS_TOOL, runDeferralCheck);
+}
+
+/** This machine's personal data the same change set adds (`testintegrity/personalData.ts`, 3.21.0): as {@link runSuppressions}. */
+async function runPersonalData(args: Collect & { ctx: InvokeContext }): Promise<void> {
+  await runTokenPass(args, PERSONAL_DATA_TOOL, runPersonalDataCheck);
+}
+
+/**
+ * One of the change set's token passes (`testintegrity/gitChanges.ts#readTokenChanges`' callers) over a scope's change:
+ * the scope's paths that `.guardianignore` does not ignore, its `tools_run` entry, its findings under `name`.
+ */
+async function runTokenPass(args: Collect & { ctx: InvokeContext }, name: string, check: typeof runSuppressionCheck): Promise<DirectiveHandOff | undefined> {
   const { ctx, tools_run, parser_inputs } = args;
   const changes = ctx.scope?.changes ?? null;
-  if (changes === null) return;
+  if (changes === null) return undefined;
   const scope = ctx.scope;
   const exclusions = ctx.exclusions;
-  const result = await runSuppressionCheck(ctx.projectPath, {
+  const result = await check(ctx.projectPath, {
     base: changes.base,
     target: changes.target === 'index' ? { kind: 'index' } : { kind: 'worktree', untracked: changes.untracked },
     ...(scope !== null ? { member: (p: string) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {}),
   });
-  if (result === null) return;
+  if (result === null) return undefined;
   tools_run.push(result.toolRun);
   const findings = result.findings;
-  parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings, cves: [] }) }, input: null });
+  parser_inputs.push({ parser: { name, parse: () => ({ findings, cves: [] }) }, input: null });
+  return result.handOff;
 }
 
 function dotnetNotApplicableToScope(args: Collect & { ctx: InvokeContext; files: readonly string[] }): void {

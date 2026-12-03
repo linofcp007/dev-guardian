@@ -43,6 +43,7 @@ import {
   type RulesSource,
 } from './types.js';
 import type { GateVerdict, RepoSuppressionEntry } from './gate.js';
+import { DEFERRAL_RULE } from '../testintegrity/deferrals.js';
 
 /**
  * How the CLI is run, in the commands a report tells its reader to run. A
@@ -122,6 +123,21 @@ export function renderHuman(v: GateVerdict, opts: HumanOptions = {}): string {
   lines.push(
     `new findings: ${v.newFindings.length} (${v.blocking.length} at or above the fail-on threshold)`,
   );
+
+  // 3.21.0: the new findings only the merge base's reading made new, with the remedy for each kind — the baseline the
+  // change edits cannot accept the change's own code, and recording one on the base can accept only code the base holds.
+  // A base named by its commit (dev-spec-driven's start commit of a feature with no branch of its own) has no branch to
+  // record on: an entry recorded after it accepts nothing in a change judged from it.
+  const merge = v.baselineSource.from === 'tree' ? v.baselineSource.merge_base : undefined;
+  if (merge !== undefined && merge.not_applied > 0) {
+    const head = `not applied: ${merge.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the merge base with ${merge.ref} — `;
+    lines.push(
+      COMMIT_SPELLING.test(merge.ref)
+        ? `${head}fix them, or suppress them inline with a reason: ${merge.ref} is a commit, and a baseline entry recorded after it accepts nothing in a change judged from it`
+        : `${head}one in code this change adds or edits: fix it, or suppress it inline with a reason; one in code ${merge.ref} already holds: ` +
+            `record the baseline on ${merge.ref} and merge ${merge.ref} in`,
+    );
+  }
 
   // 3.18.0 (`ci/taintIncomplete.ts`): not new, and never hidden — the first few named.
   if (v.taintIncompleteAtBaseline.length > 0) {
@@ -215,13 +231,23 @@ function acceptedSummary(v: GateVerdict): string[] {
   return parts.length > 0 ? [`${parts.join(', ')} — listed under "accepted (not gating)"`] : [];
 }
 
+/** A `--diff-base` spelled as a commit id (7 to 64 hex digits), not a branch: there is nothing to record a baseline on. */
+const COMMIT_SPELLING = /^[0-9a-f]{7,64}$/i;
+
 function shortCommit(commit: string): string {
   return commit.slice(0, 12);
 }
 
-/** The one line naming where the baseline came from. */
+/** The one line naming where the baseline came from — under --diff-base, the merge base's reading too (3.21.0). */
 function describeBaselineSource(b: BaselineSource): string {
-  if (b.from === 'tree') return `baseline: ${b.path} in the scanned tree (no --baseline-ref)`;
+  if (b.from === 'tree') {
+    const tree = `baseline: ${b.path} in the scanned tree (no --baseline-ref)`;
+    const m = b.merge_base;
+    if (m === undefined) return tree;
+    if (m.error !== undefined || m.commit === null) return `${tree} — not read at the merge base with ${m.ref}, so the tree's alone (see the notes)`;
+    const at = `the merge base with ${m.ref} (${shortCommit(m.commit)})`;
+    return m.present ? `${tree} and at ${at}: a finding either one does not accept is new` : `${tree}, and none at ${at}, so every finding is new`;
+  }
   const at = `${b.ref} (${shortCommit(b.commit)})`;
   const differs = b.tree_differs ? " — the scanned tree's copy differs and was not read" : '';
   return b.present
@@ -287,13 +313,16 @@ export interface JsonVerdict {
   coverage_gap_details: CoverageGapDetail[];
   /** Reported, never gating (taint fixpoint timeouts); not in `coverage_gaps`. */
   coverage_notes: string[];
-  /** Every new finding — with `compact`, only the blocking ones. */
+  /**
+   * Every new finding — with `compact`, only the blocking ones and every `deferral-added` one (3.21.0: dev-spec-driven's
+   * finish blocks on those, whatever `--fail-on` is, and reads them here).
+   */
   new_findings: Finding[];
   /** How many new findings there are, whatever `new_findings` holds. */
   new_findings_count: number;
   /** New findings per severity, every severity named. */
   new_findings_by_severity: Record<Severity, number>;
-  /** `new_findings` holds only the blocking findings (`--compact`). */
+  /** `new_findings` holds only the blocking findings and the `deferral-added` ones (`--compact`). */
   compact: boolean;
   blocking_findings: Finding[];
   /**
@@ -330,12 +359,22 @@ export interface JsonOptions {
   /** The version that judged; `0.0.0` when the caller cannot tell. */
   toolVersion?: string;
   /**
-   * `--compact`: the same keys, `new_findings` cut to the blocking ones.
+   * `--compact`: the same keys, `new_findings` cut to the blocking ones — and every `deferral-added` one (3.21.0),
+   * the input of dev-spec-driven's deferral-markers blocker, which a compact report hid.
    * 623 KB of JSON for 487 new findings did not fit an MCP call, nor a
    * terminal tool's output (review 8, C4); the blocking ones and the counts
    * are what a finish gate needs.
    */
   compact?: boolean;
+}
+
+/**
+ * `--compact`'s `new_findings`, in the verdict's order: the blocking findings, and every finding of the deferral-marker
+ * rule ({@link DEFERRAL_RULE}, by its rule id alone — the key dev-spec-driven reads them by) whatever its severity.
+ */
+function compactFindings(v: GateVerdict): Finding[] {
+  const blocking = new Set(v.blocking);
+  return v.newFindings.filter((f) => blocking.has(f) || f.rule_id === DEFERRAL_RULE);
 }
 
 /**
@@ -356,7 +395,7 @@ export function renderJson(v: GateVerdict, opts: JsonOptions = {}): string {
     coverage_gaps: v.coverageGaps,
     coverage_gap_details: v.coverageGapDetails,
     coverage_notes: v.coverageNotes,
-    new_findings: compact ? v.blocking : v.newFindings,
+    new_findings: compact ? compactFindings(v) : v.newFindings,
     new_findings_count: v.newFindings.length,
     new_findings_by_severity: bySeverity,
     compact,

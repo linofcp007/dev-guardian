@@ -43,7 +43,7 @@
  * such a file that a history pass of the same scan also reports — same rule,
  * file and secret — is the history's, reported once; one the project
  * accepted in the history (a `.gitleaksignore` history fingerprint; where the
- * history pass read every commit, a line whose hunk held the same secret,
+ * history pass read every commit, a line whose hunk held the same match,
  * which that pass judged: a `.gitleaks.toml` commit allowlist) stays accepted
  * ({@link leftToHistory}); any other one says the file is tracked and asks to
  * rotate the key ({@link locate}). The working-tree
@@ -669,7 +669,8 @@ async function commitsPass(
   view: HistoryView,
 ): Promise<void> {
   const outFile = join(opts.reportDir, HISTORY_REPORT);
-  const { run, report } = await gitleaksLog(opts, outFile, own, view.env, view.source);
+  // The project scope walks GITLEAKS_WALK (type changes kept), never gitleaks' own default; a range keeps its own.
+  const { run, report } = await gitleaksLog(opts, outFile, own ?? GITLEAKS_WALK, view.env, view.source);
   if (run.outcome === 'cancelled') result.cancelled = true;
   const raw = report.text;
   const commits = commitsScanned(run.stderr);
@@ -745,8 +746,8 @@ const MERGES_REPORT = 'secrets-history-merges.json';
 
 /**
  * One `gitleaks detect` over git history into `outFile` (or the private
- * directory's file of that name), with `logOptions` as `--log-opts` — none,
- * gitleaks' own walk — and `env` for its git, started where the view says
+ * directory's file of that name), with `logOptions` as `--log-opts` — always
+ * given ({@link GITLEAKS_WALK} or a range's own) — and `env` for its git, started where the view says
  * (`source`): the project, or — on a git that cannot set the tree's
  * `.gitattributes` aside — an empty directory, with the repository named by
  * the environment. Started away from the project, gitleaks no longer finds
@@ -758,7 +759,7 @@ const MERGES_REPORT = 'secrets-history-merges.json';
 async function gitleaksLog(
   opts: ScanRun,
   outFile: string,
-  logOptions: readonly string[] | null,
+  logOptions: readonly string[],
   env: NodeJS.ProcessEnv,
   source: HistoryView['source'],
 ): Promise<{ run: ProcessRunResult; report: TakenReport }> {
@@ -778,7 +779,7 @@ async function gitleaksLog(
     args.push(`--gitleaks-ignore-path=${opts.projectPath}`);
     if (presentInProject(opts.projectPath, '.gitleaks.toml')) args.push(`--config=${join(opts.projectPath, '.gitleaks.toml')}`);
   }
-  if (logOptions !== null) args.push(`--log-opts=${logOptions.join(' ')}`);
+  args.push(`--log-opts=${logOptions.join(' ')}`);
   const run = await runProcess({ command: 'gitleaks', args, cwd: source.dir, env, signal: opts.signal, onLog: opts.onLog });
   return { run, report: takeReport(opts, target.path, outFile) };
 }
@@ -801,7 +802,7 @@ async function mergesPass(
   projectPrefix: string,
 ): Promise<string> {
   const outFile = join(opts.reportDir, MERGES_REPORT);
-  const { run, report } = await gitleaksLog(opts, outFile, [...(own ?? GITLEAKS_LOG_OPTS), '--merges', REMERGE_DIFF], merges.env, source);
+  const { run, report } = await gitleaksLog(opts, outFile, [...(own ?? GITLEAKS_WALK), '--merges', REMERGE_DIFF], merges.env, source);
   if (run.outcome === 'cancelled') result.cancelled = true;
   const raw = report.text === null ? null : await withRemergePaths(opts.projectPath, report.text, outFile);
   const problems = runProblems(run, raw);
@@ -842,11 +843,18 @@ async function truncatedAt(cwd: string, logOpts: string | undefined): Promise<st
 }
 
 /**
- * gitleaks 8.30.1's own `git log` options when it is given none
- * (`sources/git.go`): `--log-opts` replaces them, so a pass that passes any
- * passes these too.
+ * The history pass's walk (3.21.0): gitleaks 8.30.1's own `git log` options
+ * when it is given none (`sources/git.go`: `--full-history --all
+ * --diff-filter=tuxdb`) with type changes kept. A key a commit adds by turning
+ * a link (or a submodule) into a file is in no hunk of gitleaks' own walk: the
+ * commit's only change is the type-change pair, which `tuxdb` leaves out, so
+ * it was read by no pass. The letters it still leaves out add no line: D
+ * removes lines only (gitleaks reads added lines), U and X never occur in a
+ * log, B only with `-B`. `--log-opts` replaces gitleaks' own options, so the
+ * project scope passes this and every installed gitleaks walks it, not its own
+ * default: re-read `sources/git.go` on a gitleaks pin bump.
  */
-const GITLEAKS_LOG_OPTS = ['--full-history', '--all', '--diff-filter=tuxdb'];
+export const GITLEAKS_WALK: readonly string[] = ['--full-history', '--all', '--diff-filter=uxdb'];
 
 /** At most this many `b/` paths are checked per report; the rest keep gitleaks' name. */
 const MAX_REMERGE_PATHS = 200;
@@ -1127,6 +1135,69 @@ async function filesPass(
       const entry = result.tools_run.find((t) => t.name === name);
       const note = `temporary copy ${tmp} could not be removed (${errorCode(e)})`;
       if (entry) entry.reason = entry.reason ? `${entry.reason}; ${note}` : note;
+    }
+  }
+}
+
+/** gitleaks' own off switch for its allow directive. */
+const ALLOW_OFF = '--ignore-gitleaks-allow';
+
+/**
+ * gitleaks over a copy of `files` with {@link ALLOW_OFF} (3.21.0, HD-3 —
+ * `testintegrity/hiddenByDirective.ts`): the files holding an allow directive the change adds, read from the working
+ * tree with the working-tree pass's own configuration — the project's `.gitleaks.toml` and `.gitleaksignore`, the size
+ * bounds and the excluded directories — so a path the project allowlists stays allowlisted. Its findings are located
+ * in the working tree. A run that does not finish, writes no report, or leaves a file unread is a gap (`gap`): a
+ * change must not decide whether the restoration happens. No count bound.
+ */
+export async function gitleaksWithoutAllow(
+  opts: Pick<GitleaksScanOptions, 'projectPath' | 'reportDir' | 'env' | 'signal' | 'onLog' | 'limits'> & {
+    /** Where the files are read (review_pr's head checkout); the configuration stays the project's. Default: the project. */
+    readFrom?: string;
+  },
+  files: readonly string[],
+): Promise<{ toolRun: ToolRun; findings: Finding[]; gap: boolean; cancelled: boolean }> {
+  const run: ScanRun = { ...opts, projectPath: opts.readFrom ?? opts.projectPath, scope: { kind: 'project' }, raw: null };
+  const result: GitleaksScanResult = { tools_run: [], missing_tools: [], parser_inputs: [], cancelled: false };
+  const name = GITLEAKS_WORKING_TREE;
+  const candidates = files.filter((f) => !isExcluded(f));
+  const done = (): { toolRun: ToolRun; findings: Finding[]; gap: boolean; cancelled: boolean } => {
+    const entry = result.tools_run[0] ?? { name, status: 'skipped' as const, reason: 'no file to read' };
+    const findings = result.parser_inputs.flatMap((t) => t.parser.parse(t.input, { project_path: opts.projectPath }).findings);
+    const toolRun: ToolRun = { ...entry, reason: `again with ${ALLOW_OFF}, over the file(s) holding a directive this change adds: ${entry.reason ?? entry.status}` };
+    return { toolRun, findings, gap: entry.status !== 'ok' || result.missing_tools.length > 0 || result.cancelled, cancelled: result.cancelled };
+  };
+  if (!(await scannerAvailable('gitleaks'))) {
+    result.tools_run.push({ name, status: 'skipped', reason: 'not_installed' });
+    return done();
+  }
+  let tmp: string;
+  try {
+    tmp = mkdtempSync(join(tmpdir(), 'guardian-gitleaks-'));
+  } catch (e) {
+    result.tools_run.push({ name, status: 'failed', reason: `no temporary directory: ${message(e)}` });
+    return done();
+  }
+  try {
+    const limits = { maxFile: opts.limits?.maxFileBytes ?? MAX_FILE_BYTES, maxTotal: opts.limits?.maxTotalBytes ?? MAX_TOTAL_BYTES };
+    const { copied, gaps, notes } = copyForScan(run, candidates, tmp, limits, new Set(), new Set());
+    if (copied === 0) {
+      result.tools_run.push({ name, status: gaps.length > 0 ? 'failed' : 'skipped', reason: ['no file to scan', ...gaps, ...notes].join('; ') });
+      return done();
+    }
+    const outFile = join(opts.reportDir, 'secrets-restore.json');
+    rmSync(outFile, { force: true });
+    const args = ['detect', '--no-git', '--no-banner', '--report-format=json', `--report-path=${outFile}`, '--redact', '-s', '.', `--gitleaks-ignore-path=${opts.projectPath}`, ALLOW_OFF];
+    if (presentInProject(opts.projectPath, '.gitleaks.toml')) args.push(`--config=${join(opts.projectPath, '.gitleaks.toml')}`);
+    const p = await runProcess({ command: 'gitleaks', args, cwd: tmp, env: opts.env, signal: opts.signal, onLog: opts.onLog });
+    if (p.outcome === 'cancelled') result.cancelled = true;
+    recordFilesRun(result, name, p, takeReport(run, outFile, outFile), 'working_tree', `${copied} file(s) scanned`, gaps, notes);
+    return done();
+  } finally {
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // A directory left behind; never the results.
     }
   }
 }

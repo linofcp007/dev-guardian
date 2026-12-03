@@ -141,9 +141,9 @@ export function resolveProjectPath(input?: string): ResolvedProjectPath {
 /**
  * One spelling per directory, because every scan, finding and snapshot is
  * keyed by the `project_path` string. The live database held the same
- * project as both `C:\Users\ADMINI~1\…` (an 8.3 short name — what
+ * project as both `C:\Users\FIXTUR~1\…` (an 8.3 short name — what
  * `os.tmpdir()` returns on many Windows machines) and
- * `C:\Users\Administrator\…`, which split its history in two and made every
+ * `C:\Users\fixture-user\…`, which split its history in two and made every
  * project-scoped lookup through one spelling miss the other.
  *
  *   - `realpathSync.native`: long names, links resolved, true on-disk case.

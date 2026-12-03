@@ -272,6 +272,47 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
     expect(CONTRACT_GAP_KINDS).toContain(note?.['kind']);
   });
 
+  // 3.21.0 (HD-1): `scan --diff-base` with the tree's baseline reads it at the merge base too — keys only added to the
+  // tree's `baseline_source`: dev-spec-driven reads none of them (its finish blocks on the findings it already reads),
+  // and a report without them is the shipped one.
+  // 3.21.0 (HD-3): a finding a directive the change added had hidden carries `hidden_by_added_directive` — a key added
+  // to that finding only; it blocks through `blocking_findings` as any other (dev-spec-driven reads that).
+  it('a restored finding carries hidden_by_added_directive {file, line, kind} in new_findings and blocking_findings (3.21.0)', () => {
+    const restored = finding({ hidden_by_added_directive: { file: 'src/checkout.js', line: 4, kind: 'nosemgrep' } });
+    const out = JSON.parse(renderJson(evaluateGate({ findings: [restored], baseline: null, failOn: 'high', steps: [], droppedBaselineEntries: 0 }))) as Record<string, unknown>;
+    expect(out['exit_code']).toBe(CI_EXIT.GATE_FAILED);
+    for (const key of ['new_findings', 'blocking_findings']) {
+      expect((out[key] as Array<Record<string, unknown>>)[0]?.['hidden_by_added_directive']).toEqual({ file: 'src/checkout.js', line: 4, kind: 'nosemgrep' });
+    }
+  });
+
+  it('baseline_source.merge_base {ref, commit, present, not_applied} (+ error when not read), the tree source keys kept (3.21.0)', () => {
+    expect(json['baseline_source']).toEqual({ from: 'tree', path: '.guardian/baseline.json' });
+    const f = finding();
+    const read = (mergeBaseBaseline: Parameters<typeof evaluateGate>[0]['mergeBaseBaseline']) =>
+      JSON.parse(
+        renderJson(
+          evaluateGate({
+            findings: [f],
+            baseline: { version: 1, generated_at: 'x', entries: [{ fingerprint: 'fp-1', severity: 'high', title: f.title, added: 'x' }] },
+            failOn: 'high',
+            steps: [],
+            droppedBaselineEntries: 0,
+            ...(mergeBaseBaseline !== undefined ? { mergeBaseBaseline } : {}),
+          }),
+        ),
+      ) as Record<string, unknown>;
+    const commit = 'a'.repeat(40);
+    const applied = read({ ref: 'main', commit, baseline: { version: 1, generated_at: 'x', entries: [] }, dropped: 0 });
+    expect(applied['exit_code']).toBe(CI_EXIT.GATE_FAILED);
+    const source = applied['baseline_source'] as Record<string, unknown>;
+    expect(Object.keys(source).sort()).toEqual(['from', 'merge_base', 'path']);
+    expect(source['merge_base']).toEqual({ ref: 'main', commit, present: true, not_applied: 1 });
+    const unread = (read({ ref: 'main', commit: null, error: 'no merge base' })['baseline_source'] as Record<string, unknown>)['merge_base'];
+    expect(Object.keys(unread as object).sort()).toEqual(['commit', 'error', 'not_applied', 'present', 'ref']);
+    expect(unread).toMatchObject({ commit: null, present: false, not_applied: 0 });
+  });
+
   it('the GapKind set is exactly the contract’s', () => {
     expect([...GAP_KINDS].sort()).toEqual([...CONTRACT_GAP_KINDS].sort());
   });
@@ -288,6 +329,32 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
     expect(bySeverity['medium']).toBe(1);
     expect(compact['compact']).toBe(true);
     expect(json['compact']).toBe(false);
+  });
+
+  // 3.21.0 (INTEGRATION §3.9): dev-spec-driven 1.45's finish blocks on dev-guardian's deferral-marker findings by their
+  // rule id (`deferral-added`) whatever --fail-on is, and reads them in `new_findings`: a compact report keeps every one
+  // of them beside the blocking findings — and no other finding under the gate.
+  it('--compact keeps every deferral-added finding under the gate, in the report’s order, and no other one', () => {
+    const v = evaluateGate({
+      findings: [
+        finding({ fingerprint: 'fp-d1', tool: 'guardian-deferrals', rule_id: 'deferral-added', severity: 'medium', file_path: 'src/a.ts', line_start: 3 }),
+        finding(),
+        finding({ fingerprint: 'fp-m', severity: 'medium', rule_id: 'other-medium', file_path: 'src/b.ts' }),
+        finding({ fingerprint: 'fp-d2', tool: 'guardian-deferrals', rule_id: 'deferral-added', severity: 'medium', file_path: 'src/c.ts', line_start: 9 }),
+      ],
+      baseline: null,
+      failOn: 'high',
+      steps: [],
+      droppedBaselineEntries: 0,
+    });
+    const compact = JSON.parse(renderJson(v, { toolVersion: '3.21.0', compact: true })) as { new_findings: Finding[]; blocking_findings: Finding[]; new_findings_count: number };
+    expect(compact.blocking_findings.map((f) => f.rule_id)).toEqual(['web-js-sql-template']);
+    expect(compact.new_findings.map((f) => `${f.rule_id ?? ''} ${f.file_path ?? ''}`)).toEqual(['deferral-added src/a.ts', 'web-js-sql-template src/checkout.js', 'deferral-added src/c.ts']);
+    expect(compact.new_findings_count).toBe(4);
+    // At --fail-on medium the same findings block: listed once each.
+    const atMedium = evaluateGate({ findings: v.newFindings, baseline: null, failOn: 'medium', steps: [], droppedBaselineEntries: 0 });
+    const both = JSON.parse(renderJson(atMedium, { toolVersion: '3.21.0', compact: true })) as { new_findings: Finding[] };
+    expect(both.new_findings).toHaveLength(4);
   });
 });
 

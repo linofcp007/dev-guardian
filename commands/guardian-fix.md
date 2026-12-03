@@ -1,15 +1,16 @@
 ---
-description: "Fix a bug or finding, open scanner fixes as PRs (--pr), or verify a fix (--verify)."
-argument-hint: "[<hint or path> | <finding fingerprint> | --pr [--apply] | --verify [<fingerprint or description>]]"
+description: "Fix a bug or finding, scanner fixes on a local branch (--branch) or as PRs (--pr), or verify a fix."
+argument-hint: "[<hint or path> | <finding fingerprint> | --branch | --pr [--apply] | --verify [<fingerprint or description>]]"
 ---
 
-Fix what Guardian found, then prove the fix. Four modes — pick from the argument, ask when it is ambiguous:
+Fix what Guardian found, then prove the fix. Five modes — pick from the argument, ask when it is ambiguous:
 
 | Argument | Mode |
 | --- | --- |
 | *(none)*, a hint, a failing test or a path | find and fix bugs |
 | a finding fingerprint (64 hex characters) | fix that one finding |
-| `--pr`, `--pr --apply` | apply the fixes scanners already produced, as pull requests |
+| `--branch` | apply the fixes scanners already produced, each committed to a local branch — nothing pushed |
+| `--pr`, `--pr --apply` | the same fixes as pull requests, only when the user asks for one |
 | `--verify [<fingerprint or description>]` | prove an applied fix worked and regressed nothing |
 
 Every fix you write by hand ends with the `--verify` steps — a fix that was not re-measured is not done.
@@ -30,13 +31,17 @@ Load the `guardian-bugfix` skill (Skill tool, `dev-guardian:guardian-bugfix`) an
 2. Propose the patch with the reasoning and apply it after approval. Then `--verify` that fingerprint, on its own yes: its re-scan runs the scanner fresh (see `--verify`).
 3. A false positive is not fixed, it is suppressed — on the user's own yes for that suppression, never a batch's: it takes the finding out of every report and gate. `suppress_finding { finding_fingerprint: "<fingerprint>", reason: "<why>" }`, with `expires_at` for a temporary snooze.
 
-## `--pr` — scanner-produced fixes as pull requests
+## `--branch` — scanner-produced fixes on a local branch
 
-`create_fix_pr` applies only fixes a scanner itself produced: dependency upgrades from `deps_update_plan` and Semgrep autofixes. It applies them in an isolated git worktree, re-runs the same scanner and the test suite to prove each one, and opens one pull request per ecosystem or scanner.
+`create_fix_pr` applies only fixes a scanner itself produced: dependency upgrades from `deps_update_plan` and Semgrep autofixes. It applies them in an isolated git worktree and re-runs the same scanner and the test suite to prove each one — one group per ecosystem or scanner, each on its own branch `dev-guardian/fix-…`.
 
 1. Always start with the dry run: `create_fix_pr { project_path: "<project>", apply: false }`. Narrow with `sources: ["deps"]` or `sources: ["semgrep"]`, `severity_min` (default `high`) and `max_prs` (default 3).
 2. Show `groups` (what would change and how it verified), `deferred`, and `filtered` / `filtered_reason` — every open finding that did not become a candidate, and why. A group's `raised` names a package installed above the version the plan chose, because that version has an advisory of its own: say both versions and the advisory. A `not_verified` group's `note` names each new dependency finding and the version that clears it; a fix in the next major is the user's decision. Findings from the local `bugfix-*.yml` packs carry no autofix, so they appear as `no_fix_available` at any `severity_min`: fix those in the default mode instead.
-3. Only after an explicit yes: `create_fix_pr { project_path: "<project>", apply: true }` — that is what commits, pushes and runs `gh pr create`.
+3. Only after an explicit yes: `create_fix_pr { project_path: "<project>", local_branch: true }` — it commits each verified fix to its branch and pushes nothing. Show each group's branch and `local.commit`; the user reviews it and merges it (`git merge --no-ff <branch>`). A group answered `local_branch_exists` already has that branch from an earlier run: it is merged or deleted first.
+
+## `--pr` — the same fixes as pull requests
+
+Only when the user asks for a pull request. Steps 1 and 2 of `--branch`, then, after an explicit yes: `create_fix_pr { project_path: "<project>", apply: true }` — that is what commits, pushes and runs `gh pr create`, one pull request per group. With `GUARDIAN_PULL_REQUESTS=off` it is refused (`policy_refused`): offer `--branch` instead.
 
 ## `--verify` — prove the fix
 

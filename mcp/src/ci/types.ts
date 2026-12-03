@@ -223,10 +223,11 @@ export interface TimeoutAcceptanceRef {
 /**
  * Where the gate's baseline came from (`--baseline-ref`, `ci/refConfig.ts`):
  * the scanned tree's own file — on a pull request, the pull request's — or
- * the commit a ref named.
+ * the commit a ref named. The tree's, under `--diff-base` (3.21.0): read at
+ * that ref's merge base with HEAD too ({@link MergeBaseBaselineSource}).
  */
 export type BaselineSource =
-  | { from: 'tree'; path: string }
+  | { from: 'tree'; path: string; merge_base?: MergeBaseBaselineSource }
   | {
       from: 'ref';
       path: string;
@@ -237,6 +238,27 @@ export type BaselineSource =
       /** The scanned tree's copy differs from the ref's (and was not read). */
       tree_differs: boolean;
     };
+
+/**
+ * `scan --diff-base <ref>` without `--baseline-ref` (3.21.0): the tree's
+ * `.guardian/baseline.json` read at `<ref>`'s merge base with HEAD as well —
+ * the commit the diff passes compare with (`runners/git.ts#mergeBase`, one
+ * resolver) — and a finding either reading does not accept is new
+ * (`ci/baseline.ts#newAgainstBoth`): an entry the change adds accepts nothing
+ * there. Keys only added to the tree's source.
+ */
+export interface MergeBaseBaselineSource {
+  /** The `--diff-base` ref, as given. */
+  ref: string;
+  /** The merge base; null when the clone has none (a shallow fetch, unrelated histories). */
+  commit: string | null;
+  /** The merge base has a baseline, and it was read. False with no `error`: none there — every finding is new against it. */
+  present: boolean;
+  /** How many findings only the merge base's reading made new: accepted by the tree's baseline alone. */
+  not_applied: number;
+  /** Why it was not read (no merge base, a file that cannot be read): the tree's reading alone, as before 3.21.0 — and a note. */
+  error?: string;
+}
 
 /**
  * Where the project's Semgrep rules and scanner configuration came from

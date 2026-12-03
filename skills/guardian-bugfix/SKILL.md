@@ -72,8 +72,8 @@ Reading the result:
 `create_fix_pr` cannot fix these findings, at any `severity_min`: it applies only a fix the scanner
 itself emitted (`fix_available`), and no local bug rule ships one — its `filtered_reason` says so.
 For each bug, `suggest_fix { project_path: "<project>", finding_fingerprint: "<fingerprint>" }`
-gathers the context; write the patch yourself and show the diff. `/guardian-fix --pr` is for
-dependency bumps and Semgrep autofixes.
+gathers the context; write the patch yourself and show the diff. `/guardian-fix --branch` (or
+`--pr`) is for dependency bumps and Semgrep autofixes.
 
 - Never apply a fix without asking.
 - Apply with confirmation: mechanical fixes (a null check, a missing `await`, an effect cleanup).

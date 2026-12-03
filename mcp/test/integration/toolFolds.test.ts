@@ -194,7 +194,7 @@ describe('the server instructions', () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/did not run is a gap, never 0 findings/);
     expect(SERVER_INSTRUCTIONS).toMatch(/Never run db adopt for the user/);
     expect(SERVER_INSTRUCTIONS).toMatch(/Never run baseline update to accept one finding/);
-    expect(SERVER_INSTRUCTIONS).toMatch(/\.specs\/[^\n]*spec_next_action[^\n]*\/spec-bugfix/);
+    expect(SERVER_INSTRUCTIONS).toMatch(/\.specs\/[^\n]*spec_next_action \{name\}[^\n]*\/spec-bugfix/);
   });
 
   it('name only listed tools', () => {

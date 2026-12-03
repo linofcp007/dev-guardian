@@ -95,8 +95,9 @@ other, and a new rule pack needs a canary (`configs/selftest/README.md`).
 
 ## The diff's own passes (`mcp/src/testintegrity/`)
 
-`review_pr`, a diff-scoped `scan_sast` and the CLI's `scan --diff-base` read the change itself in two passes, each
-its own `tools_run` name (`history/runNames.ts`):
+`review_pr`, a diff-scoped `scan_sast` and the CLI's `scan --diff-base` read the change itself in four passes, each
+its own `tools_run` name (`history/runNames.ts`), in this order (3.21.0: weakened tests, suppressions, deferral markers,
+personal data):
 
 - `guardian-test-integrity` (`detect.ts`, `gitChanges.ts#runTestIntegrityCheck`): weakened tests. Null when the
   change touches no test file, `package.json` or Rust source; a change git cannot read is a failed run, a gap. A
@@ -107,9 +108,55 @@ its own `tools_run` name (`history/runNames.ts`):
   keeps `isComment` (an assertion behind a comment must not refill a removed one's count: two rules, two predicates).
 - `guardian-suppressions` (3.17.0, `suppressions.ts`, `gitChanges.ts#runSuppressionCheck`): the suppressions the
   change adds with no reason. Its own name so a reader of the verdict (dev-spec-driven's finish labels every
-  `guardian-test-integrity` finding a weakened test) never takes one for the other. It never gates: no finding is high, a failed listing or
-  a base with no merge base is `skipped`, and its bounds (500 listed files, 500 untracked ones, 2 MiB of text) are
-  `ScanStepResult.notes` — the verdict's `coverage_notes`, never `missing_tools`.
+  `guardian-test-integrity` finding a weakened test) never takes one for the other. Its own findings never gate: none
+  is high, a failed listing or a base with no merge base is `skipped`, and its bounds (500 listed files, 500 untracked
+  ones, 2 MiB of text) are `ScanStepResult.notes` — the verdict's `coverage_notes`, never `missing_tools`. Since
+  3.21.0 the step also carries what a directive the change adds hides (below, "A diff cannot gate itself"): a
+  restored finding at the scanner's own severity, and a second run that fails as the step's gap.
+- `guardian-deferrals` (3.21.0, `deferrals.ts`, `gitChanges.ts#runDeferralCheck`): a comment the change adds that
+  starts with a deferral marker and names no issue or task, medium. The suppressions lexer reads it in the file's
+  context; its own `reads` (`DEFERRAL_PASS`: the lexed languages, never `NOT_TESTS` — the same expression as the
+  suppressions pass's today, two rules, two predicates); `read.files` only (the extra readings exist to keep a
+  security read never below 3.18.0, and a new quality pass has no shipped reading to stay above). Its one accept read
+  from git is the BASE's: a file the merge base marks `linguist-generated` / `linguist-vendored`
+  (`generatedInBase`, `check-attr --source=<from>`, git 2.40+; a failed call reads every file, with no note — an older
+  git among them: the Docker images' 2.39.5 refuses `--source`, so the rows that need the skip branch on
+  `gitAtLeast(2, 40)`, `test/helpers/gitVersion.ts`) — never the working tree's, where the change could mark its own
+  file. dev-spec-driven reads it by its rule id (`deferral-added`), and
+  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report.
+- `guardian-personal-data` (3.21.0, `personalData.ts`, `gitChanges.ts#runPersonalDataCheck`): this machine's values
+  (the home's account under `Users` / `home` and the 8.3 name, git's configured addresses, the private list in the data
+  directory) on any added line of any path — generated files included: DEF's skip is DEF's alone. Its pickaxe is built
+  from the values (the account anchored on `users` / `home` and a separator, never alone: a short account would list
+  every file), at most `ERE_MAX` characters, the home and addresses first. Every reason and note goes through
+  `withoutValues` (a value as a token, or its folded form, and a term wherever `termTest` finds one); its findings are
+  keyed without their line (`fingerprint/findingIdentity.ts#keyedWithoutLine`). The private list is decoded by its
+  byte-order mark alone (`hooks/textEncoding.ts#decodeMarked`, never the hooks' NUL-interleaving guess: a list Windows
+  PowerShell 5.1's `>>` extended is two encodings), and its notes (not read, a short line, terms past `ERE_MAX`) are in
+  every run's result — a run the pass would not otherwise apply to returns them alone (review 2 of 3.21.0).
+
+The three token passes share ONE change reader, `gitChanges.ts#readTokenChanges(…, pass: TokenPass)` (3.21.0's R-1,
+landed alone with a differential against 3.20's results): a `TokenPass` is its only pass-specific input — the `-G`
+pattern (`ere`), the same tokens in JS (`holds`), the paths read before `member` (`reads`) and the two words of its
+notes (`forPass`, `tokenName`) — and each pass makes its own listing, bound and notes (never a shared cap: 600 files
+of one pass's tokens must not push another's past its 500). A pass's merge base is `runners/git.ts#mergeBase`, the
+one resolver (`tokenPassFrom`). Cost, stated rather than memoised: about +0.3 s a pass on a commit target, +0.6 s on a
+10,000-file working tree.
+
+A diff cannot gate itself (3.21.0; user-facing: docs/ci.md "A diff cannot gate itself"): what the change accepts is
+read against that same merge base, each reading only ever adding findings. The baseline (`scan --diff-base` without
+`--baseline-ref`): `ci/refConfig.ts#readBaselineAtMergeBase`, then `ci/baseline.ts#newAgainstBoth` (new when either
+copy says so, per group of identical lines) and `baseline_source.merge_base` (`ci/gate.ts`); `semgrep.accept_timeouts`
+is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks directive the
+change adds and the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
+the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem` and
+`runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
+run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
+reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of
+the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
+suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
+per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
+run, never a list of files).
 
 The suppressions pass lists only the paths `.guardianignore` does not ignore: its three callers hand it
 `(p) => !exclusions.ignores(p)` as `member`, applied before its bounds, so a left-out tree never fills them — one the
@@ -247,16 +294,18 @@ own reader `ci/secretValues.ts` in either form it gives: the gate's, and `secret
 gitleaks counted, which only the dedupes compare — `runScans.ts#withoutRepeats` too) or accepted there (the gate's two
 accepts: `ci/gitleaksIgnore.ts#acceptedByHistoryIgnores`, and, where the history pass read every commit,
 `ci/historyHunks.ts#readInHistoryHunks`) left to it by `gitleaksScan.ts#leftToHistory`, 3.20.0; `ci/historyHunks.ts`
-takes a line of such a file as read in a hunk only where the hunk held the same secret,
-`ci/secretValues.ts#secretsHeldAt`). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
+takes a line of such a file as read in a hunk only where the hunk held the same match — what the rule matched, the
+secret in it, never the secret alone (3.21.0) —, `ci/secretValues.ts#secretsHeldAt`). An edit that keeps a file's size and puts its mtime back, with no flag, is read as git shows it: finding it
 takes a read of every tracked file a pass (measured in the 3.20 round: 1.7–8 s on a 10k-file Windows tree), so it
 stays a stated limit.
 
 A finding's identity numbers a file's lines as its scanner does where they disagree (3.19.0,
 `fingerprint/findingIdentity.ts#LF_COUNTED_TOOLS`): Semgrep counts LF alone (measured, 1.182), so its finding below
 a lone CR is keyed on the LF split's line, marked `text-lf` only where that text differs from the universal split's —
-no key computed so equals one computed the old way. Every other tool keeps the universal split (measured for Bandit
-and Roslyn); a tool joins the table only once measured.
+no key computed so equals one computed the old way. shellcheck joined in 3.21.0 (measured, 0.11.0): a lone CR in a
+string or a heredoc does not stop its parse, one in code or a comment stops it at that line, so its findings on or
+below a lone-CR line re-key once. Every other tool keeps the universal split (measured for Bandit and Roslyn); a tool
+joins the table only once measured.
 
 A row's scope says when a directive covers the whole file. Beyond `file`, the leading forms are certain by syntax
 only before the file's first code: `leading` (mypy's `# type: ignore`), `leading-only` (`@ts-nocheck`),

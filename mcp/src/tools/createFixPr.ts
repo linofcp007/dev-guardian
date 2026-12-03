@@ -29,6 +29,16 @@
  * `if (!apply)` short-circuit before `openPr` is ever called) and nowhere
  * else, so it cannot be bypassed by a path that forgets to check it.
  *
+ * **`local_branch: true` is the delivery that stays on the machine.** Its own
+ * argument, never with `apply` (both is refused before anything runs): the
+ * worktree is made ON the group's branch, and a verified fix is committed
+ * there (`pr.ts#commitFix` — the same scope and real-change checks as the
+ * pull request's commit) and the branch kept; nothing is pushed and `gh` is
+ * never started — not even to ask about a branch that already exists, which
+ * stops the group (`local_branch_exists`) before any worktree. The merge is
+ * the user's. `GUARDIAN_PULL_REQUESTS=off` (`fixpr/policy.ts`) refuses
+ * `apply: true` before anything runs and leaves this delivery as it is.
+ *
  * **The worktree is removed on every path, including every failure path.**
  * Each selected group gets its own worktree (branched fresh from committed
  * HEAD) and its own `try { … } finally { await worktree.remove(); }` — a
@@ -147,7 +157,18 @@ import {
   type Exploitability,
 } from '../fixpr/candidates.js';
 import { describeExclusions, summariseExclusions } from '../fixpr/exclusions.js';
-import { branchName, deleteLocalBranch, existsOutcome, openPr, prExists, type PrOutcome } from '../fixpr/pr.js';
+import {
+  branchName,
+  commitFix,
+  deleteLocalBranch,
+  existsOutcome,
+  localOutcomeOf,
+  openPr,
+  prExists,
+  type LocalOutcome,
+  type PrOutcome,
+} from '../fixpr/pr.js';
+import { PULL_REQUESTS_ENV, pullRequestsOff } from '../fixpr/policy.js';
 import { disposeSemgrepFixPlan, planSemgrepFix, type SemgrepFixPlan, type SemgrepFixSource } from '../fixpr/semgrepFix.js';
 import { deriveTestCommand, TEST_MANIFESTS, type DerivedTestCommand } from '../fixpr/testCommand.js';
 import { prepareTestEnvironment } from '../fixpr/testEnv.js';
@@ -206,6 +227,17 @@ type GroupOutcome =
   | 'pr_no_changes'
   | 'pr_push_failed'
   | 'pr_create_failed'
+  /** `local_branch: true`: the fix is committed on its branch in the user's repository, nothing pushed. */
+  | 'committed_locally'
+  /**
+   * A branch of the group's name already exists locally — a fix an earlier
+   * run committed or kept. Nothing was applied, no worktree was made, and the
+   * branch is left as it is: it is not this run's.
+   */
+  | 'local_branch_exists'
+  | 'local_no_changes'
+  | 'local_refused'
+  | 'local_commit_failed'
   | 'internal_error'
   /**
    * Not attempted: the project's own configuration chooses a package source
@@ -230,9 +262,18 @@ const PR_STATUS_OUTCOME: Record<PrOutcome['status'], GroupOutcome> = {
   create_failed: 'pr_create_failed',
 };
 
+/** `LocalOutcome.status` → `GroupOutcome`, as `PR_STATUS_OUTCOME` for the local delivery. */
+const LOCAL_STATUS_OUTCOME: Record<LocalOutcome['status'], GroupOutcome> = {
+  committed: 'committed_locally',
+  no_changes: 'local_no_changes',
+  refused: 'local_refused',
+  commit_failed: 'local_commit_failed',
+};
+
 /** The three `PrOutcome.status` values `pr.ts` documents the local branch
  *  surviving for on purpose — see this module's own comment (C2). Every
- *  other outcome (including never reaching `openPr` at all) deletes it. */
+ *  other outcome (including never reaching `openPr` at all) deletes it. The
+ *  local delivery keeps its branch only when the commit landed. */
 const KEEPS_BRANCH: ReadonlySet<PrOutcome['status']> = new Set([
   'created', 'push_failed', 'create_failed',
 ]);
@@ -257,6 +298,8 @@ interface GroupResult {
   scan: ScanVerdict | null;
   tests: TestVerdict | null;
   pr: PrOutcome | null;
+  /** The local delivery's commit (`local_branch: true`), once a verified fix reached it; `pr` is then null. */
+  local?: LocalOutcome;
   note: string;
   /**
    * Packages whose target was raised above the first plan's, and verified
@@ -306,27 +349,34 @@ const inputSchema = {
     .max(10)
     .optional()
     .describe(
-      'Pull requests per run, highest severity first; the rest in `deferred`. Default 3.',
+      'Fixes per run, highest severity first; the rest in `deferred`. Default 3.',
+    ),
+  // Its own argument, never a value of `apply`: a host's rule that denies
+  // `apply: true` (a user's PreToolUse hook) lets this through unchanged.
+  local_branch: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: commit each verified fix to a local branch dev-guardian/fix-…; never pushes. Not with apply.',
     ),
   apply: z
     .boolean()
     .optional()
     .describe(
-      'true: commit, push, open the PRs. Default false: a dry run (still runs the test command).',
+      'true: commit, push, open the PRs; a dry run still runs the test command. Not with local_branch.',
     ),
 };
 
 const tool = defineTool({
   name: 'create_fix_pr',
-  title: 'Apply scanner fixes as pull requests',
+  title: 'Apply verified scanner fixes',
   description:
     "Apply scanner-made fixes — deps_update_plan upgrades, the rules' own Semgrep autofixes — in a " +
-    'disposable worktree, verify them by re-running the scan and a test differential, and open one pull ' +
-    'request per ecosystem or scanner. apply defaults to false: a dry run pushes nothing, but runs the ' +
-    "project's own test command — the project's code, run as you. The repo's .npmrc/.yarnrc and like " +
+    'disposable worktree, verify them by re-running the scan and a test differential, then commit each ' +
+    'to a local branch (local_branch) or open a pull request (apply). Default: a dry run, which still ' +
+    "runs the project's own test command — the project's code, run as you. The repo's .npmrc/.yarnrc and like " +
     'configs are set aside; a non-plain pip requirement, an npm network path or a Composer repository ' +
-    'refuses the fix. `raised`: a version installed above a fix with its own advisory. `filtered` explains ' +
-    'the rest.',
+    'refuses the fix. `raised`: a version above a fix with its own advisory. `filtered` explains the rest.',
   inputSchema,
   handler: async (input, ctx, callMeta) => handler(input, ctx, callMeta),
 });
@@ -342,6 +392,33 @@ async function handler(
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== 'string') return projectPath;
 
+  const apply = inp.apply === true;
+  const local = inp.local_branch === true;
+  // Both refusals come before the git check, the open set, the plan or any
+  // worktree: nothing has run when they answer.
+  if (apply && local) {
+    return failDomain(
+      'invalid_input',
+      'apply opens a pull request and local_branch commits locally without pushing — pass one of them.',
+    );
+  }
+  // Read on every call (`fixpr/policy.ts`).
+  const pullRequestsOffBy = pullRequestsOff();
+  if (apply && pullRequestsOffBy !== null) {
+    const { apply: _refused, ...rest } = inp;
+    return {
+      ok: false,
+      error: {
+        code: 'policy_refused',
+        message:
+          `Pull requests are off for this user (${PULL_REQUESTS_ENV}=${pullRequestsOffBy}): nothing was applied. ` +
+          'Commit the verified fixes to local branches instead (local_branch: true), then merge them yourself.',
+        // The whole call to make instead, so it reads the same merged over the refused call or on its own.
+        retry_with: { ...rest, apply: false, local_branch: true },
+      },
+    };
+  }
+
   if (!(await isGitRepo(projectPath))) {
     return failDomain('not_a_git_repo', `'${projectPath}' is not inside a git working tree.`);
   }
@@ -351,7 +428,6 @@ async function handler(
   // nothing" and must not be silently reinterpreted as "use the default".
   const sources = inp.sources ?? DEFAULT_SOURCES;
   const maxPrs = inp.max_prs ?? DEFAULT_MAX_PRS;
-  const apply = inp.apply === true;
 
   // The project's open set (Task 8): every state scan type's newest usable
   // scan of THIS project, suppressions applied — each finding carrying the
@@ -461,7 +537,8 @@ async function handler(
         runRound: async (current, trying) => {
           let after: readonly Finding[] = [];
           const result = await processGroup({
-            group: current, allFindings, origins, projectPath, prefix: tree.prefix, apply, ctx, callMeta,
+            group: current, allFindings, origins, projectPath, prefix: tree.prefix, apply, local,
+            pullRequestsOff: pullRequestsOffBy !== null, ctx, callMeta,
             earlierCommands: commands,
             trying,
             onRescan: (found) => { after = found; },
@@ -509,6 +586,7 @@ async function handler(
   return {
     ok: true,
     applied: apply,
+    ...(local ? { local_branch: true } : {}),
     project_path: projectPath,
     severity_min: severityMin,
     sources,
@@ -681,6 +759,10 @@ async function processGroup(opts: {
   /** The project's place in its repository (`app/`, or empty at the root). */
   prefix: string;
   apply: boolean;
+  /** `local_branch: true` (never with `apply`): commit the verified fix on its branch, push nothing, never run `gh`. */
+  local: boolean;
+  /** `GUARDIAN_PULL_REQUESTS` is off (`fixpr/policy.ts`): no `gh` question either. */
+  pullRequestsOff: boolean;
   ctx: PluginContext;
   /** The host's, handed to the re-scan so cancelling this call aborts it. */
   callMeta: ToolCallMeta | undefined;
@@ -691,7 +773,7 @@ async function processGroup(opts: {
   /** Handed the re-scan's findings once it ran: what the scan verdict was judged on. */
   onRescan?: (findings: readonly Finding[]) => void;
 }): Promise<GroupResult> {
-  const { group, allFindings, origins, projectPath, prefix, apply, ctx, callMeta } = opts;
+  const { group, allFindings, origins, projectPath, prefix, apply, local, ctx, callMeta } = opts;
   const earlier = [...(opts.earlierCommands ?? [])];
   const trying = opts.trying ?? [];
   const raised = trying.length > 0 ? { raised: [...trying] } : {};
@@ -711,28 +793,37 @@ async function processGroup(opts: {
 
   // A dry run changes nothing outside its worktree (Task 11 item 1): its
   // worktree is DETACHED, so no branch is ever written to the user's refs.
-  // A branch an earlier apply=true run kept (KEEPS_BRANCH) still decides what
-  // apply=true would do next, so a dry run reports it the way apply would.
-  if (!apply && (await localBranchExists(projectPath, branch))) {
-    const existing = await prExists({ projectPath, branch });
-    if (existing.known && existing.exists) {
-      const pr = existsOutcome(branch);
-      return { ...base, commands: earlier, outcome: PR_STATUS_OUTCOME[pr.status], scan: null, tests: null, pr, note: prNote(pr) };
+  // A branch of the group's name — one an earlier apply=true run kept
+  // (KEEPS_BRANCH), or a local delivery's commit — decides what the next
+  // run can do, so a dry run reports it, and a local delivery stops there
+  // (its worktree would collide on it): nothing applied, no worktree, the
+  // branch left as it is. Only a dry run without the policy asks `gh`
+  // whether it is a pull request's; the local delivery never runs `gh`.
+  if (!apply) {
+    const tip = await localBranchTip(projectPath, branch);
+    if (tip !== null) {
+      if (!local && !opts.pullRequestsOff) {
+        const existing = await prExists({ projectPath, branch });
+        if (existing.known && existing.exists) {
+          const pr = existsOutcome(branch);
+          return { ...base, commands: earlier, outcome: PR_STATUS_OUTCOME[pr.status], scan: null, tests: null, pr, note: prNote(pr) };
+        }
+      }
+      return {
+        ...base,
+        commands: earlier,
+        outcome: 'local_branch_exists',
+        scan: null,
+        tests: null,
+        pr: null,
+        note:
+          `local_branch_exists: branch '${branch}' already holds a fix from an earlier run (${shortSha(tip)}): ` +
+          `merge it (git merge --no-ff ${branch}) or delete it — nothing was applied`,
+      };
     }
-    return {
-      ...base,
-      commands: earlier,
-      outcome: 'worktree_failed',
-      scan: null,
-      tests: null,
-      pr: null,
-      note:
-        `worktree_failed: branch '${branch}' already exists locally (kept by an earlier run) and no pull ` +
-        'request was found for it — apply=true would collide on it',
-    };
   }
 
-  const created = await createWorktree({ projectPath, branch: apply ? branch : null });
+  const created = await createWorktree({ projectPath, branch: apply || local ? branch : null });
   if (!created.ok) {
     // The module comment (I1) explains why this is reachable at all: a
     // branch collision here can only mean a PREVIOUS run reached `openPr`
@@ -741,8 +832,11 @@ async function processGroup(opts: {
     // exists, that is the honest report, not `worktree_failed`. No worktree
     // was ever created on this path, so there is nothing to clean up and
     // nothing that could make deleting the branch here safe (see below).
-    const existing = await prExists({ projectPath, branch });
-    if (existing.known && existing.exists) {
+    // The local delivery never runs `gh`, nor does a run under the policy:
+    // a collision was answered above, and any other failure is reported as
+    // it is.
+    const existing = local || opts.pullRequestsOff ? null : await prExists({ projectPath, branch });
+    if (existing !== null && existing.known && existing.exists) {
       const pr = existsOutcome(branch);
       return {
         ...base,
@@ -767,10 +861,11 @@ async function processGroup(opts: {
   const { worktree } = created;
   if (worktree.notApplied.length > 0) base.git_config_not_applied = gitKeysSaid(worktree.notApplied);
 
-  // Set true only at the one point below where openPr's own status says the
-  // branch should survive — see the module comment (C2) and KEEPS_BRANCH.
-  // A dry run's worktree is detached: there is no branch to delete at all.
-  let keepBranch = !apply;
+  // Set true only at the two points below where openPr's own status says the
+  // branch should survive (see the module comment, C2, and KEEPS_BRANCH) or
+  // the local commit landed. A dry run's worktree is detached: there is no
+  // branch to delete at all.
+  let keepBranch = !apply && !local;
   let semgrepFix: SemgrepFixPlan | undefined;
   let setAside: SetAside | null = null;
 
@@ -921,7 +1016,7 @@ async function processGroup(opts: {
       };
     }
 
-    if (!apply) {
+    if (!apply && !local) {
       return {
         ...base,
         commands,
@@ -929,15 +1024,36 @@ async function processGroup(opts: {
         scan: scanVerdict,
         tests: testVerdict,
         pr: null,
-        note: `verified: dry run (apply=false) — re-run with apply=true to open a pull request${raisedNote}`,
+        note:
+          'verified: dry run — re-run with local_branch=true to commit it to a local branch' +
+          `${opts.pullRequestsOff ? '' : ', or apply=true to open a pull request'}${raisedNote}`,
         ...raised,
       };
     }
 
-    // The pull request is the fix and nothing else: what was set aside goes
-    // back first, so the commit neither deletes nor changes it.
+    // The commit is the fix and nothing else: what was set aside goes back
+    // first, so the commit neither deletes nor changes it.
     setAside.restore();
     const title = buildPrTitle(group, targets.length);
+    if (!apply) {
+      // The local delivery: the fix committed on its branch, which is kept;
+      // nothing is pushed and `gh` never runs. The user reviews and merges it.
+      const committed = await commitFix({ worktreePath: worktree.path, title, scope: commitScopeFor(group, prefix) });
+      const tip = committed.status === 'committed' ? await localBranchTip(projectPath, branch) : null;
+      const localResult = localOutcomeOf(committed, branch, tip);
+      keepBranch = localResult.status === 'committed';
+      return {
+        ...base,
+        commands,
+        outcome: LOCAL_STATUS_OUTCOME[localResult.status],
+        scan: scanVerdict,
+        tests: testVerdict,
+        pr: null,
+        local: localResult,
+        note: `${localNote(localResult)}${raisedNote}`,
+        ...raised,
+      };
+    }
     const body = buildPrBody({ group, findings, commands, scan: scanVerdict, tests: testVerdict, raised: trying });
     const pr = await openPr({ projectPath, worktreePath: worktree.path, branch, title, body, scope: commitScopeFor(group, prefix) });
     keepBranch = KEEPS_BRANCH.has(pr.status);
@@ -967,14 +1083,35 @@ async function processGroup(opts: {
   }
 }
 
-/** Whether `refs/heads/<branch>` exists in the user's repository. A read. */
-async function localBranchExists(projectPath: string, branch: string): Promise<boolean> {
+/**
+ * The commit `refs/heads/<branch>` names in the user's repository, or null
+ * when there is no such branch. A read. (An answer with no output still means
+ * the branch exists: the empty string.)
+ */
+async function localBranchTip(projectPath: string, branch: string): Promise<string | null> {
   const r = await runProcess({
     command: GIT_COMMAND,
     args: ['-C', projectPath, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`],
     cwd: projectPath,
   });
-  return r.outcome === 'completed';
+  return r.outcome === 'completed' ? r.stdout.trim() : null;
+}
+
+/** A commit as the notes name it: its first 12 hex digits, or "unknown commit" when it could not be read. */
+function shortSha(sha: string | null): string {
+  return sha !== null && sha !== '' ? sha.slice(0, 12) : 'unknown commit';
+}
+
+/**
+ * The human-readable half of a `LocalOutcome`, as `prNote` for a pull
+ * request. Never proposes one: the branch is the delivery, and its merge is
+ * the user's.
+ */
+function localNote(local: LocalOutcome): string {
+  return local.status === 'committed'
+    ? `committed locally: commit ${shortSha(local.commit)} on branch '${local.branch}' — nothing was pushed. ` +
+        `Review it, then merge it yourself (git merge --no-ff ${local.branch}).`
+    : `nothing committed (${local.status}): ${local.detail ?? 'no further detail'}`;
 }
 
 /**

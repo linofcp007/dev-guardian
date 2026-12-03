@@ -547,9 +547,10 @@ scan — headless CI: run the scan pipeline, gate against the baseline, report
   --fail-on <severity>  info|low|medium|high|critical (default: high)
   --format human|json   Report format on stdout (default: human)
   --compact             With --format json: new_findings holds only the blocking
-                         findings, beside new_findings_count and
-                         new_findings_by_severity — the same keys, small enough
-                         to hand to a tool call. Without --format json: exit 3.
+                         findings and every deferral-added one, beside
+                         new_findings_count and new_findings_by_severity — the
+                         same keys, small enough to hand to a tool call.
+                         Without --format json: exit 3.
   --sarif <path>        Also write a SARIF 2.1.0 report to this path, its URIs
                          relative to the repository root (a --project below it
                          is put in front). Written after the verdict is printed;
@@ -634,6 +635,10 @@ scan — headless CI: run the scan pipeline, gate against the baseline, report
                          guardian-test-integrity). Without it, the --baseline-ref
                          ref (else --rules-ref) is the base; with neither, the
                          check does not run. A <ref> that names no commit is exit 3.
+                         Without --baseline-ref, .guardian/baseline.json is read
+                         at that merge base too: a finding either copy does not
+                         accept is new, and a semgrep.accept_timeouts file
+                         changed since the merge base is not accepted.
   --reset-exclusions-from <ref>
                          In CI only (CI=true, or GITHUB_ACTIONS / GITLAB_CI /
                          BITBUCKET_BUILD_NUMBER; exit 3 elsewhere — it would
@@ -1837,8 +1842,8 @@ function parseBaselineUpdateArgs(argv) {
  * home directory (in any spelling — another case, an 8.3 short name, a link:
  * it compares canonical paths), and on Windows a network (UNC) path, refused
  * before any file-system call. This CLI's own copy of the root/home rule
- * compared the lexical path, so `--project C:\users\administrator` and
- * `--project C:\Users\ADMINI~1` both got past it (review 8, finding 15).
+ * compared the lexical path, so `--project C:\users\fixture-user` and
+ * `--project C:\Users\FIXTUR~1` both got past it (review 8, finding 15).
  *
  * Returns the path as the user spelled it, resolved — not the canonical one:
  * every step re-resolves it to the canonical spelling it keys rows by, and
@@ -2040,6 +2045,7 @@ async function cmdScan(argv) {
     SEVERITIES,
     resolveCiRef,
     readBaselineAtRef,
+    readBaselineAtMergeBase,
     resetExclusionsFromRef,
     renamesSince,
     showPrefix,
@@ -2058,7 +2064,7 @@ async function cmdScan(argv) {
     return usageError(`--format must be 'human' or 'json' (got '${opts.format}')`);
   }
   if (opts.compact && opts.format !== 'json') {
-    return usageError('--compact applies to --format json (it cuts new_findings to the blocking ones)');
+    return usageError('--compact applies to --format json (it cuts new_findings to the blocking ones and every deferral-added one)');
   }
 
   if (opts.buildPr && opts.baselineRef === undefined && opts.rulesRef === undefined) {
@@ -2124,6 +2130,10 @@ async function cmdScan(argv) {
     baselineSource = { from: 'tree', path: BASELINE_RELATIVE_PATH };
   }
   const parsedBaseline = parseBaselineOrExit(ci, baselineText, baselineWhere);
+  // 3.21.0: --diff-base with the tree's baseline — the baseline at the ref's merge base with HEAD too, the commit the
+  // diff passes read (ci/refConfig.ts#changeMergeBase): an entry the change adds accepts nothing there. Read before the
+  // scan like the tree's; one that cannot be read is a note (the tree's reading alone), never exit 3 — it is the base's.
+  const atMergeBase = diffBase !== null && baselineRef === null ? await readBaselineAtMergeBase(projectPath, diffBase) : null;
 
   // The scan writes `.guardian/reports/`: its own `.gitignore` keeps them out
   // of git (gitignoreGuard.ts#ensureGuardianDirIgnored).
@@ -2205,11 +2215,33 @@ async function cmdScan(argv) {
   // (review 8, finding 6; mcp/src/ci/renames.ts).
   const renamedFrom = await renamesSince(projectPath, baselineRef !== null ? baselineRef.commit : null);
 
+  // The same at the merge base (3.21.0): each reading with its own renames and its own taint-incomplete records.
+  /** @type {GateInput['mergeBaseBaseline']} */
+  let mergeBaseBaseline;
+  if (diffBase !== null && atMergeBase !== null) {
+    if ('error' in atMergeBase) {
+      mergeBaseBaseline = { ref: diffBase.ref, commit: atMergeBase.commit, error: atMergeBase.error };
+    } else {
+      const baseRecords = atMergeBase.parsed?.file.taint_incomplete;
+      const baseTaint = baseRecords !== undefined ? await unchangedTaintIncomplete(projectPath, baseRecords, result.findings) : undefined;
+      mergeBaseBaseline = {
+        ref: diffBase.ref,
+        commit: atMergeBase.commit,
+        baseline: atMergeBase.parsed?.file ?? null,
+        dropped: atMergeBase.parsed?.dropped ?? 0,
+        renamedFrom: await renamesSince(projectPath, atMergeBase.commit),
+        ...(baseTaint !== undefined ? { taintIncomplete: baseTaint } : {}),
+      };
+    }
+  }
+
   // An accepted timeout covers a file only as it was when the acceptance was
   // reviewed: under --baseline-ref / --rules-ref the ref, without one the last
   // commit of .guardian/scan.yml — a pull request appended a command injection
   // to an accepted file and passed (review 11 finding 1, review 12 finding 10:
   // dev-spec-driven runs this gate without a ref; mcp/src/ci/changedSince.ts).
+  // Under --diff-base with the tree's baseline, the merge base too (3.21.0): the
+  // change that commits its own acceptance is that last commit.
   const acceptTimeouts = result.scanSettings.settings.semgrep.acceptTimeouts;
   /** @type {GateInput['timeoutAcceptanceRef']} */
   let timeoutAcceptanceRef;
@@ -2226,6 +2258,9 @@ async function cmdScan(argv) {
       if ('commit' in last) against = [{ ref: `the last commit of ${SCAN_SETTINGS_RELATIVE_PATH} (${last.commit.slice(0, 12)})`, commit: last.commit }];
       else if ('error' in last) error = last.error;
       // not a git repository: nothing to compare with, the entries stand as written
+    }
+    if (diffBase !== null && atMergeBase !== null && atMergeBase.commit !== null) {
+      against.push({ ref: `the merge base with ${diffBase.ref} (${atMergeBase.commit.slice(0, 12)})`, commit: atMergeBase.commit });
     }
     for (const commit of new Set(against.map((r) => r.commit))) {
       const r = await filesChangedSince(projectPath, commit, acceptTimeouts);
@@ -2260,6 +2295,7 @@ async function cmdScan(argv) {
     exclusionsReset,
     renamedFrom,
     ...(taintIncomplete !== undefined ? { taintIncomplete } : {}),
+    ...(mergeBaseBaseline !== undefined ? { mergeBaseBaseline } : {}),
   });
 
   // --sarif is independent of --format: a pipeline commonly wants a human

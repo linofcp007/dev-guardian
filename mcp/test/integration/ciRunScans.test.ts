@@ -38,6 +38,7 @@ import {
   rowOf,
 } from '../helpers/ignoredChange.js';
 import { inIsolatedRepo } from '../helpers/attributeRepos.js';
+import { withPersonalMachine } from '../helpers/personalMachine.js';
 import { suppressionCase } from '../helpers/suppressionCases.js';
 import { makeTempDir, cleanupTempDirs } from '../helpers/tempDir.js';
 
@@ -722,7 +723,7 @@ describe('runScans', () => {
     const result = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
     const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
     expect(step).toMatchObject({ ran: true, missing_tools: [] });
-    // No flagged file past the bound: no notes key (3.20.0 — the step's notes are its flags note alone).
+    // Nothing left unread: no notes key (since 3.21.0 the step's notes are every note of its reason).
     expect(step?.notes).toBeUndefined();
     expect(step?.tools_run[0]).toMatchObject({ name: 'guardian-test-integrity', status: 'ok' });
     const weakened = result.findings.filter((f) => f.tool === 'guardian-test-integrity');
@@ -788,9 +789,215 @@ describe('runScans', () => {
     const noted = bounded.steps.find((s) => s.tool === 'guardian-suppressions');
     expect(noted?.notes).toEqual(['guardian-suppressions: 1 changed file(s) over 2 MiB or unreadable were not read for suppressions']);
     const verdict = evaluateGate({ findings: bounded.findings, baseline: null, failOn: 'high', steps: bounded.steps, droppedBaselineEntries: 0 });
-    expect(verdict.coverageNotes).toEqual(noted?.notes);
+    // 3.21.0: every step's notes are the verdict's — the suppressions step's first; the deferral-marker step reads the
+    // same untracked .py (its own note), and the personal-data step, wherever this machine has a value, every path.
+    expect(verdict.coverageNotes).toEqual(bounded.steps.flatMap((s) => s.notes ?? []));
+    expect(verdict.coverageNotes[0]).toBe(noted?.notes?.[0]);
+    expect(verdict.coverageNotes).toContain('guardian-deferrals: 1 changed file(s) over 2 MiB or unreadable were not read for deferral markers');
     expect(verdict.coverageGaps).toEqual([]);
     expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+  });
+
+  // 3.21.0 (HD-3): what a directive the change adds hides is looked for only in a scanner the gate's security scan ran.
+  // Semgrep that ran with no run of its own to repeat (through Docker) is the suppressions step's gap; a scanner that
+  // did not run there (gitleaks here, not installed) is not run again — its own step already says it did not run. The
+  // attack-surface map's own Semgrep run reports no finding of the gate: it is not the one a directive hides from.
+  it('with diffBase: a directive over the Semgrep the security scan ran through Docker is a gap; a scanner it did not run is not run again', async () => {
+    mockTool('map_attack_surface', async () => ok({ tools_run: [{ name: 'semgrep', status: 'ok' }], missing_tools: [] }));
+    const SEM = ['no', 'semgrep'].join('');
+    const ALLOW = ['gitleaks', 'allow'].join(':');
+    const scan = (semgrep: 'ok' | 'skipped'): ReturnType<typeof runScans> =>
+      inIsolatedRepo(async (row) => {
+        row.put('src/app.py', 'print(1)\n');
+        row.branch();
+        const projectPath = resolveProjectPath(row.dir).path;
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('src/app.py', `print(1)\nx = 1  # ${SEM}\ny = 2  # ${ALLOW}\n`);
+        mockTool('security_scan_full', async () =>
+          ok({
+            tools_run: [
+              { name: 'semgrep', status: semgrep, reason: semgrep === 'ok' ? 'docker (an image)' : 'not_installed' },
+              { name: 'gitleaks', status: 'skipped', reason: 'not_installed' },
+            ],
+            missing_tools: semgrep === 'ok' ? ['gitleaks'] : ['semgrep', 'gitleaks'],
+          }),
+        );
+        return runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      });
+    const docker = (await scan('ok')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(docker?.missing_tools).toEqual(['semgrep']);
+    expect(docker?.tools_run.map((r) => `${r.name} ${r.status}`)).toEqual(['guardian-suppressions ok', 'semgrep skipped']);
+    expect(docker?.tools_run[1]?.reason).toMatch(/through Docker/);
+    const absent = (await scan('skipped')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(absent?.missing_tools).toEqual([]);
+    expect(absent?.tools_run.map((r) => r.name)).toEqual(['guardian-suppressions']);
+  });
+
+  // 3.21.0: the deferral-marker step reads the same change, after the suppressions step. A new unreferenced marker is
+  // medium: it blocks at --fail-on medium, never at the default high — and a --compact report still lists it (the
+  // input of dev-spec-driven's deferral-markers blocker). Git isolated for the row.
+  it('with diffBase: a new TODO is a guardian-deferrals medium — exit 0 at high, 1 at medium, kept in --compact', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/app.py', 'print(1)\n');
+      row.branch();
+      const projectPath = resolveProjectPath(row.dir).path;
+      const commit = row.sh('rev-parse', 'HEAD');
+      // A code line between them: a whole-line comment directly above a suppression is its reason.
+      row.put('src/app.py', `print(1)\n# TODO: the empty input\nx = 1\n${suppressionCase('Semgrep: a comment').lines[0] ?? ''}\n`);
+      return runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
+    });
+    const names = got.steps.map((s) => s.tool).filter((t) => t.startsWith('guardian-'));
+    expect(names).toEqual(['guardian-suppressions', 'guardian-deferrals']);
+    const step = got.steps.find((s) => s.tool === 'guardian-deferrals');
+    expect(step).toMatchObject({ ran: true, missing_tools: [] });
+    expect(step?.notes).toBeUndefined();
+    expect(step?.tools_run[0]).toMatchObject({ name: 'guardian-deferrals', status: 'ok', reason: expect.stringMatching(/: 1 added — 1 naming no issue or task reported$/) });
+    const deferred = got.findings.filter((f) => f.tool === 'guardian-deferrals');
+    expect(deferred.map((f) => `${f.rule_id ?? ''} ${f.file_path ?? ''}:${String(f.line_start)} ${f.severity}`)).toEqual(['deferral-added src/app.py:2 medium']);
+    const atHigh = evaluateGate({ findings: got.findings, baseline: null, failOn: 'high', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(atHigh.exitCode).toBe(CI_EXIT.PASS);
+    const compact = JSON.parse(renderJson(atHigh, { toolVersion: '3.21.0', compact: true })) as { new_findings: Finding[]; blocking_findings: Finding[] };
+    expect(compact.blocking_findings).toEqual([]);
+    expect(compact.new_findings.map((f) => f.rule_id)).toEqual(['deferral-added']);
+    const atMedium = evaluateGate({ findings: got.findings, baseline: null, failOn: 'medium', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(atMedium.exitCode).toBe(CI_EXIT.GATE_FAILED);
+    expect(atMedium.blocking.map((f) => f.rule_id).sort()).toEqual(['deferral-added', 'scanner-suppression-added']);
+  });
+
+  // 3.21.0: this machine's personal data the change adds, a step of its own after the deferral-marker one — an
+  // invented home and address (test/helpers/personalMachine.ts), git isolated for the row. Medium for the home path
+  // (exit 1 at --fail-on medium), low for the address (exit 1 at low only).
+  it("with diffBase: this machine's home path and address added — guardian-personal-data, exit 0 at high, 1 at medium", async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async (home) => {
+        row.sh('config', 'user.name', 'Fixture Person');
+        row.sh('config', 'user.email', 'person@example.net');
+        row.put('README.md', 'x\n');
+        row.branch();
+        const projectPath = resolveProjectPath(row.dir).path;
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('README.md', `x\ncd ${home}\n`);
+        row.put('package.json', `${JSON.stringify({ author: 'F <person@example.net>' })}\n`);
+        return runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    expect(got.steps.map((s) => s.tool).filter((t) => t.startsWith('guardian-'))).toEqual(['guardian-test-integrity', 'guardian-personal-data']); // package.json changed: the test-integrity step applies
+    const step = got.steps.find((s) => s.tool === 'guardian-personal-data');
+    expect(step).toMatchObject({ ran: true, missing_tools: [] });
+    expect(step?.tools_run[0]).toMatchObject({ name: 'guardian-personal-data', status: 'ok', reason: expect.stringMatching(/\(looked for: your home path, your git email\): 2 added value\(s\) reported$/) });
+    const leaked = got.findings.filter((f) => f.tool === 'guardian-personal-data');
+    expect(leaked.map((f) => `${f.rule_id ?? ''} ${f.file_path ?? ''}:${String(f.line_start)} ${f.severity}`).sort()).toEqual([
+      'git-email-added package.json:1 low',
+      'home-path-added README.md:2 medium',
+    ]);
+    const at = (failOn: 'high' | 'medium' | 'low') => evaluateGate({ findings: got.findings, baseline: null, failOn, steps: got.steps, droppedBaselineEntries: 0 });
+    expect(at('high').exitCode).toBe(CI_EXIT.PASS);
+    expect(at('medium').blocking.map((f) => f.rule_id)).toEqual(['home-path-added']);
+    expect(at('low').blocking.map((f) => f.rule_id).sort()).toEqual(['git-email-added', 'home-path-added']);
+    // The verdict JSON names where, never the value.
+    expect(renderJson(at('low'), { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|person@example\.net/i);
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-01: a private list holding a NUL made Node refuse git's argv, the scan threw (the
+  // CLI's exit 3, "scan failed to run", the folded values in the message). Such a list is not read, said in a note;
+  // the step still reads the change for the home.
+  it('with diffBase: a private list holding a NUL — the personal-data step runs, its note, the home reported, no value', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, Buffer.from(`acme.corp\nClient${String.fromCharCode(0)}Corp\n`, 'utf8'), async (home) => {
+        row.put('README.md', 'x\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('README.md', `x\ncd ${home}\nhost build.acme.corp\n`);
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const step = got.steps.find((s) => s.tool === 'guardian-personal-data');
+    expect(step?.tools_run[0]?.status).toBe('ok');
+    expect(step?.notes).toEqual(['guardian-personal-data: your private list (personal-terms.txt) was not read (not text: it holds a NUL character): none of its terms was looked for']);
+    expect(got.findings.filter((f) => f.tool === 'guardian-personal-data').map(rowOf)).toEqual(['home-path-added README.md:2 medium']);
+    const verdict = evaluateGate({ findings: got.findings, baseline: null, failOn: 'high', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect(renderJson(verdict, { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|acme\.corp|clientcorp/i);
+  });
+
+  // Review 2 of 3.21.0, R2-DGFX-01: the same list with a change that adds only a listed term — no home path, no
+  // address — made the step "not apply": no step, no note, the user believed the terms were looked for.
+  it('with diffBase: a private list holding a NUL, the change adding only a listed term — the note in coverage_notes', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, Buffer.from(`acme.corp\nClient${String.fromCharCode(0)}Corp\n`, 'utf8'), async () => {
+        row.put('README.md', 'x\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('README.md', 'x\nhost build.acme.corp\n');
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const note = 'guardian-personal-data: your private list (personal-terms.txt) was not read (not text: it holds a NUL character): none of its terms was looked for';
+    expect(got.steps.find((s) => s.tool === 'guardian-personal-data')?.notes).toEqual([note]);
+    const verdict = evaluateGate({ findings: got.findings, baseline: null, failOn: 'medium', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect((JSON.parse(renderJson(verdict, { toolVersion: '3.21.0' })) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+    expect(renderJson(verdict, { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|acme\.corp|clientcorp/i);
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-08: on a shallow clone the deferral step finds no merge base and did not read the
+  // change — with no note, dev-spec-driven's deferral-markers blocker was silently off. Its skip is a coverage note now
+  // (the `guardian-deferrals: ` prefix dev-spec-driven reads as the pass's partial coverage), never a gap.
+  it('with diffBase: a shallow clone with no merge base — the deferral step says so in coverage_notes', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.ts', 'export {};\n');
+      row.branch();
+      row.put('src/a.ts', 'export {};\n// TODO: the empty input\n');
+      row.sh('add', '-A');
+      row.sh('commit', '-qm', 'feature');
+      const clone = join(row.root, 'shallow');
+      const gitIn = (cwd: string, ...args: string[]): string => {
+        const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, env: process.env, encoding: 'utf8' });
+        if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+        return r.stdout.trim();
+      };
+      gitIn(row.root, 'clone', '-q', '--depth', '1', '--branch', 'feature', `file:///${row.dir.split(String.fromCharCode(92)).join('/')}`, clone);
+      gitIn(clone, 'fetch', '-q', '--depth', '1', 'origin', 'main:refs/remotes/origin/main');
+      const commit = gitIn(clone, 'rev-parse', 'origin/main');
+      return runScans({ projectPath: resolveProjectPath(clone).path, diffBase: { ref: 'origin/main', commit, prefix: '' } });
+    });
+    const note = 'guardian-deferrals: no merge base of origin/main and HEAD in this clone: the change was not read for deferral markers';
+    const step = got.steps.find((s) => s.tool === 'guardian-deferrals');
+    expect(step?.tools_run[0]?.status).toBe('skipped');
+    expect(step?.notes).toEqual([note]);
+    const verdict = evaluateGate({ findings: got.findings, baseline: null, failOn: 'high', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(verdict.coverageNotes).toContain(note);
+    expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-05: the deferral-marker and personal-data steps skip what .guardianignore lists, as
+  // the suppressions step does: not listed before the bounds (the reasons count the files read), and a file renamed
+  // INTO a listed directory is not reported — only the control file under src/ is.
+  it('with diffBase: the deferral-marker and personal-data steps skip a path .guardianignore lists, a rename into it too', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async (home) => {
+        // Enough kept lines that git reads the move as a rename (`-M`, half the bytes kept) beside the long home path.
+        const kept = Array.from({ length: 80 }, (_, i) => `v${String(i)} = ${String(i)}\n`).join('');
+        const added = `# TODO: later\nROOT = "${home}"\n`;
+        row.put('.guardianignore', 'vendor/\n');
+        row.put('src/moved.py', kept);
+        row.put('vendor/lib/x.py', 'y = 1\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('vendor/lib/x.py', `y = 1\n${added}`);
+        rmSync(join(row.dir, 'src', 'moved.py'));
+        row.put('vendor/moved.py', `${kept}${added}`);
+        row.put('src/b.py', added);
+        row.sh('add', '-A');
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const of = (tool: string): string[] => got.findings.filter((f) => f.tool === tool).map(rowOf).sort();
+    expect(of('guardian-deferrals')).toEqual(['deferral-added src/b.py:1 medium']);
+    expect(of('guardian-personal-data')).toEqual(['home-path-added src/b.py:2 medium']);
+    // Two files read by each: src/b.py and the rename's old path (kept) — never vendor/lib/x.py.
+    expect(got.steps.find((s) => s.tool === 'guardian-deferrals')?.tools_run[0]?.reason).toMatch(/^read 2 changed file\(s\) with a deferral marker /);
+    expect(got.steps.find((s) => s.tool === 'guardian-personal-data')?.tools_run[0]?.reason).toMatch(/^read 2 changed file\(s\) that may hold your personal data /);
   });
 
   // Review 1 of 3.20.0, R1-DGMX-01: past its 500-file bound the weakened-tests step said how many flagged test files it
@@ -814,6 +1021,28 @@ describe('runScans', () => {
     const verdict = evaluateGate({ findings: result.findings, baseline: null, failOn: 'high', steps: result.steps, droppedBaselineEntries: 0 });
     expect(verdict.exitCode).toBe(CI_EXIT.PASS);
     expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+  }, 180_000);
+
+  // 3.21.0: the step's notes were its flags note alone; every other note of its reason (a test file over 2 MiB, one under
+  // a working-tree-encoding over 2 MiB, the ident bounds, a cut move search) reached no CLI output. Each is now one of
+  // the step's notes, prefixed with its name: the verdict's coverage_notes and "notes (not gating):".
+  it('with diffBase: a test file over 2 MiB, an it.skip added — the no-assertion-count clause is a prefixed step note, exit 0', async () => {
+    const head = "describe('a', () => {\n  it('works', () => { expect(1).toBe(1); });\n";
+    const pad = `// ${'x'.repeat(76)}\n`.repeat(27_000);
+    const result = await inIsolatedRepo(async (row) => {
+      row.put('a.test.ts', `${head}});\n${pad}`);
+      row.branch();
+      row.put('a.test.ts', `${head}  it.skip('later', () => { expect(2).toBe(2); });\n});\n${pad}`);
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'main', commit: row.sh('rev-parse', 'main'), prefix: '' } });
+    });
+    const note = 'guardian-test-integrity: a.test.ts is over 2 MiB: its texts were not compared (no assertion count)';
+    const step = result.steps.find((s) => s.tool === 'guardian-test-integrity');
+    expect(step).toMatchObject({ ran: true, missing_tools: [], notes: [note] });
+    const verdict = evaluateGate({ findings: result.findings, baseline: null, failOn: 'high', steps: result.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect(verdict.coverageGaps).toEqual([]);
+    expect((JSON.parse(renderJson(verdict)) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+    expect(renderHuman(verdict)).toContain(`notes (not gating):\n  - ${note}`);
   }, 180_000);
 
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions step skips what the
@@ -857,9 +1086,11 @@ describe('runScans', () => {
 
     // The change adds its own directory to .guardianignore: read from the tree, src/ is left out of the
     // suppressions step; read from the base (--rules-ref), it is reported. The weakened-tests step reads either way.
+    // 3.21.0 (HD-4): read from the tree, the edit itself is said — a medium on .guardianignore (what it leaves out was
+    // not judged as the merge base would); under --rules-ref the ref's copy decides, and nothing more is said.
     write('.guardianignore', `${IGNORED_BASE['.guardianignore'] ?? ''}src/\n`);
     const fromTree = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
-    expect(of(fromTree, 'guardian-suppressions')).toEqual([]);
+    expect(of(fromTree, 'guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore:- medium']);
     expect(of(fromTree, 'guardian-test-integrity')).toEqual(REPORTED.integrityCli);
     const fromRef = await runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' }, rulesRef: { ref: 'BASE', commit, prefix: '' } });
     expect(of(fromRef, 'guardian-suppressions')).toEqual(REPORTED.suppressions);

@@ -4,8 +4,8 @@
  * `resolveProjectPath` returns a canonical path (`realpathSync.native`: long
  * names, links resolved, upper-case drive letter), because the same project
  * stored under two spellings split its history in two. On many Windows
- * machines `os.tmpdir()` is itself an 8.3 alias — `C:\Users\ADMINI~1\…` for
- * `C:\Users\Administrator\…` — and on macOS it is `/var/folders/…`, a symlink
+ * machines `os.tmpdir()` is itself an 8.3 alias — `C:\Users\FIXTUR~1\…` for
+ * `C:\Users\fixture-user\…` — and on macOS it is `/var/folders/…`, a symlink
  * into `/private/var`. A test that builds a project under the temp dir, seeds
  * rows under that raw spelling and then calls a tool (which resolves the
  * canonical one) would be testing the alias, not the tool: 8 files failed

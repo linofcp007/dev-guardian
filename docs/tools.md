@@ -15,7 +15,7 @@ The dev-guardian MCP server lists **50 tools** and **18 resources**. This page i
 | [`check_toolchain`](#check_toolchain) | Check toolchain status | — |
 | [`compliance_check`](#compliance_check) | Compliance check (licences, GDPR code rules, policies) | `project_path`, `force` |
 | [`compliance_evidence`](#compliance_evidence) | Compliance evidence pack (Markdown) | `project_path`, `framework` |
-| [`create_fix_pr`](#create_fix_pr) | Apply scanner fixes as pull requests | `project_path`, `severity_min`, `sources`, `max_prs`, `apply` |
+| [`create_fix_pr`](#create_fix_pr) | Apply verified scanner fixes | `project_path`, `severity_min`, `sources`, `max_prs`, `local_branch`, `apply` |
 | [`create_github_issues`](#create_github_issues) | File GitHub issues for top findings | `project_path`, `severity_min`, `max_issues`, `labels`, `dry_run` |
 | [`deps_audit`](#deps_audit) | Dependency audit (Trivy and native auditors) | `project_path`, `severity_min`, `force` |
 | [`deps_update_plan`](#deps_update_plan) | Dependency upgrade plan | `project_path`, `prefer` |
@@ -141,15 +141,16 @@ A Markdown evidence document from one project's recorded state: latest complianc
 
 ### `create_fix_pr`
 
-Apply scanner-made fixes — deps\_update\_plan upgrades, the rules' own Semgrep autofixes — in a disposable worktree, verify them by re-running the scan and a test differential, and open one pull request per ecosystem or scanner. apply defaults to false: a dry run pushes nothing, but runs the project's own test command — the project's code, run as you. The repo's .npmrc/.yarnrc and like configs are set aside; a non-plain pip requirement, an npm network path or a Composer repository refuses the fix. `raised`: a version installed above a fix with its own advisory. `filtered` explains the rest.
+Apply scanner-made fixes — deps\_update\_plan upgrades, the rules' own Semgrep autofixes — in a disposable worktree, verify them by re-running the scan and a test differential, then commit each to a local branch (local\_branch) or open a pull request (apply). Default: a dry run, which still runs the project's own test command — the project's code, run as you. The repo's .npmrc/.yarnrc and like configs are set aside; a non-plain pip requirement, an npm network path or a Composer repository refuses the fix. `raised`: a version above a fix with its own advisory. `filtered` explains the rest.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `project_path` | string | no | — | Project root. Default: the server's working directory. |
 | `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Lowest severity to fix. Default high. |
 | `sources` | array of one of "deps", "semgrep" | no | — | Which fix sources to consider. Default: both ('deps' and 'semgrep'). |
-| `max_prs` | number | no | — | Pull requests per run, highest severity first; the rest in `deferred`. Default 3. |
-| `apply` | boolean | no | — | true: commit, push, open the PRs. Default false: a dry run (still runs the test command). |
+| `max_prs` | number | no | — | Fixes per run, highest severity first; the rest in `deferred`. Default 3. |
+| `local_branch` | boolean | no | — | true: commit each verified fix to a local branch dev-guardian/fix-…; never pushes. Not with apply. |
+| `apply` | boolean | no | — | true: commit, push, open the PRs; a dry run still runs the test command. Not with local\_branch. |
 
 ### `create_github_issues`
 

@@ -101,6 +101,7 @@ export async function loadCiModules() {
     SEVERITIES: types.SEVERITIES,
     resolveCiRef: refConfig.resolveCiRef,
     readBaselineAtRef: refConfig.readBaselineAtRef,
+    readBaselineAtMergeBase: refConfig.readBaselineAtMergeBase,
     resetExclusionsFromRef: refConfig.resetExclusionsFromRef,
     renamesSince: renames.renamesSince,
     showPrefix: git.showPrefix,

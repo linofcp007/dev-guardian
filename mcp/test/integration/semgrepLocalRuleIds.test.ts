@@ -42,8 +42,8 @@ const SEMGREP_TEST_TIMEOUT_MS = 180_000;
 
 describe('the prefix Semgrep derives from a rule file path (measured on 1.176.1)', () => {
   it.each([
-    [String.raw`C:\Users\ADMINI~1\AppData\cfg with space\v2.0.1\bugfix-js.yml`, 'C.Users.ADMINI1.AppData.cfgwithspace.v2.0.1'],
-    ['C:/Users/ADMINI~1/AppData/cfg with space/v2.0.1/bugfix-js.yml', 'C.Users.ADMINI1.AppData.cfgwithspace.v2.0.1'],
+    [String.raw`C:\Users\FIXTUR~1\AppData\cfg with space\v2.0.1\bugfix-js.yml`, 'C.Users.FIXTUR1.AppData.cfgwithspace.v2.0.1'],
+    ['C:/Users/FIXTUR~1/AppData/cfg with space/v2.0.1/bugfix-js.yml', 'C.Users.FIXTUR1.AppData.cfgwithspace.v2.0.1'],
     ['sub dir/my.rules~x/r.yml', 'subdir.my.rulesx'],
     ['.semgrep.yml', ''],
     ['rules/team.yml', 'rules'],
