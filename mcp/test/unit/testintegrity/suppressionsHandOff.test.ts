@@ -65,6 +65,8 @@ describe('the restorable directives the change adds', () => {
     // gitleaks honours its directive on the lines of its match only: the shipped reading alone (comments only) there.
     expect(handed([`  }); // ${ALLOW}`, 'const k = 1;'])).toEqual(['1 own bare']);
     expect(handed([`  // ${ALLOW}`, 'const k = 1;'])).toEqual(['1 next bare']);
+    // One line holding both: Semgrep's reading for Semgrep's directive, never for gitleaks'.
+    expect(handed([`  /* ${SEM} */ }); // ${ALLOW}`, 'const k = 1;'])).toEqual(['1 next bare', '1 own bare']);
   });
 
   it("a reason is text inside the directive's own comment — never the code after a closed block comment, nor anything after a directive no comment holds", () => {

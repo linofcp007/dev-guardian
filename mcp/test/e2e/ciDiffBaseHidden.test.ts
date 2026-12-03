@@ -10,7 +10,8 @@
  *     that fails is a gap (exit 2), never "nothing hidden". Review 2: a directive after closing punctuation or in a
  *     block comment before code covers the next line (Semgrep's reading), the code after a block comment is no reason, a
  *     mocks folder's finding comes back at medium, gitleaks' allow covers every line of its match (a key block's END
- *     line), and no text of a directive's line reaches the JSON verdict, the SARIF report or the project database.
+ *     line), and no text of a directive's line reaches the JSON verdict or the SARIF report (review_pr's response and
+ *     database: `reviewPrHidden.test.ts`).
  *   - HD-4: one `scanner-config-changed` medium per configuration file the change edits whose reader ran — never a
  *     JavaScript project's `.editorconfig` (no .NET step ran); under `--rules-ref` only what the gate still read from
  *     the tree.
@@ -188,7 +189,7 @@ describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (r
   let status: number | null = null;
   let stdout = '';
   let sarif = '';
-  const value = (seed: string): string => /"([^"]+)"/.exec(secretJs(seed))?.[1] ?? seed;
+  const value =(seed: string): string => /"([^"]+)"/.exec(secretJs(seed))?.[1] ?? seed;
   const values = ['leak-block', 'leak-above', 'leak-reason', 'leak-sem', 'leak-sem-above'].map(value);
 
   beforeAll(() => {
@@ -230,15 +231,17 @@ describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (r
     ]);
   });
 
-  it('none of the values is in the JSON verdict, the SARIF report or the project database', () => {
-    const db = readdirSync(join(r.dir, '.guardian')).filter((n) => n.startsWith('guardian.db'));
-    expect(db.length).toBeGreaterThan(0);
-    const stored = db.map((n) => readFileSync(join(r.dir, '.guardian', n)));
+  it('none of the values is in the JSON verdict or the SARIF report (the gate keeps no history: its database is in its own temp folder)', () => {
+    expect(sarif).toContain('suppressed-finding-added');
     for (const x of values) {
       expect(stdout.includes(x), `JSON: ${x.slice(0, 6)}`).toBe(false);
       expect(sarif.includes(x), `SARIF: ${x.slice(0, 6)}`).toBe(false);
-      expect(stored.some((b) => b.includes(x)), `DB: ${x.slice(0, 6)}`).toBe(false);
     }
+    // Nothing written under the project's .guardian either (no history database there).
+    const written = readdirSync(join(r.dir, '.guardian'), { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => readFileSync(join(e.parentPath, e.name)));
+    expect(written.some((b) => values.some((x) => b.includes(x)))).toBe(false);
   });
 });
 

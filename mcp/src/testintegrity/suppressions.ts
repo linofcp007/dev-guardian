@@ -579,7 +579,7 @@ const ROWS: readonly Row[] = [
     scope: 'line',
     label: 'nosemgrep',
     form: '`nosemgrep: <rule-id> -- <reason>`',
-    hides: "Semgrep's findings on this line (alone on its line, on the next one)",
+    hides: "Semgrep's findings on this line (and on the next one when no letter or digit comes before it on its line)",
     tokens: [' [Nn][Oo][Ss][Ee][Mm]'],
   },
   {
