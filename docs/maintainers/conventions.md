@@ -109,9 +109,12 @@ Enforced by the compiler where possible, by review where not:
   falls back to the working directory takes it from
   `resolveProjectPath(undefined, '<its argument>')` (`toolProjectPath`), never
   from `process.cwd()` raw: a filesystem root, home and the system folder
-  (`isSystemFolder`: `%SystemRoot%` / `%windir%` and below, minus the running
-  account's home) are refused, and the refusal says the argument was not given
-  and to ask the user. Nothing is written into a working directory that
+  (`isSystemFolder`: `%SystemRoot%` / `%windir%` and below, minus what lies
+  below the running account's own home or temp folder when that folder lies
+  strictly inside it — a service account's, LocalSystem's `C:\Windows\Temp`
+  holding `create_fix_pr`'s worktrees; all by real path) are refused, and the
+  refusal says the argument was not given and to ask the user. `health_status`
+  answers there with `project_path: null` and a `storage_warning` that asks. Nothing is written into a working directory that
   `holdsNoProject` (a root, the system folder): the server opens the per-user
   database there (`openDatabase { inProject: false }`), `scan_skill` writes its
   reports to temp. A lookup that reads nothing of the folder

@@ -83,7 +83,7 @@ async function handler(
 ): Promise<ToolResult<Record<string, unknown>>> {
   let installPath: string;
   try {
-    installPath = resolveProjectPath(inp.wp_install_path, 'wp_install_path').path;
+    installPath = resolveProjectPath(inp.wp_install_path).path;
   } catch (e) {
     return failDomain('not_a_wordpress_install', (e as Error).message);
   }

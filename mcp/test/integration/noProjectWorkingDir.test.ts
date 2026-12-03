@@ -26,6 +26,7 @@ import { runMigrations } from '../../src/storage/migrations/runner.js';
 import { Storage } from '../../src/storage/index.js';
 import { TOOLS } from '../../src/tools/index.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
+import { resolveProjectPath } from '../../src/platform/projectPath.js';
 
 const isWindows = process.platform === 'win32';
 const ASK = 'Ask the user which folder the project is in and pass it as';
@@ -33,7 +34,8 @@ const ASK = 'Ask the user which folder the project is in and pass it as';
 beforeAll(async () => {
   await import('../../src/tools/scanSkill.js');
   await import('../../src/tools/vetPackages.js');
-  await import('../../src/tools/wpCronAudit.js');
+  await import('../../src/tools/depsUpdatePlan.js');
+  await import('../../src/tools/healthStatus.js');
   await import('../../src/tools/detectStack.js');
 });
 afterAll(cleanupTempDirs);
@@ -146,11 +148,34 @@ describe('a tool given no project_path in a working directory that is no project
     expect((await call('vet_packages', { ecosystem: 'npm', packages: ['left-pad'] }, home)).ok).toBe(true);
   });
 
-  it.runIf(isWindows)('wp_audit {mode: "cron"} names its own argument', async () => {
-    const r = await call('wp_cron_audit', {}, sys32);
-    expect(r.ok).toBe(false);
-    expect(r.error?.message).toContain('wp_install_path was not given');
-    expect(r.error?.message).toContain(`${ASK} wp_install_path on every call`);
+  // Review of 3.21.1 (R1): for LocalSystem (Jenkins as a service) the temp folder is C:\Windows\Temp. create_fix_pr makes
+  // its worktree there (mkdtemp(tmpdir())) and resolves it again: deps_update_plan {project_path: <worktree>} to plan,
+  // and the scan tool's resolveProjectPath(project_path) to rescan. Both were refused as system_folder.
+  it.runIf(isWindows)("the account's own temp folder inside the system folder: create_fix_pr's worktree re-checks pass", async () => {
+    const temp = join(base, 'Windows', 'Temp');
+    const worktree = join(temp, 'guardian-fixpr-wt-abc');
+    mkdirSync(worktree, { recursive: true });
+    vi.stubEnv('TEMP', temp);
+    vi.stubEnv('TMP', temp);
+    const plan = await call('deps_update_plan', { project_path: worktree }, sys32);
+    expect(plan.error?.message ?? '').not.toContain('system_folder');
+    expect(plan.ok).toBe(true);
+    expect(resolveProjectPath(worktree).path).toBe(realpathSync.native(worktree));
+    // The temp folder itself, and the rest of the system folder, stay refused.
+    for (const p of [temp, sys32]) expect(() => resolveProjectPath(p), p).toThrow(/system_folder/);
+  });
+
+  // R4: health_status, the usual first call, showed the system folder as project_path (a model copied it: refused
+  // with no word of asking); it now shows none, and its storage_warning says to ask.
+  it.runIf(isWindows)('health_status in the system folder: no project_path, and a warning that asks for one', async () => {
+    const r = (await call('health_status', {}, sys32)) as Answer & { project_path?: unknown; storage_warning?: unknown };
+    expect(r.ok).toBe(true);
+    expect(r.project_path).toBeNull();
+    expect(String(r.storage_warning)).toContain('holds no project');
+    expect(String(r.storage_warning)).toContain(`${ASK} project_path on every call`);
+    const elsewhere = (await call('health_status', {}, home)) as Answer & { project_path?: unknown; storage_warning?: unknown };
+    expect(elsewhere.project_path).toBe(home);
+    expect(elsewhere.storage_warning).toBeNull();
   });
 });
 

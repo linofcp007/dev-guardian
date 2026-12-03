@@ -39,6 +39,7 @@ import { selftestStatus, type SelftestStatus } from '../selftest/store.js';
 import type { ToolResult } from '../types.js';
 import { defineTool, listedTools, registerToolModule, type ToolInput } from './index.js';
 import { toolProjectPath } from './projectArg.js';
+import { holdsNoProject } from '../platform/projectPath.js';
 
 const startedAt = Date.now();
 
@@ -75,6 +76,10 @@ async function handler(
   const explicit = inp.project_path !== undefined && inp.project_path.length > 0;
   const projectPath = explicit ? toolProjectPath(inp.project_path) : serverProjectPath();
   if (typeof projectPath !== 'string') return projectPath;
+  // A working directory that holds no project (a root, the system folder — Claude Desktop starts the server in
+  // C:\Windows\System32) is shown as no project, with a warning that asks for one: a model that copied it into
+  // project_path got a refusal that did not say to ask (3.21.1).
+  const noProject = !explicit && holdsNoProject(process.cwd());
   const latest = ctx.storage.scans.getLatestForProject(projectPath);
   const limiter = getScanLimiter();
   const dbPath = (ctx.storage as unknown as { rawHandle: () => { name: string } })
@@ -101,7 +106,7 @@ async function handler(
       node_version: process.version,
       platform: process.platform,
     },
-    project_path: projectPath,
+    project_path: noProject ? null : projectPath,
     storage: {
       db_path: dbPath,
       db_size_bytes: dbSizeBytes,
@@ -130,7 +135,7 @@ async function handler(
       tools: listedTools().length,
       resources: RESOURCES.length,
     },
-    storage_warning: ctx.storageWarning ?? null,
+    storage_warning: storageWarningOf(ctx.storageWarning, noProject ? noProjectWarning(projectPath, dbPath) : undefined),
     hooks: hooks.hooks,
     hooks_warning: hooks.warning,
     selftest: selftest.selftest,
@@ -138,6 +143,21 @@ async function handler(
     ...futureNoteOf(ctx.storage, projectPath),
     suppressions: activeSuppressions(ctx, projectPath),
   };
+}
+
+/** The server's own working directory holds no project: where its history goes, and what to do. */
+function noProjectWarning(cwd: string, dbPath: string): string {
+  return (
+    `The server's working directory, ${cwd}, holds no project (a filesystem root or the operating system's own ` +
+    'folder): the host started dev-guardian outside any project (Claude Desktop does), so its history is kept in ' +
+    `${dbPath}. Ask the user which folder the project is in and pass it as project_path on every call.`
+  );
+}
+
+/** The storage warnings that apply, one after the other, or null. */
+function storageWarningOf(...warnings: Array<string | undefined>): string | null {
+  const set = warnings.filter((w): w is string => w !== undefined && w !== '');
+  return set.length > 0 ? set.join(' ') : null;
 }
 
 /** A name or a version the client gave of itself: printable ASCII, and short. */

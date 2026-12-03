@@ -285,6 +285,57 @@ describe("the operating system's own folder, and a project_path that was not giv
     expect(refusalOf(() => resolveProjectPath(join(sys32, 'drivers')))).not.toBe('resolved');
   });
 
+  // Review of 3.21.1 (R2): the home exempted whatever it held, so a home at or above the system folder (the drive
+  // root, the Windows folder, a junction to it) took the whole rule away; the same holds of the temp folder.
+  it.runIf(isWindows)('a home or temp folder at or above the system folder exempts nothing', () => {
+    const { base, win, sys32 } = standIn();
+    const realTemp = tmpdir();
+    vi.stubEnv('windir', win);
+    const junction = join(base, 'junction-home');
+    symlinkSync(win, junction, 'junction');
+    for (const [variable, folder] of [
+      ['USERPROFILE', parse(base).root],
+      ['USERPROFILE', win],
+      ['USERPROFILE', junction],
+      ['TEMP', win],
+      ['TEMP', parse(base).root],
+    ] as const) {
+      vi.stubEnv(variable, folder);
+      if (variable === 'TEMP') vi.stubEnv('TMP', folder);
+      const r = refusalOf(() => resolveProjectPath(sys32));
+      expect(r === 'resolved' ? r : r.reason, `${variable}=${folder}`).toBe('system_folder');
+      vi.stubEnv('USERPROFILE', join(base, 'home'));
+      vi.stubEnv('TEMP', realTemp);
+      vi.stubEnv('TMP', realTemp);
+    }
+    // A relative temp folder names none — never the working directory it would resolve against — and a home Node
+    // cannot read (it throws on a relative USERPROFILE) exempts nothing, and never stops the check.
+    vi.spyOn(process, 'cwd').mockReturnValue(sys32);
+    vi.stubEnv('TEMP', '.');
+    vi.stubEnv('TMP', '.');
+    const r = refusalOf(() => resolveProjectPath(join(sys32, 'drivers')));
+    expect(r === 'resolved' ? r : r.reason).toBe('system_folder');
+    vi.stubEnv('TEMP', realTemp);
+    vi.stubEnv('TMP', realTemp);
+    vi.stubEnv('USERPROFILE', '.');
+    expect(holdsNoProject(sys32)).toBe(true);
+  });
+
+  // R2's other half: the home is compared by its real path — a profile reached through a junction is that profile.
+  it.runIf(isWindows)("a home spelled through a junction exempts what lies below its real folder", () => {
+    const { base, win, sys32 } = standIn();
+    const profile = join(sys32, 'config', 'systemprofile');
+    const workspace = join(profile, 'ws');
+    mkdirSync(workspace, { recursive: true });
+    const viaJunction = join(base, 'profile-link');
+    symlinkSync(profile, viaJunction, 'junction');
+    vi.stubEnv('windir', win);
+    vi.stubEnv('USERPROFILE', viaJunction);
+    expect(resolveProjectPath(workspace).path).toBe(realpathSync.native(workspace));
+    expect(resolveProjectPath(join(viaJunction, 'ws')).path).toBe(realpathSync.native(workspace));
+    expect(refusalOf(() => resolveProjectPath(join(sys32, 'drivers')))).not.toBe('resolved');
+  });
+
   it.runIf(isWindows)('a variable that names no absolute path names nothing; the absolute one does', () => {
     const { base, win, sys32 } = standIn();
     vi.spyOn(process, 'cwd').mockReturnValue(base);
@@ -309,11 +360,11 @@ describe("the operating system's own folder, and a project_path that was not giv
       );
       expect(r.message).toContain(ASK);
     }
-    const named = refusalOf(() => resolveProjectPath(undefined, 'wp_install_path'));
+    const named = refusalOf(() => resolveProjectPath(undefined, 'target'));
     expect(named === 'resolved' ? named : named.message).toContain(
-      'wp_install_path was not given, so this is the server',
+      'target was not given, so this is the server',
     );
-    expect(named === 'resolved' ? named : named.message).toContain('pass it as wp_install_path on every call');
+    expect(named === 'resolved' ? named : named.message).toContain('pass it as target on every call');
   });
 
   it('a root or home working directory, defaulted to, says the same; named, it does not', () => {

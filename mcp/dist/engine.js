@@ -1988,7 +1988,7 @@ var init_osDetect = __esm({
 
 // src/platform/projectPath.ts
 import { existsSync as existsSync2, realpathSync as realpathSync3, statSync as statSync3 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute as isAbsolute3, parse as parse3, resolve as resolve6 } from "node:path";
 function projectPathErrorCode(e) {
   return e instanceof InvalidProjectPathError && e.reason === "not_found" ? "target_not_found" : "unsupported_target";
@@ -2037,11 +2037,21 @@ function resolveProjectPath(input2, name = "project_path") {
 function isSystemFolder(dir) {
   if (process.platform !== "win32") return false;
   const p = canonicalPath(dir);
-  const inside = [process.env["SystemRoot"], process.env["windir"]].some((v) => {
+  const own2 = ownFolders();
+  return [process.env["SystemRoot"], process.env["windir"]].some((v) => {
     const named3 = (v ?? "").trim();
-    return named3 !== "" && isAbsolute3(named3) && isWithinDir(canonicalPath(named3), p);
+    if (named3 === "" || !isAbsolute3(named3)) return false;
+    const sys = canonicalPath(named3);
+    return isWithinDir(sys, p) && !own2.some((o) => strictlyBelow(sys, o) && strictlyBelow(o, p));
   });
-  return inside && !isWithinDir(canonicalPath(homedir()), p);
+}
+function ownFolders() {
+  const named3 = [tmpdir()];
+  try {
+    named3.push(homedir());
+  } catch {
+  }
+  return named3.filter((o) => o !== "" && isAbsolute3(o)).map(canonicalPath);
 }
 function holdsNoProject(dir) {
   const p = canonicalPath(dir);
@@ -2065,7 +2075,7 @@ function isRootOrHome(p) {
   const home = resolve6(homedir());
   return p === home || p === canonicalPath(home);
 }
-var REASON_HINT, defaultedHint, InvalidProjectPathError;
+var REASON_HINT, defaultedHint, InvalidProjectPathError, strictlyBelow;
 var init_projectPath = __esm({
   "src/platform/projectPath.ts"() {
     "use strict";
@@ -2091,6 +2101,7 @@ var init_projectPath = __esm({
       reason;
       path;
     };
+    strictlyBelow = (parent, child) => isWithinDir(parent, child) && !isWithinDir(child, parent);
   }
 });
 
@@ -17056,7 +17067,7 @@ var init_childProcess = __esm({
 });
 
 // src/runners/gitExec.ts
-import { tmpdir } from "node:os";
+import { tmpdir as tmpdir2 } from "node:os";
 var GRACE_MS, ABANDON_MS, MAX_STDERR, spawnGitTree;
 var init_gitExec = __esm({
   "src/runners/gitExec.ts"() {
@@ -17067,7 +17078,7 @@ var init_gitExec = __esm({
     ABANDON_MS = 2e3;
     MAX_STDERR = 1024 * 1024;
     spawnGitTree = (command, args, opts) => new Promise((resolveRun) => {
-      const child = startChild(command, args, { cwd: tmpdir(), env: opts.env });
+      const child = startChild(command, args, { cwd: tmpdir2(), env: opts.env });
       const out = [];
       const err = [];
       let outBytes = 0;
@@ -17139,7 +17150,7 @@ __export(git_exports, {
 });
 import { createHash as createHash6 } from "node:crypto";
 import { existsSync as existsSync9, mkdtempSync, rmSync as rmSync4 } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
+import { tmpdir as tmpdir3 } from "node:os";
 import { isAbsolute as isAbsolute8, join as join20, parse as parse5 } from "node:path";
 async function git(cwd, args, timeoutMs = GIT_TIMEOUT_MS2, env) {
   const r = await execGit(cwd, args, { timeoutMs, ...env !== void 0 ? { env } : {} });
@@ -17460,7 +17471,7 @@ async function headTopLevel(cwd, sha) {
   return new Set(splitNul(r.stdout));
 }
 async function materialiseCommit(cwd, sha) {
-  const holder = mkdtempSync(join20(tmpdir2(), "guardian-review-"));
+  const holder = mkdtempSync(join20(tmpdir3(), "guardian-review-"));
   const root = join20(holder, "head");
   const noHooks = join20(holder, "no-hooks");
   const add2 = await git(
@@ -17521,7 +17532,7 @@ var init_git = __esm({
 // src/runners/historyView.ts
 import { mkdirSync as mkdirSync5, mkdtempSync as mkdtempSync2, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { delimiter, join as join21 } from "node:path";
-import { tmpdir as tmpdir3 } from "node:os";
+import { tmpdir as tmpdir4 } from "node:os";
 async function openHistoryView(cwd, env, walk6) {
   const limits = [];
   const base2 = await withoutTreeAttributes(cwd, env);
@@ -17532,7 +17543,7 @@ async function openHistoryView(cwd, env, walk6) {
   const inProject2 = { dir: cwd, detached: false };
   let scratch;
   try {
-    scratch = mkdtempSync2(join21(tmpdir3(), "guardian-history-"));
+    scratch = mkdtempSync2(join21(tmpdir4(), "guardian-history-"));
   } catch (e) {
     if (!setsTreeAttributesAside) limits.push(treeAttributesApply);
     limits.push(
@@ -17616,7 +17627,7 @@ async function openRemergeEnv(cwd, env) {
   if (version2 === null || !atLeast(version2, 2, 36)) return null;
   let scratch;
   try {
-    scratch = mkdtempSync2(join21(tmpdir3(), "guardian-history-"));
+    scratch = mkdtempSync2(join21(tmpdir4(), "guardian-history-"));
   } catch {
     return null;
   }
@@ -26508,11 +26519,11 @@ var init_historyHunks = __esm({
 
 // src/secrets/verify/rawReport.ts
 import { chmodSync as chmodSync3, closeSync as closeSync6, lstatSync as lstatSync9, mkdtempSync as mkdtempSync3, openSync as openSync6, readdirSync as readdirSync9, rmSync as rmSync7 } from "node:fs";
-import { tmpdir as tmpdir4 } from "node:os";
+import { tmpdir as tmpdir5 } from "node:os";
 import { join as join34 } from "node:path";
 function openPrivateReportDir() {
   sweepStaleReportDirs();
-  const dir = mkdtempSync3(join34(tmpdir4(), PREFIX));
+  const dir = mkdtempSync3(join34(tmpdir5(), PREFIX));
   if (POSIX) chmodSync3(dir, 448);
   return {
     dir,
@@ -26533,7 +26544,7 @@ function openPrivateReportDir() {
     }
   };
 }
-function sweepStaleReportDirs(root = tmpdir4(), now = Date.now()) {
+function sweepStaleReportDirs(root = tmpdir5(), now = Date.now()) {
   let names;
   try {
     names = readdirSync9(root);
@@ -26811,7 +26822,7 @@ var init_rawReport = __esm({
 // src/tools/scanHelpers.ts
 import { createHash as createHash9 } from "node:crypto";
 import { lstatSync as lstatSync10, mkdtempSync as mkdtempSync4, readdirSync as readdirSync10, rmSync as rmSync8, writeFileSync as writeFileSync7 } from "node:fs";
-import { homedir as homedir6, tmpdir as tmpdir5, userInfo } from "node:os";
+import { homedir as homedir6, tmpdir as tmpdir6, userInfo } from "node:os";
 import { dirname as dirname13, join as join35 } from "node:path";
 async function scannerAvailable(name) {
   const hit = scannerPathCache.get(name);
@@ -26842,13 +26853,13 @@ function ensureReportDir(projectPath, scanId, prefix) {
   return tempReportDir(scanId, prefix);
 }
 function tempReportDir(scanId, prefix) {
-  const fallback = mkdtempSync4(join35(tmpdir5(), `${TEMP_REPORTS_PREFIX}${prefix}-`));
+  const fallback = mkdtempSync4(join35(tmpdir6(), `${TEMP_REPORTS_PREFIX}${prefix}-`));
   try {
     writeFileSync7(join35(fallback, OWNER_MARKER), accountToken(), { flag: "wx" });
   } catch {
   }
   if (heldScans.has(scanId)) heldDirs.set(fallback, scanId);
-  pruneReports(tmpdir5(), prefix, fallback, `${TEMP_REPORTS_PREFIX}${prefix}`, { markedOnly: true });
+  pruneReports(tmpdir6(), prefix, fallback, `${TEMP_REPORTS_PREFIX}${prefix}`, { markedOnly: true });
   return fallback;
 }
 function holdReportDirs(scanId) {
@@ -27496,7 +27507,7 @@ var init_urlSaid = __esm({
 
 // src/runners/gitleaksScan.ts
 import { lstatSync as lstatSync11, mkdirSync as mkdirSync7, mkdtempSync as mkdtempSync5, rmSync as rmSync9, writeFileSync as writeFileSync8 } from "node:fs";
-import { tmpdir as tmpdir6 } from "node:os";
+import { tmpdir as tmpdir7 } from "node:os";
 import { basename as basename5, dirname as dirname14, join as join36, relative as relative9, resolve as resolve15 } from "node:path";
 async function runGitleaksScan(opts) {
   const result = { tools_run: [], missing_tools: [], parser_inputs: [], cancelled: false };
@@ -28024,7 +28035,7 @@ async function filesPass(opts, result, files, labels = {
   const maxTotal = opts.limits?.maxTotalBytes ?? MAX_TOTAL_BYTES;
   let tmp;
   try {
-    tmp = mkdtempSync5(join36(tmpdir6(), "guardian-gitleaks-"));
+    tmp = mkdtempSync5(join36(tmpdir7(), "guardian-gitleaks-"));
   } catch (e) {
     result.tools_run.push({ name, status: "failed", reason: `working tree: no temporary directory: ${message2(e)}` });
     return [];
@@ -28071,7 +28082,7 @@ async function gitleaksWithoutAllow(opts, files) {
   }
   let tmp;
   try {
-    tmp = mkdtempSync5(join36(tmpdir6(), "guardian-gitleaks-"));
+    tmp = mkdtempSync5(join36(tmpdir7(), "guardian-gitleaks-"));
   } catch (e) {
     result.tools_run.push({ name, status: "failed", reason: `no temporary directory: ${message2(e)}` });
     return done();
@@ -59512,7 +59523,7 @@ var init_changedSince = __esm({
 
 // src/testintegrity/gitChanges.ts
 import { createHash as createHash10 } from "node:crypto";
-import { homedir as homedir7, tmpdir as tmpdir7 } from "node:os";
+import { homedir as homedir7, tmpdir as tmpdir8 } from "node:os";
 import { join as join41 } from "node:path";
 function diffRange(base2, target) {
   if (target.kind === "index") return ["--cached", base2];
@@ -60332,7 +60343,7 @@ async function machineValues(cwd, run2, seams) {
   } else if (list2.status === "refused") {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list2.reason === "too-large" ? "over 64 KiB" : "not a regular file, or unreadable"}): none of its terms was looked for`);
   }
-  return { values: { accounts: homeAccounts(home, seams.tmp ?? tmpdir7()), emails: [...emails], terms }, notes };
+  return { values: { accounts: homeAccounts(home, seams.tmp ?? tmpdir8()), emails: [...emails], terms }, notes };
 }
 function personalSummary(c, looked, from, where) {
   const head = `read ${c.files} changed file(s) that may hold your personal data from ${from.slice(0, 12)} to ${where} (looked for: ${looked})`;
@@ -62489,7 +62500,7 @@ var init_scanToolFactory = __esm({
 
 // src/deps/npmPlanningCopy.ts
 import { mkdtempSync as mkdtempSync6, rmSync as rmSync11, writeFileSync as writeFileSync10 } from "node:fs";
-import { tmpdir as tmpdir8 } from "node:os";
+import { tmpdir as tmpdir9 } from "node:os";
 import { dirname as dirname17, join as join47, relative as relative14, sep as sep10 } from "node:path";
 function gitRootAbove(start) {
   for (let dir = start; ; ) {
@@ -62518,7 +62529,7 @@ function npmPlanningCopy(projectPath) {
     files.push({ name, bytes: read3.bytes });
   }
   if (!files.some((f) => f.name === "package.json")) return { ok: false, reason: "package.json is not a file in the project" };
-  const dir = mkdtempSync6(join47(tmpdir8(), "guardian-npm-plan-"));
+  const dir = mkdtempSync6(join47(tmpdir9(), "guardian-npm-plan-"));
   const dispose = () => rmSync11(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   try {
     for (const f of files) writeFileSync10(join47(dir, f.name), f.bytes, { flag: "wx" });
@@ -64169,7 +64180,7 @@ var init_cppcheck = __esm({
 });
 
 // src/runners/psalmRun.ts
-import { availableParallelism as availableParallelism3, tmpdir as tmpdir9 } from "node:os";
+import { availableParallelism as availableParallelism3, tmpdir as tmpdir10 } from "node:os";
 import { join as join53 } from "node:path";
 import { mkdirSync as mkdirSync10, mkdtempSync as mkdtempSync7, readFileSync as readFileSync7, rmSync as rmSync12, writeFileSync as writeFileSync12 } from "node:fs";
 function phpSources(files) {
@@ -64273,7 +64284,7 @@ ${versionRun.stderr}`;
     const found2 = version2 === null ? `its version could not be read (${psalm})` : `it is ${version2.join(".")}`;
     return skipped2(`Psalm ${PSALM_MIN_MAJOR} or newer is needed and ${found2}`, PSALM);
   }
-  const work = mkdtempSync7(join53(tmpdir9(), "guardian-psalm-"));
+  const work = mkdtempSync7(join53(tmpdir10(), "guardian-psalm-"));
   try {
     const root = join53(work, "a", "root");
     mkdirSync10(root, { recursive: true });
@@ -66384,7 +66395,7 @@ var init_clientTrustPass = __esm({
 
 // src/tools/scanSast.ts
 import { lstatSync as lstatSync14, mkdirSync as mkdirSync11, mkdtempSync as mkdtempSync8, readdirSync as readdirSync15, readFileSync as readFileSync10, rmSync as rmSync13, writeFileSync as writeFileSync15 } from "node:fs";
-import { tmpdir as tmpdir10 } from "node:os";
+import { tmpdir as tmpdir11 } from "node:os";
 import { basename as basename8, dirname as dirname21, join as join57, relative as relative20, resolve as resolve20, sep as sep14 } from "node:path";
 async function runSemgrep2(args) {
   const { ctx, reportDir, autoFix, localOnly, tools_run, missing_tools, parser_inputs } = args;
@@ -67015,7 +67026,7 @@ async function runDotnetAnalyzers(args) {
     missing_tools.push("dotnet-sdk");
     return;
   }
-  const work = mkdtempSync8(join57(tmpdir10(), "guardian-sast-dotnet-"));
+  const work = mkdtempSync8(join57(tmpdir11(), "guardian-sast-dotnet-"));
   const sarifDir = join57(work, "sarif");
   mkdirSync11(sarifDir);
   const targetsFile = join57(work, "dev-guardian-sarif.targets");
@@ -71692,7 +71703,7 @@ var init_staticcheck = __esm({
 
 // src/runners/shellcheckRun.ts
 import { mkdtempSync as mkdtempSync9, rmSync as rmSync14, writeFileSync as writeFileSync18 } from "node:fs";
-import { tmpdir as tmpdir11 } from "node:os";
+import { tmpdir as tmpdir12 } from "node:os";
 import { join as join64 } from "node:path";
 function shellScripts(projectPath, files) {
   const out = [];
@@ -71747,7 +71758,7 @@ async function shellcheckScripts(args) {
   const neutral = neutralShellcheckRc(rc.text);
   let dir;
   try {
-    dir = mkdtempSync9(join64(tmpdir11(), "dg-shellcheckrc-"));
+    dir = mkdtempSync9(join64(tmpdir12(), "dg-shellcheckrc-"));
     writeFileSync18(join64(dir, ".shellcheckrc"), neutral.text, "utf8");
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
@@ -97348,6 +97359,7 @@ async function handler21(inp, ctx) {
   const explicit = inp.project_path !== void 0 && inp.project_path.length > 0;
   const projectPath = explicit ? toolProjectPath(inp.project_path) : serverProjectPath();
   if (typeof projectPath !== "string") return projectPath;
+  const noProject = !explicit && holdsNoProject(process.cwd());
   const latest = ctx.storage.scans.getLatestForProject(projectPath);
   const limiter2 = getScanLimiter();
   const dbPath = ctx.storage.rawHandle().name;
@@ -97369,7 +97381,7 @@ async function handler21(inp, ctx) {
       node_version: process.version,
       platform: process.platform
     },
-    project_path: projectPath,
+    project_path: noProject ? null : projectPath,
     storage: {
       db_path: dbPath,
       db_size_bytes: dbSizeBytes,
@@ -97394,7 +97406,7 @@ async function handler21(inp, ctx) {
       tools: listedTools().length,
       resources: RESOURCES.length
     },
-    storage_warning: ctx.storageWarning ?? null,
+    storage_warning: storageWarningOf(ctx.storageWarning, noProject ? noProjectWarning(projectPath, dbPath) : void 0),
     hooks: hooks.hooks,
     hooks_warning: hooks.warning,
     selftest: selftest.selftest,
@@ -97402,6 +97414,13 @@ async function handler21(inp, ctx) {
     ...futureNoteOf(ctx.storage, projectPath),
     suppressions: activeSuppressions(ctx, projectPath)
   };
+}
+function noProjectWarning(cwd, dbPath) {
+  return `The server's working directory, ${cwd}, holds no project (a filesystem root or the operating system's own folder): the host started dev-guardian outside any project (Claude Desktop does), so its history is kept in ${dbPath}. Ask the user which folder the project is in and pass it as project_path on every call.`;
+}
+function storageWarningOf(...warnings) {
+  const set3 = warnings.filter((w) => w !== void 0 && w !== "");
+  return set3.length > 0 ? set3.join(" ") : null;
 }
 function sessionHooks(ctx) {
   try {
@@ -97465,6 +97484,7 @@ var init_healthStatus = __esm({
     init_store();
     init_tools();
     init_projectArg();
+    init_projectPath();
     startedAt = Date.now();
     SERVER_VERSION = resolveVersion();
     inputSchema23 = { project_path: ProjectPath };
@@ -99243,10 +99263,10 @@ var init_complianceEvidence = __esm({
 
 // src/runners/argFile.ts
 import { mkdtempSync as mkdtempSync11, rmSync as rmSync16, writeFileSync as writeFileSync23 } from "node:fs";
-import { tmpdir as tmpdir12 } from "node:os";
+import { tmpdir as tmpdir13 } from "node:os";
 import { join as join88 } from "node:path";
 async function withTextFile(text3, use) {
-  const dir = mkdtempSync11(join88(tmpdir12(), "dev-guardian-body-"));
+  const dir = mkdtempSync11(join88(tmpdir13(), "dev-guardian-body-"));
   try {
     const file2 = join88(dir, "body.md");
     writeFileSync23(file2, text3, "utf8");
@@ -99922,7 +99942,7 @@ var init_scanWordpress = __esm({
 
 // src/wordpress/wpCli.ts
 import { mkdtempSync as mkdtempSync12, rmSync as rmSync17, writeFileSync as writeFileSync24 } from "node:fs";
-import { tmpdir as tmpdir13 } from "node:os";
+import { tmpdir as tmpdir14 } from "node:os";
 import { join as join90 } from "node:path";
 function wpCliEnv(source = process.env) {
   const out = testCommandEnv(source);
@@ -99938,7 +99958,7 @@ async function withWpCli(installPath, fn) {
   let dir = null;
   let problem = "";
   try {
-    dir = mkdtempSync12(join90(tmpdir13(), "dg-wpcli-"));
+    dir = mkdtempSync12(join90(tmpdir14(), "dg-wpcli-"));
     writeFileSync24(join90(dir, "wp-cli.yml"), NEUTRAL_CONFIG, { flag: "wx" });
   } catch (e) {
     problem = `dev-guardian did not run WP-CLI: its working directory could not be prepared (${e.message})`;
@@ -101617,7 +101637,7 @@ import { randomUUID as randomUUID11 } from "node:crypto";
 async function handler28(inp, ctx) {
   let installPath;
   try {
-    installPath = resolveProjectPath(inp.wp_install_path, "wp_install_path").path;
+    installPath = resolveProjectPath(inp.wp_install_path).path;
   } catch (e) {
     return failDomain14("not_a_wordpress_install", e.message);
   }
@@ -106290,7 +106310,7 @@ import {
   statSync as statSync15,
   writeFileSync as writeFileSync27
 } from "node:fs";
-import { tmpdir as tmpdir14 } from "node:os";
+import { tmpdir as tmpdir15 } from "node:os";
 import { basename as basename11, dirname as dirname31, isAbsolute as isAbsolute21, join as join99, relative as relative34, resolve as resolve30 } from "node:path";
 function extOf(name) {
   const dot = name.lastIndexOf(".");
@@ -106416,7 +106436,7 @@ function looksLikeGitHost(url2) {
   return /(github\.com|gitlab\.com|bitbucket\.org)\/[^/]+\/[^/]+\/?$/.test(url2);
 }
 async function ingestGit(url2, limits) {
-  const dir = mkdtempSync13(join99(tmpdir14(), "guardian-scanskill-git-"));
+  const dir = mkdtempSync13(join99(tmpdir15(), "guardian-scanskill-git-"));
   const r = await execGit(dir, ["clone", "--depth", "1", "--quiet", "--", url2, dir], { timeoutMs: 12e4 });
   if (r.failure !== null || r.status !== 0) {
     safeRm(dir);
@@ -106440,7 +106460,7 @@ async function ingestUrl(url2, limits) {
   if (typeof fetch !== "function") {
     return { ok: false, code: "unsupported_target", message: "No fetch available to download URL." };
   }
-  const dir = mkdtempSync13(join99(tmpdir14(), "guardian-scanskill-url-"));
+  const dir = mkdtempSync13(join99(tmpdir15(), "guardian-scanskill-url-"));
   const isZip = /\.zip($|\?)/i.test(url2);
   const fileName = isZip ? "download.zip" : basename11(url2.split("?")[0] ?? "download") || "download";
   const dest = join99(dir, fileName);
@@ -106493,7 +106513,7 @@ async function ingestZip(zipPath, limits, ownedDir) {
   };
   const declared = zipOverLimits(zipPath, limits.zip);
   if (declared !== null) return refuse(`Zip not extracted: ${declared}.`);
-  const extractDir = mkdtempSync13(join99(tmpdir14(), "guardian-scanskill-zip-"));
+  const extractDir = mkdtempSync13(join99(tmpdir15(), "guardian-scanskill-zip-"));
   const failure2 = await tryExtract(zipPath, extractDir, limits.zip);
   if (failure2 !== null) {
     safeRm(extractDir);
@@ -112256,7 +112276,7 @@ var init_pr = __esm({
 
 // src/fixpr/semgrepFix.ts
 import { mkdirSync as mkdirSync16, mkdtempSync as mkdtempSync14, rmSync as rmSync21, statSync as statSync16, writeFileSync as writeFileSync30 } from "node:fs";
-import { tmpdir as tmpdir15 } from "node:os";
+import { tmpdir as tmpdir16 } from "node:os";
 import { basename as basename14, dirname as dirname33, join as join110 } from "node:path";
 function checkIdMatches(checkId, ruleFile, id) {
   if (checkId === id) return true;
@@ -112265,7 +112285,7 @@ function checkIdMatches(checkId, ruleFile, id) {
   const tail2 = basename14(dirname33(ruleFile)).replace(/[^A-Za-z0-9._-]/g, "");
   return tail2.length > 0 && (prefix === tail2 || prefix.endsWith(`.${tail2}`));
 }
-function planSemgrepFix(sources, tmpRoot = tmpdir15()) {
+function planSemgrepFix(sources, tmpRoot = tmpdir16()) {
   const byFile = /* @__PURE__ */ new Map();
   const registry2 = /* @__PURE__ */ new Set();
   const files = /* @__PURE__ */ new Set();
@@ -112948,12 +112968,12 @@ var init_verify3 = __esm({
 
 // src/fixpr/worktree.ts
 import { existsSync as existsSync23, mkdtempSync as mkdtempSync15, realpathSync as realpathSync9, rmSync as rmSync22 } from "node:fs";
-import { tmpdir as tmpdir16 } from "node:os";
+import { tmpdir as tmpdir17 } from "node:os";
 import { join as join111, resolve as resolve35 } from "node:path";
 async function createWorktree(opts) {
   let dir;
   try {
-    dir = mkdtempSync15(join111(tmpdir16(), WORKTREE_DIR_PREFIX));
+    dir = mkdtempSync15(join111(tmpdir17(), WORKTREE_DIR_PREFIX));
   } catch (e) {
     return { ok: false, reason: `could not create a temp directory: ${errorMessage3(e)}` };
   }
@@ -126330,10 +126350,10 @@ __export(runScans_exports, {
 });
 import { mkdirSync as mkdirSync17 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir as tmpdir17 } from "node:os";
+import { tmpdir as tmpdir18 } from "node:os";
 import { join as join118 } from "node:path";
 async function runScans(opts) {
-  const tmpDir = await mkdtemp(join118(tmpdir17(), TEMP_DIR_PREFIX));
+  const tmpDir = await mkdtemp(join118(tmpdir18(), TEMP_DIR_PREFIX));
   try {
     const db = new GuardianDatabase(join118(tmpDir, "guardian.db"));
     try {
@@ -128053,12 +128073,12 @@ var init_renderHtml = __esm({
 
 // src/selftest/canaries.ts
 import { cpSync, existsSync as existsSync25, lstatSync as lstatSync21, mkdirSync as mkdirSync18, mkdtempSync as mkdtempSync16, readdirSync as readdirSync21, readFileSync as readFileSync17, realpathSync as realpathSync10, rmSync as rmSync24, writeFileSync as writeFileSync32 } from "node:fs";
-import { tmpdir as tmpdir18 } from "node:os";
+import { tmpdir as tmpdir19 } from "node:os";
 import { basename as basename17, dirname as dirname36, join as join120, relative as relative42, sep as sep23 } from "node:path";
 function canaryToken() {
   return CANARY_HALVES.join("");
 }
-function createWorkspace(tmpRoot = tmpdir18()) {
+function createWorkspace(tmpRoot = tmpdir19()) {
   const dir = realpathSync10.native(mkdtempSync16(join120(tmpRoot, WORKSPACE_PREFIX)));
   const project = join120(dir, "project");
   const reports = join120(project, ".guardian", "reports");
@@ -128521,7 +128541,7 @@ __export(run_exports, {
   runSelftest: () => runSelftest
 });
 import { realpathSync as realpathSync11 } from "node:fs";
-import { homedir as homedir14, tmpdir as tmpdir19 } from "node:os";
+import { homedir as homedir14, tmpdir as tmpdir20 } from "node:os";
 import { basename as basename18, join as join122 } from "node:path";
 async function within(run2, timeoutMs, graceMs, onTimeout) {
   let timer;
@@ -128621,7 +128641,7 @@ async function runSelftest(opts) {
   const signal = opts.signal ?? new AbortController().signal;
   const progress = opts.onProgress ?? (() => void 0);
   const controls = opts.controls ?? CORE_CONTROLS;
-  const tmpRoot = opts.tmpRoot ?? tmpdir19();
+  const tmpRoot = opts.tmpRoot ?? tmpdir20();
   const offline = env["GUARDIAN_OFFLINE"] === "1";
   const runners = opts.runners;
   const graceMs = opts.timeoutGraceMs ?? TIMEOUT_GRACE_MS;
@@ -128998,7 +129018,7 @@ __export(defaultRunners_exports, {
   scannerEnv: () => scannerEnv
 });
 import { rmSync as rmSync25 } from "node:fs";
-import { tmpdir as tmpdir20 } from "node:os";
+import { tmpdir as tmpdir21 } from "node:os";
 import { basename as basename19, join as join123 } from "node:path";
 function scannerEnv(env) {
   const win = process.platform === "win32";
@@ -129229,7 +129249,7 @@ var init_defaultRunners = __esm({
     offlineIn = (env) => env["GUARDIAN_OFFLINE"] === "1";
     INTERRUPTED = "interrupted while it ran";
     PROBE_CONCURRENCY2 = 6;
-    probeDir = () => tmpdir20();
+    probeDir = () => tmpdir21();
     SEMGREP_LOCAL_ONLY = "--metrics=off";
     dirOf7 = (file2) => file2.replace(/[\\/]+[^\\/]*$/, "");
     NO_VULNERABILITY_DB = /DB error|vulnerability DB|trivy-db/i;

@@ -20,10 +20,14 @@ tools, 18 resources, 13 skills, 10 commands.
 
 ### Security
 
-- **The operating system's own folder is never a project.** `project_path` (and `wp_install_path`) is refused at
-  `%SystemRoot%` or `%windir%` and below, with `unsupported_target` (reason `system_folder`), as a filesystem root and
-  the home folder already were. A folder below the running account's own home is not refused: a service account's
-  profile lies inside the system folder, and Jenkins run as LocalSystem keeps its workspaces there.
+- **The operating system's own folder is never a project.** `project_path` (and `wp_audit`'s `wp_install_path`) is
+  refused at `%SystemRoot%` or `%windir%` and below, with `unsupported_target` (reason `system_folder`; `wp_audit`
+  answers `not_a_wordpress_install`), as a filesystem root and the home folder already were. What lies below the
+  running account's own home or temp folder is not refused when that folder lies inside the system folder, as a
+  service account's folders do (LocalSystem's `C:\Windows\System32\config\systemprofile` and `C:\Windows\Temp`):
+  Jenkins run as LocalSystem keeps its workspaces in the first, and `create_fix_pr` its worktrees in the second. A
+  home or temp folder at or above the system folder (the drive root, `C:\Windows`, a junction to it) exempts nothing;
+  each is compared by its real path.
 - **A server started in a folder that holds no project writes nothing there.** When its working directory is a
   filesystem root or the system folder, the server keeps its history in dev-guardian's per-user database for that
   folder, never opens a `.guardian` it finds there, leaves the folder's `.gitignore` alone, and logs
@@ -34,8 +38,12 @@ tools, 18 resources, 13 skills, 10 commands.
 - **A tool given no `project_path` says what to do.** Where its default — the server's working directory — is a
   filesystem root, the home folder or the system folder, the refusal adds that `project_path` was not given, that the
   host started dev-guardian outside any project (Claude Desktop does), and "Ask the user which folder the project is in
-  and pass it as project_path on every call". `wp_audit { mode: "cron" }` names `wp_install_path`, `scan_skill` names
-  `target`. The shared `project_path` description says so: "default: the cwd unless root/home/system".
+  and pass it as project_path on every call" (`scan_skill`'s refusal names `target`). The shared `project_path`
+  description says so: "default: the cwd unless root/home/system".
+- **`health_status` with no `project_path`** showed the working directory as the project — `C:\Windows\System32`
+  in Claude Desktop, which a model then passed on. Where that directory holds no project it now answers
+  `project_path: null`, and its `storage_warning` says the history is kept in the per-user database and to ask the
+  user which folder the project is in.
 - **`scan_skill` with no `target`** audited the working directory — System32 in Claude Desktop, the whole home folder
   for a server started there — and wrote its reports into it. It now refuses those folders as every tool does; given a
   `target` while the working directory is a filesystem root or the system folder, it writes its reports to the temp

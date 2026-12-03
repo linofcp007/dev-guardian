@@ -23,7 +23,7 @@
  */
 
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, parse, resolve } from 'node:path';
 import { walkLinksUnder } from '../hooks/configFile.js';
 import { isWithinDir } from './projectFs.js';
@@ -172,23 +172,48 @@ export function resolveProjectPath(input?: string, name = 'project_path'): Resol
  * or `init_project` with no `project_path` ran on System32 (an elevated
  * account can write it).
  *
- * The running account's own home and what is below it are not: a service
- * account's profile lies inside the system folder
- * (`…\System32\config\systemprofile`, `C:\Windows\ServiceProfiles\…`), and
- * Jenkins run as LocalSystem keeps its workspaces there. Compared on the
- * canonical spellings ({@link canonicalPath}: links resolved, long names),
+ * What lies below the running account's own home or temp folder is not, when
+ * that folder lies strictly inside the system folder: a service account's
+ * profile and temp do (`…\System32\config\systemprofile`, `C:\Windows\Temp`
+ * for LocalSystem) — Jenkins run as LocalSystem keeps its workspaces in the
+ * first, and dev-guardian its own worktrees and copies in the second
+ * (`create_fix_pr` resolves its worktree again to plan and to rescan). A home
+ * or temp folder at or above the system folder (the drive root, `C:\Windows`,
+ * a junction to it) exempts nothing. Every path is compared by its real
+ * spelling ({@link canonicalPath}: links resolved, long names),
  * case-insensitively. Never on POSIX; a variable that is not set, or names no
  * absolute path, names nothing.
  */
 export function isSystemFolder(dir: string): boolean {
   if (process.platform !== 'win32') return false;
   const p = canonicalPath(dir);
-  const inside = [process.env['SystemRoot'], process.env['windir']].some((v) => {
+  const own = ownFolders();
+  return [process.env['SystemRoot'], process.env['windir']].some((v) => {
     const named = (v ?? '').trim();
-    return named !== '' && isAbsolute(named) && isWithinDir(canonicalPath(named), p);
+    if (named === '' || !isAbsolute(named)) return false;
+    const sys = canonicalPath(named);
+    return isWithinDir(sys, p) && !own.some((o) => strictlyBelow(sys, o) && strictlyBelow(o, p));
   });
-  return inside && !isWithinDir(canonicalPath(homedir()), p);
 }
+
+/**
+ * The running account's own temp and home folders, by their real path. A
+ * relative one (`TEMP=.`) names none — never the working directory it would
+ * resolve against — and so does a home Node cannot read (`os.homedir()`
+ * throws on a relative USERPROFILE).
+ */
+function ownFolders(): string[] {
+  const named = [tmpdir()];
+  try {
+    named.push(homedir());
+  } catch {
+    /* no usable home: it exempts nothing */
+  }
+  return named.filter((o) => o !== '' && isAbsolute(o)).map(canonicalPath);
+}
+
+/** `child` lies below `parent`, and is not `parent` itself. */
+const strictlyBelow = (parent: string, child: string): boolean => isWithinDir(parent, child) && !isWithinDir(child, parent);
 
 /**
  * Whether the server's working directory `dir` holds no project for
