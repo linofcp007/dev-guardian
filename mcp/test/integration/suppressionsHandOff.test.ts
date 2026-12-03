@@ -41,6 +41,20 @@ describe('the suppressions pass hands on what it did not judge', () => {
     expect(r?.handOff?.notJudged).toEqual(['src/b.js']);
   });
 
+  it('past the bound too: a file only the binary-judged listing names (no -G listing searches it) is handed on', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.gitattributes', 'src/b.js binary\n');
+      row.put('src/b.js', 'b();\n');
+      row.branch();
+      row.put('src/a.js', bare('eval(a);'));
+      row.put('src/b.js', bare('eval(b);'));
+      row.sh('add', '-A');
+      return runSuppressionCheck(row.dir, { base: 'main', target: { kind: 'worktree', untracked: true }, maxFiles: 1 });
+    });
+    expect(r?.handOff?.directives.map((d) => d.file)).toEqual(['src/a.js']);
+    expect(r?.handOff?.notJudged).toEqual(['src/b.js']);
+  });
+
   it('an untracked file the pass does not read is handed on when it may hold a directive; one that cannot is not', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.branch();
