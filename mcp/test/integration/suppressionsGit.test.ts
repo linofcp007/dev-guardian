@@ -1307,6 +1307,23 @@ describe('3.20.0: a working-tree-encoding over UTF-8 bytes, on the working tree'
     });
     expect(r?.notes).toContain('src/b.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions');
   });
+
+  // 3.21.0 (the shared token-pass reader, `readTokenChanges`): a parity row — it holds on 3.20.0 as well — for the
+  // counted form of U7's note, which no other row pinned: past the first three named, the rest are counted.
+  it('U7b four files over 2 MiB under such a declaration: three named, the fourth counted in a note', async () => {
+    const pad = `// ${'x'.repeat(77)}\n`.repeat(27_000);
+    const r = await inIsolatedRepo(async (row) => {
+      const big = ['a', 'b', 'c', 'd'].map((n) => ({ path: `src/${n}.ts`, base: `export const a = 1;\n${pad}`, next: even(`export const a = 1;\n${D}\n${pad}`) }));
+      attributedChange(row, 'change', '*.ts working-tree-encoding=UTF-16LE\n', big);
+      return runSuppressionCheck(row.dir, row.at('worktree'));
+    });
+    expect(r?.notes).toEqual([
+      'src/a.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions',
+      'src/b.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions',
+      'src/c.ts has a working-tree-encoding and is over 2 MiB: it was not read as its bytes for suppressions',
+      '1 more file(s) with a working-tree-encoding over 2 MiB were not read as their bytes for suppressions',
+    ]);
+  });
 });
 
 describe('runSuppressionCheck: a carried directive across files', () => {
