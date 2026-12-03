@@ -1140,10 +1140,10 @@ async function filesPass(
 }
 
 /** gitleaks' own off switch for its allow directive. */
-export const GITLEAKS_IGNORE_ALLOW = '--ignore-gitleaks-allow';
+const ALLOW_OFF = '--ignore-gitleaks-allow';
 
 /**
- * gitleaks over a copy of `files` with {@link GITLEAKS_IGNORE_ALLOW} (3.21.0, HD-3 —
+ * gitleaks over a copy of `files` with {@link ALLOW_OFF} (3.21.0, HD-3 —
  * `testintegrity/hiddenByDirective.ts`): the files holding an allow directive the change adds, read from the working
  * tree with the working-tree pass's own configuration — the project's `.gitleaks.toml` and `.gitleaksignore`, the size
  * bounds and the excluded directories — so a path the project allowlists stays allowlisted. Its findings are located
@@ -1164,7 +1164,7 @@ export async function gitleaksWithoutAllow(
   const done = (): { toolRun: ToolRun; findings: Finding[]; gap: boolean; cancelled: boolean } => {
     const entry = result.tools_run[0] ?? { name, status: 'skipped' as const, reason: 'no file to read' };
     const findings = result.parser_inputs.flatMap((t) => t.parser.parse(t.input, { project_path: opts.projectPath }).findings);
-    const toolRun: ToolRun = { ...entry, reason: `again with ${GITLEAKS_IGNORE_ALLOW}, over the file(s) holding a directive this change adds: ${entry.reason ?? entry.status}` };
+    const toolRun: ToolRun = { ...entry, reason: `again with ${ALLOW_OFF}, over the file(s) holding a directive this change adds: ${entry.reason ?? entry.status}` };
     return { toolRun, findings, gap: entry.status !== 'ok' || result.missing_tools.length > 0 || result.cancelled, cancelled: result.cancelled };
   };
   if (!(await scannerAvailable('gitleaks'))) {
@@ -1187,7 +1187,7 @@ export async function gitleaksWithoutAllow(
     }
     const outFile = join(opts.reportDir, 'secrets-restore.json');
     rmSync(outFile, { force: true });
-    const args = ['detect', '--no-git', '--no-banner', '--report-format=json', `--report-path=${outFile}`, '--redact', '-s', '.', `--gitleaks-ignore-path=${opts.projectPath}`, GITLEAKS_IGNORE_ALLOW];
+    const args = ['detect', '--no-git', '--no-banner', '--report-format=json', `--report-path=${outFile}`, '--redact', '-s', '.', `--gitleaks-ignore-path=${opts.projectPath}`, ALLOW_OFF];
     if (presentInProject(opts.projectPath, '.gitleaks.toml')) args.push(`--config=${join(opts.projectPath, '.gitleaks.toml')}`);
     const p = await runProcess({ command: 'gitleaks', args, cwd: tmp, env: opts.env, signal: opts.signal, onLog: opts.onLog });
     if (p.outcome === 'cancelled') result.cancelled = true;

@@ -275,6 +275,17 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
   // 3.21.0 (HD-1): `scan --diff-base` with the tree's baseline reads it at the merge base too — keys only added to the
   // tree's `baseline_source`: dev-spec-driven reads none of them (its finish blocks on the findings it already reads),
   // and a report without them is the shipped one.
+  // 3.21.0 (HD-3): a finding a directive the change added had hidden carries `hidden_by_added_directive` — a key added
+  // to that finding only; it blocks through `blocking_findings` as any other (dev-spec-driven reads that).
+  it('a restored finding carries hidden_by_added_directive {file, line, kind} in new_findings and blocking_findings (3.21.0)', () => {
+    const restored = finding({ hidden_by_added_directive: { file: 'src/checkout.js', line: 4, kind: 'nosemgrep' } });
+    const out = JSON.parse(renderJson(evaluateGate({ findings: [restored], baseline: null, failOn: 'high', steps: [], droppedBaselineEntries: 0 }))) as Record<string, unknown>;
+    expect(out['exit_code']).toBe(CI_EXIT.GATE_FAILED);
+    for (const key of ['new_findings', 'blocking_findings']) {
+      expect((out[key] as Array<Record<string, unknown>>)[0]?.['hidden_by_added_directive']).toEqual({ file: 'src/checkout.js', line: 4, kind: 'nosemgrep' });
+    }
+  });
+
   it('baseline_source.merge_base {ref, commit, present, not_applied} (+ error when not read), the tree source keys kept (3.21.0)', () => {
     expect(json['baseline_source']).toEqual({ from: 'tree', path: '.guardian/baseline.json' });
     const f = finding();

@@ -228,6 +228,10 @@ const NAME_EXPRESSIONS: Readonly<Record<string, string>> = {
   'tools/scanIac.ts:run.toolRun.name': "the missing_tools push for a workflow scanner runWorkflowScanner reported missing — copies that same run's own toolRun.name ('zizmor'/'actionlint')",
   'tools/auditAgentConfig.ts:unreadName':
     '`agent-audit:<source label>` — a failed pass of the agent-audit base (a config that exists and was not read), which runNameEntry falls back to',
+  'ci/runScans.ts:SEMGREP_TOOL_NAME': "the SEMGREP_TOOL_NAME constant: the suppressions step's second Semgrep run that could not be made (3.21.0)",
+  'ci/runScans.ts:name': "restoreStep's gaps: its own runs' names — semgrepOnFiles' 'semgrep', GITLEAKS_WORKING_TREE (3.21.0)",
+  'tools/reviewPr.ts:SUPPRESSIONS_TOOL': "the SUPPRESSIONS_TOOL constant: the configuration pass's note (3.21.0)",
+  'tools/scanSast.ts:SUPPRESSIONS_TOOL': "the SUPPRESSIONS_TOOL constant: the configuration pass's note (3.21.0)",
   'tools/auditMcpTools.ts:runName':
     "`${MCP_AUDIT_TOOL_NAME}:<server>` — a pass of the MCP_AUDIT_TOOL_NAME base, which runNameEntry falls back to",
 };
