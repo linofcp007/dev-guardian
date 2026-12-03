@@ -78,7 +78,7 @@ import { canonicalPath, resolveProjectPath } from '../platform/projectPath.js';
 import { resolveScriptsDir } from '../platform/scriptsDir.js';
 import { assignIdentities, makeSourceReader } from '../fingerprint/findingIdentity.js';
 import { dedupeFindings } from '../runners/findingMerge.js';
-import { gitleaksWithoutAllow } from '../runners/gitleaksScan.js';
+import { GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, gitleaksWithoutAllow } from '../runners/gitleaksScan.js';
 import { gitleaksParser } from '../runners/scannerParsers/gitleaks.js';
 import { restoreSemgrep } from '../runners/semgrepRestore.js';
 import { FIXPOINT_TIMEOUT_PACK_TYPE } from '../runners/semgrepReport.js';
@@ -276,7 +276,7 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       // the files the suppressions step hands on; their runs join that step (one that failed is its gap).
       const restore =
         suppressions !== null && suppressions.handOff !== undefined
-          ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join(tmpDir, 'restore'), collected, suppressions.step)
+          ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join(tmpDir, 'restore'), collected, suppressions.step, steps)
           : null;
       // 3.21.0 (HD-4), last of the diff's passes: the scanner configuration the change edits, read by a reader that ran.
       const configs = opts.diffBase !== undefined ? await configChangesStep(opts, refCopy, steps, suppressions?.step ?? null) : [];
@@ -428,12 +428,13 @@ async function configChangesStep(
 /**
  * What the directives the change adds hide (3.21.0, `testintegrity/hiddenByDirective.ts`), for the suppressions step
  * `step`: Semgrep again with its whole-project run's own arguments (`PluginContext.semgrepRuns`) and `--disable-nosem`,
- * and gitleaks again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds; `collected`, the
- * scan's findings, is what each normal run reported. Each run joins `step` — one that failed, was cancelled or read
- * its files only in part is the step's gap, never "nothing hidden" — and a Semgrep directive with no run to undo it
- * (Semgrep not installed, or run through Docker) is a gap too. `findings`: the restored ones, their identities
- * counted with the normal findings of their tool and file (`rekeyed`: those, keyed again — one more of a group of
- * identical lines is one more new), and the reasoned directives' mediums.
+ * and gitleaks again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds — each only when the
+ * security scan of `steps` ran it (one that did not run hid nothing; its own step says so); `collected`, the scan's
+ * findings, is what each normal run reported. Each run joins `step` — one that failed, was cancelled or read its files
+ * only in part is the step's gap, never "nothing hidden" — and so is a Semgrep directive when that Semgrep ran but
+ * left no run to repeat (through Docker). `findings`: the restored ones, their identities counted with the normal
+ * findings of their tool and file (`rekeyed`: those, keyed again — one more of a group of identical lines is one more
+ * new), and the reasoned directives' mediums.
  */
 async function restoreStep(
   projectPath: string,
@@ -442,6 +443,7 @@ async function restoreStep(
   reportDir: string,
   collected: readonly Finding[],
   step: ScanStepResult,
+  steps: readonly ScanStepResult[],
 ): Promise<{ findings: Finding[]; rekeyed: Map<Finding, Finding> }> {
   mkdirSync(reportDir, { recursive: true });
   const io = { reportDir, env: process.env, signal: new AbortController().signal };
@@ -449,6 +451,9 @@ async function restoreStep(
   const gaps: string[] = [];
   const restored: Finding[] = [];
   const reasoned: Finding[] = [];
+  // A scanner the gate's security scan did not run hid nothing: only what ran there is run again.
+  const ran = (...names: string[]): boolean =>
+    steps.some((s) => s.tool === 'security_scan_full' && s.tools_run.some((r) => names.includes(r.name) && r.status !== 'skipped'));
   const trace = ctx.semgrepRuns?.at(-1);
   if (trace !== undefined) {
     const r = await restoreSemgrep(trace, handOff, io);
@@ -458,15 +463,15 @@ async function restoreStep(
       restored.push(...r.restored);
       reasoned.push(...r.reasoned);
     }
-  } else if (handOff.directives.some((d) => d.kind === 'semgrep')) {
+  } else if (handOff.directives.some((d) => d.kind === 'semgrep') && ran(SEMGREP_TOOL_NAME)) {
     runs.push({
       name: SEMGREP_TOOL_NAME,
       status: 'skipped',
-      reason: 'this scan made no whole-project Semgrep run of its own (not installed, or run through Docker): what a directive this change adds hides was not looked for',
+      reason: 'this scan ran Semgrep with no run of its own to repeat (through Docker): what a directive this change adds hides was not looked for',
     });
     gaps.push(SEMGREP_TOOL_NAME);
   }
-  const leaks = filesToRerun(handOff, 'gitleaks', () => true);
+  const leaks = ran(GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE) ? filesToRerun(handOff, 'gitleaks', () => true) : [];
   if (leaks.length > 0) {
     const g = await gitleaksWithoutAllow({ projectPath: scannedProject(projectPath), ...io }, leaks);
     runs.push(g.toolRun);

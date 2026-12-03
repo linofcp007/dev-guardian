@@ -126225,7 +126225,7 @@ async function runScans(opts) {
       if (personal !== null) steps.push(personal.step);
       const notIgnored = (f) => declared === null || f.file_path === void 0 || f.file_path === "" || declared.kept(f.file_path);
       const collected = collectFindings(storage, opts.projectPath);
-      const restore = suppressions !== null && suppressions.handOff !== void 0 ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join118(tmpDir, "restore"), collected, suppressions.step) : null;
+      const restore = suppressions !== null && suppressions.handOff !== void 0 ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join118(tmpDir, "restore"), collected, suppressions.step, steps) : null;
       const configs = opts.diffBase !== void 0 ? await configChangesStep(opts, refCopy, steps, suppressions?.step ?? null) : [];
       const read3 = fullContentFindings(storage, opts.projectPath);
       const accepted = await acceptedByHistoryIgnores(scannedProject(opts.projectPath), read3);
@@ -126317,13 +126317,14 @@ async function configChangesStep(opts, refCopy, steps, suppressions) {
   }
   return r.findings;
 }
-async function restoreStep(projectPath, ctx, handOff, reportDir, collected, step2) {
+async function restoreStep(projectPath, ctx, handOff, reportDir, collected, step2, steps) {
   mkdirSync17(reportDir, { recursive: true });
   const io = { reportDir, env: process.env, signal: new AbortController().signal };
   const runs = [];
   const gaps = [];
   const restored = [];
   const reasoned = [];
+  const ran = (...names) => steps.some((s) => s.tool === "security_scan_full" && s.tools_run.some((r) => names.includes(r.name) && r.status !== "skipped"));
   const trace = ctx.semgrepRuns?.at(-1);
   if (trace !== void 0) {
     const r = await restoreSemgrep(trace, handOff, io);
@@ -126333,15 +126334,15 @@ async function restoreStep(projectPath, ctx, handOff, reportDir, collected, step
       restored.push(...r.restored);
       reasoned.push(...r.reasoned);
     }
-  } else if (handOff.directives.some((d) => d.kind === "semgrep")) {
+  } else if (handOff.directives.some((d) => d.kind === "semgrep") && ran(SEMGREP_TOOL_NAME)) {
     runs.push({
       name: SEMGREP_TOOL_NAME,
       status: "skipped",
-      reason: "this scan made no whole-project Semgrep run of its own (not installed, or run through Docker): what a directive this change adds hides was not looked for"
+      reason: "this scan ran Semgrep with no run of its own to repeat (through Docker): what a directive this change adds hides was not looked for"
     });
     gaps.push(SEMGREP_TOOL_NAME);
   }
-  const leaks = filesToRerun(handOff, "gitleaks", () => true);
+  const leaks = ran(GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE) ? filesToRerun(handOff, "gitleaks", () => true) : [];
   if (leaks.length > 0) {
     const g = await gitleaksWithoutAllow({ projectPath: scannedProject(projectPath), ...io }, leaks);
     runs.push(g.toolRun);

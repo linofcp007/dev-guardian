@@ -179,6 +179,8 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'runners/semgrepRun.ts': 'the spawn helper itself',
   'runners/semgrepCoverageGaps.ts': 'this module',
   'runners/fileBatchScan.ts': 'defines semgrepOnFiles; each caller applies the gaps to its result',
+  'runners/semgrepRestore.ts':
+    "3.21.0: a second run over files the first run's own reports say it scanned — a file over the size limit, in a submodule or past the path limit is never one of them: the first run's result carries those gaps",
   'runners/dockerScanner.ts': 'defines buildSemgrepDockerArgs',
   'runners/semgrepValidate.ts': '`semgrep --validate` of rule files: it scans no target',
   'fixpr/apply.ts': "create_fix_pr's autofix of named files; the fix is verified by re-running a scan tool",
