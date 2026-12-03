@@ -61,7 +61,7 @@ import { isTestFile, LINE_ENDS_BESIDES_LF, NOT_TESTS, type DiffLine } from './de
 export const SUPPRESSIONS_TOOL = 'guardian-suppressions';
 
 /** The languages whose directives are read (`html`: a Vue or Svelte file, whose template has HTML comments). */
-type SuppressionLang = 'js' | 'html' | 'py' | 'go' | 'rs' | 'jvm' | 'cs' | 'php' | 'rb' | 'sh' | 'c' | 'tf' | 'yaml' | 'docker';
+export type SuppressionLang = 'js' | 'html' | 'py' | 'go' | 'rs' | 'jvm' | 'cs' | 'php' | 'rb' | 'sh' | 'c' | 'tf' | 'yaml' | 'docker';
 
 /** A file's suppression language by its name, or null (not read). */
 export function suppressionLanguageOf(path: string): SuppressionLang | null {
@@ -202,7 +202,7 @@ interface CommentPart {
 }
 
 /** One line as the lexer read it. */
-interface LineRead {
+export interface LineRead {
   /** The line starts inside a string, a template or a heredoc an earlier line opened: nothing on it is code or a comment. */
   literal: boolean;
   comments: CommentPart[];
@@ -1340,7 +1340,7 @@ function finding(h: Hit, path: string, line: number, severity: Severity, names: 
   });
 }
 
-function splitLines(text: string): string[] {
+export function splitLines(text: string): string[] {
   return text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
 }
 
@@ -1348,7 +1348,7 @@ function splitLines(text: string): string[] {
 const BOM = String.fromCharCode(0xfeff);
 
 /** `text` without the byte-order mark it starts with, if any. */
-function withoutBom(text: string): string {
+export function withoutBom(text: string): string {
   return text.startsWith(BOM) ? text.slice(BOM.length) : text;
 }
 
@@ -1406,7 +1406,7 @@ export function louderOutcome(was: DirectiveOutcome | undefined, now: DirectiveO
 const directiveKey = (kind: string, path: string, line: number): string => `${kind}\0${path}\0${String(line)}`;
 
 /** An added line's text as the pass compares and reads it: one trailing CR dropped (a CRLF file's), and line 1's mark. */
-function addedTextOf(a: DiffLine): string {
+export function addedTextOf(a: DiffLine): string {
   const crlf = a.text.endsWith('\r') ? a.text.slice(0, -1) : a.text;
   // A byte-order mark is no part of line 1: git's diff keeps it, a read of the working tree drops it.
   return a.line === 1 ? withoutBom(crlf) : crlf;
@@ -1417,7 +1417,7 @@ function addedTextOf(a: DiffLine): string {
  * of it without its mark). When it does not, git read a conversion of the file (a Latin-1 one, say) or the file
  * changed between the two reads: the diff's line is then judged by itself.
  */
-function agreesWith(raw: readonly string[], a: DiffLine): boolean {
+export function agreesWith(raw: readonly string[], a: DiffLine): boolean {
   return raw[a.line - 1] === addedTextOf(a);
 }
 
@@ -1462,7 +1462,7 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
 }
 
 /** Takes one carry of `key` from `pool` when it holds one. */
-function take(pool: Map<string, number> | undefined, key: string): boolean {
+export function take(pool: Map<string, number> | undefined, key: string): boolean {
   const left = pool?.get(key) ?? 0;
   if (left <= 0) return false;
   pool?.set(key, left - 1);

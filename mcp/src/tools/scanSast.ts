@@ -180,7 +180,9 @@ import {
 import { legacyRegistrationNote, legacyRegistrationsNotApplied } from '../platform/customRules.js';
 import { CLIENT_TRUST_TOOL, clientTrustParser, envFilesState, runClientTrustChecks } from '../clienttrust/clientTrustPass.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
-import { runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
+import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 import { inspectProjectSemgrepConfigs } from '../platform/projectSemgrepConfig.js';
 import { listProjectDir, presentInProject, readProjectTextOrUndefined, realpathInProject } from '../platform/projectFs.js';
@@ -306,6 +308,8 @@ registerToolModule(
           { name: CLIENT_TRUST_TOOL, run: (c) => runClientTrust({ ctx, files, ...c }) },
           { name: TEST_INTEGRITY_TOOL, run: (c) => runTestIntegrity({ ctx, ...c }) },
           { name: SUPPRESSIONS_TOOL, run: (c) => runSuppressions({ ctx, ...c }) },
+          { name: DEFERRALS_TOOL, run: (c) => runDeferrals({ ctx, ...c }) },
+          { name: PERSONAL_DATA_TOOL, run: (c) => runPersonalData({ ctx, ...c }) },
         ];
       } else {
         passes = [
@@ -1197,12 +1201,30 @@ async function runTestIntegrity(args: Collect & { ctx: InvokeContext }): Promise
  * holds only project paths). The factory's result filter keeps its rule.
  */
 async function runSuppressions(args: Collect & { ctx: InvokeContext }): Promise<void> {
+  await runTokenPass(args, SUPPRESSIONS_TOOL, runSuppressionCheck);
+}
+
+/** The deferral markers the same change set adds (`testintegrity/deferrals.ts`, 3.21.0): as {@link runSuppressions}. */
+async function runDeferrals(args: Collect & { ctx: InvokeContext }): Promise<void> {
+  await runTokenPass(args, DEFERRALS_TOOL, runDeferralCheck);
+}
+
+/** This machine's personal data the same change set adds (`testintegrity/personalData.ts`, 3.21.0): as {@link runSuppressions}. */
+async function runPersonalData(args: Collect & { ctx: InvokeContext }): Promise<void> {
+  await runTokenPass(args, PERSONAL_DATA_TOOL, runPersonalDataCheck);
+}
+
+/**
+ * One of the change set's token passes (`testintegrity/gitChanges.ts#readTokenChanges`' callers) over a scope's change:
+ * the scope's paths that `.guardianignore` does not ignore, its `tools_run` entry, its findings under `name`.
+ */
+async function runTokenPass(args: Collect & { ctx: InvokeContext }, name: string, check: typeof runSuppressionCheck): Promise<void> {
   const { ctx, tools_run, parser_inputs } = args;
   const changes = ctx.scope?.changes ?? null;
   if (changes === null) return;
   const scope = ctx.scope;
   const exclusions = ctx.exclusions;
-  const result = await runSuppressionCheck(ctx.projectPath, {
+  const result = await check(ctx.projectPath, {
     base: changes.base,
     target: changes.target === 'index' ? { kind: 'index' } : { kind: 'worktree', untracked: changes.untracked },
     ...(scope !== null ? { member: (p: string) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {}),
@@ -1210,7 +1232,7 @@ async function runSuppressions(args: Collect & { ctx: InvokeContext }): Promise<
   if (result === null) return;
   tools_run.push(result.toolRun);
   const findings = result.findings;
-  parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings, cves: [] }) }, input: null });
+  parser_inputs.push({ parser: { name, parse: () => ({ findings, cves: [] }) }, input: null });
 }
 
 function dotnetNotApplicableToScope(args: Collect & { ctx: InvokeContext; files: readonly string[] }): void {

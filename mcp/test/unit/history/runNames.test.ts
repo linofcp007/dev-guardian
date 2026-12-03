@@ -106,8 +106,9 @@ function bookkeepingNames(): string[] {
     // gosec's, govulncheck's, shellcheck's, cppcheck's, Psalm's, detekt's, RuboCop's and SpotBugs' passes, and the
     // Go, PHP, Java and Ruby runtimes' gaps.
     ...collect(/(?:export )?const (?:GOSEC|GO_TOOLCHAIN|GOVULNCHECK|SHELLCHECK|CPPCHECK|PSALM|PHP_RUNTIME|DETEKT|RUBOCOP|SPOTBUGS|JAVA_RUNTIME|RUBY_RUNTIME|SQUAWK)\s*=\s*'([^']+)'/g),
-    // dev-guardian's own in-process passes: the client-trust checks, the test-integrity check and the suppressions pass.
-    ...collect(/export const (?:CLIENT_TRUST_TOOL|TEST_INTEGRITY_TOOL|SUPPRESSIONS_TOOL)\s*=\s*'([^']+)'/g),
+    // dev-guardian's own in-process passes: the client-trust checks, the test-integrity check, the suppressions pass and
+    // (3.21.0) the deferral-marker and personal-data passes.
+    ...collect(/export const (?:CLIENT_TRUST_TOOL|TEST_INTEGRITY_TOOL|SUPPRESSIONS_TOOL|DEFERRALS_TOOL|PERSONAL_DATA_TOOL)\s*=\s*'([^']+)'/g),
     // A staged scope's files changed again since `git add`: `export const STAGED_CONTENT_GAP = 'staged-content'`.
     ...collect(/export const STAGED_CONTENT_GAP\s*=\s*'([^']+)'/g),
     // judgeTrivyFs' walk gap: `export const TRIVY_MANIFEST_WALK_GAP = 'trivy:manifest-walk'`.
@@ -191,6 +192,9 @@ const NAME_EXPRESSIONS: Readonly<Record<string, string>> = {
   'clienttrust/clientTrustPass.ts:CLIENT_TRUST_TOOL': 'the CLIENT_TRUST_TOOL constant (clienttrust/publicEnv.ts)',
   'testintegrity/gitChanges.ts:TEST_INTEGRITY_TOOL': 'the TEST_INTEGRITY_TOOL constant (testintegrity/detect.ts)',
   'testintegrity/gitChanges.ts:SUPPRESSIONS_TOOL': 'the SUPPRESSIONS_TOOL constant (testintegrity/suppressions.ts)',
+  'testintegrity/gitChanges.ts:tool': "tokenPassFrom's `tool`: the DEFERRALS_TOOL and PERSONAL_DATA_TOOL constants",
+  'testintegrity/gitChanges.ts:DEFERRALS_TOOL': 'the DEFERRALS_TOOL constant (testintegrity/deferrals.ts)',
+  'testintegrity/gitChanges.ts:PERSONAL_DATA_TOOL': 'the PERSONAL_DATA_TOOL constant (testintegrity/personalData.ts)',
   'tools/reviewPr.ts:...result.missing': "runClientTrustChecks' `missing`: CLIENT_TRUST_TOOL",
   'tools/reviewPr.ts:...integrity.missing': "runTestIntegrityCheck's `missing`: TEST_INTEGRITY_TOOL",
   'tools/scanSast.ts:...result.missing': "runClientTrustChecks' and runTestIntegrityCheck's `missing`: CLIENT_TRUST_TOOL, TEST_INTEGRITY_TOOL",

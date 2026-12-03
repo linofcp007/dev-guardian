@@ -30,7 +30,10 @@
  *     script made to pass regardless — from the merge base to head, and to
  *     the working tree (untracked files included) when head is checked out;
  *     and, as a pass of its own (`guardian-suppressions`), the suppressions
- *     the diff adds with no reason (`testintegrity/suppressions.ts`).
+ *     the diff adds with no reason (`testintegrity/suppressions.ts`), then
+ *     the deferral markers it adds (`guardian-deferrals`,
+ *     `testintegrity/deferrals.ts`) and this machine's personal data it adds
+ *     (`guardian-personal-data`, `testintegrity/personalData.ts`).
  *
  * It used to hand a space-joined file list to `scripts/scan/review-scan.sh`,
  * which lost every one of: deleted files (one aborted the whole Semgrep run),
@@ -99,7 +102,9 @@ import { mayHoldTaintRules, pluginPackCheckIds } from '../runners/semgrepRuleIds
 import { Force, ProjectPath, SeverityMin } from '../schemas.js';
 import type { DomainError, ToolResult, ToolRun } from '../types.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
-import { runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
+import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
+import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 import { defineTool, registerToolModule } from './index.js';
 import { ensureReportDir, readJsonSafe, scannerAvailable } from './scanHelpers.js';
@@ -260,6 +265,20 @@ const reviewPr = makeScanTool({
           out.tools_run.push(suppressions.toolRun);
           const added = suppressions.findings;
           out.parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: added, cves: [] }) }, input: null });
+        }
+        // The deferral markers the change adds (3.21.0): the same reader, its own pass and name, the same member.
+        const deferrals = await runDeferralCheck(ctx.projectPath, { base, head, target, ...(member !== null ? { member } : {}) });
+        if (deferrals !== null) {
+          out.tools_run.push(deferrals.toolRun);
+          const deferred = deferrals.findings;
+          out.parser_inputs.push({ parser: { name: DEFERRALS_TOOL, parse: () => ({ findings: deferred, cves: [] }) }, input: null });
+        }
+        // This machine's personal data the change adds (3.21.0): every path, the same member.
+        const personal = await runPersonalDataCheck(ctx.projectPath, { base, head, target, ...(member !== null ? { member } : {}) });
+        if (personal !== null) {
+          out.tools_run.push(personal.toolRun);
+          const leaked = personal.findings;
+          out.parser_inputs.push({ parser: { name: PERSONAL_DATA_TOOL, parse: () => ({ findings: leaked, cves: [] }) }, input: null });
         }
       }
 
