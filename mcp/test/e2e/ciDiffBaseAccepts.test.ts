@@ -20,13 +20,15 @@
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { REQUIRE_SEMGREP, RUN_REAL } from '../helpers/ciRefGate.js';
-import { blockingOf, CLEAN_JS, diffBaseRepo, EMPTY_BASELINE, EVAL_JS, EVAL_RULE, RUN_TIMEOUT_MS, withRepoEnv, type DiffBaseRepo } from '../helpers/diffBaseRepo.js';
+import { blockingOf, CLEAN_JS, diffBaseRepo, EMPTY_BASELINE, EVAL_JS, EVAL_RULE, RUN_TIMEOUT_MS, withRepoEnv, type DiffBaseRepo, type Verdict } from '../helpers/diffBaseRepo.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
-import { runSuppressionCheck, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
+import { runDeferralCheck, runSuppressionCheck, runTestIntegrityCheck } from '../../src/testintegrity/gitChanges.js';
 
 vi.setConfig({ testTimeout: 4 * RUN_TIMEOUT_MS, hookTimeout: 4 * RUN_TIMEOUT_MS });
 afterAll(cleanupTempDirs);
 
+/** A deferral marker, spelt at run time (none in this repository for its own deferral pass to report). */
+const MARK = ['TO', 'DO'].join('');
 const TEST = "const add = (a, b) => a + b;\n\ndescribe('add', () => {\n  it('adds', () => {\n    expect(add(1, 1)).toBe(2);\n  });\n});\n";
 
 it.runIf(REQUIRE_SEMGREP)('GUARDIAN_REQUIRE_SEMGREP=1 — semgrep must be on PATH', () => {
@@ -140,13 +142,24 @@ describe.skipIf(!RUN_REAL)('one reader of the base: a branch behind main, the re
   let r: DiffBaseRepo;
   let m0 = '';
 
-  /** The `from <sha12>` the weakened-tests and suppressions passes name over the same change, git isolated. */
+  /** The `from <sha12>` the weakened-tests, suppressions and deferral-marker passes name over the same change, git isolated. */
   const passesFrom = (): Promise<string[]> =>
     withRepoEnv(r, async () => {
       const opts = { base: r.git('rev-parse', 'main'), target: { kind: 'worktree' as const, untracked: true }, label: 'main' };
-      const reasons = [(await runTestIntegrityCheck(r.dir, opts))?.toolRun.reason, (await runSuppressionCheck(r.dir, opts))?.toolRun.reason];
+      const reasons = [
+        (await runTestIntegrityCheck(r.dir, opts))?.toolRun.reason,
+        (await runSuppressionCheck(r.dir, opts))?.toolRun.reason,
+        (await runDeferralCheck(r.dir, opts))?.toolRun.reason,
+      ];
       return reasons.map((why) => / from ([0-9a-f]{12}) to /.exec(why ?? '')?.[1] ?? `(none in: ${String(why)})`);
     });
+  const thrice = (sha: string): string[] => [sha.slice(0, 12), sha.slice(0, 12), sha.slice(0, 12)];
+  /** The verdict's deferral markers and changed configuration files, by file. */
+  const marked = (v: Verdict): string[] =>
+    (v as unknown as { new_findings: Array<{ rule_id?: string; file_path?: string }> }).new_findings
+      .filter((f) => f.rule_id === 'deferral-added' || f.rule_id === 'scanner-config-changed')
+      .map((f) => `${f.rule_id ?? ''} ${(f.file_path ?? '').replace(/\\/g, '/')}`)
+      .sort();
 
   beforeAll(() => {
     r = diffBaseRepo('ci-accepts-mergebase-');
@@ -159,13 +172,21 @@ describe.skipIf(!RUN_REAL)('one reader of the base: a branch behind main, the re
     r.write('src/new.js', EVAL_JS);
     r.write('a.test.js', TEST.replace("it('adds'", "it.skip('adds'"));
     r.write('src/x.js', 'run(); // nosemgrep\n');
+    // Deferral markers — in src/todo.js, and in dist/x.js, which main marks generated only after the branch point —
+    // and a configuration file the change edits.
+    r.write('src/todo.js', `// ${MARK}: later\nrun();\n`);
+    r.write('dist/x.js', `// ${MARK}: later\nrun();\n`);
+    r.write('.semgrepignore', 'build/\n');
     r.commit('feature');
-    // main, after the branch point, gains an entry for the feature's finding.
+    // main, after the branch point, gains an entry for the feature's finding, marks dist/x.js generated and gains a
+    // .guardianignore line: the base's own, never the change's.
     r.baselineUpdate();
     const accepting = r.read('.guardian/baseline.json');
     r.git('checkout', '--', '.guardian/baseline.json');
     r.git('switch', '-q', 'main');
     r.write('.guardian/baseline.json', accepting);
+    r.write('.gitattributes', 'dist/x.js linguist-generated\n');
+    r.write('.guardianignore', 'build/\n');
     r.commit('main: accept the finding');
     r.git('switch', '-q', 'feature');
   });
@@ -177,7 +198,10 @@ describe.skipIf(!RUN_REAL)('one reader of the base: a branch behind main, the re
     const mb = r.git('merge-base', 'main', 'HEAD');
     expect(mb).toBe(m0);
     expect(report.baseline_source.merge_base?.commit).toBe(mb);
-    expect(await passesFrom()).toEqual([mb.slice(0, 12), mb.slice(0, 12)]);
+    expect(await passesFrom()).toEqual(thrice(mb));
+    // The merge base's attributes (dist/x.js not generated there: read) and configuration (main's later
+    // .guardianignore and .gitattributes are not this change's): only the change's own .semgrepignore is named.
+    expect(marked(report)).toEqual(['deferral-added dist/x.js', 'deferral-added src/todo.js', 'scanner-config-changed .semgrepignore']);
   });
 
   it('under --baseline-ref main the ref\'s baseline alone, as before: accepted, no merge-base reading', () => {
@@ -194,7 +218,9 @@ describe.skipIf(!RUN_REAL)('one reader of the base: a branch behind main, the re
     const mb = r.git('merge-base', 'main', 'HEAD');
     expect(mb).toBe(r.git('rev-parse', 'main'));
     expect(report.baseline_source.merge_base).toEqual({ ref: 'main', commit: mb, present: true, not_applied: 0 });
-    expect(await passesFrom()).toEqual([mb.slice(0, 12), mb.slice(0, 12)]);
+    expect(await passesFrom()).toEqual(thrice(mb));
+    // dist/x.js is generated at the merge base now: its marker not read; the configuration still the change's own.
+    expect(marked(report)).toEqual(['deferral-added src/todo.js', 'scanner-config-changed .semgrepignore']);
   });
 
   it('a criss-cross history (two merge bases): the verdict names the one git and the diff passes take', async () => {
@@ -211,10 +237,10 @@ describe.skipIf(!RUN_REAL)('one reader of the base: a branch behind main, the re
     expect(r.git('merge-base', '--all', 'main', 'HEAD').split(/\r?\n/).sort()).toEqual([f2, m2].sort());
     // Uncommitted work each pass reads, whichever merge base git takes.
     r.write('b.test.js', TEST.replace("it('adds'", "it.skip('adds'"));
-    r.write('src/y.js', 'go(); // nosemgrep\n');
+    r.write('src/y.js', `go(); // nosemgrep\n// ${MARK}: later\n`);
     const { report } = r.scan('--diff-base', 'main');
     const mb = r.git('merge-base', 'main', 'HEAD');
     expect(report.baseline_source.merge_base?.commit).toBe(mb);
-    expect(await passesFrom()).toEqual([mb.slice(0, 12), mb.slice(0, 12)]);
+    expect(await passesFrom()).toEqual(thrice(mb));
   });
 });
