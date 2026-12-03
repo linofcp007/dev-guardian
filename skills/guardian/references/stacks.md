@@ -9,7 +9,7 @@ Kubernetes, Ansible, CloudFormation, Helm), GitHub Actions. Polyglot projects ar
 classes a build left), shellcheck, detekt, RuboCop, ruff, radon, jscpd, ESLint (when the project has it), staticcheck, hadolint, cosign, Lighthouse, k6, nuclei, PHPCS, WP-CLI, WPScan, the .NET SDK analyzers,
 OSV.dev.
 
-**Recommended, configured by hand** (no tool runs them): Renovate (`init_project` installs `renovate.json`),
+**Recommended, configured by hand** (no tool runs them): Renovate (`init_project` installs `renovate.json`, unless `GUARDIAN_PULL_REQUESTS=off`),
 GlitchTip / Sentry, Prometheus + Grafana, Uptime Kuma, Artillery, Playwright.
 
 **Platforms.** Linux, macOS and Windows. `check_toolchain {}` shows what is installed and this system's install

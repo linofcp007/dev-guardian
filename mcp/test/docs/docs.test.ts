@@ -613,6 +613,22 @@ describe('the docs of the secrets history pass on an older git (secrets-history-
   });
 });
 
+// ───────────────── --compact keeps every deferral-added finding (3.21.0, review 1: R1-DGNEW-02)
+
+describe("--compact's three texts say what new_findings holds", () => {
+  it('the flags table, the CLI help and the usage error name the deferral-added findings beside the blocking ones', () => {
+    const ci = read('docs/ci.md');
+    const row = ci.split(/\r?\n/).find((l) => l.startsWith('| `--compact` |')) ?? '';
+    expect(row).toMatch(/only the blocking findings and every `deferral-added` one/);
+    const cli = read('cli/dev-guardian.mjs');
+    const help = /--compact {13}With --format json:[\s\S]*?Without --format json: exit 3\./.exec(cli)?.[0].replace(/\s+/g, ' ') ?? '';
+    expect(help).toMatch(/only the blocking findings and every deferral-added one/);
+    expect(cli).toMatch(/usageError\('--compact applies to --format json \(it cuts new_findings to the blocking ones and every deferral-added one\)'\)/);
+    // The JSON table's row says the same.
+    expect(ci).toMatch(/with `--compact`, only the blocking findings and every `deferral-added` one/);
+  });
+});
+
 // ───────────────── install-vet-lockfile-pins — the docs say what a lockfile changes
 
 describe('install-vet-lockfile-pins', () => {

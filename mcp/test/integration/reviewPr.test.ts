@@ -897,6 +897,60 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
     expect(JSON.stringify(seen.res)).not.toMatch(/fixture-person|person@example\.net|acme\.corp/i);
   });
 
+  // Review 1 of 3.21.0, R1-DGNEW-01: a private list saved as UTF-16 (Windows PowerShell 5.1's `>`) made Node refuse
+  // git's argv: review_pr answered scanner_failed, the whole review lost, the folded values in the error. It is
+  // decoded by its mark now: the review completes, the term reported.
+  it('a private list saved as UTF-16 with its mark: the review completes, its term reported, no value in the response', async () => {
+    const list = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('acme.corp\r\n', 'utf16le')]);
+    const seen = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, list, async () => {
+        row.put('docs/setup.md', 'x\n');
+        row.branch();
+        row.put('docs/setup.md', 'x\nthe host build.acme.corp\n');
+        row.sh('add', '-A');
+        row.sh('commit', '-qm', 'notes');
+        row.sh('checkout', '-q', 'main');
+        const { r, p } = await review(row.dir, { base_ref: 'main', head_ref: 'feature' });
+        return { r, rows: r.ok ? rowsOf(p, (r as unknown as ReviewResult).scan_id, 'guardian-personal-data') : [] };
+      }),
+    );
+    expect(seen.r.ok).toBe(true);
+    expect(seen.rows).toEqual(['private-term-added docs/setup.md:2 medium']);
+    expect(JSON.stringify(seen.r)).not.toMatch(/fixture-person|acme\.corp|\[Aa\]\[Cc\]/i);
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-05: the deferral-marker and personal-data passes list only what .guardianignore keeps,
+  // before their bounds, as the suppressions pass does — their reasons count the files read — and the factory's result
+  // filter drops a file renamed into a listed directory (ciRunScans.test.ts holds the CLI's side).
+  it('a path .guardianignore lists: neither new pass lists it, only the control file is reported', async () => {
+    const seen = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async (home) => {
+        const kept = Array.from({ length: 80 }, (_, i) => `v${String(i)} = ${String(i)}\n`).join('');
+        const added = `# TODO: later\nROOT = "${home}"\n`;
+        row.put('.guardianignore', 'vendor/\n');
+        row.put('src/moved.py', kept);
+        row.put('vendor/lib/x.py', 'y = 1\n');
+        row.branch();
+        row.put('vendor/lib/x.py', `y = 1\n${added}`);
+        rmSync(join(row.dir, 'src', 'moved.py'));
+        row.put('vendor/moved.py', `${kept}${added}`);
+        row.put('src/b.py', added);
+        row.sh('add', '-A');
+        row.sh('commit', '-qm', 'vendor bump');
+        row.sh('checkout', '-q', 'main');
+        const { r, p } = await review(row.dir, { base_ref: 'main', head_ref: 'feature' });
+        expect(r.ok).toBe(true);
+        const res = r as unknown as ReviewResult;
+        return { res, rows: (tool: string) => rowsOf(p, res.scan_id, tool) };
+      }),
+    );
+    expect(seen.rows('guardian-deferrals')).toEqual(['deferral-added src/b.py:1 medium']);
+    expect(seen.rows('guardian-personal-data')).toEqual(['home-path-added src/b.py:2 medium']);
+    const reason = (name: string): string | undefined => seen.res.tools_run.find((t) => t.name === name)?.reason;
+    expect(reason('guardian-deferrals')).toMatch(/^read 2 changed file\(s\) with a deferral marker /);
+    expect(reason('guardian-personal-data')).toMatch(/^read 2 changed file\(s\) that may hold your personal data /);
+  });
+
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions pass skips the paths the
   // project's .guardianignore lists — the same change the CLI's scan --diff-base reads in ciRunScans.test.ts,
   // reported the same there; the factory's result filter drops a left-out test (the CLI keeps it, as in 3.16.1).

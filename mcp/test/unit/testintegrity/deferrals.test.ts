@@ -77,6 +77,13 @@ describe('detectDeferrals: the rule', () => {
     for (const t of unnamed) expect(reported('a.ts', t), t).toBe(true);
   });
 
+  // Review 1 of 3.21.0, R1-DGNEW-06: one optional blank before the reference, as docs/ci.md says — never two.
+  it('D4b two blanks before the reference: reported', () => {
+    expect(reported('a.ts', '// TODO (#12) one blank')).toBe(false);
+    expect(rows('a.ts', '// TODO  (#12) two blanks')).toEqual(['a.ts:1 TODO']);
+    expect(reported('a.py', '# FIXME\t\t[PROJ-4] two tabs')).toBe(true);
+  });
+
   it('D5 not read: a marker mid-comment, a string, a regular expression, a template or docstring line', () => {
     const texts: Array<[string, string]> = [
       ['a.ts', '// see the TODO above'],
@@ -132,6 +139,18 @@ describe('detectDeferrals: the rule', () => {
   it("D7b a file's own removed lines (removedOwn) carry its own added markers", () => {
     const f: SuppressionFile = { path: 'a.ts', added: [{ line: 1, text: '// FIXME: x' }], removed: [], removedOwn: [{ line: 1, text: '// FIXME: x' }], after: '// FIXME: x' };
     expect(detectDeferrals([f]).counts).toMatchObject({ carried: 1, reported: 0 });
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-06: a file's own removedOwn carries are spent before the change-wide pool — spent the
+  // other way, a.ts's marker took the one removed line c.ts holds, and b.ts's, which only that line carries, was new.
+  it("D7c a file's own removedOwn first, then the change's removed lines: each added marker carried, none reported", () => {
+    const k = '// FIXME: x';
+    const files: SuppressionFile[] = [
+      { path: 'a.ts', added: [{ line: 1, text: k }], removed: [], removedOwn: [{ line: 1, text: k }], after: k },
+      { path: 'b.ts', added: [{ line: 1, text: k }], removed: [], after: k },
+      { path: 'c.ts', added: [], removed: [{ line: 1, text: k }], after: null },
+    ];
+    expect(detectDeferrals(files)).toMatchObject({ findings: [], counts: { carried: 2, reported: 0 } });
   });
 
   it('D8 one finding a line: the first comment part holding a marker', () => {

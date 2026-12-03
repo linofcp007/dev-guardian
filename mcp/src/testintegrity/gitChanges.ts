@@ -49,8 +49,8 @@
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readSmallText } from '../hooks/configFile.js';
-import { decodeUtf16 } from '../hooks/textEncoding.js';
+import { readBoundedBytes } from '../hooks/configFile.js';
+import { decodeText, decodeUtf16 } from '../hooks/textEncoding.js';
 import { userDataDir } from '../hooks/userDataDir.js';
 import { storedAs } from '../platform/gitBlob.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
@@ -1439,11 +1439,13 @@ function deferralSummary(c: DeferralCounts, generated: number, from: string, whe
  * either): the pass does not apply. A file the merge base marks generated or vendored is not read
  * ({@link generatedInBase}). It never gates by itself: a base with no merge base, or a change git cannot list, is
  * `skipped`; a bound that leaves files unread is a note. Its findings are medium: they block at `--fail-on medium`.
+ * Every skip is a note too (a shallow clone's missing merge base among them): dev-spec-driven's finish blocks on this
+ * pass's findings, and reads a `guardian-deferrals: ` coverage note as the pass's partial coverage.
  */
 export async function runDeferralCheck(cwd: string, opts: TokenPassOptions): Promise<SuppressionResult | null> {
   const pg = passGit(opts);
   const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
-  if (typeof from !== 'string') return from;
+  if (typeof from !== 'string') return { ...from, notes: [from.toolRun.reason ?? ''] };
   const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
   if ('error' in read) {
     const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read.error}): no file was read for them`;
@@ -1479,7 +1481,10 @@ const PRIVATE_LIST_MAX_BYTES = 64 * 1024;
  * This machine's personal values ({@link personalValues}'s inputs read): the home and the temporary folder, git's
  * configured author and committer addresses in the project (`-c user.useConfigOnly=true var`: exit 128 when none is
  * set — never the address git makes up, whose error line holds the account and the host; no output of it reaches a
- * note), and the private list, read bounded. Its notes: the list's short lines, or why it was not read.
+ * note), and the private list, read bounded and decoded as the hooks decode a file (`decodeText`: UTF-16 by its mark or
+ * its NULs — what PowerShell 5.1's `>` writes —, else UTF-8). A list that still holds a NUL is not text, and not read:
+ * a NUL in git's argv makes Node refuse the call with the argument quoted. Its notes: the list's short lines, or why it
+ * was not read.
  */
 async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): Promise<{ values: PersonalValues; notes: string[] }> {
   let home = seams.home;
@@ -1506,9 +1511,12 @@ async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): 
   }
   const notes: string[] = [];
   let terms: PersonalValues['terms'] = [];
-  const list = file === null ? ({ status: 'absent' } as const) : readSmallText(file, PRIVATE_LIST_MAX_BYTES);
-  if (list.status === 'ok') {
-    const read = privateTerms(list.text);
+  const list = file === null ? ({ status: 'absent' } as const) : readBoundedBytes(file, PRIVATE_LIST_MAX_BYTES);
+  const text = list.status === 'ok' ? decodeText(list.bytes) : '';
+  if (list.status === 'ok' && text.includes('\0')) {
+    notes.push(`your private list (${PRIVATE_LIST}) was not read (not text: it holds a NUL character): none of its terms was looked for`);
+  } else if (list.status === 'ok') {
+    const read = privateTerms(text);
     terms = read.terms;
     notes.push(...read.notes);
   } else if (list.status === 'refused') {
@@ -1523,15 +1531,30 @@ function personalSummary(c: PersonalCounts, looked: string, from: string, where:
   return c.reported === 0 ? `${head}: none added${carried}` : `${head}: ${c.reported} added value(s) reported${carried}`;
 }
 
+/** The personal-data pass's note when it stopped on an error of its own: a fixed sentence, the error never in it. */
+export const PERSONAL_DATA_FAILED =
+  'the change could not be read for personal data (the pass failed; its error is not shown, as it may hold your values): no file was read for it';
+
 /**
  * The personal-data pass over the change from `base` (its merge base with `head`) to `target` — see `personalData.ts`.
  * Null when this machine has no value to look for (no home under `Users` / `home`, no configured address, no private
  * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply.
  * Every path is read — fixtures, generated and vendored files included —, `member` aside. Its reason and notes never
  * hold a value ({@link withoutValues}); its listing holds them, folded, on git's command line for the run. It never
- * gates by itself: a skip or a bound is a note. `machine`: a test's home, temporary folder and private list.
+ * gates by itself: a skip or a bound is a note, and so is an error of its own ({@link PERSONAL_DATA_FAILED}) — never
+ * thrown, never shown: Node's refusal of an argument quotes it, the folded values with it. `machine`: a test's home,
+ * temporary folder and private list.
  */
 export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions & { machine?: MachineSeams }): Promise<SuppressionResult | null> {
+  try {
+    return await personalDataCheck(cwd, opts);
+  } catch {
+    return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
+  }
+}
+
+/** {@link runPersonalDataCheck}'s body, which may throw. */
+async function personalDataCheck(cwd: string, opts: TokenPassOptions & { machine?: MachineSeams }): Promise<SuppressionResult | null> {
   const pg = passGit(opts);
   const forPass = ' for personal data';
   const found = await machineValues(cwd, pg.run, opts.machine ?? {});
@@ -1552,7 +1575,9 @@ export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions &
   if (read.empty) return null;
   const detected = detectPersonalData(read.files, rules);
   const unread = read.unread > 0 ? [`${read.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
-  const notes = [...read.notes, ...unread, ...listNotes].map(clean);
+  // The reader's notes may quote git or a path: cleaned. The pass's own sentences hold counts and line numbers only,
+  // so a value that is one of their words (an account `git`, `read`, `data`) never replaces them.
+  const notes = [...read.notes.map(clean), ...unread, ...listNotes];
   const looked = [
     ...(values.accounts.length > 0 ? ['your home path'] : []),
     ...(values.emails.length > 0 ? ['your git email'] : []),

@@ -24674,7 +24674,7 @@ function homeAccounts(home, tmp) {
   const above = parts.slice(0, -1).map((s) => s.toLowerCase());
   const t = tmp.split(SEGMENTS).filter((s) => s !== "");
   const short2 = t[above.length];
-  if (short2 !== void 0 && above.every((s, i) => t[i]?.toLowerCase() === s) && short2.toLowerCase() !== account.toLowerCase()) out.push(short2);
+  if (short2 !== void 0 && /~\d/.test(short2) && above.every((s, i) => t[i]?.toLowerCase() === s) && short2.toLowerCase() !== account.toLowerCase()) out.push(short2);
   return out;
 }
 function identEmail(ident) {
@@ -24718,6 +24718,12 @@ function personalPickaxe(v) {
   }
   return { ere: parts.join("|"), terms, leftOut: v.terms.length - terms.length };
 }
+function termTest(term) {
+  const chars = [...term];
+  const left = WORD.test(chars[0] ?? "") ? "(?<![\\p{L}\\p{N}])" : "";
+  const right = WORD.test(chars[chars.length - 1] ?? "") ? "(?![\\p{L}\\p{N}])" : "";
+  return new RegExp(`${left}${escaped(term)}${right}`, "iu");
+}
 function personalRules(v) {
   const out = [];
   if (v.accounts.length > 0) {
@@ -24726,7 +24732,7 @@ function personalRules(v) {
   for (const e of v.emails) {
     out.push({ rule: "git-email-added", at: null, test: new RegExp(`(?<![A-Za-z0-9._+-])${escaped(e)}(?![A-Za-z0-9_+-]|\\.[A-Za-z0-9])`, "i") });
   }
-  for (const t of v.terms) out.push({ rule: "private-term-added", at: t.line, test: new RegExp(escaped(t.term), "iu") });
+  for (const t of v.terms) out.push({ rule: "private-term-added", at: t.line, test: termTest(t.term) });
   return out;
 }
 function holdsPersonal(rules2, text3) {
@@ -24798,7 +24804,7 @@ function detectPersonalData(files, rules2) {
   }
   return { findings, counts };
 }
-var PERSONAL_DATA_TOOL, TERM_FLOOR, ERE_MAX, SEGMENTS, escaped, NAME_ENDS, VALUE_LEFT_OUT, SEVERITY, keyOf2;
+var PERSONAL_DATA_TOOL, TERM_FLOOR, ERE_MAX, SEGMENTS, escaped, NAME_ENDS, WORD, VALUE_LEFT_OUT, SEVERITY, keyOf2;
 var init_personalData = __esm({
   "src/testintegrity/personalData.ts"() {
     "use strict";
@@ -24810,6 +24816,7 @@ var init_personalData = __esm({
     SEGMENTS = /[\\/]+/;
     escaped = (v) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     NAME_ENDS = "(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])";
+    WORD = /[\p{L}\p{N}]/u;
     VALUE_LEFT_OUT = "a git message that held one of your values was left out";
     SEVERITY = { "home-path-added": "medium", "private-term-added": "medium", "git-email-added": "low" };
     keyOf2 = (rule, text3) => `${rule}\0${text3.replace(/\s+/g, " ").trim()}`;
@@ -57621,7 +57628,7 @@ function deferralSummary(c, generated, from, where) {
 async function runDeferralCheck(cwd, opts) {
   const pg = passGit(opts);
   const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
-  if (typeof from !== "string") return from;
+  if (typeof from !== "string") return { ...from, notes: [from.toolRun.reason ?? ""] };
   const read3 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
   if ("error" in read3) {
     const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read3.error}): no file was read for them`;
@@ -57664,9 +57671,12 @@ async function machineValues(cwd, run2, seams) {
   }
   const notes = [];
   let terms = [];
-  const list2 = file2 === null ? { status: "absent" } : readSmallText(file2, PRIVATE_LIST_MAX_BYTES);
-  if (list2.status === "ok") {
-    const read3 = privateTerms(list2.text);
+  const list2 = file2 === null ? { status: "absent" } : readBoundedBytes(file2, PRIVATE_LIST_MAX_BYTES);
+  const text3 = list2.status === "ok" ? decodeText(list2.bytes) : "";
+  if (list2.status === "ok" && text3.includes("\0")) {
+    notes.push(`your private list (${PRIVATE_LIST}) was not read (not text: it holds a NUL character): none of its terms was looked for`);
+  } else if (list2.status === "ok") {
+    const read3 = privateTerms(text3);
     terms = read3.terms;
     notes.push(...read3.notes);
   } else if (list2.status === "refused") {
@@ -57680,6 +57690,13 @@ function personalSummary(c, looked, from, where) {
   return c.reported === 0 ? `${head}: none added${carried}` : `${head}: ${c.reported} added value(s) reported${carried}`;
 }
 async function runPersonalDataCheck(cwd, opts) {
+  try {
+    return await personalDataCheck(cwd, opts);
+  } catch {
+    return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
+  }
+}
+async function personalDataCheck(cwd, opts) {
   const pg = passGit(opts);
   const forPass = " for personal data";
   const found2 = await machineValues(cwd, pg.run, opts.machine ?? {});
@@ -57700,7 +57717,7 @@ async function runPersonalDataCheck(cwd, opts) {
   if (read3.empty) return null;
   const detected = detectPersonalData(read3.files, rules2);
   const unread = read3.unread > 0 ? [`${read3.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
-  const notes = [...read3.notes, ...unread, ...listNotes].map(clean);
+  const notes = [...read3.notes.map(clean), ...unread, ...listNotes];
   const looked = [
     ...values2.accounts.length > 0 ? ["your home path"] : [],
     ...values2.emails.length > 0 ? ["your git email"] : [],
@@ -57712,7 +57729,7 @@ async function runPersonalDataCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2, SUPPRESSIONS_PASS, PRIVATE_LIST, PRIVATE_LIST_MAX_BYTES;
+var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2, SUPPRESSIONS_PASS, PRIVATE_LIST, PRIVATE_LIST_MAX_BYTES, PERSONAL_DATA_FAILED;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -57757,6 +57774,7 @@ var init_gitChanges = __esm({
     };
     PRIVATE_LIST = "personal-terms.txt";
     PRIVATE_LIST_MAX_BYTES = 64 * 1024;
+    PERSONAL_DATA_FAILED = "the change could not be read for personal data (the pass failed; its error is not shown, as it may hold your values): no file was read for it";
   }
 });
 

@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { runPersonalDataCheck } from '../../src/testintegrity/gitChanges.js';
+import { PERSONAL_DATA_FAILED, runPersonalDataCheck } from '../../src/testintegrity/gitChanges.js';
 import { folded, VALUE_LEFT_OUT } from '../../src/testintegrity/personalData.js';
 import { findingRows, inIsolatedRepo, type GitRow } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
@@ -222,5 +222,144 @@ describe('runPersonalDataCheck: the values, the listing, the reason', () => {
       return runPersonalDataCheck(row.dir, { base: 'fixture-person/gone', target: { kind: 'worktree', untracked: true }, machine: seams(row, null) });
     });
     expect(r?.toolRun).toEqual({ name: 'guardian-personal-data', status: 'skipped', reason: VALUE_LEFT_OUT });
+  });
+});
+
+/** The row's private list as these bytes (its folder, never the data directory), and the machine seams pointing at it. */
+function bytesSeams(row: GitRow, bytes: Buffer): { home: string; tmp: string; termsFile: string } {
+  const file = join(row.root, 'personal-terms.txt');
+  writeFileSync(file, bytes);
+  return { home: HOME, tmp: TMP, termsFile: file };
+}
+
+const LIST = 'acme.corp\r\nClientCorp\r\n';
+const NUL = String.fromCharCode(0);
+
+// Review 1 of 3.21.0, R1-DGNEW-01: a private list saved as UTF-16 — what Windows PowerShell 5.1's `>` and `Out-File`
+// write — was read as UTF-8, every term kept a NUL after each character, and Node refused git's argv with the folded
+// values quoted in its error: the scan exited 3 and review_pr lost the whole review, the values in the message. The
+// list is decoded as the hooks decode a file, and any failure of the pass is a note that holds no value.
+describe('runPersonalDataCheck: the private list as Windows writes it, and the pass never failing out', () => {
+  it("Q12 a list in UTF-16 with its mark (PowerShell 5.1's > / Out-File), or UTF-8 with one: its terms looked for", async () => {
+    const lists: Array<[string, Buffer]> = [
+      ['UTF-16LE', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(LIST, 'utf16le')])],
+      ['UTF-16BE', Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(LIST, 'utf16le').swap16()])],
+      ['UTF-8 with its mark', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(LIST, 'utf8')])],
+    ];
+    for (const [name, bytes] of lists) {
+      const r = await inIsolatedRepo(async (row) => {
+        row.put('a.txt', 'x\n');
+        row.branch();
+        row.put('a.txt', 'x\nhost build.acme.corp\nfor ClientCorp\n');
+        return runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: bytesSeams(row, bytes) });
+      });
+      expect(findingRows(r), name).toEqual(['private-term-added a.txt:2', 'private-term-added a.txt:3']);
+      expect(r?.notes, name).toEqual([]);
+    }
+  });
+
+  it('Q13 a list that still holds a NUL: not read, its note; the home is still looked for', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.txt', 'x\n');
+      row.branch();
+      row.put('a.txt', `x\n${IN_HOME}\nhost build.acme.corp\n`);
+      return runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: bytesSeams(row, Buffer.from(`acme.corp\nClient${NUL}Corp\n`, 'utf8')) });
+    });
+    expect(findingRows(r)).toEqual(['home-path-added a.txt:2']);
+    expect(r?.notes).toEqual(['your private list (personal-terms.txt) was not read (not text: it holds a NUL character): none of its terms was looked for']);
+  });
+
+  it("Q14 a value Node refuses in git's argv (a NUL in the home): the pass's fixed note, never a throw, never the value", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.txt', 'x\n');
+      row.branch();
+      row.put('a.txt', `x\n${IN_HOME}\n`);
+      return runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: { home: `C:${BS}Users${BS}fixture${NUL}person`, tmp: TMP, termsFile: null } });
+    });
+    expect(r).toEqual({ toolRun: { name: 'guardian-personal-data', status: 'skipped', reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] });
+  });
+
+  // Review 1 of 3.21.0, R1-DGNEW-07: the pass's own sentences hold counts only — an account that is one of their words
+  // never replaces them (a reader's note quoting git or a path is still cleaned: Q2b).
+  it("Q15 an account named like a word of the pass's own notes (read): the notes are kept", async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.txt', 'x\n');
+      row.branch();
+      row.put('a.txt', 'x\ncd /home/read/app\n');
+      mkdirSync(join(row.dir, 'out'), { recursive: true });
+      writeFileSync(join(row.dir, 'out', 'big.log'), 'y\n'.repeat(1_200_000));
+      const machine = { ...bytesSeams(row, Buffer.from('acme.corp\n'.repeat(7000), 'utf8')), home: '/home/read', tmp: '/tmp' };
+      return runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine });
+    });
+    expect(findingRows(r)).toEqual(['home-path-added a.txt:2']);
+    expect(r?.notes).toEqual([
+      '1 changed file(s) over 2 MiB or unreadable were not read for personal data',
+      'your private list (personal-terms.txt) was not read (over 64 KiB): none of its terms was looked for',
+    ]);
+  });
+
+  it('Q16 the property: on every failure path no result, note, error or stderr line holds a value, as written or folded', async () => {
+    const values = ['fixture-person', 'fixtur~2', 'person@example.net', 'acme.corp', 'clientcorp'];
+    const quoting = (when: (args: readonly string[]) => boolean) => async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+      if (when(args)) throw new Error(`The argument 'args' must be a string without null bytes. Received '${args.join(' ')}' for ${IN_HOME}`);
+      return realGit(cwd, args);
+    };
+    const cases: Array<[string, (row: GitRow) => Promise<unknown>]> = [
+      ['a UTF-16LE list', (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: bytesSeams(row, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(LIST, 'utf16le')])) })],
+      ['a NUL in the list', (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: bytesSeams(row, Buffer.from(`acme.corp\nClient${NUL}Corp\n`, 'utf8')) })],
+      ["Node's refusal of git's argv", (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: { ...bytesSeams(row, Buffer.from(LIST)), home: `C:${BS}Users${BS}fixture${NUL}person` } })],
+      ['a git call that throws on the listing', (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), git: quoting((a) => a.includes('-G')), machine: bytesSeams(row, Buffer.from(LIST)) })],
+      ['a git call that throws on git var', (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), git: quoting((a) => a.includes('var')), machine: bytesSeams(row, Buffer.from(LIST)) })],
+      [
+        "a listing refused with git's trace",
+        (row) =>
+          runPersonalDataCheck(row.dir, {
+            ...row.at('worktree'),
+            git: async (cwd, args) => (args.includes('-G') ? { exitCode: 128, stdout: '', stderr: `trace: git diff -G ${args[args.indexOf('-G') + 1] ?? ''} in ${IN_HOME}\n` } : realGit(cwd, args)),
+            machine: bytesSeams(row, Buffer.from(LIST)),
+          }),
+      ],
+      ['a base whose name holds the account', (row) => runPersonalDataCheck(row.dir, { base: 'fixture-person/gone', target: { kind: 'worktree', untracked: true }, machine: bytesSeams(row, Buffer.from(LIST)) })],
+      ['a list over 64 KiB', (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: bytesSeams(row, Buffer.from('acme.corp\n'.repeat(7000))) })],
+      ['a list that is a folder', (row) => runPersonalDataCheck(row.dir, { ...row.at('worktree'), machine: { home: HOME, tmp: TMP, termsFile: row.root } })],
+    ];
+    for (const [name, run] of cases) {
+      const heard: string[] = [];
+      const spies = [
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => {
+          heard.push(String(chunk));
+          return true;
+        }) as typeof process.stderr.write),
+        ...(['error', 'warn', 'log', 'info', 'debug'] as const).map((m) =>
+          vi.spyOn(console, m).mockImplementation((...a: unknown[]) => {
+            heard.push(a.map(String).join(' '));
+          }),
+        ),
+      ];
+      let out = '';
+      try {
+        out = JSON.stringify(
+          await inIsolatedRepo(async (row) => {
+            row.sh('config', 'user.name', 'Fixture Person');
+            row.sh('config', 'user.email', 'person@example.net');
+            row.put('a.txt', 'x\n');
+            row.branch();
+            row.put('a.txt', `x\n${IN_HOME}\nperson@example.net\nhost build.acme.corp, ClientCorp\n`);
+            return run(row);
+          }),
+        );
+      } finally {
+        for (const s of spies) s.mockRestore();
+      }
+      const seen = `${out}\n${heard.join('\n')}`;
+      expect(out, name).not.toBe('');
+      for (const v of values) {
+        expect(seen.toLowerCase().includes(v), `${name}: ${v}`).toBe(false);
+        expect(seen.includes(folded(v)), `${name}: ${v} folded`).toBe(false);
+      }
+      // The account with a NUL in it: neither its JSON spelling nor its folded half (the messages' own invented
+      // example, C:\Users\fixture-user, holds the bare word).
+      for (const v of [`fixture${NUL}person`, 'fixture\\u0000person', folded('fixture')]) expect(seen.includes(v), `${name}: ${JSON.stringify(v)}`).toBe(false);
+    }
   });
 });
