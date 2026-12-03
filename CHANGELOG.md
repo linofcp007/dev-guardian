@@ -8,6 +8,53 @@ version bump.
 
 ## [Unreleased]
 
+## [3.21.1] - 2026-12-03
+
+Claude Desktop starts a plugin's MCP server in its own working directory — `C:\Windows\System32` for the Windows app,
+`/` on macOS — and names no project. 3.21.0 took that folder for the project: the server kept its history in
+`C:\Windows\System32\.guardian\guardian.db`, a tool given no `project_path` scanned System32, and `init_project` wrote
+its configuration files and reports there (an elevated Desktop can write it). A tool given no `project_path` now
+refuses such a folder and says to ask the user which folder the project is in, and nothing is written there. Shared
+with dev-spec-driven 1.45.1, which does the same for `.specs/`. No tool, resource, skill or command is added: 50
+tools, 18 resources, 13 skills, 10 commands.
+
+### Security
+
+- **The operating system's own folder is never a project.** `project_path` (and `wp_install_path`) is refused at
+  `%SystemRoot%` or `%windir%` and below, with `unsupported_target` (reason `system_folder`), as a filesystem root and
+  the home folder already were. A folder below the running account's own home is not refused: a service account's
+  profile lies inside the system folder, and Jenkins run as LocalSystem keeps its workspaces there.
+- **A server started in a folder that holds no project writes nothing there.** When its working directory is a
+  filesystem root or the system folder, the server keeps its history in dev-guardian's per-user database for that
+  folder, never opens a `.guardian` it finds there, leaves the folder's `.gitignore` alone, and logs
+  `working directory … is no project`. A home working directory is unchanged.
+
+### Fixed
+
+- **A tool given no `project_path` says what to do.** Where its default — the server's working directory — is a
+  filesystem root, the home folder or the system folder, the refusal adds that `project_path` was not given, that the
+  host started dev-guardian outside any project (Claude Desktop does), and "Ask the user which folder the project is in
+  and pass it as project_path on every call". `wp_audit { mode: "cron" }` names `wp_install_path`, `scan_skill` names
+  `target`. The shared `project_path` description says so: "default: the cwd unless root/home/system".
+- **`scan_skill` with no `target`** audited the working directory — System32 in Claude Desktop, the whole home folder
+  for a server started there — and wrote its reports into it. It now refuses those folders as every tool does; given a
+  `target` while the working directory is a filesystem root or the system folder, it writes its reports to the temp
+  directory.
+- **`vet_packages` with no `project_path`** read the registry configuration (`.npmrc`, `nuget.config`) of a filesystem
+  root or the system folder as the project's; it now refuses there. In the home folder it still answers: a lookup, as
+  `wp_plugin_check` is.
+
+### Upgrading from 3.21.0
+
+- In Claude Desktop — its plugin, or a `claude_desktop_config.json` entry — every dev-guardian tool that works on a
+  project needs `project_path`: a call without it is refused with `unsupported_target` instead of running on
+  `C:\Windows\System32` or `/`, and the agent asks for the folder. Naming the folder at the start of a chat, or in a
+  Desktop Project's instructions, saves that round trip.
+- A `.guardian` folder an earlier release left in the system folder is no longer opened or written, and dev-guardian
+  does not delete it; the history of a server started there now goes to the per-user database.
+- Also refused now: `scan_skill` with no `target` in the home folder, and `vet_packages` with no `project_path` in a
+  filesystem root or the system folder.
+
 ## [3.21.0] - 2026-12-03
 
 The batuta round, shared with dev-spec-driven 1.45.0 (whose `/spec-finish` blocks on a TODO / FIXME the change adds
