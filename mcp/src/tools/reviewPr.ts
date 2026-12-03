@@ -106,6 +106,7 @@ import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
 import { runDeferralCheck, runPersonalDataCheck, runSuppressionCheck, runTestIntegrityCheck } from '../testintegrity/gitChanges.js';
 import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
+import { scannerConfigChanges } from '../ci/configChanged.js';
 import { filesToRerun, hiddenFindings } from '../testintegrity/hiddenByDirective.js';
 import { SUPPRESSIONS_TOOL, type DirectiveHandOff } from '../testintegrity/suppressions.js';
 import { defineTool, registerToolModule } from './index.js';
@@ -319,6 +320,13 @@ const reviewPr = makeScanTool({
           restoredInto(out, g.toolRun, g.gap, [...h.restored, ...h.reasoned]);
           out.cancelled ||= g.cancelled;
         }
+      }
+      // The scanner configuration the change edits (3.21.0, HD-4), last: each file a reader that ran here read.
+      if (!out.cancelled) {
+        const cfg = await scannerConfigChanges(ctx.projectPath, { base, head, against: headIsCheckedOut ? 'worktree' : { commit: head }, refApplied: false }, out.tools_run);
+        const named = cfg.findings;
+        if (named.length > 0) out.parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: named, cves: [] }) }, input: null });
+        if (cfg.note !== null) out.tools_run.push({ name: SUPPRESSIONS_TOOL, status: 'ok', reason: cfg.note });
       }
     } finally {
       if (tree) cleanupNote = await tree.remove();

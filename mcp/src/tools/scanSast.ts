@@ -139,6 +139,7 @@ import { runProcess, type ProcessRunResult } from '../runners/processRunner.js';
 import { nameRepoConfig } from '../runners/repoConfig.js';
 import { longDirsNote, metricsEnvProblem, runSemgrep as spawnSemgrep, semgrepErrorLine, semgrepScanFlags } from '../runners/semgrepRun.js';
 import { restoreSemgrep, type SemgrepRunTrace } from '../runners/semgrepRestore.js';
+import { scannerConfigChanges } from '../ci/configChanged.js';
 import {
   localRuleIdNormalizer,
   mayHoldTaintRules,
@@ -368,6 +369,15 @@ registerToolModule(
         ];
       }
       const { tools_run, missing_tools, parser_inputs } = await runScannerPasses(passes, maxParallelScanners());
+      // A scope over a change (3.21.0, HD-4), once every pass is done: the scanner configuration it edits that a reader
+      // which ran here read.
+      const changes = ctx.scope?.changes ?? null;
+      if (changes !== null) {
+        const cfg = await scannerConfigChanges(ctx.projectPath, { base: changes.base, against: changes.target === 'index' ? 'index' : 'worktree', refApplied: false }, tools_run);
+        const named = cfg.findings;
+        if (named.length > 0) parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: named, cves: [] }) }, input: null });
+        if (cfg.note !== null) tools_run.push({ name: SUPPRESSIONS_TOOL, status: 'ok', reason: cfg.note });
+      }
 
       // `failed` only when something failed and nothing ran: a scope with
       // no file in it skips every scanner, which is not a failure.

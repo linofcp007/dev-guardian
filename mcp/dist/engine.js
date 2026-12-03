@@ -58815,6 +58815,7 @@ var init_projectSemgrepConfig = __esm({
 // src/ci/refConfig.ts
 var refConfig_exports = {};
 __export(refConfig_exports, {
+  ALWAYS_RUNS: () => ALWAYS_RUNS,
   BASELINE_MAX_BYTES: () => BASELINE_MAX_BYTES,
   CONFIG_MAX_BYTES: () => CONFIG_MAX_BYTES,
   CiRefError: () => CiRefError,
@@ -58822,6 +58823,7 @@ __export(refConfig_exports, {
   GATE_CONFIG: () => GATE_CONFIG,
   changeMergeBase: () => changeMergeBase,
   ciEnvironment: () => ciEnvironment,
+  configChanges: () => configChanges,
   configDifferences: () => configDifferences,
   copyConfigFromRef: () => copyConfigFromRef,
   readAtRef: () => readAtRef,
@@ -58959,11 +58961,12 @@ function literal2(rel2) {
 function pathspecsOf(file2, nested) {
   return nested ? [`:(glob)**/${file2}`] : [literal2(file2)];
 }
-async function changedAgainst(projectPath, at, pathspecs) {
+async function changedAgainst(projectPath, at, pathspecs, staged = false) {
   const out = /* @__PURE__ */ new Map();
   if (pathspecs.length === 0) return out;
   const diff = await git(projectPath, [
     "diff",
+    ...staged ? ["--cached"] : [],
     "--name-status",
     "-z",
     "--no-renames",
@@ -58974,24 +58977,22 @@ async function changedAgainst(projectPath, at, pathspecs) {
     ...pathspecs
   ]);
   if (diff.exitCode !== 0) throw new CiRefError(`git diff ${at.ref} failed: ${firstLine5(diff.stderr)}`);
-  const fields = splitNul(diff.stdout);
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const status = fields[i];
-    const path3 = fields[i + 1];
-    if (status === void 0 || path3 === void 0) continue;
-    out.set(path3, status.startsWith("A") ? "added" : status.startsWith("D") ? "deleted" : "modified");
-  }
+  readNameStatus(diff.stdout, out);
+  if (staged) return out;
   const untracked2 = await git(projectPath, ["ls-files", "-z", "--others", "--exclude-standard", "--", ...pathspecs]);
   if (untracked2.exitCode !== 0) throw new CiRefError(`git ls-files failed: ${firstLine5(untracked2.stderr)}`);
   for (const path3 of splitNul(untracked2.stdout)) if (!out.has(path3)) out.set(path3, "added");
   return out;
 }
 async function configDifferences(projectPath, at, fromRef) {
+  return (await configChanges(projectPath, at, fromRef, { refApplied: true, against: "worktree" })).map(({ runners: _runners, ...d }) => d);
+}
+async function configChanges(projectPath, at, fromRef, opts) {
   const specs = [];
   for (const [runner, where] of Object.entries(GATE_CONFIG)) {
     if (where === "not_in_gate") continue;
     for (const spec of REPO_CONFIG[runner]) {
-      specs.push({ file: spec.file, nested: spec.nested === true, applied: where, reader: runner });
+      specs.push({ file: spec.file, nested: spec.nested === true, applied: where, reader: runner, runners: [runner] });
     }
   }
   const treeTargets = (readManifest(projectPath)?.entries ?? []).filter((e) => e.source.startsWith(SEMGREP_SOURCE_PREFIX) && safeRelative(e.target)).map((e) => e.target);
@@ -59000,22 +59001,43 @@ async function configDifferences(projectPath, at, fromRef) {
   ];
   for (const file2 of semgrepRules) {
     if (specs.some((s) => !s.nested && s.file === file2)) continue;
-    specs.push({ file: file2, nested: false, applied: "ref", reader: file2 === MANIFEST_RELATIVE_PATH ? "semgrep (rule files it records)" : "semgrep" });
+    specs.push({ file: file2, nested: false, applied: "ref", reader: file2 === MANIFEST_RELATIVE_PATH ? "semgrep (rule files it records)" : "semgrep", runners: ["semgrep"] });
   }
-  specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: "ref", reader: "semgrep (timeouts), the gate (accept_timeouts)" });
-  specs.push({ file: ".gitattributes", nested: true, applied: "tree", reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)" });
-  const changed = await changedAgainst(projectPath, at, [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))]);
-  const byPath2 = specs.filter((spec) => spec.applied === "tree" && !spec.nested).map((spec) => spec.file);
-  for (const [path3, change] of await ignoredButPresent(projectPath, at, byPath2)) changed.set(path3, change);
+  specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: "ref", reader: "semgrep (timeouts), the gate (accept_timeouts)", runners: ["semgrep", "gate"] });
+  specs.push({ file: ".gitattributes", nested: true, applied: "tree", reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)", runners: ["git"] });
+  const pathspecs = [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))];
+  const against = opts.against;
+  const changed = typeof against === "object" ? await changedBetween(projectPath, at, against.commit, pathspecs) : await changedAgainst(projectPath, at, pathspecs, against === "index");
+  if (against === "worktree") {
+    const byPath2 = specs.filter((spec) => spec.applied === "tree" && !spec.nested).map((spec) => spec.file);
+    for (const [path3, change] of await ignoredButPresent(projectPath, at, byPath2)) changed.set(path3, change);
+  }
   const out = [];
   for (const [path3, change] of changed) {
     const base2 = path3.split("/").pop() ?? path3;
     const matching = specs.filter((s) => s.nested ? base2 === s.file : path3 === s.file);
     if (matching.length === 0) continue;
-    const applied = matching.some((s) => s.applied === "tree") ? "tree" : "ref";
-    out.push({ path: path3, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort() });
+    const applied = !opts.refApplied || matching.some((s) => s.applied === "tree") ? "tree" : "ref";
+    out.push({ path: path3, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort(), runners: [...new Set(matching.flatMap((s) => s.runners))].sort() });
   }
   return out.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+}
+async function changedBetween(projectPath, at, commit, pathspecs) {
+  const out = /* @__PURE__ */ new Map();
+  if (pathspecs.length === 0) return out;
+  const diff = await git(projectPath, ["diff", "--name-status", "-z", "--no-renames", "--relative", "--ignore-submodules=dirty", at.commit, commit, "--", ...pathspecs]);
+  if (diff.exitCode !== 0) throw new CiRefError(`git diff ${at.ref} ${commit.slice(0, 12)} failed: ${firstLine5(diff.stderr)}`);
+  readNameStatus(diff.stdout, out);
+  return out;
+}
+function readNameStatus(stdout, out) {
+  const fields = splitNul(stdout);
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const status = fields[i];
+    const path3 = fields[i + 1];
+    if (status === void 0 || path3 === void 0) continue;
+    out.set(path3, status.startsWith("A") ? "added" : status.startsWith("D") ? "deleted" : "modified");
+  }
 }
 async function ignoredButPresent(projectPath, at, files) {
   const out = /* @__PURE__ */ new Map();
@@ -59138,7 +59160,7 @@ async function resetExclusionsFromRef(projectPath, at, env = process.env) {
 function firstLine5(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
 }
-var CiRefError, BASELINE_MAX_BYTES, CONFIG_MAX_BYTES, FROM_REF_FILES, GATE_CONFIG, RESET_ROOT_FILES, RESET_NESTED_FILE;
+var CiRefError, BASELINE_MAX_BYTES, CONFIG_MAX_BYTES, FROM_REF_FILES, GATE_CONFIG, ALWAYS_RUNS, RESET_ROOT_FILES, RESET_NESTED_FILE;
 var init_refConfig = __esm({
   "src/ci/refConfig.ts"() {
     "use strict";
@@ -59196,8 +59218,60 @@ var init_refConfig = __esm({
       // review_pr only (runners/squawkRun.ts): the CLI gate runs no squawk.
       squawk: "not_in_gate"
     };
+    ALWAYS_RUNS = /* @__PURE__ */ new Set(["git", "guardian", "gate"]);
     RESET_ROOT_FILES = [".gitleaksignore", ".gitleaks.toml"];
     RESET_NESTED_FILE = ".semgrepignore";
+  }
+});
+
+// src/ci/configChanged.ts
+function readerRan(toolsRun, runner) {
+  if (ALWAYS_RUNS.has(runner)) return true;
+  return toolsRun.some((t) => t.status !== "skipped" && (t.name === runner || t.name.startsWith(`${runner}:`)));
+}
+function configChangedFindings(changes, toolsRun, mergeBaseCommit) {
+  const out = [];
+  for (const c of changes) {
+    if (c.applied !== "tree") continue;
+    if (!c.runners.some((r) => readerRan(toolsRun, r))) continue;
+    const verb = c.change === "modified" ? "changed" : c.change;
+    const readers = c.read_by.join(", ");
+    out.push(
+      makeFinding({
+        tool: SUPPRESSIONS_TOOL,
+        rule_id: SCANNER_CONFIG_CHANGED,
+        severity: "medium",
+        category: "quality",
+        subcategory: "suppression:config",
+        title: `${c.path} is ${verb} by this change, and this gate read it from the tree (${readers})`,
+        message: `${c.path} is ${verb} by this change and ${readers} read it from the tree: what it accepts or excludes was not judged as the merge base (${mergeBaseCommit.slice(0, 12)}) would \u2014 review it.`,
+        file_path: c.path
+      })
+    );
+  }
+  return out;
+}
+async function scannerConfigChanges(projectPath, input2, toolsRun) {
+  const from = await mergeBase(projectPath, input2.base, input2.head ?? "HEAD");
+  if (from === null) return { findings: [], note: null };
+  try {
+    const prefix = await showPrefix(projectPath);
+    const at = { ref: `the merge base (${from.slice(0, 12)})`, commit: from, prefix };
+    const changes = await configChanges(projectPath, at, input2.fromRef ?? { copied: [], absent: [] }, { refApplied: input2.refApplied, against: input2.against });
+    return { findings: configChangedFindings(changes, toolsRun, from), note: null };
+  } catch (e) {
+    return { findings: [], note: `the scanner configuration files this change edits could not be compared with the merge base (${e instanceof Error ? e.message : String(e)}): none was named` };
+  }
+}
+var SCANNER_CONFIG_CHANGED;
+var init_configChanged = __esm({
+  "src/ci/configChanged.ts"() {
+    "use strict";
+    init_scannerParsers();
+    init_git();
+    init_suppressions();
+    init_refConfig();
+    SCANNER_CONFIG_CHANGED = "scanner-config-changed";
   }
 });
 
@@ -66964,6 +67038,7 @@ var init_scanSast = __esm({
     init_repoConfig();
     init_semgrepRun();
     init_semgrepRestore();
+    init_configChanged();
     init_semgrepRuleIds();
     init_dockerScanner();
     init_schemas4();
@@ -67125,6 +67200,13 @@ var init_scanSast = __esm({
             ];
           }
           const { tools_run, missing_tools, parser_inputs } = await runScannerPasses(passes2, maxParallelScanners());
+          const changes = ctx.scope?.changes ?? null;
+          if (changes !== null) {
+            const cfg = await scannerConfigChanges(ctx.projectPath, { base: changes.base, against: changes.target === "index" ? "index" : "worktree", refApplied: false }, tools_run);
+            const named3 = cfg.findings;
+            if (named3.length > 0) parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: named3, cves: [] }) }, input: null });
+            if (cfg.note !== null) tools_run.push({ name: SUPPRESSIONS_TOOL, status: "ok", reason: cfg.note });
+          }
           const anyOk = tools_run.some((t) => t.status === "ok");
           const anyFailed = tools_run.some((t) => t.status === "failed");
           const outcome = anyOk || missing_tools.length > 0 || !anyFailed ? "completed" : "failed";
@@ -72651,6 +72733,7 @@ var init_reviewPr = __esm({
     init_deferrals();
     init_gitChanges();
     init_personalData();
+    init_configChanged();
     init_hiddenByDirective();
     init_suppressions();
     init_tools();
@@ -72786,6 +72869,12 @@ var init_reviewPr = __esm({
               restoredInto(out, g.toolRun, g.gap, [...h.restored, ...h.reasoned]);
               out.cancelled ||= g.cancelled;
             }
+          }
+          if (!out.cancelled) {
+            const cfg = await scannerConfigChanges(ctx.projectPath, { base: base2, head, against: headIsCheckedOut ? "worktree" : { commit: head }, refApplied: false }, out.tools_run);
+            const named3 = cfg.findings;
+            if (named3.length > 0) out.parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: named3, cves: [] }) }, input: null });
+            if (cfg.note !== null) out.tools_run.push({ name: SUPPRESSIONS_TOOL, status: "ok", reason: cfg.note });
           }
         } finally {
           if (tree) cleanupNote = await tree.remove();
@@ -126099,9 +126188,11 @@ async function runScans(opts) {
         ...opts.diffBase !== void 0 ? { semgrepRuns: [] } : {}
       };
       let rulesSource = { from: "tree" };
+      let refCopy;
       const at = opts.rulesRef;
       if (at !== void 0) {
         const copy = await copyConfigFromRef(opts.projectPath, at, join118(tmpDir, "config-from-ref"));
+        refCopy = copy;
         ctx.repoConfigFromRef = { root: copy.root, ref: at.ref, commit: at.commit };
         rulesSource = {
           from: "ref",
@@ -126135,12 +126226,14 @@ async function runScans(opts) {
       const notIgnored = (f) => declared === null || f.file_path === void 0 || f.file_path === "" || declared.kept(f.file_path);
       const collected = collectFindings(storage, opts.projectPath);
       const restore = suppressions !== null && suppressions.handOff !== void 0 ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join118(tmpDir, "restore"), collected, suppressions.step) : null;
+      const configs = opts.diffBase !== void 0 ? await configChangesStep(opts, refCopy, steps, suppressions?.step ?? null) : [];
       const read3 = fullContentFindings(storage, opts.projectPath);
       const accepted = await acceptedByHistoryIgnores(scannedProject(opts.projectPath), read3);
       const wholeFiles = read3.filter((f) => !accepted.has(f));
       const all = dedupeFindings([
         ...collected.map((f) => restore?.rekeyed.get(f) ?? f),
         ...(restore?.findings ?? []).filter(notIgnored),
+        ...configs.filter(notIgnored),
         ...wholeFiles,
         ...integrity?.findings ?? [],
         ...(suppressions?.findings ?? []).filter(notIgnored),
@@ -126208,6 +126301,21 @@ async function tokenStep(step2, check2, projectPath, ref, member) {
     findings: result.findings,
     ...result.handOff !== void 0 ? { handOff: result.handOff } : {}
   };
+}
+async function configChangesStep(opts, refCopy, steps, suppressions) {
+  const base2 = opts.diffBase;
+  if (base2 === void 0) return [];
+  const r = await scannerConfigChanges(
+    opts.projectPath,
+    { base: base2.commit, against: "worktree", refApplied: opts.rulesRef !== void 0, ...refCopy !== void 0 ? { fromRef: refCopy } : {} },
+    steps.flatMap((s) => s.tools_run)
+  );
+  if (r.note !== null) {
+    const step2 = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    step2.notes = [...step2.notes ?? [], `${SUPPRESSIONS_STEP}: ${r.note}`];
+    if (suppressions === null) steps.push(step2);
+  }
+  return r.findings;
 }
 async function restoreStep(projectPath, ctx, handOff, reportDir, collected, step2) {
   mkdirSync17(reportDir, { recursive: true });
@@ -126416,6 +126524,7 @@ var init_runScans = __esm({
     init_runner();
     init_storage();
     init_tools();
+    init_configChanged();
     init_refConfig();
     init_changedSince();
     init_gitleaksIgnore();

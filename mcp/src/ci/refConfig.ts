@@ -404,11 +404,14 @@ async function changedAgainst(
   projectPath: string,
   at: ResolvedRef,
   pathspecs: readonly string[],
+  /** The index instead (`--cached`, a staged scope): no untracked file is one of its changes. */
+  staged = false,
 ): Promise<Map<string, ConfigDifference['change']>> {
   const out = new Map<string, ConfigDifference['change']>();
   if (pathspecs.length === 0) return out;
   const diff = await git(projectPath, [
     'diff',
+    ...(staged ? ['--cached'] : []),
     '--name-status',
     '-z',
     '--no-renames',
@@ -419,13 +422,8 @@ async function changedAgainst(
     ...pathspecs,
   ]);
   if (diff.exitCode !== 0) throw new CiRefError(`git diff ${at.ref} failed: ${firstLine(diff.stderr)}`);
-  const fields = splitNul(diff.stdout);
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const status = fields[i];
-    const path = fields[i + 1];
-    if (status === undefined || path === undefined) continue;
-    out.set(path, status.startsWith('A') ? 'added' : status.startsWith('D') ? 'deleted' : 'modified');
-  }
+  readNameStatus(diff.stdout, out);
+  if (staged) return out;
   const untracked = await git(projectPath, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...pathspecs]);
   if (untracked.exitCode !== 0) throw new CiRefError(`git ls-files failed: ${firstLine(untracked.stderr)}`);
   for (const path of splitNul(untracked.stdout)) if (!out.has(path)) out.set(path, 'added');
@@ -444,12 +442,41 @@ export async function configDifferences(
   at: ResolvedRef,
   fromRef: RefConfigCopy,
 ): Promise<ConfigDifference[]> {
+  return (await configChanges(projectPath, at, fromRef, { refApplied: true, against: 'worktree' })).map(({ runners: _runners, ...d }) => d);
+}
+
+/**
+ * Who reads a configuration file, by the name its run takes in `tools_run` (`trivy` is every `trivy:<kind>` run too) —
+ * or a reader with no such run, which every gate has: git (`.gitattributes`), dev-guardian itself (`.guardianignore`,
+ * the gate's `accept_timeouts`).
+ */
+export const ALWAYS_RUNS: ReadonlySet<string> = new Set(['git', 'guardian', 'gate']);
+
+/** A {@link ConfigDifference} with the names of its readers' runs ({@link ALWAYS_RUNS}). */
+export interface ConfigChange extends ConfigDifference {
+  runners: string[];
+}
+
+/**
+ * {@link configDifferences}' reading, with what the 3.21.0 diff gates add (HD-4, `testintegrity/configChanged.ts`):
+ * each file's readers by their runs' names, and two choices. `refApplied`: false in a gate that takes nothing from a
+ * ref (dev-spec-driven's `--diff-base`, `review_pr`, a diff-scoped `scan_sast`): every file is then the tree's
+ * (`applied: 'tree'`) — the `--rules-ref` labels say what the gate does under a ref, and only there. `against`: what
+ * is compared with `at` — the working tree (untracked files and the ignored files gitleaks reads by path included),
+ * the index (a staged scope), or a commit (`review_pr`'s head when it is not checked out).
+ */
+export async function configChanges(
+  projectPath: string,
+  at: ResolvedRef,
+  fromRef: Pick<RefConfigCopy, 'copied' | 'absent'>,
+  opts: { refApplied: boolean; against: 'worktree' | 'index' | { commit: string } },
+): Promise<ConfigChange[]> {
   // path spec -> (applied, readers), for the classification afterwards.
-  const specs: Array<{ file: string; nested: boolean; applied: 'tree' | 'ref'; reader: string }> = [];
+  const specs: Array<{ file: string; nested: boolean; applied: 'tree' | 'ref'; reader: string; runners: string[] }> = [];
   for (const [runner, where] of Object.entries(GATE_CONFIG) as Array<[RepoConfigRunner, 'ref' | 'tree' | 'not_in_gate']>) {
     if (where === 'not_in_gate') continue;
     for (const spec of REPO_CONFIG[runner]) {
-      specs.push({ file: spec.file, nested: spec.nested === true, applied: where, reader: runner });
+      specs.push({ file: spec.file, nested: spec.nested === true, applied: where, reader: runner, runners: [runner] });
     }
   }
   // The tree's own manifest is not read, but a rule file it adds is a change
@@ -462,31 +489,56 @@ export async function configDifferences(
   ];
   for (const file of semgrepRules) {
     if (specs.some((s) => !s.nested && s.file === file)) continue;
-    specs.push({ file, nested: false, applied: 'ref', reader: file === MANIFEST_RELATIVE_PATH ? 'semgrep (rule files it records)' : 'semgrep' });
+    specs.push({ file, nested: false, applied: 'ref', reader: file === MANIFEST_RELATIVE_PATH ? 'semgrep (rule files it records)' : 'semgrep', runners: ['semgrep'] });
   }
-  specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: 'ref', reader: 'semgrep (timeouts), the gate (accept_timeouts)' });
+  specs.push({ file: SCAN_SETTINGS_RELATIVE_PATH, nested: false, applied: 'ref', reader: 'semgrep (timeouts), the gate (accept_timeouts)', runners: ['semgrep', 'gate'] });
   // No scanner's, but it decides how git shows a file's changes: `binary` or
   // `-diff` made them "Binary files differ" to the history pass — which reads
   // none of the tree's since (`runners/git.ts#withoutTreeAttributes`) — and
   // still collapses the file's diff in a reviewer's view of the pull request.
-  specs.push({ file: '.gitattributes', nested: true, applied: 'tree', reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)" });
-  const changed = await changedAgainst(projectPath, at, [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))]);
+  specs.push({ file: '.gitattributes', nested: true, applied: 'tree', reader: "git (how it diffs each file; not the secrets history pass, which reads none of the tree's)", runners: ['git'] });
+  const pathspecs = [...new Set(specs.flatMap((s) => pathspecsOf(s.file, s.nested)))];
+  const against = opts.against;
+  const changed = typeof against === 'object' ? await changedBetween(projectPath, at, against.commit, pathspecs) : await changedAgainst(projectPath, at, pathspecs, against === 'index');
   // A file the tree's scanners read by its path whether git ignores it or not
   // — gitleaks reads `<source>/.gitleaksignore` — is named when it is there
   // and gitignored too: neither `git diff` nor the untracked listing shows it.
-  const byPath = specs.filter((spec) => spec.applied === 'tree' && !spec.nested).map((spec) => spec.file);
-  for (const [path, change] of await ignoredButPresent(projectPath, at, byPath)) changed.set(path, change);
-  const out: ConfigDifference[] = [];
+  if (against === 'worktree') {
+    const byPath = specs.filter((spec) => spec.applied === 'tree' && !spec.nested).map((spec) => spec.file);
+    for (const [path, change] of await ignoredButPresent(projectPath, at, byPath)) changed.set(path, change);
+  }
+  const out: ConfigChange[] = [];
   for (const [path, change] of changed) {
     const base = path.split('/').pop() ?? path;
     const matching = specs.filter((s) => (s.nested ? base === s.file : path === s.file));
     if (matching.length === 0) continue;
     // A file read from the ref by one scanner and from the tree by another
     // (none today) would still have been applied: the tree wins the label.
-    const applied = matching.some((s) => s.applied === 'tree') ? 'tree' : 'ref';
-    out.push({ path, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort() });
+    const applied = !opts.refApplied || matching.some((s) => s.applied === 'tree') ? 'tree' : 'ref';
+    out.push({ path, change, applied, read_by: [...new Set(matching.map((s) => s.reader))].sort(), runners: [...new Set(matching.flatMap((s) => s.runners))].sort() });
   }
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Project-relative paths (among `pathspecs`) a commit holds differently from the ref: `git diff <ref> <commit>`. */
+async function changedBetween(projectPath: string, at: ResolvedRef, commit: string, pathspecs: readonly string[]): Promise<Map<string, ConfigDifference['change']>> {
+  const out = new Map<string, ConfigDifference['change']>();
+  if (pathspecs.length === 0) return out;
+  const diff = await git(projectPath, ['diff', '--name-status', '-z', '--no-renames', '--relative', '--ignore-submodules=dirty', at.commit, commit, '--', ...pathspecs]);
+  if (diff.exitCode !== 0) throw new CiRefError(`git diff ${at.ref} ${commit.slice(0, 12)} failed: ${firstLine(diff.stderr)}`);
+  readNameStatus(diff.stdout, out);
+  return out;
+}
+
+/** A `--name-status -z --no-renames` listing into `out`: added, deleted, or modified. */
+function readNameStatus(stdout: string, out: Map<string, ConfigDifference['change']>): void {
+  const fields = splitNul(stdout);
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const status = fields[i];
+    const path = fields[i + 1];
+    if (status === undefined || path === undefined) continue;
+    out.set(path, status.startsWith('A') ? 'added' : status.startsWith('D') ? 'deleted' : 'modified');
+  }
 }
 
 /**

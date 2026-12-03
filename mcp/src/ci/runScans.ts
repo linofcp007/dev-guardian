@@ -90,7 +90,8 @@ import { runMigrations } from '../storage/migrations/runner.js';
 import { Storage } from '../storage/index.js';
 import { TOOLS } from '../tools/index.js';
 import type { Finding, ToolRun } from '../types.js';
-import { configDifferences, copyConfigFromRef, type ResolvedRef } from './refConfig.js';
+import { scannerConfigChanges } from './configChanged.js';
+import { configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
 import { filesChangedFrom } from './changedSince.js';
 import { acceptedByHistoryIgnores } from './gitleaksIgnore.js';
 import { readInHistoryHunks } from './historyHunks.js';
@@ -224,9 +225,11 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       };
 
       let rulesSource: RulesSource = { from: 'tree' };
+      let refCopy: Pick<RefConfigCopy, 'copied' | 'absent'> | undefined;
       const at = opts.rulesRef;
       if (at !== undefined) {
         const copy = await copyConfigFromRef(opts.projectPath, at, join(tmpDir, 'config-from-ref'));
+        refCopy = copy;
         ctx.repoConfigFromRef = { root: copy.root, ref: at.ref, commit: at.commit };
         rulesSource = {
           from: 'ref',
@@ -275,12 +278,15 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         suppressions !== null && suppressions.handOff !== undefined
           ? await restoreStep(opts.projectPath, ctx, suppressions.handOff, join(tmpDir, 'restore'), collected, suppressions.step)
           : null;
+      // 3.21.0 (HD-4), last of the diff's passes: the scanner configuration the change edits, read by a reader that ran.
+      const configs = opts.diffBase !== undefined ? await configChangesStep(opts, refCopy, steps, suppressions?.step ?? null) : [];
       const read = fullContentFindings(storage, opts.projectPath);
       const accepted = await acceptedByHistoryIgnores(scannedProject(opts.projectPath), read);
       const wholeFiles = read.filter((f) => !accepted.has(f));
       const all = dedupeFindings([
         ...collected.map((f) => restore?.rekeyed.get(f) ?? f),
         ...(restore?.findings ?? []).filter(notIgnored),
+        ...configs.filter(notIgnored),
         ...wholeFiles,
         ...(integrity?.findings ?? []),
         ...(suppressions?.findings ?? []).filter(notIgnored),
@@ -390,6 +396,33 @@ async function tokenStep(
     findings: result.findings,
     ...(result.handOff !== undefined ? { handOff: result.handOff } : {}),
   };
+}
+
+/**
+ * The scanner configuration files the change edits (3.21.0, HD-4 — `ci/configChanged.ts`), against the merge base of
+ * the change's base with HEAD (the diff passes' one resolver), each read by a reader that ran in one of `steps`: under
+ * `--rules-ref` the files the gate still read from the tree, without one every file. Their findings join the scan's;
+ * the suppressions step — or a step of that name, made for them — carries a note when the files could not be compared.
+ */
+async function configChangesStep(
+  opts: RunScansOptions,
+  refCopy: Pick<RefConfigCopy, 'copied' | 'absent'> | undefined,
+  steps: ScanStepResult[],
+  suppressions: ScanStepResult | null,
+): Promise<Finding[]> {
+  const base = opts.diffBase;
+  if (base === undefined) return [];
+  const r = await scannerConfigChanges(
+    opts.projectPath,
+    { base: base.commit, against: 'worktree', refApplied: opts.rulesRef !== undefined, ...(refCopy !== undefined ? { fromRef: refCopy } : {}) },
+    steps.flatMap((s) => s.tools_run),
+  );
+  if (r.note !== null) {
+    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
+    if (suppressions === null) steps.push(step);
+  }
+  return r.findings;
 }
 
 /**
