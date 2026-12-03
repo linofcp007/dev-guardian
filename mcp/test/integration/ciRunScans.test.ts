@@ -920,6 +920,26 @@ describe('runScans', () => {
     expect(renderJson(verdict, { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|acme\.corp|clientcorp/i);
   });
 
+  // Review 2 of 3.21.0, R2-DGFX-01: the same list with a change that adds only a listed term — no home path, no
+  // address — made the step "not apply": no step, no note, the user believed the terms were looked for.
+  it('with diffBase: a private list holding a NUL, the change adding only a listed term — the note in coverage_notes', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, Buffer.from(`acme.corp\nClient${String.fromCharCode(0)}Corp\n`, 'utf8'), async () => {
+        row.put('README.md', 'x\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('README.md', 'x\nhost build.acme.corp\n');
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const note = 'guardian-personal-data: your private list (personal-terms.txt) was not read (not text: it holds a NUL character): none of its terms was looked for';
+    expect(got.steps.find((s) => s.tool === 'guardian-personal-data')?.notes).toEqual([note]);
+    const verdict = evaluateGate({ findings: got.findings, baseline: null, failOn: 'medium', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(verdict.exitCode).toBe(CI_EXIT.PASS);
+    expect((JSON.parse(renderJson(verdict, { toolVersion: '3.21.0' })) as { coverage_notes: string[] }).coverage_notes).toContain(note);
+    expect(renderJson(verdict, { toolVersion: '3.21.0' })).not.toMatch(/fixture-person|acme\.corp|clientcorp/i);
+  });
+
   // Review 1 of 3.21.0, R1-DGNEW-08: on a shallow clone the deferral step finds no merge base and did not read the
   // change — with no note, dev-spec-driven's deferral-markers blocker was silently off. Its skip is a coverage note now
   // (the `guardian-deferrals: ` prefix dev-spec-driven reads as the pass's partial coverage), never a gap.

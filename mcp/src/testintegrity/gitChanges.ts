@@ -50,7 +50,7 @@ import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readBoundedBytes } from '../hooks/configFile.js';
-import { decodeText, decodeUtf16 } from '../hooks/textEncoding.js';
+import { decodeMarked, decodeUtf16 } from '../hooks/textEncoding.js';
 import { userDataDir } from '../hooks/userDataDir.js';
 import { storedAs } from '../platform/gitBlob.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
@@ -1015,9 +1015,15 @@ export function parseNumstat(stdout: string): NumstatEntry[] {
 /** How many entries one `check-attr` or one listing restricted to named paths takes: a bounded command line. */
 const BATCH = 100;
 
+/**
+ * What one {@link binaryJudged} listing may spend on its pattern and its paths: Windows refuses a command line over
+ * 32,767 characters, and a pass's pattern takes up to 8,000 of them (`personalData.ts#ERE_MAX`).
+ */
+const COMMAND_ROOM = 30_000;
+
 /** What one of the diff's token passes reads — {@link readTokenChanges}' only pass-specific inputs. */
 interface TokenPass {
-  /** `git diff -G` (POSIX ERE: literals, bracket classes, `|`): a file whose added or removed lines hold none is not read. */
+  /** `git diff -G` (POSIX ERE: literals, bracket classes, groups, `|`): a file whose added or removed lines hold none is not read. */
   ere: string;
   /** The same tokens in JS: asked of an added line (is the file's text read?) and of an untracked file. */
   holds: (text: string) => boolean;
@@ -1056,8 +1062,8 @@ interface SuppressionCandidate extends NameStatusEntry {
  * The changed files of the pass's languages git judges binary — a `binary` or `-diff` attribute from any
  * attributes file, a diff driver's `binary`, a NUL byte — which the `-G` listing never searches. One `--numstat`
  * listing of the range (no `-G`, no `--text`: nothing is diffed as text to find them) picks the entries git reports
- * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, {@link BATCH}
- * entries a call) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
+ * `-\t-`; only when it found any, a `-G --text` listing restricted to those paths (`:(literal)`, at most {@link BATCH}
+ * entries a call, within {@link COMMAND_ROOM} characters with the pattern) gives the ones whose diff holds a token. Never a deletion, never a path the first listing holds.
  * Each comes back with `ownCarry`: its removed lines carry only its own added lines, never a directive added in
  * another file. `changed`: every changed entry of a read language the `--numstat` listing names, a rename with its old
  * path (null when it failed).
@@ -1083,8 +1089,20 @@ async function binaryJudged(
   // the pairs `--numstat` reports `-\t-` — so the two listings never share one.
   const picked = entries.filter((e) => e.binary);
   const out: SuppressionCandidate[] = [];
-  for (let i = 0; i < picked.length; i += BATCH) {
-    const specs = picked.slice(i, i + BATCH).flatMap((e) => (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path])).map((p) => `:(literal)${p}`);
+  for (let i = 0; i < picked.length; ) {
+    // At most BATCH entries a call, and within COMMAND_ROOM with the pattern (one entry at least): each path costs its
+    // characters, a blank and a quote pair.
+    const specs: string[] = [];
+    let room = COMMAND_ROOM - pass.ere.length;
+    let n = 0;
+    for (const e of picked.slice(i, i + BATCH)) {
+      const own = (e.oldPath !== undefined ? [e.oldPath, e.path] : [e.path]).map((p) => `:(literal)${p}`);
+      const cost = own.reduce((sum, s) => sum + s.length + 3, 0);
+      if (n > 0 && cost > room) break;
+      specs.push(...own);
+      room -= cost;
+      n += 1;
+    }
     const asText = await run(cwd, ['diff', '-z', '--name-status', '-M', '--relative', '--no-ext-diff', '--no-textconv', '--text', '-G', pass.ere, ...range, '--', ...specs]);
     if (asText.exitCode !== 0) {
       failed(asText, i === 0 ? 'none of them was read' : `${picked.length - i} of them were not read`);
@@ -1093,6 +1111,7 @@ async function binaryJudged(
     // Only the picked paths are listed: never one the first listing holds. A deletion adds nothing to judge, and its
     // removed lines would carry nothing (they are its own): not diffed.
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== 'deleted') out.push({ ...e, ownCarry: true });
+    i += n;
   }
   return { candidates: out, changed: entries };
 }
@@ -1531,15 +1550,19 @@ interface MachineSeams {
 const PRIVATE_LIST = 'personal-terms.txt';
 /** The private list's bounded read. */
 const PRIVATE_LIST_MAX_BYTES = 64 * 1024;
+/** What a term its encoding gave never holds: a control character but the tab, or U+FFFD (a byte that decoded to none). */
+const NOT_DECODED = /[\u0000-\u0008\u000a-\u001f\ufffd]/u;
 
 /**
  * This machine's personal values ({@link personalValues}'s inputs read): the home and the temporary folder, git's
  * configured author and committer addresses in the project (`-c user.useConfigOnly=true var`: exit 128 when none is
  * set — never the address git makes up, whose error line holds the account and the host; no output of it reaches a
- * note), and the private list, read bounded and decoded as the hooks decode a file (`decodeText`: UTF-16 by its mark or
- * its NULs — what PowerShell 5.1's `>` writes —, else UTF-8). A list that still holds a NUL is not text, and not read:
- * a NUL in git's argv makes Node refuse the call with the argument quoted. Its notes: the list's short lines, or why it
- * was not read.
+ * note), and the private list, read bounded and decoded by its byte-order mark (`decodeMarked`: UTF-16 by its mark —
+ * what PowerShell 5.1's `>` writes —, else UTF-8; never the hooks' NUL-interleaving guess, which read a UTF-8 list a
+ * PowerShell 5.1 `>>` extended in UTF-16 as one garbage term). A list that still holds a NUL is not text, and not read:
+ * a NUL in git's argv makes Node refuse the call with the argument quoted; nor is one whose term holds another control
+ * character or U+FFFD — a term its encoding did not give (an ANSI list's `ü`, a list another encoding extended), never
+ * looked for as garbage. A tab is text. Its notes: the list's short lines, or why it was not read.
  */
 async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): Promise<{ values: PersonalValues; notes: string[] }> {
   let home = seams.home;
@@ -1567,13 +1590,18 @@ async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): 
   const notes: string[] = [];
   let terms: PersonalValues['terms'] = [];
   const list = file === null ? ({ status: 'absent' } as const) : readBoundedBytes(file, PRIVATE_LIST_MAX_BYTES);
-  const text = list.status === 'ok' ? decodeText(list.bytes) : '';
+  const text = list.status === 'ok' ? decodeMarked(list.bytes) : '';
   if (list.status === 'ok' && text.includes('\0')) {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (not text: it holds a NUL character): none of its terms was looked for`);
   } else if (list.status === 'ok') {
     const read = privateTerms(text);
-    terms = read.terms;
-    notes.push(...read.notes);
+    const garbled = read.terms.find((t) => NOT_DECODED.test(t.term));
+    if (garbled !== undefined) {
+      notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
+    } else {
+      terms = read.terms;
+      notes.push(...read.notes);
+    }
   } else if (list.status === 'refused') {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list.reason === 'too-large' ? 'over 64 KiB' : 'not a regular file, or unreadable'}): none of its terms was looked for`);
   }
@@ -1593,7 +1621,8 @@ export const PERSONAL_DATA_FAILED =
 /**
  * The personal-data pass over the change from `base` (its merge base with `head`) to `target` — see `personalData.ts`.
  * Null when this machine has no value to look for (no home under `Users` / `home`, no configured address, no private
- * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply.
+ * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply
+ * — unless the private list has a note (not read, a short line, terms past the pattern's bound): said on every run.
  * Every path is read — fixtures, generated and vendored files included —, `member` aside. Its reason and notes never
  * hold a value ({@link withoutValues}); its listing holds them, folded, on git's command line for the run. It never
  * gates by itself: a skip or a bound is a note, and so is an error of its own ({@link PERSONAL_DATA_FAILED}) — never
@@ -1614,20 +1643,24 @@ async function personalDataCheck(cwd: string, opts: TokenPassOptions & { machine
   const forPass = ' for personal data';
   const found = await machineValues(cwd, pg.run, opts.machine ?? {});
   const values = found.values;
-  if (everyValue(values).length === 0) return null;
+  const pick = personalPickaxe(values);
+  // What of the private list was not looked for is said on every run, whatever the change holds (review 2 of 3.21.0):
+  // a run the pass would otherwise not apply to carries these notes.
+  const listNotes = [...found.notes, ...(pick.leftOut > 0 ? [`${pick.leftOut} term(s) of your private list were not looked for: the list is longer than one git call holds`] : [])];
+  if (everyValue(values).length === 0) {
+    return listNotes.length === 0 ? null : { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: listNotes.join('; ') }, findings: [], notes: listNotes };
+  }
   const clean = (text: string): string => withoutValues(text, values);
   const from = await tokenPassFrom(cwd, opts, pg.run, PERSONAL_DATA_TOOL, forPass);
-  if (typeof from !== 'string') return { ...from, toolRun: { ...from.toolRun, reason: clean(from.toolRun.reason ?? '') } };
-  const pick = personalPickaxe(values);
+  if (typeof from !== 'string') return { ...from, toolRun: { ...from.toolRun, reason: [clean(from.toolRun.reason ?? ''), ...listNotes].join('; ') }, notes: listNotes };
   const rules = personalRules({ ...values, terms: pick.terms });
   const pass: TokenPass = { ere: pick.ere, holds: (text) => holdsPersonal(rules, text), reads: () => true, forPass, tokenName: 'a value of your personal data' };
-  const listNotes = [...found.notes, ...(pick.leftOut > 0 ? [`${pick.leftOut} term(s) of your private list were not looked for: the list is longer than one git call holds`] : [])];
   const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, pass);
   if ('error' in read) {
     const notes = [clean(`the change could not be listed${forPass} (${read.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: notes.join('; ') }, findings: [], notes };
   }
-  if (read.empty) return null;
+  if (read.empty && listNotes.length === 0) return null;
   const detected = detectPersonalData(read.files, rules);
   const unread = read.unread > 0 ? [`${read.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
   // The reader's notes may quote git or a path: cleaned. The pass's own sentences hold counts and line numbers only,

@@ -919,6 +919,29 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
     expect(JSON.stringify(seen.r)).not.toMatch(/fixture-person|acme\.corp|\[Aa\]\[Cc\]/i);
   });
 
+  // Review 2 of 3.21.0, R2-DGFX-01: a list that is not read, with a diff adding only a listed term, made the pass null:
+  // no tools_run entry, nothing said. Its note is the pass's reason now, on every review.
+  it('a private list that is not read, the diff adding only a listed term: the pass says so in its reason', async () => {
+    const list = Buffer.from(`acme.corp\nClient${String.fromCharCode(0)}Corp\n`, 'utf8');
+    const seen = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, list, async () => {
+        row.put('docs/setup.md', 'x\n');
+        row.branch();
+        row.put('docs/setup.md', 'x\nthe host build.acme.corp\n');
+        row.sh('add', '-A');
+        row.sh('commit', '-qm', 'notes');
+        row.sh('checkout', '-q', 'main');
+        const { r } = await review(row.dir, { base_ref: 'main', head_ref: 'feature' });
+        return r;
+      }),
+    );
+    expect(seen.ok).toBe(true);
+    const pass = (seen as unknown as ReviewResult).tools_run.find((t) => t.name === 'guardian-personal-data');
+    expect(pass?.status).toBe('ok');
+    expect(pass?.reason).toMatch(/: none added; your private list \(personal-terms\.txt\) was not read \(not text: it holds a NUL character\): none of its terms was looked for$/);
+    expect(JSON.stringify(seen)).not.toMatch(/fixture-person|acme\.corp|\[Aa\]\[Cc\]/i);
+  });
+
   // Review 1 of 3.21.0, R1-DGNEW-05: the deferral-marker and personal-data passes list only what .guardianignore keeps,
   // before their bounds, as the suppressions pass does — their reasons count the files read — and the factory's result
   // filter drops a file renamed into a listed directory (ciRunScans.test.ts holds the CLI's side).

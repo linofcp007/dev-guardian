@@ -363,3 +363,182 @@ describe('runPersonalDataCheck: the private list as Windows writes it, and the p
     }
   });
 });
+
+const NOT_READ_NUL = 'your private list (personal-terms.txt) was not read (not text: it holds a NUL character): none of its terms was looked for';
+const notReadAt = (line: number): string =>
+  `your private list (personal-terms.txt) was not read (line ${String(line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`;
+const u8 = (s: string): Buffer => Buffer.from(s, 'utf8');
+const u16 = (s: string): Buffer => Buffer.from(s, 'utf16le');
+const BOM16 = Buffer.from([0xff, 0xfe]);
+const BOM8 = Buffer.from([0xef, 0xbb, 0xbf]);
+const U_UML = String.fromCharCode(0xfc);
+const utf32le = (s: string): Buffer => Buffer.concat([Buffer.from([0xff, 0xfe, 0, 0]), ...[...s].map((c) => {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(c.codePointAt(0) ?? 0);
+  return b;
+})]);
+
+/** A change that adds only `lines` to README.md — no home path, no address: only a listed term may be in it. */
+async function termsOnly(list: Buffer | 'folder', lines: string, machine: { home?: string; base?: string } = {}): Promise<Awaited<ReturnType<typeof runPersonalDataCheck>>> {
+  return inIsolatedRepo(async (row) => {
+    row.put('README.md', 'x\n');
+    row.branch();
+    row.put('README.md', `x\n${lines}`);
+    const seam = list === 'folder' ? { home: HOME, tmp: TMP, termsFile: row.root } : bytesSeams(row, list);
+    const at = machine.base !== undefined ? { base: machine.base, target: { kind: 'worktree' as const, untracked: true } } : row.at('worktree');
+    return runPersonalDataCheck(row.dir, { ...at, machine: { ...seam, ...(machine.home !== undefined ? { home: machine.home, tmp: '/tmp' } : {}) } });
+  });
+}
+
+// Review 2 of 3.21.0, R2-DGFX-01: the private list's "was not read" notes reached the output only when the change also
+// held another of the machine's values — a change adding only a listed term (what the list is for) made the pass
+// null, no step, no note. What of the list was not looked for is said on every run, whatever the change holds.
+describe("runPersonalDataCheck: the private list's notes on every run, whatever the change holds", () => {
+  const refused: Array<[string, Buffer | 'folder', string]> = [
+    ['a UTF-8 list with a NUL line', u8(`ClientCorp\n${NUL}\n`), NOT_READ_NUL],
+    ['a UTF-32LE list (NULs after decoding)', utf32le('ClientCorp\r\n'), NOT_READ_NUL],
+    ['a list over 64 KiB', Buffer.concat([BOM16, u16(`ClientCorp\r\n${'filler-term-xyz\r\n'.repeat(2400)}`)]), 'your private list (personal-terms.txt) was not read (over 64 KiB): none of its terms was looked for'],
+    ['a list that is a folder', 'folder', 'your private list (personal-terms.txt) was not read (not a regular file, or unreadable): none of its terms was looked for'],
+    ['an ANSI list with a non-ASCII term', Buffer.from(`ClientCorp\r\n${U_UML}ber-Fixture\r\n`, 'latin1'), notReadAt(2)],
+  ];
+
+  it('Q17 each refusal, the change adding only a listed term: the pass runs, its note, no finding', async () => {
+    for (const [name, list, note] of refused) {
+      const r = await termsOnly(list, '// the ClientCorp tenant\n');
+      expect(r?.toolRun.status, name).toBe('ok');
+      expect(r?.findings, name).toEqual([]);
+      expect(r?.notes, name).toEqual([note]);
+      expect(r?.toolRun.reason, name).toMatch(/^read 0 changed file\(s\) that may hold your personal data .*\(looked for: your home path\): none added; /);
+      expect(JSON.stringify(r).toLowerCase(), name).not.toContain('clientcorp');
+    }
+  });
+
+  it('Q18 a machine with no other value (no home under Users / home, no configured address) and a refused list: skipped, its note', async () => {
+    const r = await termsOnly(u8(`ClientCorp\n${NUL}\n`), '// the ClientCorp tenant\n', { home: '/root' });
+    expect(r).toEqual({ toolRun: { name: 'guardian-personal-data', status: 'skipped', reason: NOT_READ_NUL }, findings: [], notes: [NOT_READ_NUL] });
+  });
+
+  it('Q19 a base with no merge base and a refused list: the skip carries the note', async () => {
+    const r = await termsOnly(u8(`ClientCorp\n${NUL}\n`), '// the ClientCorp tenant\n', { base: 'no-such-ref' });
+    expect(r).toEqual({
+      toolRun: { name: 'guardian-personal-data', status: 'skipped', reason: `no-such-ref names no commit: the change was not read for personal data; ${NOT_READ_NUL}` },
+      findings: [],
+      notes: [NOT_READ_NUL],
+    });
+  });
+
+  it('Q17b a list that reads: a change with no value is still "does not apply" (null)', async () => {
+    expect(await termsOnly(u8('ClientCorp\n'), '// nothing of yours\n')).toBeNull();
+  });
+});
+
+// Review 2 of 3.21.0, R2-DGFX-02 / -05: Windows PowerShell 5.1's `>>` appends UTF-16LE with no mark to a list in any
+// other encoding, and `Set-Content` writes the ANSI code page: the NUL-interleaving guess read a short mixed list as
+// one garbage UTF-16 term (no note), and an ANSI `ü` as U+FFFD (that term never found, no note). The list is decoded
+// by its byte-order mark alone; a term its encoding did not give refuses the list, with a note. Each list below is
+// byte-identical to what Windows PowerShell 5.1.26100 wrote (measured: SP/fx2pub-ps51-shapes.ps1).
+describe('runPersonalDataCheck: the private list as Windows PowerShell 5.1 extends it', () => {
+  it('Q20 a list another encoding extended with >> (UTF-8, UTF-8 with its mark, ANSI; short and long): not read, its note', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => `fixture-client-${String(i)}`).join('\r\n');
+    const mixed: Array<[string, Buffer]> = [
+      ['UTF-8, then >>', Buffer.concat([u8('acme-intranet\r\nClientCorp\r\n'), u16('NewClientCo\r\n')])],
+      ['UTF-8 with its mark, then >>', Buffer.concat([BOM8, u8('acme-intranet\r\n'), u16('NewClientCo\r\n')])],
+      ['ANSI (Set-Content), then >>', Buffer.concat([u8('acme-intranet\r\n'), u16('NewClientCo\r\n')])],
+      ['a 30-term UTF-8 list, then >>', Buffer.concat([u8(`acme-intranet\r\nClientCorp\r\n${many}\r\n`), u16('NewClientCo\r\n')])],
+    ];
+    for (const [name, list] of mixed) {
+      const r = await termsOnly(list, 'for ClientCorp\nand NewClientCo\nat acme-intranet\n');
+      expect(r?.findings, name).toEqual([]);
+      expect(r?.notes, name).toEqual([NOT_READ_NUL]);
+    }
+  });
+
+  it('Q20b a list > or an editor began, extended with >> or Add-Content the way they write: every term looked for', async () => {
+    const good: Array<[string, Buffer]> = [
+      ['>, then >>', Buffer.concat([BOM16, u16('acme-intranet\r\nNewClientCo\r\n')])],
+      ['UTF-8, then Add-Content', u8('acme-intranet\r\nClientCorp\r\nNewClientCo\r\n')],
+      ['UTF-8 with its mark, then Add-Content', Buffer.concat([BOM8, u8('acme-intranet\r\nNewClientCo\r\n')])],
+    ];
+    for (const [name, list] of good) {
+      const r = await termsOnly(list, 'and NewClientCo\nat acme-intranet\n');
+      expect(findingRows(r), name).toEqual(['private-term-added README.md:2', 'private-term-added README.md:3']);
+      expect(r?.notes, name).toEqual([]);
+    }
+  });
+
+  it('Q21 an ANSI list (Set-Content) with a non-ASCII term: not read, the line named; the same term in UTF-8 or UTF-16 is found', async () => {
+    const ansi = Buffer.from(`acme-intranet\r\nMueller-Fixture\r\n${U_UML}ber-Fixture\r\n`, 'latin1');
+    const r = await termsOnly(ansi, `at acme-intranet\nfor ${U_UML}ber-Fixture\n`);
+    expect(r?.findings).toEqual([]);
+    expect(r?.notes).toEqual([notReadAt(3)]);
+    for (const [name, list] of [
+      ['Out-File -Encoding utf8', Buffer.concat([BOM8, u8(`acme-intranet\r\n${U_UML}ber-Fixture\r\n`)])],
+      ['>', Buffer.concat([BOM16, u16(`acme-intranet\r\n${U_UML}ber-Fixture\r\n`)])],
+    ] as Array<[string, Buffer]>) {
+      const ok = await termsOnly(list, `at acme-intranet\nfor ${U_UML}ber-Fixture\n`);
+      expect(findingRows(ok), name).toEqual(['private-term-added README.md:2', 'private-term-added README.md:3']);
+    }
+  });
+
+  it('Q22 a term holding a control character (U+0001, a lone CR) refuses the list; a tab is text', async () => {
+    for (const [name, sep] of [['U+0001', String.fromCharCode(1)], ['a lone CR', String.fromCharCode(13)]]) {
+      const r = await termsOnly(u8(`acme.corp\nClient${sep}Corp\n`), 'host build.acme.corp\n');
+      expect(r?.findings, name).toEqual([]);
+      expect(r?.notes, name).toEqual([notReadAt(2)]);
+    }
+    const tab = String.fromCharCode(9);
+    const r = await termsOnly(u8(`acme.corp\nClient${tab}Corp\n`), `host build.acme.corp\nfor Client${tab}Corp\n`);
+    expect(findingRows(r)).toEqual(['private-term-added README.md:2', 'private-term-added README.md:3']);
+  });
+});
+
+// Review 2 of 3.21.0, R2-DGFX-04: git's pickaxe folded ASCII letters only, so a tracked file whose line held a
+// non-ASCII term in another case was never listed (an untracked one was read). Each such letter is an alternation of
+// its case forms now.
+it('Q23 a non-ASCII term in another case on a tracked line: listed and reported', async () => {
+  for (const line of ['signed by ÅSA-BERG', 'signed by Åsa-Berg', 'the école fixture campus']) {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('a.txt', 'x\n');
+      row.branch();
+      row.put('a.txt', `x\n${line}\n`);
+      return runPersonalDataCheck(row.dir, { ...row.at('commit'), machine: { ...bytesSeams(row, u8('åsa-berg\nÉcole Fixture\n')), home: '/root', tmp: '/tmp' } });
+    });
+    expect(findingRows(r), line).toEqual(['private-term-added a.txt:2']);
+  }
+  // The home's account folds the same way: a non-ASCII account in capitals.
+  const r = await inIsolatedRepo(async (row) => {
+    row.put('a.txt', 'x\n');
+    row.branch();
+    row.put('a.txt', `x\ncd C:${BS}USERS${BS}ÅSA-BERG${BS}proj\n`);
+    return runPersonalDataCheck(row.dir, { ...row.at('commit'), machine: { home: `C:${BS}Users${BS}åsa-berg`, tmp: TMP, termsFile: null } });
+  });
+  expect(findingRows(r)).toEqual(['home-path-added a.txt:2']);
+});
+
+// Review 2 of 3.21.0, R2-DGFX-07: the binary listing (`-G <pattern> --text` over 100 `:(literal)` entries a call, a
+// rename's two paths each) was bounded by entries only: a long pattern and long renamed paths passed Windows'
+// 32,767-character command line, the spawn failed and the whole pass was the failed note. Each call is bounded by its
+// characters too. The property: no call's arguments pass that limit; every binary is still read, whichever call.
+it('Q24 renamed binaries with long paths and a long pattern: every call within the command line, every binary read', async () => {
+  const name = (i: number): string => `${String(i).padStart(3, '0')}-${'x'.repeat(140)}.bin`;
+  const marked = new Set([3, 55, 97]);
+  const calls: string[][] = [];
+  const r = await inIsolatedRepo(async (row) => {
+    for (let i = 0; i < 100; i += 1) row.put(`a/${name(i)}`, Buffer.concat([Buffer.from([0, 1, 2, 3]), Buffer.alloc(4096, i)]));
+    row.branch();
+    row.sh('mv', 'a', 'b');
+    for (let i = 0; i < 100; i += 1) row.put(`b/${name(i)}`, Buffer.concat([Buffer.from([0, 1, 2, 3]), Buffer.alloc(4096, i), Buffer.from(marked.has(i) ? ' ClientCorp ' : 'y')]));
+    const list = ['ClientCorp', ...Array.from({ length: 40 }, (_, i) => `invented-fixture-term-${String(i)}`)].join('\n');
+    const recording = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+      calls.push([...args]);
+      return realGit(cwd, args);
+    };
+    return runPersonalDataCheck(row.dir, { ...row.at('commit'), git: recording, machine: { ...bytesSeams(row, u8(`${list}\n`)), home: '/root', tmp: '/tmp' } });
+  });
+  expect(findingRows(r)).toEqual([...marked].map((i) => `private-term-added b/${name(i)}:1`).sort());
+  const listings = calls.filter((a) => a.includes('--text') && a.includes('-G') && a.includes('--name-status'));
+  expect(listings.length).toBeGreaterThanOrEqual(2);
+  // Each argument costs its characters, a blank and a quote pair; the executable and `-C <dir>` have well over 1,700 left.
+  const longest = Math.max(...listings.map((a) => a.reduce((sum, s) => sum + s.length + 3, 0)));
+  expect(longest).toBeLessThanOrEqual(31_000);
+});

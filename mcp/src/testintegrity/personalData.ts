@@ -19,7 +19,7 @@
  * never the address git makes up from the account and the host), none for a
  * domain with a `noreply.` label; the terms of the private list in
  * dev-guardian's data directory, four characters or more, each matched as a
- * token ({@link termTest}). Kept in memory: no
+ * word, a camel hump an edge too ({@link termTest}). Kept in memory: no
  * finding, reason or note holds one ({@link withoutValues}), and a finding is
  * keyed with nothing of its line (`fingerprint/findingIdentity.ts`).
  *
@@ -103,11 +103,17 @@ export function everyValue(v: PersonalValues): string[] {
   return [...v.accounts, ...v.emails, ...v.terms.map((t) => t.term)];
 }
 
-/** `value` for POSIX ERE and V8 alike: each ASCII letter as `[Xx]`, every other special ASCII character in a bracket of its own. */
+/**
+ * `value` for POSIX ERE and V8 alike: each ASCII letter as `[Xx]`, another letter with a case as the alternation of
+ * its case forms (`(å|Å)`, `(ß|SS|ss)`: never a bracket, which a byte-wise regex reads byte by byte; a superset — the
+ * JS rule decides), every other special ASCII character in a bracket of its own.
+ */
 export function folded(value: string): string {
   return [...value]
     .map((c) => {
       if (/[A-Za-z]/.test(c)) return `[${c.toUpperCase()}${c.toLowerCase()}]`;
+      const forms = [...new Set([c, c.toUpperCase(), c.toLowerCase(), c.toUpperCase().toLowerCase(), c.toLowerCase().toUpperCase()])];
+      if (forms.length > 1) return `(${forms.join('|')})`;
       if (c === '^') return '[\\^]';
       if (c === ']') return '[]]';
       return /[.$*+?()[{}|\\-]/.test(c) ? `[${c}]` : c;
@@ -139,7 +145,7 @@ interface PersonalRule {
   rule: 'home-path-added' | 'git-email-added' | 'private-term-added';
   /** The term's line in the private list (a term rule), else null. */
   at: number | null;
-  test: RegExp;
+  test: { test: (text: string) => boolean };
 }
 
 /** A value's end: no character that continues a name (a letter, a digit, `_`, `-`, or `.` before one of them). */
@@ -147,18 +153,61 @@ const NAME_ENDS = '(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])';
 
 /** A letter or a digit: what a term's word continues with. */
 const WORD = /[\p{L}\p{N}]/u;
+const UPPER = /\p{Lu}/u;
+const LOWER = /\p{Ll}/u;
+
+/** The character of `text` that ends at `i` (a surrogate pair whole), or undefined at its start. */
+function charBefore(text: string, i: number): string | undefined {
+  if (i <= 0) return undefined;
+  const pair = i >= 2 ? text.slice(i - 2, i) : '';
+  return [...pair].length === 1 ? pair : text.slice(i - 1, i);
+}
+
+/** The character of `text` that starts at `i`, or undefined at its end. */
+function charAt(text: string, i: number): string | undefined {
+  const cp = text.codePointAt(i);
+  return cp === undefined ? undefined : String.fromCodePoint(cp);
+}
 
 /**
- * A term as a token: at an end that is a letter or a digit, no letter or digit beside it — the token
- * {@link withoutValues} cleans by, and the part the home's and the address's ends share (`_`, `-` and `.` continue an
- * account or an address, never a term: `acme-prod`, `ACME_KEY` and `acme.corp` hold the term `acme`; `pacmen`, and
- * `Mark` in `markdown`, do not). An end that is neither (`@acme.corp`, `C:\Clients\`) takes any neighbour.
+ * Whether a text's two adjacent characters `a` `b` (`c` the one after `b`) meet at a word's edge: no letter or digit
+ * on one side, or a camel / Pascal hump — lower case then upper case (`acme|Client`, `fetch|Acme`), or an upper case
+ * letter that starts a lower case run after another upper case one (`ACME|Client`); never inside a run of one case
+ * (`mark|down`, `MARK|DOWN`), nor beside a digit (`acme|2`, `v2|acme`).
  */
-function termTest(term: string): RegExp {
+function edge(a: string | undefined, b: string | undefined, c: string | undefined): boolean {
+  if (a === undefined || b === undefined || !WORD.test(a) || !WORD.test(b)) return true;
+  return (LOWER.test(a) && UPPER.test(b)) || (UPPER.test(a) && UPPER.test(b) && c !== undefined && LOWER.test(c));
+}
+
+/**
+ * A term as a word, in any case: at an end that is a letter or a digit, a word's edge there ({@link edge}) — no letter
+ * or digit beside it, or a camel / Pascal hump (review 2 of 3.21.0: `AcmeClient`, `acmeApiKey`, `fetchAcmeOrders` hold
+ * the term `acme`) — the part the home's and the address's ends share besides (`_`, `-` and `.` continue an account or
+ * an address, never a term: `acme-prod`, `ACME_KEY` and `acme.corp` hold it; `pacmen`, `acmeclient`, and `Mark` in
+ * `markdown`, do not). An end that is neither (`@acme.corp`, `C:\Clients\`) takes any neighbour. {@link withoutValues}
+ * cleans a term by it too.
+ */
+function termTest(term: string): { test: (text: string) => boolean } {
   const chars = [...term];
-  const left = WORD.test(chars[0] ?? '') ? '(?<![\\p{L}\\p{N}])' : '';
-  const right = WORD.test(chars[chars.length - 1] ?? '') ? '(?![\\p{L}\\p{N}])' : '';
-  return new RegExp(`${left}${escaped(term)}${right}`, 'iu');
+  const left = WORD.test(chars[0] ?? '');
+  const right = WORD.test(chars[chars.length - 1] ?? '');
+  const re = new RegExp(escaped(term), 'giu');
+  return {
+    test: (text) => {
+      re.lastIndex = 0;
+      for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+        const inner = [...m[0]];
+        const end = m.index + m[0].length;
+        const next = charAt(text, end);
+        const atLeft = !left || edge(charBefore(text, m.index), inner[0], inner[1]);
+        if (atLeft && (!right || edge(inner[inner.length - 1], next, next === undefined ? undefined : charAt(text, end + next.length)))) return true;
+        // A match inside this one may start at an edge (`xla|LALA` for `lala`): look again one character on.
+        re.lastIndex = m.index + 1;
+      }
+      return false;
+    },
+  };
 }
 
 /** The rules of `v`, in the order a line is judged: the home, the addresses, then each term. */
@@ -184,14 +233,15 @@ export const VALUE_LEFT_OUT = 'a git message that held one of your values was le
 
 /**
  * `text`, or {@link VALUE_LEFT_OUT} when it holds a value: as a token (no letter or digit on either side, any case) or
- * in its folded form (what git's trace prints of the pickaxe). Every reason and note of the pass goes through it: a
- * project path under the home is in git's own messages, and `git var`'s error holds the address git made up.
+ * in its folded form (what git's trace prints of the pickaxe), and a term wherever the rule finds one ({@link termTest}:
+ * at a camel hump too — a path `src/AcmeClient.ts`). Every reason and note of the pass goes through it: a project path
+ * under the home is in git's own messages, and `git var`'s error holds the address git made up.
  */
 export function withoutValues(text: string, v: PersonalValues): string {
   for (const value of everyValue(v)) {
     if (new RegExp(`(?<![A-Za-z0-9])${escaped(value)}(?![A-Za-z0-9])`, 'i').test(text) || text.includes(folded(value))) return VALUE_LEFT_OUT;
   }
-  return text;
+  return v.terms.some((t) => termTest(t.term).test(text)) ? VALUE_LEFT_OUT : text;
 }
 
 /** What the pass counted. */

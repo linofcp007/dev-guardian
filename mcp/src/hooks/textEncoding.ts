@@ -43,11 +43,27 @@ function utf16Order(bytes: Uint8Array): 'le' | 'be' | null {
   return null;
 }
 
-/** `bytes` as text: UTF-16 LE/BE by byte-order mark or NUL-interleaving, else UTF-8 (its byte-order mark dropped). */
-export function decodeText(bytes: Uint8Array): string {
+/** `bytes` as text by their byte-order mark (UTF-16 LE/BE, UTF-8: the mark dropped), or null when they start with none. */
+function byMark(bytes: Uint8Array): string | null {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return decodeUtf16(bytes.subarray(2), 'le');
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return decodeUtf16(bytes.subarray(2), 'be');
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return Buffer.from(bytes.subarray(3)).toString('utf8');
+  return null;
+}
+
+/** `bytes` as text: UTF-16 LE/BE by byte-order mark or NUL-interleaving, else UTF-8 (its byte-order mark dropped). */
+export function decodeText(bytes: Uint8Array): string {
+  const marked = byMark(bytes);
+  if (marked !== null) return marked;
   const order = utf16Order(bytes);
   return order === null ? Buffer.from(bytes).toString('utf8') : decodeUtf16(bytes, order);
+}
+
+/**
+ * `bytes` as text by their byte-order mark alone, else UTF-8 — never the NUL-interleaving guess, for a file one tool
+ * may have extended in another encoding: Windows PowerShell 5.1's `>>` appends UTF-16LE with no mark to a file in any
+ * other encoding, and the guess read such a short file whole as UTF-16 (3.21.0, the private list).
+ */
+export function decodeMarked(bytes: Uint8Array): string {
+  return byMark(bytes) ?? Buffer.from(bytes).toString('utf8');
 }
