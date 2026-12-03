@@ -162,7 +162,9 @@ requests. No tool, resource, skill or command is added: 50 tools, 18 resources, 
 - **A Semgrep or gitleaks directive a change adds with no reason — bare, or naming only its rule (`nosemgrep: <rule>`)
   — over a high now fails the gate at `--fail-on high`, CI included**: give it a reason in its comment
   (`nosemgrep: <rule> -- <reason>`) or fix the code. For these two directives a reason is in the comment that holds the
-  directive (or a comment line above it): code after a block comment holding one is no reason, so the suppressions
+  directive (or a comment line above it) — where the step's lexer reads no comment there (a quote in a regular
+  expression literal or JSX text before it, a Dockerfile's `#` after a command), in the comment a comment marker
+  directly before the directive opens: code after a block comment holding one is no reason, so the suppressions
   step's own `scanner-suppression-added` medium now reports such a directive too.
 - **New findings below the default `--fail-on high`.** `scanner-config-changed` and `suppressed-finding-added` (the
   suppressions step; the second at the hidden finding's severity, medium at most), `deferral-added`, `home-path-added`
@@ -181,6 +183,12 @@ requests. No tool, resource, skill or command is added: 50 tools, 18 resources, 
 - **In the CLI gate, a Semgrep that ran through the Docker fallback leaves no run to repeat**: a Semgrep directive the
   change adds is then a gap of the suppressions step (exit 2) — install Semgrep where the gate runs. A scanner the gate
   did not run is not run again (its own step is already the gap).
+- **Where a `.semgrepignore` includes `.gitignore`** (`:include .gitignore`), the block dev-guardian's MCP server adds to
+  the project's `.gitignore` when it is missing is named as a `scanner-config-changed` medium on every diff gate of the
+  branch until the block is on the base: commit it on the base branch.
+- **Finding the files a `.semgrepignore` includes lists the merge base's whole tree** with git (about 4 s at 1.2 million
+  paths, measured on a synthetic tree); past git's output bound (about 1.3 million paths) the diff gate's configuration
+  check names no file, with a note, and a `--rules-ref` scan stops (exit 3).
 - **What the new readings cost.** The deferral and personal-data steps' git listings cost about 0.3 s each on a commit
   target and 0.6 s on a 10,000-file working tree (one more `git diff -G` and `--numstat` listing of the range each); the
   personal-data step needs a home under `Users` / `home`, a configured git address (with a name) or a private list, and
