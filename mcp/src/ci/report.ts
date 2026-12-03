@@ -125,12 +125,16 @@ export function renderHuman(v: GateVerdict, opts: HumanOptions = {}): string {
 
   // 3.21.0: the new findings only the merge base's reading made new, with the remedy for each kind — the baseline the
   // change edits cannot accept the change's own code, and recording one on the base can accept only code the base holds.
+  // A base named by its commit (dev-spec-driven's start commit of a feature with no branch of its own) has no branch to
+  // record on: an entry recorded after it accepts nothing in a change judged from it.
   const merge = v.baselineSource.from === 'tree' ? v.baselineSource.merge_base : undefined;
   if (merge !== undefined && merge.not_applied > 0) {
+    const head = `not applied: ${merge.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the merge base with ${merge.ref} — `;
     lines.push(
-      `not applied: ${merge.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the ` +
-        `merge base with ${merge.ref} — one in code this change adds or edits: fix it, or suppress it inline with a reason; ` +
-        `one in code ${merge.ref} already holds: record the baseline on ${merge.ref} and merge ${merge.ref} in`,
+      COMMIT_SPELLING.test(merge.ref)
+        ? `${head}fix them, or suppress them inline with a reason: ${merge.ref} is a commit, and a baseline entry recorded after it accepts nothing in a change judged from it`
+        : `${head}one in code this change adds or edits: fix it, or suppress it inline with a reason; one in code ${merge.ref} already holds: ` +
+            `record the baseline on ${merge.ref} and merge ${merge.ref} in`,
     );
   }
 
@@ -225,6 +229,9 @@ function acceptedSummary(v: GateVerdict): string[] {
   ];
   return parts.length > 0 ? [`${parts.join(', ')} — listed under "accepted (not gating)"`] : [];
 }
+
+/** A `--diff-base` spelled as a commit id (7 to 64 hex digits), not a branch: there is nothing to record a baseline on. */
+const COMMIT_SPELLING = /^[0-9a-f]{7,64}$/i;
 
 function shortCommit(commit: string): string {
   return commit.slice(0, 12);

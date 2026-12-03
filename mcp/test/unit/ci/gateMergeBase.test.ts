@@ -212,6 +212,19 @@ describe('what the human report says of it', () => {
     );
   });
 
+  it('a base named by its commit (a feature with no branch of its own): no branch to record on — fix or suppress inline', () => {
+    const f = finding();
+    const text = renderHuman(gate([f], accepting([f]), { ...read(accepting([])), ref: COMMIT }));
+    expect(text).toContain(
+      `not applied: 1 of them accepted by the scanned tree's .guardian/baseline.json alone, not at the merge base with ${COMMIT} — ` +
+        `fix them, or suppress them inline with a reason: ${COMMIT} is a commit, and a baseline entry recorded after it accepts nothing in a change judged from it\n`,
+    );
+    expect(text).not.toContain('record the baseline on');
+    // A branch whose name holds hex digits is still a branch.
+    const branch = renderHuman(gate([f], accepting([f]), { ...read(accepting([])), ref: 'fix/deadbeef1234' }));
+    expect(branch).toContain('record the baseline on fix/deadbeef1234 and merge fix/deadbeef1234 in\n');
+  });
+
   it('no "not applied" line when the merge base accepts the same; "none at the merge base" when it has no baseline', () => {
     const f = finding();
     expect(renderHuman(gate([f], accepting([f]), read(accepting([f]))))).not.toContain('not applied:');

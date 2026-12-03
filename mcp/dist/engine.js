@@ -25554,8 +25554,9 @@ function renderHuman(v, opts = {}) {
   );
   const merge2 = v.baselineSource.from === "tree" ? v.baselineSource.merge_base : void 0;
   if (merge2 !== void 0 && merge2.not_applied > 0) {
+    const head = `not applied: ${merge2.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the merge base with ${merge2.ref} \u2014 `;
     lines.push(
-      `not applied: ${merge2.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the merge base with ${merge2.ref} \u2014 one in code this change adds or edits: fix it, or suppress it inline with a reason; one in code ${merge2.ref} already holds: record the baseline on ${merge2.ref} and merge ${merge2.ref} in`
+      COMMIT_SPELLING.test(merge2.ref) ? `${head}fix them, or suppress them inline with a reason: ${merge2.ref} is a commit, and a baseline entry recorded after it accepts nothing in a change judged from it` : `${head}one in code this change adds or edits: fix it, or suppress it inline with a reason; one in code ${merge2.ref} already holds: record the baseline on ${merge2.ref} and merge ${merge2.ref} in`
     );
   }
   if (v.taintIncompleteAtBaseline.length > 0) {
@@ -25730,7 +25731,7 @@ function toProjectRelativeUri(filePath, projectPath) {
   }
   return rel2.replace(/^[A-Za-z]:\//, "").replace(/^\/+/, "");
 }
-var DEFAULT_CLI_COMMAND, EXIT_LABEL, TAINT_AT_BASELINE_SHOWN, BASELINE_GAP_PREFIX;
+var DEFAULT_CLI_COMMAND, EXIT_LABEL, TAINT_AT_BASELINE_SHOWN, COMMIT_SPELLING, BASELINE_GAP_PREFIX;
 var init_report = __esm({
   "src/ci/report.ts"() {
     "use strict";
@@ -25747,6 +25748,7 @@ var init_report = __esm({
       [CI_EXIT.USAGE_ERROR]: "USAGE ERROR"
     };
     TAINT_AT_BASELINE_SHOWN = 10;
+    COMMIT_SPELLING = /^[0-9a-f]{7,64}$/i;
     BASELINE_GAP_PREFIX = "baseline: ";
   }
 });
