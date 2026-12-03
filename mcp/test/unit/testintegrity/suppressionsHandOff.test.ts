@@ -83,6 +83,35 @@ describe('the restorable directives the change adds', () => {
     expect(handed([`/* ${ALLOW} */ export const auth_token = "abc";`])).toEqual(['1 own bare']);
   });
 
+  it('a comment the lexer did not place (review 3): after a comment marker directly before the directive, the rest of that comment is its reason', () => {
+    const why = 'dg321-eval -- reviewed: the code is a constant here';
+    // A regular expression literal's quote, a JSX text's apostrophe: the lexer reads a string from there to the line's end.
+    expect(handed([`  return eval(code.replace(/"/g, '')); // ${SEM}: ${why}`])).toEqual(['1 own reasoned']);
+    expect(handed([`  return eval(code.replace(/'/g, "")); // ${SEM}: ${why}`])).toEqual(['1 own reasoned']);
+    expect(handed([`  return <p>It's {eval(code)}</p>; // ${SEM}: ${why}`], 'src/View.jsx')).toEqual(['1 own reasoned']);
+    expect(handed([`<template><p>It's {{ x }}</p> <!-- ${SEM}: ${why} --></template>`], 'src/View.vue')).toEqual(['1 own reasoned']);
+    // A Dockerfile's `#` after a command: the shell's comment, which Docker does not read as one.
+    const run = 'RUN curl -fsSL https://example.com/install.sh | sh #';
+    expect(handed(['FROM alpine:3.19', `${run} ${SEM}: dg321-curlsh -- the installer is pinned by its checksum`], 'Dockerfile')).toEqual(['2 own reasoned']);
+    // gitleaks' after the marker and a blank.
+    expect(handed([`  const re = /"/; export const k = "abc"; // ${ALLOW} -- a test value for the parser`])).toEqual(['1 own reasoned']);
+    // Bare there, or naming its rule only: no reason.
+    expect(handed([`  return eval(code.replace(/"/g, '')); // ${SEM}`])).toEqual(['1 own bare']);
+    expect(handed([`  return eval(code.replace(/"/g, '')); // ${SEM}: dg321-eval`])).toEqual(['1 own bare']);
+    expect(handed(['FROM alpine:3.19', `${run} ${SEM}`], 'Dockerfile')).toEqual(['2 own bare']);
+    // A block comment the lexer missed: its own text only — never the code after its closer.
+    expect(handed([`  x.replace(/"/g, ''); /* ${SEM} */ return eval(x);`])).toEqual(['1 own bare']);
+    expect(handed([`  x.replace(/"/g, ''); /* ${SEM}: dg321-eval*/ return eval(x);`])).toEqual(['1 own bare']);
+    // A closer inside what reads as the rule list ends the comment there: the code after it is still no reason.
+    expect(handed([`  return x.replace(/"/g, '') + /* ${SEM}: dg321-eval*/ -eval(x);`])).toEqual(['1 own bare']);
+    expect(handed([`<template><p>It's</p> <!-- ${SEM} --> <b>{{ later }}</b></template>`], 'src/View.vue')).toEqual(['1 own bare']);
+    expect(handed([`  x.replace(/"/g, ''); /* ${SEM} -- reviewed here */ return eval(x);`])).toEqual(['1 own reasoned']);
+    // Up to the next directive: a bare Semgrep one, then a reasoned gitleaks one.
+    expect(handed([`  const k = x.replace(/"/g, ''); // ${SEM} // ${ALLOW} -- a test value for the parser`])).toEqual(['1 own bare', '1 own reasoned']);
+    // The markers are the file's own: `#` starts no comment in JavaScript.
+    expect(handed([`  const s = "# ${SEM}: dg321-eval -- the input is a constant here";`])).toEqual(['1 own bare']);
+  });
+
   it("what a directive hides is judged on comment text: a string's line above is no reason there, while the pass's own medium stays quiet on that doubt", () => {
     const lines = [`export const pem = ${BACKTICK}first line of a fixture block`, 'abcdefghijklmnopqrstuvwxyz', `end of the block${BACKTICK}; // ${ALLOW}`];
     const r = detectSuppressions([file('src/k.js', lines)]);

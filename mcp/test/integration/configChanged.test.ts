@@ -136,6 +136,11 @@ describe('scannerConfigChanges — a file a .semgrepignore at the merge base inc
     expect(await namedOver(notRead, { 'abs.ignore': 'y\n', 'two.ignore': 'y\n' })).toEqual([]);
   });
 
+  it('a base .semgrepignore with CRLF line ends (review 3): its include is read', async () => {
+    const base = { '.semgrepignore': 'vendor/\r\n:include .gitignore\r\n', '.gitignore': 'node_modules/\r\n' };
+    expect(await namedOver(base, { '.gitignore': 'node_modules/\r\nsrc/new.js\r\n' })).toEqual([medium('.gitignore')]);
+  });
+
   it('read at the merge base: a change dropping the include and editing the included file names both', async () => {
     const base = { '.semgrepignore': 'vendor/\n:include extra.ignore\n', 'extra.ignore': 'x\n' };
     expect(await namedOver(base, { '.semgrepignore': 'vendor/\n', 'extra.ignore': 'x\nsrc/new.js\n' })).toEqual([medium('.semgrepignore'), medium('extra.ignore')]);
