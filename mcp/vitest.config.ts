@@ -61,7 +61,10 @@ export default defineConfig({
     // semgrepHome: the run's own directory, Semgrep's log and version cache
     // pointed into it (never the home directory), and a check at the end that
     // nothing wrote the real ones — see the file.
-    globalSetup: ['./test/setup/tempLeftovers.ts', './test/setup/semgrepHome.ts'],
+    // inheritedEnv, first: the run starts without the dev-guardian settings
+    // the shell carries (GUARDIAN_PULL_REQUESTS=off made four rows fail) — a
+    // row that needs one sets it; see test/helpers/inheritedEnv.ts.
+    globalSetup: ['./test/setup/inheritedEnv.ts', './test/setup/tempLeftovers.ts', './test/setup/semgrepHome.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

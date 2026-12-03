@@ -416,7 +416,7 @@ const ENV_SOURCES = [
 
 /**
  * `GUARDIAN_*` tokens that are identifiers, not environment variables: a
- * constant's name, the `GUARDIAN_REQUIRE_` prefix written alone, another
+ * constant's name, the `GUARDIAN_REQUIRE_` and `GUARDIAN_TEST_` prefixes written alone, another
  * project's identifier, and the names tests set or look for in an environment
  * they build (a hook switch nobody defined, the variable a DAST credential is
  * read from), which dev-guardian itself never reads.
@@ -424,6 +424,7 @@ const ENV_SOURCES = [
 const NOT_ENV_VARS = new Set([
   'GUARDIAN_IGNORE_FILE',
   'GUARDIAN_REQUIRE',
+  'GUARDIAN_TEST',
   'GUARDIAN_GAP_KINDS',
   'GUARDIAN_FORWARDED',
   'GUARDIAN_ANYTHING',
