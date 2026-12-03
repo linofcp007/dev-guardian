@@ -89,7 +89,7 @@ const inputSchema = {
     .string()
     .min(1)
     .optional()
-    .describe("The project whose MCP configs declare them. Default: the server's working directory."),
+    .describe('The project whose MCP configs declare them; default: the cwd unless root/home/system.'),
   servers: z
     .array(z.string().min(1).regex(/^[^*?]+$/, 'exact server names only: no wildcards'))
     .min(1)

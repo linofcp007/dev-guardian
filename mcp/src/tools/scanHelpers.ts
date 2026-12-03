@@ -87,6 +87,16 @@ export function ensureReportDir(projectPath: string, scanId: string, prefix: str
     `[dev-guardian] ${join(projectPath, '.guardian', 'reports')} is a link or not a directory; ` +
       `this scan's reports go to the temp directory instead\n`,
   );
+  return tempReportDir(scanId, prefix);
+}
+
+/**
+ * A fresh report directory under the OS temp directory, marked as this
+ * account's and pruned like the project's: {@link ensureReportDir}'s
+ * fallback, and `scan_skill`'s directory when the server's working directory
+ * holds no project to write into (`platform/projectPath.ts#holdsNoProject`).
+ */
+export function tempReportDir(scanId: string, prefix: string): string {
   const fallback = mkdtempSync(join(tmpdir(), `${TEMP_REPORTS_PREFIX}${prefix}-`));
   try {
     // Just made by mkdtemp: nothing else is in it yet.

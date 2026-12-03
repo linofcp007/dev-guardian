@@ -33,7 +33,7 @@ const inputSchema = {
     .string()
     .min(1)
     .optional()
-    .describe("The project to audit. Default: the server's working directory."),
+    .describe('The project to audit; default: the cwd unless root/home/system.'),
   include_user_config: z
     .boolean()
     .optional()

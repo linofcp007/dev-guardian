@@ -7,10 +7,10 @@ The engine is the MCP server, so any host that speaks MCP over stdio can use dev
 The server and the CLI are committed pre-built and bundled (`mcp/dist/server.js` starts the server from `mcp/dist/engine.js`, which the CLI runs too, and neither needs a runtime `node_modules`), so there is nothing to install or build — only Node.js ≥ 22.13 and git.
 
 ```text
-git clone --depth 1 --branch v3.21.0 https://github.com/linofcp007/dev-guardian.git ~/tools/dev-guardian
+git clone --depth 1 --branch v3.21.1 https://github.com/linofcp007/dev-guardian.git ~/tools/dev-guardian
 ```
 
-The clone above pins 3.21.0; to follow a later release, use its `vX.Y.Z` tag. Do not pin `v2.0.0`: it has no `--update-mcp`, `--global` or `ci-init`, and its `mcp-config all --write` also writes the global Windsurf and Claude Desktop configs. Keep the clone somewhere stable, because every host config below points at it by absolute path.
+The clone above pins 3.21.1; to follow a later release, use its `vX.Y.Z` tag. Do not pin `v2.0.0`: it has no `--update-mcp`, `--global` or `ci-init`, and its `mcp-config all --write` also writes the global Windsurf and Claude Desktop configs. Keep the clone somewhere stable, because every host config below points at it by absolute path.
 
 ## 2. Wire a host into a project
 
@@ -33,14 +33,18 @@ The CLI needs no MCP connection. It fills in the absolute path of `mcp/dist/serv
 | Codex CLI | `.codex/config.toml` / `~/.codex/config.toml` | `AGENTS.md` |
 | Gemini CLI | `.gemini/settings.json` / `~/.gemini/settings.json` | `GEMINI.md` |
 | Cline | manual — the CLI prints the snippet to paste into Cline's MCP settings | `.clinerules` |
-| Claude Desktop | `claude_desktop_config.json` (global only; `%APPDATA%\Claude\`, `~/Library/Application Support/Claude/`, `~/.config/Claude/`) | none, and `mcp-config` writes none for it — paste `host-rules/AGENTS.md` into a Project's instructions after replacing every `{{DEV_GUARDIAN_CLI}}` in it (see below) |
+| Claude Desktop | `claude_desktop_config.json` (global only; `%APPDATA%\Claude\`, `~/Library/Application Support/Claude/`, `~/.config/Claude/`) | none, and `mcp-config` writes none for it — paste `host-rules/AGENTS.md` into a Project's instructions after replacing every `{{DEV_GUARDIAN_CLI}}` in it (see below); every call needs `project_path` (below the table) |
+
+**Claude Desktop names no project.** It starts dev-guardian — its plugin and a `claude_desktop_config.json` entry alike — in its own working directory, `C:\Windows\System32` for the Windows app and `/` on macOS, and sends no MCP roots. So pass `project_path` on every call: tell the agent which folder your project is in at the start of a chat, or put it in a Desktop Project's instructions. Without it, every tool that scans, writes or reads a project's files refuses a filesystem root, your home folder and the operating system's own folder (`%SystemRoot%` and below), with `unsupported_target` and a message that says to ask you for the folder; the lookup `wp_report { kind: "plugin" }` still answers, `vet_packages` answers in your home folder, and `health_status` answers with `project_path: null` and a `storage_warning` that asks for the folder. The server then keeps its history in your per-user data folder and writes nothing in that directory. Until 3.21.1 it scanned `C:\Windows\System32` and kept a `.guardian` there.
+
+Two limits remain. The server keeps `.guardian/` out of git only in the folder it started in, so a scan of the project you name leaves `.guardian/` (the database stays per-user; the scanners' reports land there) untracked in that repository: add `.guardian/` to its `.gitignore`. And a server run inside WSL that Claude Desktop starts through `wsl.exe` inherits `/mnt/c/Windows/System32`, which dev-guardian does not recognise as the system folder (the rule is Windows-only; not verified on a WSL session): pass `project_path` there too.
 
 Measured on Codex CLI 0.165.0 (2026-11-19, Windows): the project's `.codex/config.toml` that `mcp-config codex --write` wrote was not loaded, so with it alone Codex saw no dev-guardian tool, and it was not loaded either with the two ways the test tried to mark the project as trusted; the cause was not measured, and registering the server per invocation with `-c mcp_servers.…` worked (`--global` was not measured).
 
 | Flag | Meaning |
 | --- | --- |
 | `--write` | write or merge instead of printing |
-| `--project <path>` | the project to configure (default: current directory). With `--write` it is judged like every command's `--project`: a filesystem root, your home directory or a path that is not a directory is a usage error, so `all --write` run from `~` writes nothing there. An empty value is a usage error |
+| `--project <path>` | the project to configure (default: current directory). With `--write` it is judged like every command's `--project`: a filesystem root, your home directory, the operating system's own folder or a path that is not a directory is a usage error, so `all --write` run from `~` writes nothing there. An empty value is a usage error |
 | `--scope project\|global`, `--global` | which config to write. `all --write` skips the two global-only hosts (Windsurf, Claude Desktop) unless `--global` is given, so it never touches a global config by surprise; naming either host directly writes its global config. |
 | `--update-mcp` | refresh an entry or rules block that is already there but out of date (`--force` is a deprecated alias) |
 

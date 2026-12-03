@@ -415,7 +415,12 @@ their respective projects.
   `mcp-config --write --global` writes the host configs it names. It reads
   user-level host configs (`~/.claude.json` and the others in
   [docs/hosts.md](docs/hosts.md)) only for `audit_agent_config` and
-  `audit_mcp_tools` with `include_user_config`.
+  `audit_mcp_tools` with `include_user_config`. A working directory that
+  holds no project — a filesystem root, the operating system's own folder
+  (Claude Desktop starts the server in `C:\Windows\System32`) — is never
+  written: the server keeps its history in the per-user data directory, and
+  a tool given no `project_path` refuses that folder, as it refuses the home
+  folder (3.21.1).
 - **The scanned repository's files are hostile input.** A clone, an archive or
   a pull request chooses what is at every path in it — a link, a junction, a
   FIFO, a device, a file of any size — and the server acts on it at startup,

@@ -1840,8 +1840,9 @@ function parseBaselineUpdateArgs(argv) {
  * (`resolveProjectPath`, `mcp/src/platform/projectPath.ts`), so the rule
  * cannot drift: a missing path or a file, a filesystem root or the user's
  * home directory (in any spelling — another case, an 8.3 short name, a link:
- * it compares canonical paths), and on Windows a network (UNC) path, refused
- * before any file-system call. This CLI's own copy of the root/home rule
+ * it compares canonical paths), on Windows the operating system's own folder
+ * (3.21.1), and a network (UNC) path, refused before any file-system call.
+ * Every reason has its own line here. This CLI's own copy of the root/home rule
  * compared the lexical path, so `--project C:\users\fixture-user` and
  * `--project C:\Users\FIXTUR~1` both got past it (review 8, finding 15).
  *
@@ -1860,6 +1861,9 @@ function resolveProjectOrExit(rawProject) {
     if (!(e instanceof InvalidProjectPathError)) throw e;
     if (e.reason === 'root_or_home') {
       return usageError(`--project must not be a filesystem root or the user's home directory: ${e.path}`);
+    }
+    if (e.reason === 'system_folder') {
+      return usageError(`--project must not be the operating system's own folder (%SystemRoot% and below): ${e.path}`);
     }
     if (e.reason === 'network_path') {
       return usageError(

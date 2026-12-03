@@ -190,7 +190,14 @@ directory on `PATH`, SpotBugs where install_toolchain puts it or in `SPOTBUGS_HO
 `javac` and Ruby; a portable Temurin and RubyInstaller unpacked anywhere will do), and
 `GUARDIAN_REQUIRE_WPSCAN=1` for WPScan (`test/e2e/wpscanNoDatabase.test.ts`; not in `--toolchain`). The
 suite keeps Semgrep's settings, log and version cache out of your home
-directory (`test/setup/semgrepHome.ts`). Timing tests assert a shape, not a
+directory (`test/setup/semgrepHome.ts`), and starts without the dev-guardian
+settings your shell carries (`test/setup/inheritedEnv.ts`, 3.21.1): every
+inherited `GUARDIAN_*` variable the shipped code (`mcp/src`, `hooks`, `cli`)
+spells is dropped before a worker starts — `GUARDIAN_PULL_REQUESTS=off` in
+the owner's Claude Code settings failed four rows — so a row that needs one
+sets it itself (`vi.stubEnv`, or the env it hands a child); the suite's own
+switches (`GUARDIAN_REQUIRE_*`, `GUARDIAN_PERF_STRICT`, …) stay, as no
+shipped code spells them. Timing tests assert a shape, not a
 number of milliseconds (`test/helpers/timing.ts`): a ratio of 8x the input,
 and — where a 16 KB cap keeps a slow rule's total linear — a ceiling against
 a benign input of the same size. The awaited twin (`expectLinearAsync`, for

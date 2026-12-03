@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5428691, sha256: "2a7bc1705536cd5b3193c7cb7a82f0bb8629036e61d826200a34e771d18d16a7" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5431817, sha256: "de6ad5c93b614a55dacc9a7de388f069ecba8238845e29898ef08d482283a45f" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
@@ -1056,7 +1056,7 @@ import { join as join7 } from "node:path";
 
 // src/platform/projectPath.ts
 import { existsSync, realpathSync as realpathSync2, statSync as statSync3 } from "node:fs";
-import { parse as parse3, resolve as resolve4 } from "node:path";
+import { isAbsolute as isAbsolute3, parse as parse3, resolve as resolve4 } from "node:path";
 function canonicalPath(p) {
   const resolved = resolve4(p);
   let canonical = resolved;
@@ -1077,7 +1077,7 @@ import { join as join6 } from "node:path";
 
 // src/hooks/userDataDir.ts
 import { homedir } from "node:os";
-import { isAbsolute as isAbsolute3, join as join5, resolve as resolve5 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join5, resolve as resolve5 } from "node:path";
 function userDataDir(ctx = {}) {
   const env = ctx.env ?? process.env;
   const override = env["GUARDIAN_DATA_DIR"]?.trim();
@@ -1085,10 +1085,10 @@ function userDataDir(ctx = {}) {
   const home = () => ctx.home ?? homedir();
   if ((ctx.platform ?? process.platform) === "win32") {
     const local = env["LOCALAPPDATA"]?.trim();
-    return join5(local !== void 0 && isAbsolute3(local) ? local : join5(home(), "AppData", "Local"), "dev-guardian");
+    return join5(local !== void 0 && isAbsolute4(local) ? local : join5(home(), "AppData", "Local"), "dev-guardian");
   }
   const xdg = env["XDG_DATA_HOME"]?.trim();
-  return join5(xdg !== void 0 && isAbsolute3(xdg) ? xdg : join5(home(), ".local", "share"), "dev-guardian");
+  return join5(xdg !== void 0 && isAbsolute4(xdg) ? xdg : join5(home(), ".local", "share"), "dev-guardian");
 }
 
 // src/storage/dbError.ts

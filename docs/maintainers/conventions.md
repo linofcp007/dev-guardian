@@ -103,6 +103,25 @@ Enforced by the compiler where possible, by review where not:
   a share — refused before any file call, which on Windows authenticates to
   the host the path names. `toolProjectPath` applies it; `wp_install_path`,
   `scan_skill`'s `target` and `map_attack_surface`'s `spec_paths` call it.
+- **A tool's default project is never a folder that holds none** (3.21.1).
+  Claude Desktop starts the server in its own working directory
+  (`C:\Windows\System32`, `/` on macOS) and names no project, so a tool that
+  falls back to the working directory takes it from
+  `resolveProjectPath(undefined, '<its argument>')` (`toolProjectPath`), never
+  from `process.cwd()` raw: a filesystem root, home and the system folder
+  (`isSystemFolder`: `%SystemRoot%` / `%windir%` and below, minus what lies
+  below the running account's own home or temp folder when that folder lies
+  strictly inside it — a service account's, LocalSystem's `C:\Windows\Temp`
+  holding `create_fix_pr`'s worktrees; all by real path) are refused, and the
+  refusal says the argument was not given and to ask the user. `health_status`
+  answers there with `project_path: null` and a `storage_warning` that asks. Nothing is written into a working directory that
+  `holdsNoProject` (a root, the system folder): the server opens the per-user
+  database there (`openDatabase { inProject: false }`), `scan_skill` writes its
+  reports to temp. A lookup that reads nothing of the folder
+  (`wp_plugin_check { slug }`) may keep answering; one that reads its
+  configuration (`vet_packages`: `.npmrc`, `nuget.config`) does so in home
+  only. Tests point `windir` at a stand-in: Node's crypto stops when
+  `SystemRoot` names another folder.
 - **Commit the compiled `mcp/dist/`.** The repo *is* the distribution — Claude
   Code runs `mcp/dist/server.js` directly, with no install-time build. `dist/` is
   gitignored globally *except* `mcp/dist/` (see [`.gitignore`](../../.gitignore)).

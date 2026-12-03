@@ -11,7 +11,11 @@
  *      entry (platform/binaryPath.ts).
  *   2. Open SQLite at `<project_root>/.guardian/guardian.db` when it is this
  *      user's (else the per-user fallback, or an in-memory database when
- *      neither can be used — never an exit), apply migrations.
+ *      neither can be used — never an exit), apply migrations. A working
+ *      directory that holds no project — a filesystem root, the system folder
+ *      (platform/projectPath.ts#holdsNoProject): Claude Desktop starts the
+ *      server in C:\Windows\System32 — gets the per-user database, and
+ *      nothing is written in it (step 5 is skipped too).
  *   3. Probe a usable bash — started after step 4, awaited before step 6
  *      attaches the tools, so its process runs beside the work between.
  *      Failure is fatal-for-scripts but the server still starts so resources
@@ -43,6 +47,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { resolve } from 'node:path';
 import type { PluginContext } from './context.js';
 import { hardenCommandSearch } from './platform/binaryPath.js';
+import { holdsNoProject } from './platform/projectPath.js';
 import { ensureGuardianIgnored } from './gitignoreGuard.js';
 import { resolveScriptsDir } from './platform/scriptsDir.js';
 import { probeShell } from './platform/shellProbe.js';
@@ -88,9 +93,13 @@ async function main(): Promise<void> {
   // Never throws for a database it cannot use: a foreign or unreadable one
   // gives way to the per-user fallback or an in-memory database, with a
   // warning every tool surfaces (storage/db.ts#openDatabase).
-  const { db, path: dbPath, warning: storageWarning } = openDatabase({ projectPath });
+  // A working directory that holds no project (a root, the system folder — Claude Desktop's): the
+  // per-user database, and nothing written there; every tool then refuses a missing project_path.
+  const noProject = holdsNoProject(projectPath);
+  const { db, path: dbPath, warning: storageWarning } = openDatabase({ projectPath, ...(noProject ? { inProject: false as const } : {}) });
   const storage = new Storage(db);
   logErr(`db opened: ${dbPath}`);
+  if (noProject) logErr(`working directory ${projectPath} is no project: history in ${dbPath}; every tool needs project_path`);
   if (storageWarning) logErr(`db warning: ${storageWarning}`);
   // A wall clock that stepped back past the hold, said where diagnostics go (storage/scanClock.ts).
   setScanClockLog((line) => logErr(`clock: ${line}`));
@@ -116,10 +125,10 @@ async function main(): Promise<void> {
   // the tools that read it are attached (3.4.0).
   const shellProbe = probeShell(storage.runtimeMeta);
 
-  // Ensure .guardian/ is git-ignored in the target project (baseline.json excepted).
-  const guard = ensureGuardianIgnored(projectPath);
-  if (guard.updated) logErr(`.gitignore ${guard.reason} for .guardian/`);
-  else if (guard.reason === 'refused' || guard.reason === 'unwritable') {
+  // Ensure .guardian/ is git-ignored in the target project (baseline.json excepted) — never in a folder that holds none.
+  const guard = noProject ? null : ensureGuardianIgnored(projectPath);
+  if (guard?.updated) logErr(`.gitignore ${guard.reason} for .guardian/`);
+  else if (guard?.reason === 'refused' || guard?.reason === 'unwritable') {
     logErr(`.gitignore left alone (${guard.reason}): ${guard.detail ?? 'no detail'}`);
   }
 
