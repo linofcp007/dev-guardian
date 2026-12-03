@@ -4538,12 +4538,20 @@ function utf16Order(bytes) {
   if (evenNul >= 0.4 * pairs && oddNul <= 0.05 * pairs) return "be";
   return null;
 }
-function decodeText(bytes) {
+function byMark(bytes) {
   if (bytes[0] === 255 && bytes[1] === 254) return decodeUtf16(bytes.subarray(2), "le");
   if (bytes[0] === 254 && bytes[1] === 255) return decodeUtf16(bytes.subarray(2), "be");
   if (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return Buffer.from(bytes.subarray(3)).toString("utf8");
+  return null;
+}
+function decodeText(bytes) {
+  const marked = byMark(bytes);
+  if (marked !== null) return marked;
   const order = utf16Order(bytes);
   return order === null ? Buffer.from(bytes).toString("utf8") : decodeUtf16(bytes, order);
+}
+function decodeMarked(bytes) {
+  return byMark(bytes) ?? Buffer.from(bytes).toString("utf8");
 }
 var SAMPLE;
 var init_textEncoding = __esm({
@@ -24765,6 +24773,8 @@ function everyValue(v) {
 function folded(value) {
   return [...value].map((c) => {
     if (/[A-Za-z]/.test(c)) return `[${c.toUpperCase()}${c.toLowerCase()}]`;
+    const forms = [.../* @__PURE__ */ new Set([c, c.toUpperCase(), c.toLowerCase(), c.toUpperCase().toLowerCase(), c.toLowerCase().toUpperCase()])].filter((f) => [...f].length === 1);
+    if (forms.length > 1) return `(${forms.join("|")})`;
     if (c === "^") return "[\\^]";
     if (c === "]") return "[]]";
     return /[.$*+?()[{}|\\-]/.test(c) ? `[${c}]` : c;
@@ -24784,11 +24794,38 @@ function personalPickaxe(v) {
   }
   return { ere: parts.join("|"), terms, leftOut: v.terms.length - terms.length };
 }
+function charBefore(text3, i) {
+  if (i <= 0) return void 0;
+  const pair = i >= 2 ? text3.slice(i - 2, i) : "";
+  return [...pair].length === 1 ? pair : text3.slice(i - 1, i);
+}
+function charAt(text3, i) {
+  const cp = text3.codePointAt(i);
+  return cp === void 0 ? void 0 : String.fromCodePoint(cp);
+}
+function edge(a, b, c) {
+  if (a === void 0 || b === void 0 || !WORD.test(a) || !WORD.test(b)) return true;
+  return LOWER.test(a) && UPPER2.test(b) || UPPER2.test(a) && UPPER2.test(b) && c !== void 0 && LOWER.test(c);
+}
 function termTest(term) {
   const chars = [...term];
-  const left = WORD.test(chars[0] ?? "") ? "(?<![\\p{L}\\p{N}])" : "";
-  const right = WORD.test(chars[chars.length - 1] ?? "") ? "(?![\\p{L}\\p{N}])" : "";
-  return new RegExp(`${left}${escaped(term)}${right}`, "iu");
+  const left = WORD.test(chars[0] ?? "");
+  const right = WORD.test(chars[chars.length - 1] ?? "");
+  const re = new RegExp(escaped(term), "giu");
+  return {
+    test: (text3) => {
+      re.lastIndex = 0;
+      for (let m = re.exec(text3); m !== null; m = re.exec(text3)) {
+        const start = m.index;
+        const end = start + m[0].length;
+        const first = charAt(text3, start);
+        const next = charAt(text3, end);
+        if ((!left || edge(charBefore(text3, start), first, charAt(text3, start + (first?.length ?? 1)))) && (!right || edge(charBefore(text3, end), next, charAt(text3, end + (next?.length ?? 1))))) return true;
+        re.lastIndex = start + 1;
+      }
+      return false;
+    }
+  };
 }
 function personalRules(v) {
   const out = [];
@@ -24808,7 +24845,7 @@ function withoutValues(text3, v) {
   for (const value of everyValue(v)) {
     if (new RegExp(`(?<![A-Za-z0-9])${escaped(value)}(?![A-Za-z0-9])`, "i").test(text3) || text3.includes(folded(value))) return VALUE_LEFT_OUT;
   }
-  return text3;
+  return v.terms.some((t) => termTest(t.term).test(text3)) ? VALUE_LEFT_OUT : text3;
 }
 function finding3(r, path3, line) {
   const common = { tool: PERSONAL_DATA_TOOL, rule_id: r.rule, severity: SEVERITY[r.rule], category: "compliance", subcategory: "personal-data", file_path: path3, line_start: line, line_end: line };
@@ -24870,7 +24907,7 @@ function detectPersonalData(files, rules2) {
   }
   return { findings, counts };
 }
-var PERSONAL_DATA_TOOL, TERM_FLOOR, ERE_MAX, SEGMENTS, escaped, NAME_ENDS, WORD, VALUE_LEFT_OUT, SEVERITY, keyOf2;
+var PERSONAL_DATA_TOOL, TERM_FLOOR, ERE_MAX, SEGMENTS, escaped, NAME_ENDS, WORD, UPPER2, LOWER, VALUE_LEFT_OUT, SEVERITY, keyOf2;
 var init_personalData = __esm({
   "src/testintegrity/personalData.ts"() {
     "use strict";
@@ -24883,6 +24920,8 @@ var init_personalData = __esm({
     escaped = (v) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     NAME_ENDS = "(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}_-])";
     WORD = /[\p{L}\p{N}]/u;
+    UPPER2 = new RegExp("\\p{Lu}", "u");
+    LOWER = new RegExp("\\p{Ll}", "u");
     VALUE_LEFT_OUT = "a git message that held one of your values was left out";
     SEVERITY = { "home-path-added": "medium", "private-term-added": "medium", "git-email-added": "low" };
     keyOf2 = (rule, text3) => `${rule}\0${text3.replace(/\s+/g, " ").trim()}`;
@@ -59872,14 +59911,25 @@ async function binaryJudged(cwd, range, wanted, run2, notes, pass2) {
   const entries3 = parseNumstat(numstat.stdout).filter((e) => wanted(e.path));
   const picked = entries3.filter((e) => e.binary);
   const out = [];
-  for (let i = 0; i < picked.length; i += BATCH2) {
-    const specs = picked.slice(i, i + BATCH2).flatMap((e) => e.oldPath !== void 0 ? [e.oldPath, e.path] : [e.path]).map((p) => `:(literal)${p}`);
+  for (let i = 0; i < picked.length; ) {
+    const specs = [];
+    let room = COMMAND_ROOM - pass2.ere.length;
+    let n = 0;
+    for (const e of picked.slice(i, i + BATCH2)) {
+      const own2 = (e.oldPath !== void 0 ? [e.oldPath, e.path] : [e.path]).map((p) => `:(literal)${p}`);
+      const cost = own2.reduce((sum, s) => sum + s.length + 3, 0);
+      if (n > 0 && cost > room) break;
+      specs.push(...own2);
+      room -= cost;
+      n += 1;
+    }
     const asText = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", "--no-textconv", "--text", "-G", pass2.ere, ...range, "--", ...specs]);
     if (asText.exitCode !== 0) {
       failed(asText, i === 0 ? "none of them was read" : `${picked.length - i} of them were not read`);
       break;
     }
     for (const e of parseNameStatus(asText.stdout)) if (e.status !== "deleted") out.push({ ...e, ownCarry: true });
+    i += n;
   }
   return { candidates: out, changed: entries3 };
 }
@@ -60184,13 +60234,18 @@ async function machineValues(cwd, run2, seams) {
   const notes = [];
   let terms = [];
   const list2 = file2 === null ? { status: "absent" } : readBoundedBytes(file2, PRIVATE_LIST_MAX_BYTES);
-  const text3 = list2.status === "ok" ? decodeText(list2.bytes) : "";
+  const text3 = list2.status === "ok" ? decodeMarked(list2.bytes) : "";
   if (list2.status === "ok" && text3.includes("\0")) {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (not text: it holds a NUL character): none of its terms was looked for`);
   } else if (list2.status === "ok") {
     const read3 = privateTerms(text3);
-    terms = read3.terms;
-    notes.push(...read3.notes);
+    const garbled = read3.terms.find((t) => NOT_DECODED.test(t.term));
+    if (garbled !== void 0) {
+      notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
+    } else {
+      terms = read3.terms;
+      notes.push(...read3.notes);
+    }
   } else if (list2.status === "refused") {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list2.reason === "too-large" ? "over 64 KiB" : "not a regular file, or unreadable"}): none of its terms was looked for`);
   }
@@ -60213,20 +60268,22 @@ async function personalDataCheck(cwd, opts) {
   const forPass = " for personal data";
   const found2 = await machineValues(cwd, pg.run, opts.machine ?? {});
   const values2 = found2.values;
-  if (everyValue(values2).length === 0) return null;
+  const pick2 = personalPickaxe(values2);
+  const listNotes = [...found2.notes, ...pick2.leftOut > 0 ? [`${pick2.leftOut} term(s) of your private list were not looked for: the list is longer than one git call holds`] : []];
+  if (everyValue(values2).length === 0) {
+    return listNotes.length === 0 ? null : { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: listNotes.join("; ") }, findings: [], notes: listNotes };
+  }
   const clean = (text3) => withoutValues(text3, values2);
   const from = await tokenPassFrom(cwd, opts, pg.run, PERSONAL_DATA_TOOL, forPass);
-  if (typeof from !== "string") return { ...from, toolRun: { ...from.toolRun, reason: clean(from.toolRun.reason ?? "") } };
-  const pick2 = personalPickaxe(values2);
+  if (typeof from !== "string") return { ...from, toolRun: { ...from.toolRun, reason: [clean(from.toolRun.reason ?? ""), ...listNotes].join("; ") }, notes: listNotes };
   const rules2 = personalRules({ ...values2, terms: pick2.terms });
   const pass2 = { ere: pick2.ere, holds: (text3) => holdsPersonal(rules2, text3), reads: () => true, forPass, tokenName: "a value of your personal data" };
-  const listNotes = [...found2.notes, ...pick2.leftOut > 0 ? [`${pick2.leftOut} term(s) of your private list were not looked for: the list is longer than one git call holds`] : []];
   const read3 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, pass2);
   if ("error" in read3) {
     const notes2 = [clean(`the change could not be listed${forPass} (${read3.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: notes2.join("; ") }, findings: [], notes: notes2 };
   }
-  if (read3.empty) return null;
+  if (read3.empty && listNotes.length === 0) return null;
   const detected = detectPersonalData(read3.files, rules2);
   const unread = read3.unread > 0 ? [`${read3.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
   const notes = [...read3.notes.map(clean), ...unread, ...listNotes];
@@ -60241,7 +60298,7 @@ async function personalDataCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2, SUPPRESSIONS_PASS, PRIVATE_LIST, PRIVATE_LIST_MAX_BYTES, PERSONAL_DATA_FAILED;
+var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2, COMMAND_ROOM, SUPPRESSIONS_PASS, PRIVATE_LIST, PRIVATE_LIST_MAX_BYTES, NOT_DECODED, PERSONAL_DATA_FAILED;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -60277,6 +60334,7 @@ var init_gitChanges = __esm({
     MAX_PAIR_COMPARISONS = 2e4;
     baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
     BATCH2 = 100;
+    COMMAND_ROOM = 3e4;
     SUPPRESSIONS_PASS = {
       ere: PICKAXE_ERE,
       holds: mayHoldSuppression,
@@ -60287,6 +60345,7 @@ var init_gitChanges = __esm({
     };
     PRIVATE_LIST = "personal-terms.txt";
     PRIVATE_LIST_MAX_BYTES = 64 * 1024;
+    NOT_DECODED = /[\u0000-\u0008\u000a-\u001f\ufffd]/u;
     PERSONAL_DATA_FAILED = "the change could not be read for personal data (the pass failed; its error is not shown, as it may hold your values): no file was read for it";
   }
 });
@@ -63987,7 +64046,7 @@ function mapError(e, ctx) {
   const input2 = {
     tool: CPPCHECK_TOOL_NAME,
     rule_id: e.id,
-    severity: e.inconclusive ? LOWER[base2] : base2,
+    severity: e.inconclusive ? LOWER2[base2] : base2,
     category: "security",
     subcategory: e.id,
     title: e.msg,
@@ -64002,14 +64061,14 @@ function mapError(e, ctx) {
   }
   return makeFinding(input2);
 }
-var CPPCHECK_TOOL_NAME, LOWER, cppcheckParser;
+var CPPCHECK_TOOL_NAME, LOWER2, cppcheckParser;
 var init_cppcheck = __esm({
   "src/runners/scannerParsers/cppcheck.ts"() {
     "use strict";
     init_cppcheckRun();
     init_scannerParsers();
     CPPCHECK_TOOL_NAME = "cppcheck";
-    LOWER = { critical: "high", high: "medium", medium: "low", low: "info", info: "info" };
+    LOWER2 = { critical: "high", high: "medium", medium: "low", low: "info", info: "info" };
     cppcheckParser = {
       name: CPPCHECK_TOOL_NAME,
       parse(input2, ctx = {}) {
@@ -80712,25 +80771,25 @@ function resolveModuleEdges(edges, projectFiles) {
   const index = buildResolutionIndex(projectFiles);
   const resolved = [];
   const unresolved = [];
-  for (const edge of edges) {
-    const moduleFiles = RESOLVABLE_LANGUAGES.has(edge.language) ? resolveSpecifier(edge, index) : [];
+  for (const edge2 of edges) {
+    const moduleFiles = RESOLVABLE_LANGUAGES.has(edge2.language) ? resolveSpecifier(edge2, index) : [];
     if (moduleFiles.length === 0) {
-      unresolved.push(edge);
+      unresolved.push(edge2);
       continue;
     }
     for (const moduleFile of moduleFiles) {
-      resolved.push({ file: edge.file, module_file: moduleFile });
+      resolved.push({ file: edge2.file, module_file: moduleFile });
     }
   }
   return { resolved, unresolved };
 }
 function externalImports(unresolved) {
   const byPackage = /* @__PURE__ */ new Map();
-  for (const edge of unresolved) {
-    if (!namesAPackage(edge)) continue;
-    const key = `${edge.specifier}\0${edge.language}`;
-    const entry = byPackage.get(key) ?? { specifier: edge.specifier, language: edge.language, files: /* @__PURE__ */ new Set() };
-    entry.files.add(edge.file);
+  for (const edge2 of unresolved) {
+    if (!namesAPackage(edge2)) continue;
+    const key = `${edge2.specifier}\0${edge2.language}`;
+    const entry = byPackage.get(key) ?? { specifier: edge2.specifier, language: edge2.language, files: /* @__PURE__ */ new Set() };
+    entry.files.add(edge2.file);
     byPackage.set(key, entry);
   }
   const packages = [...byPackage.values()].sort((a, b) => codeUnitOrder(a.specifier, b.specifier) || codeUnitOrder(a.language, b.language)).map((p) => ({ ...p, kept: [...p.files].sort(codeUnitOrder).slice(0, MAX_FILES_PER_PACKAGE) }));
@@ -80763,27 +80822,27 @@ function expandExternalImports(stored) {
   }
   return { entries: entries3, truncated };
 }
-function namesAPackage(edge) {
-  const specifier = edge.specifier;
+function namesAPackage(edge2) {
+  const specifier = edge2.specifier;
   if (specifier.length === 0) return false;
   if (specifier.startsWith(".") || specifier.startsWith("/")) return false;
-  if (edge.language === "rust" && /^(crate|self|super)::/.test(specifier)) return false;
+  if (edge2.language === "rust" && /^(crate|self|super)::/.test(specifier)) return false;
   return true;
 }
 function codeUnitOrder(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
-function resolveSpecifier(edge, index) {
-  switch (edge.language) {
+function resolveSpecifier(edge2, index) {
+  switch (edge2.language) {
     case "typescript":
     case "javascript":
-      return atMostOne(resolveJsTs(edge.file, edge.specifier, index.byPosixPath));
+      return atMostOne(resolveJsTs(edge2.file, edge2.specifier, index.byPosixPath));
     case "python":
-      return atMostOne(resolvePython(edge.specifier, index.byPosixPath));
+      return atMostOne(resolvePython(edge2.specifier, index.byPosixPath));
     case "go":
-      return resolveGo(edge.specifier, index.goPackages);
+      return resolveGo(edge2.specifier, index.goPackages);
     case "rust":
-      return atMostOne(resolveRust(edge.file, edge.specifier, index.byPosixPath));
+      return atMostOne(resolveRust(edge2.file, edge2.specifier, index.byPosixPath));
     default:
       return [];
   }
@@ -108594,9 +108653,9 @@ function buildSnapshot(parsed2, projectPath, ctx, toolsRun, includeEnvVars, unre
   const knownFiles = collectAllFiles(parsed2);
   const imports = extractImports(parsed2, knownFiles);
   const resolved = resolveWordpressRoutes(resolveNodeMounts(routes, mounts, imports));
-  const moduleEdges = extractModuleEdges(resultsArrayOf(parsed2)).map((edge) => ({
-    ...edge,
-    file: toRelativeIfPossible(edge.file, projectPath)
+  const moduleEdges = extractModuleEdges(resultsArrayOf(parsed2)).map((edge2) => ({
+    ...edge2,
+    file: toRelativeIfPossible(edge2.file, projectPath)
   }));
   const projectFiles = new Set(
     [...scannedFiles(parsed2), ...knownFiles].map((file2) => toRelativeIfPossible(file2, projectPath))
@@ -108778,8 +108837,8 @@ function buildCoverage(routes, ctx, projectPath, unreadableRouteFiles, unresolve
     unreadableByLanguage.set(language, (unreadableByLanguage.get(language) ?? 0) + 1);
   }
   const unresolvedByLanguage = /* @__PURE__ */ new Map();
-  for (const edge of unresolvedEdges) {
-    unresolvedByLanguage.set(edge.language, (unresolvedByLanguage.get(edge.language) ?? 0) + 1);
+  for (const edge2 of unresolvedEdges) {
+    unresolvedByLanguage.set(edge2.language, (unresolvedByLanguage.get(edge2.language) ?? 0) + 1);
   }
   const languages = /* @__PURE__ */ new Set([
     ...detected,
