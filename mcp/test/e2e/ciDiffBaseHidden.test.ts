@@ -11,7 +11,8 @@
  *     block comment before code covers the next line (Semgrep's reading), the code after a block comment is no reason, a
  *     mocks folder's finding comes back at medium, gitleaks' allow covers every line of its match (a key block's END
  *     line), and no text of a directive's line reaches the JSON verdict or the SARIF report (review_pr's response and
- *     database: `reviewPrHidden.test.ts`).
+ *     database: `reviewPrHidden.test.ts`). Review 3: a reason in a comment the suppressions step's lexer did not place
+ *     (a regular expression literal's quote, JSX text, a Dockerfile's `#` after a command) is a reason.
  *   - HD-4: one `scanner-config-changed` medium per configuration file the change edits whose reader ran — never a
  *     JavaScript project's `.editorconfig` (no .NET step ran); under `--rules-ref` only what the gate still read from
  *     the tree.
@@ -228,7 +229,7 @@ describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (r
   let stdout = '';
   let sarif = '';
   const value =(seed: string): string => /"([^"]+)"/.exec(secretJs(seed))?.[1] ?? seed;
-  const values = ['leak-block', 'leak-above', 'leak-reason', 'leak-sem', 'leak-sem-above'].map(value);
+  const values = ['leak-block', 'leak-above', 'leak-reason', 'leak-sem', 'leak-sem-above', 'leak-missed'].map(value);
 
   beforeAll(() => {
     r = diffBaseRepo('ci-hidden-r2-leak-');
@@ -236,13 +237,15 @@ describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (r
     r.write('.guardian/baseline.json', EMPTY_BASELINE);
     r.commit('base');
     r.git('switch', '-q', '-c', 'feature');
-    const [block, above, reason, sem, semAbove] = values;
+    const [block, above, reason, sem, semAbove, missed] = values;
     // Each shape holds an invented value (no provider's prefix) on, after or above the directive's line.
     r.write('src/block.js', `/* ${ALLOW} */ export const auth_token = "${block ?? ''}";\n`);
     r.write('src/above.js', `// fixture value: ${above ?? ''}\nexport const auth_token = "${above ?? ''}"; // ${ALLOW}\n`);
     r.write('src/reason.js', `export const auth_token = "${reason ?? ''}"; // ${ALLOW} -- ${reason ?? ''} is a test value\n`);
     r.write('src/sem.js', `export function run(input) {\n  return eval(input); // ${SEM}: dg321-eval -- ${sem ?? ''}\n}\n`);
     r.write('src/semabove.js', `export function run(input) {\n  // ${SEM} -- ${semAbove ?? ''}\n  return eval(input);\n}\n`);
+    // Review 3: a reason in a comment the step's lexer did not place (a regular expression literal's quote before it).
+    r.write('src/missed.js', `export const quote = /"/g; export const auth_token = "${missed ?? ''}"; // ${ALLOW} -- ${missed ?? ''} is a test value\n`);
     // A key block in a template, the allow on its END line: gitleaks honours it there (any line of the match).
     const body = Array.from({ length: 6 }, (_, i) => createHash('sha256').update(`fx2-pem-${String(i)}`).digest('base64'));
     const [head, tail] = [['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' '), ['-----END', 'RSA', 'PRIVATE', 'KEY-----'].join(' ')];
@@ -263,6 +266,7 @@ describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (r
     expect(listed(v, 'gitleaks').filter((l) => l.startsWith('private-key'))).toEqual(['private-key high src/key.js:1 hidden']);
     expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added'))).toEqual([
       'suppressed-finding-added medium src/above.js:2',
+      'suppressed-finding-added medium src/missed.js:1',
       'suppressed-finding-added medium src/reason.js:1',
       'suppressed-finding-added medium src/sem.js:2',
       'suppressed-finding-added medium src/semabove.js:2',

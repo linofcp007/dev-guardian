@@ -1183,8 +1183,9 @@ const LETTERS = /\p{L}{3}/u;
  * Where a comment the lexer did not place ends, when one of `lang`'s comment markers comes directly before the directive
  * that starts at `at` (blanks between): a line comment's at the line's end, a block comment's at its first closer from
  * the directive on (a closer inside what reads as its rule list ends it too), else the line's end — null when no marker
- * does (a string, code). The lexer reads no regular expression literal nor JSX text, so a quote there opens a string to
- * the line's end, and a Dockerfile's `#` after a command is the shell's comment, not Docker's (3.21.0, review 3).
+ * does (a string, code). The lexer reads no regular expression literal nor JSX text, so a quote there opens a string (a
+ * template's runs on past the line), and a Dockerfile's `#` after a command is the shell's comment, not Docker's (3.21.0,
+ * review 3).
  */
 function missedCommentEnd(line: string, at: number, lang: SuppressionLang): number | null {
   let i = at;
