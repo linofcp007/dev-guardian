@@ -310,6 +310,22 @@ their respective projects.
   `.guardian/ci.json` declaring it is refused). The pipeline file itself runs from the
   pull request's branch on every host: it needs a required review
   ([docs/ci.md](docs/ci.md#a-pull-request-cannot-gate-itself)).
+- **A change does not accept its own findings in a diff gate** (3.21.0).
+  `scan --diff-base <ref>` — dev-spec-driven's finish gate, a local scan
+  before a push — runs in the checkout that holds the change, with that
+  change's own baseline, accepted timeouts, inline directives and scanner
+  configuration. An accept the change adds is now judged against the merge
+  base of `<ref>` and HEAD, the commit the diff passes compare with: the
+  baseline and `semgrep.accept_timeouts` are read there too
+  (`mcp/src/ci/refConfig.ts`, `mcp/src/ci/baseline.ts`), a Semgrep or gitleaks
+  directive the change adds is run again with the scanner's own off switch,
+  so what it hides comes back — the scanner's finding when the directive
+  gives no reason, a medium naming the rule and the place when it gives one,
+  never the directive's text (`mcp/src/testintegrity/hiddenByDirective.ts`,
+  in `review_pr` and a diff-scoped `scan_sast` too) — and each configuration
+  file of a scanner the gate ran that the change adds, edits or deletes is a
+  medium (`mcp/src/ci/configChanged.ts`). What each reading covers:
+  [docs/ci.md](docs/ci.md#a-diff-cannot-gate-itself).
 - **The secrets history pass reads what `git log -p` leaves out** (3.7.0).
   gitleaks reads history as `git log -p`, and on a push no other pass stands
   behind it: a key in a file git reads as binary by its content (a NUL byte)
@@ -324,7 +340,10 @@ their respective projects.
   one (Debian 12: 2.39.5) by starting gitleaks from an empty directory with
   `GIT_DIR` naming the repository — so a file the tree marks `binary` or
   `-diff` hides nothing; up to 3.10.1 an older git only named that limit and
-  the run ended `ok`. Named limits, said on the run: an
+  the run ended `ok`. Since 3.21.0 the whole-project pass and its merges' run
+  also read the commits that change a file's type, so a key a commit adds by
+  turning a link or a submodule into a file is reported at its commit
+  (`mcp/src/runners/gitleaksScan.ts`). Named limits, said on the run: an
   octopus merge's own change; with a git older than 2.36 every merge's; a file git
   reads as binary at a path that holds a file over 1 MiB in some commit (a
   text read of large binaries holds them whole: 110 MB took gitleaks to 1 GB);

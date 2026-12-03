@@ -108,9 +108,11 @@ personal data):
   keeps `isComment` (an assertion behind a comment must not refill a removed one's count: two rules, two predicates).
 - `guardian-suppressions` (3.17.0, `suppressions.ts`, `gitChanges.ts#runSuppressionCheck`): the suppressions the
   change adds with no reason. Its own name so a reader of the verdict (dev-spec-driven's finish labels every
-  `guardian-test-integrity` finding a weakened test) never takes one for the other. It never gates: no finding is high, a failed listing or
-  a base with no merge base is `skipped`, and its bounds (500 listed files, 500 untracked ones, 2 MiB of text) are
-  `ScanStepResult.notes` — the verdict's `coverage_notes`, never `missing_tools`.
+  `guardian-test-integrity` finding a weakened test) never takes one for the other. Its own findings never gate: none
+  is high, a failed listing or a base with no merge base is `skipped`, and its bounds (500 listed files, 500 untracked
+  ones, 2 MiB of text) are `ScanStepResult.notes` — the verdict's `coverage_notes`, never `missing_tools`. Since
+  3.21.0 the step also carries what a directive the change adds hides (below, "A diff cannot gate itself"): a
+  restored finding at the scanner's own severity, and a second run that fails as the step's gap.
 - `guardian-deferrals` (3.21.0, `deferrals.ts`, `gitChanges.ts#runDeferralCheck`): a comment the change adds that
   starts with a deferral marker and names no issue or task, medium. The suppressions lexer reads it in the file's
   context; its own `reads` (`DEFERRAL_PASS`: the lexed languages, never `NOT_TESTS` — the same expression as the
@@ -138,6 +140,21 @@ notes (`forPass`, `tokenName`) — and each pass makes its own listing, bound an
 of one pass's tokens must not push another's past its 500). A pass's merge base is `runners/git.ts#mergeBase`, the
 one resolver (`tokenPassFrom`). Cost, stated rather than memoised: about +0.3 s a pass on a commit target, +0.6 s on a
 10,000-file working tree.
+
+A diff cannot gate itself (3.21.0; user-facing: docs/ci.md "A diff cannot gate itself"): what the change accepts is
+read against that same merge base, each reading only ever adding findings. The baseline (`scan --diff-base` without
+`--baseline-ref`): `ci/refConfig.ts#readBaselineAtMergeBase`, then `ci/baseline.ts#newAgainstBoth` (new when either
+copy says so, per group of identical lines) and `baseline_source.merge_base` (`ci/gate.ts`); `semgrep.accept_timeouts`
+is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks directive the
+change adds and the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
+the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem` and
+`runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
+run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
+reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of
+the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
+suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
+per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
+run, never a list of files).
 
 The suppressions pass lists only the paths `.guardianignore` does not ignore: its three callers hand it
 `(p) => !exclusions.ignores(p)` as `member`, applied before its bounds, so a left-out tree never fills them — one the
