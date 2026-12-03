@@ -151,8 +151,42 @@ describe('detectPersonalData: the rule', () => {
       ['acme.corp', 'acme.corporate.example'],
       ['sara', 'the saraí corpus'],
       ['acme', 'acme2 is another one'],
+      // Review 2 of 3.21.0, R2-DGFX-06: a digit before the term is no edge either.
+      ['acme', 'the v2acme build'],
+      ['acme', '2acme'],
     ];
     for (const [term, line] of no) expect(rows('a.md', line, terms(term)), `${term} in ${line}`).toEqual([]);
+  });
+
+  // Review 2 of 3.21.0, R2-DGFX-03: the token rule no longer found a client's name inside a camelCase or PascalCase
+  // identifier — the commonest way it sits in code. A case transition is an edge too: lower then upper case, or an
+  // upper case letter that starts a lower case run after another upper case one; never inside a run of one case.
+  it('P3e a term at a camel / Pascal hump: in an identifier of either case; never inside a run of one case', () => {
+    const terms = (term: string): PersonalValues => ({ accounts: [], emails: [], terms: [{ term, line: 1 }] });
+    const yes: Array<[string, string]> = [
+      ['acme', 'class AcmeClient {}'],
+      ['acme', 'const acmeApiKey = process.env.X;'],
+      ['acme', 'export async function fetchAcmeOrders() {}'],
+      ['Contoso', 'const contosoUrl = cfg.url;'],
+      ['Nordwind', 'new NordwindRepository()'],
+      ['Nordwind', 'nordwindDb.connect()'],
+      ['acme', 'class ACMEClient {}'],
+      ['acme', 'const token = getACMEToken();'],
+      // A match inside another one that starts at a hump (`xla|LALA`).
+      ['lala', 'xlaLALA'],
+    ];
+    for (const [term, line] of yes) expect(rows('a.ts', line, terms(term)), `${term} in ${line}`).toEqual(['private-term-added a.ts:1']);
+    const no: Array<[string, string]> = [
+      // The all-same-case concatenation (stated in docs/ci.md).
+      ['acme', 'const acmeclient = 1;'],
+      ['Mark', 'MARKDOWN'],
+      ['acme', 'PACMEN'],
+      ['Olaf', 'the OLAFsson import'],
+      // A letter outside the Basic Multilingual Plane beside the term is a letter (a surrogate pair read whole).
+      ['acme', `${String.fromCodePoint(0x20000)}acme`],
+      ['acme', `acme${String.fromCodePoint(0x20000)}`],
+    ];
+    for (const [term, line] of no) expect(rows('a.ts', line, terms(term)), `${term} in ${line}`).toEqual([]);
   });
 
   it('P3d an end of the term that is no letter or digit takes any neighbour: a domain after the account, a folder before a name', () => {
@@ -237,6 +271,27 @@ describe('detectPersonalData: the rule', () => {
     const dev: PersonalValues = { accounts: ['dev'], emails: [], terms: [] };
     expect(withoutValues('the developer tools were not read', dev)).toBe('the developer tools were not read');
     expect(withoutValues('cannot open /home/dev/x', dev)).toBe(VALUE_LEFT_OUT);
+  });
+
+  // Review 2 of 3.21.0: a term the rule finds at a camel hump is one withoutValues cleans too (the token test alone kept it).
+  it('P10b withoutValues cleans a term where the rule finds one: a path at a camel hump; inside a word not', () => {
+    const acme: PersonalValues = { accounts: [], emails: [], terms: [{ term: 'acme', line: 1 }] };
+    expect(withoutValues('src/AcmeClient.ts has a working-tree-encoding and is over 2 MiB', acme)).toBe(VALUE_LEFT_OUT);
+    const kept = 'src/pacmen.ts has a working-tree-encoding and is over 2 MiB';
+    expect(withoutValues(kept, acme)).toBe(kept);
+  });
+
+  // Review 2 of 3.21.0, R2-DGFX-04: the pickaxe folded ASCII letters only, so git never listed a tracked file holding a
+  // non-ASCII term in another case. The property: the folded form matches every spelling the JS rule matches.
+  it("P11 folded() matches each case spelling of a value the rule matches, a non-ASCII letter's too", () => {
+    const esc = (v: string): string => v.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    const values = ['åsa-berg', 'École Fixture', `${String.fromCharCode(0x1c5)}emal`, `${String.fromCharCode(0x17f)}ven`, 'Ξενίας', 'Ёлка'];
+    for (const v of values) {
+      const spellings = [v, v.toUpperCase(), v.toLowerCase(), v.charAt(0).toUpperCase() + v.slice(1).toLowerCase(), 'sven', 'Sven', 'SVEN'];
+      const ruled = spellings.filter((w) => new RegExp(`^${esc(v)}$`, 'iu').test(w));
+      expect(ruled.length, v).toBeGreaterThan(1);
+      for (const w of ruled) expect(new RegExp(`^(?:${folded(v)})$`).test(w), `${v} -> ${w}`).toBe(true);
+    }
   });
 
   it('the pickaxe: the home and the addresses first, then the terms while it stays within ERE_MAX', () => {
