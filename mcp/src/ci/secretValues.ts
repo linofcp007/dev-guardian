@@ -331,13 +331,24 @@ export interface HeldLine {
 }
 
 /**
- * Of `items`, the findings whose every secret is in their line of the commit's stored text (`git cat-file blob`) —
+ * Of `items`, the findings whose every match is in their line of the commit's stored text (`git cat-file blob`) —
  * what the history pass read in that commit's hunk (`ci/historyHunks.ts`, fix round 3 of 3.20.0: a file under a
  * `working-tree-encoding` is stored converted, and only its stored line holding the secret says the history pass read
  * that secret). Each secret is cut where the finding's report (in `reportDirs`) locates it, from the bytes gitleaks
  * counted — the working-tree file's own, the line's CR where the match took it (the dedupes' form, see the module
  * comment). A finding the report does not locate, a cut that fails, a file or blob that cannot be read: not held (never
  * a match on a guess). Never throws.
+ *
+ * Held is the stored line holding what the rule MATCHED, the secret in it, never the secret alone (3.21.0): a rule
+ * whose match holds a non-ASCII character, in a file whose stored text converted that character (a wrong declaration),
+ * matched nothing in history although the stored line kept the ASCII key — the finding was dropped as the history's.
+ * Louder only, by construction: `secretFromLine` cuts only a match of exactly two parts around `REDACTED`, so the whole
+ * is `before + secret + after`, and a stored line holding it holds the secret — never held where 3.20.0 was not. The
+ * CR comes off `after` alone (a match ending in CR has a non-empty `after`: `REDACTED` ends in none), the CRLF line
+ * end's CR the working-tree match took, which the stored LF text has not. What it cannot see: a rule whose decision
+ * rests outside its match — a keyword found only elsewhere on the line, a `\b` / `^` at the match's edge, an earlier
+ * overlapping match on the converted line — can still have matched nothing in history although the stored line holds
+ * the match. Conversion only adds or changes non-ASCII characters, which are non-word for RE2: none of these was seen.
  */
 export async function secretsHeldAt(projectPath: string, items: readonly HeldLine[], opts: { reportDirs?: readonly string[] } = {}): Promise<Set<Finding>> {
   const out = new Set<Finding>();
@@ -355,6 +366,8 @@ export async function secretsHeldAt(projectPath: string, items: readonly HeldLin
       if (counted === null) continue;
       const cuts = located.map((m) => secretFromLine(m.match.endsWith('\r') ? counted : withoutCr(counted), m, f.line_start === 1));
       if (!cuts.every((s): s is string => s !== null)) continue;
+      // What each rule matched, its secret in place (split / join: a secret can hold `$`), the CR its line end gave it off.
+      const wholes = located.map((m, i) => m.match.split('REDACTED').join(cuts[i] ?? '').replace(/\r$/, ''));
       const key = `${commit}\n${file}`;
       let text = blobs.get(key);
       if (text === undefined) {
@@ -365,7 +378,7 @@ export async function secretsHeldAt(projectPath: string, items: readonly HeldLin
       }
       const stored = await text;
       const at = stored === null ? null : rawLineAt(stored, line);
-      if (at !== null && cuts.every((s) => at.includes(s))) out.add(f);
+      if (at !== null && wholes.every((w) => at.includes(w))) out.add(f);
     } catch {
       /* not held — the finding is kept */
     }

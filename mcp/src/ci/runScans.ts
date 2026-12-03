@@ -256,8 +256,8 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         reportDirs: reportDirsOf(storage, opts.projectPath),
       });
       const kept = withoutRepeats(all, new Set(wholeFiles));
-      // A one-line secret the history pass read in a hunk was judged there (a declared file's: its hunk held the secret,
-      // cut where the step's report locates it).
+      // A one-line secret the history pass read in a hunk was judged there (a declared file's: its hunk held the match,
+      // the secret cut where the step's report locates it).
       const oneLine = kept.filter((f) => wholeFiles.includes(f) && (f.line_end ?? 0) <= (f.line_start ?? 0));
       const judged = await readInHistoryHunks(scannedProject(opts.projectPath), oneLine, { reportDirs: reportDirsOf(storage, opts.projectPath) });
       return { findings: kept.filter((f) => !judged.has(f)), steps, rulesSource, scanSettings };
@@ -281,9 +281,11 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
  * {@link TEST_INTEGRITY_STEP} over the change since `ref` — null when the
  * change touches no test file (nothing to record, as for a scanner that does
  * not apply). A change git cannot read is a step that ran and failed: a gap.
- * The flagged test files it left unread past its bound are one of its `notes`
+ * Every note of its reason — a bound or a read that left something unread
+ * that is no gap: the flagged test files past its bound (3.20.0), a file over
+ * 2 MiB, the `ident` bounds, a cut move search (3.21.0) — is one of its `notes`
  * (the verdict's `coverage_notes`, as the suppressions step's): no CLI output
- * prints a step's reason (3.20.0).
+ * prints a step's reason.
  */
 async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise<{ step: ScanStepResult; findings: Finding[] } | null> {
   const result = await runTestIntegrityCheck(projectPath, {

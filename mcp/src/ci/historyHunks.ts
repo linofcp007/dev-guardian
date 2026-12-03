@@ -25,6 +25,13 @@
  * still hide one, and a secret both passes report in the same file (same
  * rule, same value) is listed once.
  *
+ *   - Since 3.21.0 the history pass also reads a type change (a link or a
+ *     submodule turned into a file), which gitleaks' own walk
+ *     (`--diff-filter=tuxdb`) left out (`runners/gitleaksScan.ts#GITLEAKS_WALK`):
+ *     blame names such a commit, and its line was taken as read in a hunk the
+ *     history never read. "Read in a hunk" now holds for it by construction;
+ *     nothing here changed.
+ *
  * `git blame` names the commit that added the line, following the file's
  * renames (a key in a file renamed since it was committed was read where it
  * was added) — with no `blame.ignoreRevsFile`, which would blame a line a
@@ -41,9 +48,10 @@
  * step read — under `--baseline-ref` a key on such a file's first line, which
  * blame finds in the commit, was dropped (fix round 2 then read no such line,
  * and a key the project accepted in the history — a `.gitleaks.toml` commit
- * allowlist — came back as new: fix round 3). Held: every secret gitleaks
- * matched on the working-tree line, cut where the finding's report locates it
- * (`reportDirs`), is in blame's line of that commit's stored text
+ * allowlist — came back as new: fix round 3). Held: every match gitleaks
+ * made on the working-tree line — what the rule matched, its secret cut where
+ * the finding's report locates it (`reportDirs`), never the secret alone
+ * (3.21.0) — is in blame's line of that commit's stored text
  * (`ci/secretValues.ts#secretsHeldAt`); a finding the report does not locate
  * is not. `runners/git.ts#encodedTracked`, one listing a run; git failing to
  * list them leaves every finding unread (kept).
@@ -99,7 +107,7 @@ export async function readInHistoryHunks(projectPath: string, findings: readonly
       textDiffs.set(key, text);
     }
     if (!(await text)) continue;
-    // A declared file's hunk is its stored, converted text: read only where it held the secret.
+    // A declared file's hunk is its stored, converted text: read only where it held the match, the secret in it.
     if (declared.has(path)) held.push({ finding: f, ...origin });
     else out.add(f);
   }

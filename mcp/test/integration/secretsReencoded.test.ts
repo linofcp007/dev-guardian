@@ -823,6 +823,45 @@ describe('readInHistoryHunks: a line of a tracked file under a working-tree-enco
     const reportDirs = [reportWith([locatedItem('app.cfg', bytes, 2, 'token = ', HELD)])];
     expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([f]);
   });
+
+  // 3.21.0: held is the stored line holding what the rule MATCHED, the secret in it — never the secret alone. A rule
+  // whose match holds a non-ASCII character, in a file whose bytes its declaration does not hold (UTF-8 under
+  // ISO-8859-1: git stores `ç` as `Ã§`), matched nothing in history although the stored line kept the ASCII key.
+  const CEDILLA = String.fromCharCode(0xe7);
+  /** {@link locatedItem} with what the match holds after the secret (`after`), counted in the columns too. */
+  const locatedAround = (file: string, bytes: Buffer, line: number, before: string, secret: string, after: string): Record<string, unknown> => {
+    const item = locatedItem(file, bytes, line, before, secret);
+    const end = Number(item['EndColumn']) + Buffer.byteLength(after);
+    return { ...item, EndColumn: end, Match: `${before}REDACTED${after}` };
+  };
+
+  it("H11 the match's part before the secret holds a character the stored text converted: not read (the history matched nothing)", async () => {
+    const before = `senha_${CEDILLA} = `;
+    const bytes = Buffer.from(`# app\n${before}${HELD}\n`, 'utf8');
+    const root = cfg('hunks-match-before-', bytes);
+    expect(g(root, 'cat-file', 'blob', 'HEAD:app.cfg')).toContain(`${HELD}`);
+    const f = finding('app.cfg', 2);
+    const reportDirs = [reportWith([locatedItem('app.cfg', bytes, 2, before, HELD)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([]);
+  });
+
+  it("H12 an unquoted key at a CRLF line end (the match took the CR): read — the CR comes off the match, the stored text has none", async () => {
+    const bytes = Buffer.from(`# app\r\ntoken = ${HELD}\r\n`);
+    const root = cfg('hunks-match-cr-', bytes);
+    expect(g(root, 'cat-file', 'blob', 'HEAD:app.cfg')).toBe(`# app\ntoken = ${HELD}`);
+    const f = finding('app.cfg', 2);
+    const reportDirs = [reportWith([locatedAround('app.cfg', bytes, 2, 'token = ', HELD, '\r')])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([f]);
+  });
+
+  it("H13 the match's part after the secret holds a character the stored text converted: not read", async () => {
+    const after = ` ${CEDILLA}`;
+    const bytes = Buffer.from(`# app\ntoken = ${HELD}${after}\n`, 'utf8');
+    const root = cfg('hunks-match-after-', bytes);
+    const f = finding('app.cfg', 2);
+    const reportDirs = [reportWith([locatedAround('app.cfg', bytes, 2, 'token = ', HELD, after)])];
+    expect([...(await readInHistoryHunks(root, [f], { reportDirs }))]).toEqual([]);
+  });
 });
 
 // Fix round 3 (R3-SEC-02): a working-tree finding of a declared file goes through the accepts the history pass applies —

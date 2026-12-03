@@ -828,8 +828,10 @@ interface TestIntegrityResult {
   missing: string[];
   findings: Finding[];
   /**
-   * The flagged test files left unread past the bound (3.20.0), as a note — also in the reason: the CLI's
-   * `coverage_notes` (`ci/runScans.ts#testIntegrityStep`), which print where no reason is. Absent without one.
+   * Every note of the reason (3.21.0) — what a bound or a read left unread that is no gap (`ChangeSetRead.notes`:
+   * the flagged files past the bound, the `ident` bounds, a file over 2 MiB, one under a working-tree-encoding over
+   * 2 MiB, a cut move search) — also in the reason: the CLI's `coverage_notes` (`ci/runScans.ts#testIntegrityStep`),
+   * which print where no reason is. The gaps are not notes (`missing`). Absent without one.
    */
   notes?: string[];
 }
@@ -908,7 +910,9 @@ export async function runTestIntegrityCheck(
     },
     missing: read.skipped > 0 || read.unread.length > 0 || read.gaps.length > 0 ? [TEST_INTEGRITY_TOOL] : [],
     findings,
-    ...(read.flagsUnread > 0 ? { notes: [flagsUnreadNote(read.flagsUnread, cap, '')] } : {}),
+    // Every clause of the reason that is no gap, by its type (the gaps are `skipped`, `unread` and `gaps`, which turn
+    // `missing` on): a note a later reader pushes reaches coverage_notes with no list to update (3.21.0).
+    ...(read.notes.length > 0 ? { notes: [...read.notes] } : {}),
   };
 }
 

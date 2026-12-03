@@ -767,6 +767,123 @@ describe.skipIf(!GITLEAKS)('SX: a key in a file git stores re-encoded', () => {
     prEdits(dir, file, (t) => t.replace('8080', '8081'));
     expect(where(await scopedFindings(dir, c1, [file]))).toEqual([]);
   });
+
+  // 3.21.0 (S1): a declared line is the history's where its stored line holds what the rule MATCHED, the secret in it,
+  // never the secret alone. A project rule whose match holds a non-ASCII character, its file UTF-8 under an ISO-8859-1
+  // declaration: git stores `ç` as `Ã§`, the history rule matches nothing, the stored line keeps the ASCII key — and
+  // the working-tree finding was dropped as "judged": the push gate reported nothing.
+  it('X43 a project rule whose match holds a character the stored text converts: the push gate reports it, tracked', async () => {
+    const cedilla = String.fromCharCode(0xe7);
+    const dir = repo();
+    put(dir, '.gitattributes', '*.cfg text working-tree-encoding=ISO-8859-1\n');
+    put(
+      dir,
+      '.gitleaks.toml',
+      `[extend]\nuseDefault = true\n\n[[rules]]\nid = "senha-pt"\ndescription = "fixture rule"\nregex = '''senha_de_acesso_${cedilla}\\s*=\\s*"([A-Za-z0-9]{24,})"'''\nkeywords = ["senha_de_acesso"]\n`,
+    );
+    put(dir, 'app.cfg', Buffer.from(`# app\nsenha_de_acesso_${cedilla} = "${token('x43')}"\n`, 'utf8'));
+    commit(dir, 'change');
+    const { findings } = await gate(dir);
+    expect(where(findings)).toEqual([['senha-pt', 'app.cfg', 2, null]]);
+    expect(findings[0]?.message).toBe(TRACKED);
+  });
+});
+
+// 3.21.0: gitleaks' own walk (`--diff-filter=tuxdb`, `sources/git.go`) leaves out type changes. A commit whose only
+// change turns a link into a file holding a key was in no hunk: the push gate and the PR gate passed with exit 0,
+// coverage full (measured, gitleaks 8.30.1, git 2.56). The history pass now walks type changes (GITLEAKS_WALK). The
+// links are written straight into the index (`update-index --cacheinfo 120000,…`): no `core.symlinks` needed.
+describe.skipIf(!GITLEAKS)('a type change: a link turned into a file holding a key', () => {
+  const ALNUM = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  /** A generic API token from a seed: 32 of a mixed alphabet (no provider's prefix). */
+  const token = (seed: string): string => {
+    const d = createHash('sha256').update(`typechange-${seed}`).digest();
+    return Array.from({ length: 32 }, (_, i) => ALNUM[(d[i] ?? 0) % ALNUM.length]).join('');
+  };
+
+  beforeEach(() => {
+    const home = makeTempDir('secret-typechange-home-');
+    const global = join(home, 'global.gitconfig');
+    writeFileSync(global, '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+    forgetGitConfigReads();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    forgetGitConfigReads();
+  });
+
+  /** `text` as a blob in the repository's objects. */
+  const blob = (dir: string, text: string): string => {
+    const r = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: text, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`git hash-object: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  /** `path` set in the index to `mode` (120000: a link, its target `text`; 100644: a file holding `text`). */
+  const indexed = (dir: string, mode: '120000' | '100644', path: string, text: string): void => {
+    git(dir, 'update-index', '--add', '--cacheinfo', `${mode},${blob(dir, text)},${path}`);
+  };
+  const env = (seed: string, debug = '0'): string => `API_TOKEN="${token(seed)}"\nDEBUG=${debug}\n`;
+  /** c1 commits `app.env` as a link; c2's only change turns it into a file holding a key (a T pair in `git log --raw`). */
+  const typeChange = (seed: string): { dir: string; c1: string; c2: string } => {
+    const dir = repo();
+    indexed(dir, '120000', 'app.env', 'shared/app.env');
+    git(dir, 'commit', '-q', '-m', 'c1: a link');
+    const c1 = git(dir, 'rev-parse', 'HEAD');
+    indexed(dir, '100644', 'app.env', env(seed));
+    git(dir, 'commit', '-q', '-m', 'c2: the link becomes a file');
+    git(dir, 'checkout', '-f', '-q', 'HEAD');
+    expect(git(dir, 'log', '-1', '--raw', '--format=', '--no-abbrev')).toMatch(/^:120000 100644 [0-9a-f]+ [0-9a-f]+ T\tapp\.env$/);
+    return { dir, c1, c2: git(dir, 'rev-parse', 'HEAD') };
+  };
+  /** The gate (`runScans`, the secrets scan real): on a push with no `changedSince`, on a pull request with it. */
+  async function gate(dir: string, changedSince?: ResolvedRef): Promise<Finding[]> {
+    const secrets = TOOLS.find((t) => t.name === 'scan_secrets')?.handler;
+    if (secrets === undefined) throw new Error('scan_secrets is not registered');
+    for (const name of ['detect_stack', 'license_compatibility', 'map_attack_surface', 'validate_finding']) stub(name, async () => ({ ok: true }));
+    stub('security_scan_full', async (_input, ctx) => secrets({ project_path: dir, force: true }, ctx));
+    const result = await runScans({ projectPath: dir, ...(changedSince !== undefined ? { changedSince } : {}) });
+    const failed = result.steps.filter((s) => !s.ran || s.tools_run.some((t) => t.status === 'failed'));
+    expect(failed).toEqual([]);
+    return result.findings;
+  }
+
+  it('TC-push the push gate: the key is found, at the commit that turned the link into a file', async () => {
+    const { dir, c2 } = typeChange('tc-push');
+    expect(where(await gate(dir))).toEqual([['generic-api-key', 'app.env', 1, c2.slice(0, 12)]]);
+  });
+
+  it('TC2-push the same with a later commit editing another line of the file: found at the type change', async () => {
+    const { dir, c2 } = typeChange('tc2-push');
+    write(dir, 'app.env', env('tc2-push', '1'));
+    commit(dir, 'c3: another line');
+    expect(where(await gate(dir))).toEqual([['generic-api-key', 'app.env', 1, c2.slice(0, 12)]]);
+  });
+
+  it('TC-PR the PR gate (the base is the link): reported once, at the type change (it was dropped as read in a hunk)', async () => {
+    const { dir, c1, c2 } = typeChange('tc-pr');
+    expect(where(await gate(dir, { ref: 'BASE', commit: c1, prefix: '' }))).toEqual([['generic-api-key', 'app.env', 1, c2.slice(0, 12)]]);
+  });
+
+  it("TC-merge an evil merge whose own change turns the link into a file holding a key: found, at the merge (the merges pass's walk)", async () => {
+    const dir = repo();
+    indexed(dir, '120000', 'app.env', 'shared/app.env');
+    git(dir, 'commit', '-q', '-m', 'c1: a link');
+    // On disk too (a link, or its target text under core.symlinks=false): the branches' `add -A` keeps it a link.
+    git(dir, 'checkout', '-f', '-q', 'HEAD');
+    mergeSide(
+      dir,
+      (d) => write(d, 'side.txt', 'side\n'),
+      (d) => write(d, 'main.txt', 'main\n'),
+    );
+    indexed(dir, '100644', 'app.env', env('tc-merge'));
+    git(dir, 'commit', '-q', '-m', 'evil merge: the link becomes a file');
+    git(dir, 'checkout', '-f', '-q', 'HEAD');
+    const at = git(dir, 'rev-parse', 'HEAD').slice(0, 12);
+    expect(git(dir, 'rev-list', '--parents', '-1', 'HEAD').split(' ')).toHaveLength(3);
+    expect(where(await gate(dir))).toEqual([['generic-api-key', 'app.env', 1, at]]);
+  });
 });
 
 describe('the attributes line leaving a large path to git (historyView.unspecifiedDiff)', () => {
