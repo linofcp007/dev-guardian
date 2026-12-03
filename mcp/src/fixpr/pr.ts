@@ -437,11 +437,9 @@ export async function openPr(opts: {
   const withNotApplied = (outcome: PrOutcome): PrOutcome =>
     notApplied.size > 0 ? { ...outcome, git_config_not_applied: gitKeysSaid([...notApplied].sort()) } : outcome;
   if (committed.status === 'failed') {
-    // A failed status or add carried no git_config_not_applied before the
-    // commit ran, and still does not: only the commit's own failure (and what
-    // follows it) reports the keys.
-    const failure: PrOutcome = { status: 'push_failed', url: null, detail: failedStepDetail(branch, committed) };
-    return committed.step === 'commit' ? withNotApplied(failure) : failure;
+    // Only a failed commit reports the keys: `commitFix` hands none back for
+    // a failed status or add, as openPr never did before the commit ran.
+    return withNotApplied({ status: 'push_failed', url: null, detail: failedStepDetail(branch, committed) });
   }
 
   // `--receive-pack`: the repository's own `remote.origin.receivepack` is the

@@ -110939,8 +110939,7 @@ async function openPr(opts) {
   const notApplied = new Set(committed.notApplied);
   const withNotApplied = (outcome) => notApplied.size > 0 ? { ...outcome, git_config_not_applied: gitKeysSaid([...notApplied].sort()) } : outcome;
   if (committed.status === "failed") {
-    const failure2 = { status: "push_failed", url: null, detail: failedStepDetail(branch, committed) };
-    return committed.step === "commit" ? withNotApplied(failure2) : failure2;
+    return withNotApplied({ status: "push_failed", url: null, detail: failedStepDetail(branch, committed) });
   }
   const receivePack = await receivePackFor(worktreePath, run2);
   if ("refused" in receivePack) {
