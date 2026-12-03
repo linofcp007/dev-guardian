@@ -24773,7 +24773,7 @@ function everyValue(v) {
 function folded(value) {
   return [...value].map((c) => {
     if (/[A-Za-z]/.test(c)) return `[${c.toUpperCase()}${c.toLowerCase()}]`;
-    const forms = [.../* @__PURE__ */ new Set([c, c.toUpperCase(), c.toLowerCase(), c.toUpperCase().toLowerCase(), c.toLowerCase().toUpperCase()])].filter((f) => [...f].length === 1);
+    const forms = [.../* @__PURE__ */ new Set([c, c.toUpperCase(), c.toLowerCase(), c.toUpperCase().toLowerCase(), c.toLowerCase().toUpperCase()])];
     if (forms.length > 1) return `(${forms.join("|")})`;
     if (c === "^") return "[\\^]";
     if (c === "]") return "[]]";
@@ -24816,12 +24816,12 @@ function termTest(term) {
     test: (text3) => {
       re.lastIndex = 0;
       for (let m = re.exec(text3); m !== null; m = re.exec(text3)) {
-        const start = m.index;
-        const end = start + m[0].length;
-        const first = charAt(text3, start);
+        const inner = [...m[0]];
+        const end = m.index + m[0].length;
         const next = charAt(text3, end);
-        if ((!left || edge(charBefore(text3, start), first, charAt(text3, start + (first?.length ?? 1)))) && (!right || edge(charBefore(text3, end), next, charAt(text3, end + (next?.length ?? 1))))) return true;
-        re.lastIndex = start + 1;
+        const atLeft = !left || edge(charBefore(text3, m.index), inner[0], inner[1]);
+        if (atLeft && (!right || edge(inner[inner.length - 1], next, next === void 0 ? void 0 : charAt(text3, end + next.length)))) return true;
+        re.lastIndex = m.index + 1;
       }
       return false;
     }

@@ -104,15 +104,15 @@ export function everyValue(v: PersonalValues): string[] {
 }
 
 /**
- * `value` for POSIX ERE and V8 alike: each ASCII letter as `[Xx]`, another letter whose case forms are one character
- * each as their alternation (`(å|Å)`: never a bracket, which a byte-wise regex reads byte by byte; the JS rule then
- * decides), every other special ASCII character in a bracket of its own.
+ * `value` for POSIX ERE and V8 alike: each ASCII letter as `[Xx]`, another letter with a case as the alternation of
+ * its case forms (`(å|Å)`, `(ß|SS|ss)`: never a bracket, which a byte-wise regex reads byte by byte; a superset — the
+ * JS rule decides), every other special ASCII character in a bracket of its own.
  */
 export function folded(value: string): string {
   return [...value]
     .map((c) => {
       if (/[A-Za-z]/.test(c)) return `[${c.toUpperCase()}${c.toLowerCase()}]`;
-      const forms = [...new Set([c, c.toUpperCase(), c.toLowerCase(), c.toUpperCase().toLowerCase(), c.toLowerCase().toUpperCase()])].filter((f) => [...f].length === 1);
+      const forms = [...new Set([c, c.toUpperCase(), c.toLowerCase(), c.toUpperCase().toLowerCase(), c.toLowerCase().toUpperCase()])];
       if (forms.length > 1) return `(${forms.join('|')})`;
       if (c === '^') return '[\\^]';
       if (c === ']') return '[]]';
@@ -197,12 +197,13 @@ function termTest(term: string): { test: (text: string) => boolean } {
     test: (text) => {
       re.lastIndex = 0;
       for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-        const start = m.index;
-        const end = start + m[0].length;
-        const first = charAt(text, start);
+        const inner = [...m[0]];
+        const end = m.index + m[0].length;
         const next = charAt(text, end);
-        if ((!left || edge(charBefore(text, start), first, charAt(text, start + (first?.length ?? 1)))) && (!right || edge(charBefore(text, end), next, charAt(text, end + (next?.length ?? 1))))) return true;
-        re.lastIndex = start + 1;
+        const atLeft = !left || edge(charBefore(text, m.index), inner[0], inner[1]);
+        if (atLeft && (!right || edge(inner[inner.length - 1], next, next === undefined ? undefined : charAt(text, end + next.length)))) return true;
+        // A match inside this one may start at an edge (`xla|LALA` for `lala`): look again one character on.
+        re.lastIndex = m.index + 1;
       }
       return false;
     },
