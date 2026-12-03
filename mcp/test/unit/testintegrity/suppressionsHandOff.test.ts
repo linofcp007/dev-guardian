@@ -102,6 +102,8 @@ describe('the restorable directives the change adds', () => {
     // A block comment the lexer missed: its own text only — never the code after its closer.
     expect(handed([`  x.replace(/"/g, ''); /* ${SEM} */ return eval(x);`])).toEqual(['1 own bare']);
     expect(handed([`  x.replace(/"/g, ''); /* ${SEM}: dg321-eval*/ return eval(x);`])).toEqual(['1 own bare']);
+    // A closer inside what reads as the rule list ends the comment there: the code after it is still no reason.
+    expect(handed([`  return x.replace(/"/g, '') + /* ${SEM}: dg321-eval*/ -eval(x);`])).toEqual(['1 own bare']);
     expect(handed([`<template><p>It's</p> <!-- ${SEM} --> <b>{{ later }}</b></template>`], 'src/View.vue')).toEqual(['1 own bare']);
     expect(handed([`  x.replace(/"/g, ''); /* ${SEM} -- reviewed here */ return eval(x);`])).toEqual(['1 own reasoned']);
     // Up to the next directive: a bare Semgrep one, then a reasoned gitleaks one.
