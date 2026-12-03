@@ -385,6 +385,22 @@ export function resolutionKey(f: IdentitySubject & { content_key?: string }): st
   ]);
 }
 
+/**
+ * The findings the identity tells apart by their ORDER alone (3.21.0): the identity's recipe minus its occurrence —
+ * tool, rule, path and content key — for a finding whose content key holds what it flags, so the members are copies of
+ * one thing (identical lines, one package at one version in one manifest) and which of them is "the one more" cannot be
+ * told (docs/ci.md, "Two limits of matching by identity"). `ci/baseline.ts#newAgainstBoth` counts new findings per such
+ * group. Null — a group of its own — for one keyed with nothing of its line ({@link keyedWithoutLine}: a credential, a
+ * suppressions-pass finding) or with nothing at all, or stored without a content key: there the order tells DIFFERENT
+ * things apart (two secrets of one rule in one file), and a count per group would let one stand for another. The
+ * branches are {@link contentSource}'s, in its order.
+ */
+export function interchangeableGroupOf(f: IdentitySubject & { content_key?: string }): string | null {
+  if (f.content_key === undefined) return null;
+  if (dependencyCoordinates(f) === null && (keyedWithoutLine(f) || f.content_key === sha256('none'))) return null;
+  return JSON.stringify([f.tool.toLowerCase(), f.rule_id ?? '', locate(f.file_path, undefined).key, f.content_key]);
+}
+
 /** Anything a match can be made on. */
 interface MatchableFinding {
   fingerprint: string;

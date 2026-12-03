@@ -5528,6 +5528,11 @@ function resolutionKey(f) {
     f.content_key
   ]);
 }
+function interchangeableGroupOf(f) {
+  if (f.content_key === void 0) return null;
+  if (dependencyCoordinates(f) === null && (keyedWithoutLine(f) || f.content_key === sha2562("none"))) return null;
+  return JSON.stringify([f.tool.toLowerCase(), f.rule_id ?? "", locate3(f.file_path, void 0).key, f.content_key]);
+}
 function indexFindings(items) {
   const byIdentity = /* @__PURE__ */ new Map();
   const byFingerprint = /* @__PURE__ */ new Map();
@@ -17996,6 +18001,7 @@ __export(baseline_exports, {
   BASELINE_VERSION: () => BASELINE_VERSION,
   buildBaseline: () => buildBaseline,
   isTaintIncompleteFile: () => isTaintIncompleteFile,
+  newAgainstBoth: () => newAgainstBoth,
   newFindings: () => newFindings,
   parseBaseline: () => parseBaseline,
   readBaselineText: () => readBaselineText,
@@ -18115,6 +18121,28 @@ function newFindings(findings, baseline, renamedFrom) {
   if (baseline === null) return [...findings];
   const match = baselineMatcher(baseline, findings, renamedFrom);
   return findings.filter((finding6, index) => match.entryFor(finding6, index) === void 0);
+}
+function newAgainstBoth(findings, tree, base2) {
+  const inTree = new Set(tree);
+  const inBase = new Set(base2);
+  const groups = /* @__PURE__ */ new Map();
+  findings.forEach((finding6, index) => {
+    const key = interchangeableGroupOf(finding6) ?? `#${index}`;
+    const members2 = groups.get(key);
+    if (members2 === void 0) groups.set(key, [finding6]);
+    else members2.push(finding6);
+  });
+  const more = /* @__PURE__ */ new Set();
+  for (const members2 of groups.values()) {
+    const treeCount = members2.filter((f) => inTree.has(f)).length;
+    const baseCount = members2.filter((f) => inBase.has(f)).length;
+    const baseOnly = members2.filter((f) => inBase.has(f) && !inTree.has(f));
+    for (const f of baseOnly.slice(0, Math.max(0, baseCount - treeCount))) more.add(f);
+  }
+  return {
+    newFindings: findings.filter((f) => inTree.has(f) || more.has(f)),
+    notApplied: findings.filter((f) => more.has(f))
+  };
 }
 function baselineMatcher(baseline, findings, renamedFrom) {
   const entries3 = baseline?.entries ?? [];
@@ -25118,7 +25146,7 @@ function kindOfRefusal(reason) {
 function remedyFor(kind, tool54, detail, cause) {
   const scanner2 = tool54.split(":")[0] ?? tool54;
   if (cause === "accepted_file_changed") {
-    return "The file is listed in .guardian/scan.yml semgrep.accept_timeouts, but it changed since that acceptance was reviewed (the --baseline-ref / --rules-ref ref, or without one the last commit of .guardian/scan.yml): review the change as if no SAST ran on it, then raise semgrep.timeout so the file is analysed \u2014 or, after review, commit .guardian/scan.yml again (on the base branch, under --rules-ref) to accept the file as it is now.";
+    return "The file is listed in .guardian/scan.yml semgrep.accept_timeouts, but it changed since that acceptance was reviewed (the --baseline-ref / --rules-ref ref; without one the last commit of .guardian/scan.yml and, under --diff-base, the merge base): review the change as if no SAST ran on it, then raise semgrep.timeout so the file is analysed \u2014 or, after review, commit .guardian/scan.yml again to accept the file as it is now (under a ref or --diff-base, on the base branch, once the file is there as it is now).";
   }
   switch (kind) {
     case "missing_tool": {
@@ -25172,6 +25200,12 @@ function remedyFor(kind, tool54, detail, cause) {
     default:
       if (TAINT_AT_BASELINE_NOTE.test(detail)) {
         return "Nothing to do for the gate (not gating): these findings are in code unchanged since the baseline was recorded; review them, then re-record the baseline on the base commit to accept them.";
+      }
+      if (tool54 === "baseline" && detail.startsWith(`${MERGE_BASE_NOTE}: no merge base `)) {
+        return "Fetch the history between the --diff-base ref and HEAD (`git fetch --unshallow`, or fetch-depth: 0 in CI) and rerun, so the baseline is read at the merge base too.";
+      }
+      if (tool54 === "baseline" && detail.startsWith(MERGE_BASE_NOTE)) {
+        return "Nothing to do for the gate (not gating): the merge base's .guardian/baseline.json is the base branch's own \u2014 regenerate it there with a dev-guardian that reads it; meanwhile review this change's own edits to .guardian/baseline.json by hand.";
       }
       if (/semgrep\.jobs \d+ is above dev-guardian's default/.test(detail)) {
         return "Nothing to do for the gate (not gating): Semgrep ran at the default. Remove semgrep.jobs from .guardian/scan.yml, or set it at or below the default.";
@@ -25293,10 +25327,33 @@ function evaluateGate(input2) {
   }
   const coverage = computeCoverage(t.allToolsRun, t.allMissingTools);
   const gatingCoverage = computeCoverage(t.allToolsRun, t.gatingMissingTools);
-  const unknown4 = newFindings(findings, baseline, input2.renamedFrom);
-  const atBaseline = taintIncompleteAtBaseline(unknown4, input2.taintIncomplete);
-  const newlyFound = atBaseline.length === 0 ? unknown4 : unknown4.filter((f) => !atBaseline.includes(f));
+  const tree = readAgainst(findings, baseline, input2.renamedFrom, input2.taintIncomplete);
+  let newlyFound = tree.newFindings;
+  let atBaseline = tree.atBaseline;
+  let mergeBase2;
+  const mb = input2.mergeBaseBaseline;
+  if (mb !== void 0 && "error" in mb) {
+    pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} \u2014 only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, "baseline", "other");
+    mergeBase2 = { ref: mb.ref, commit: mb.commit, present: false, not_applied: 0, error: mb.error };
+  } else if (mb !== void 0) {
+    if (mb.dropped > 0) {
+      pushNote(
+        t,
+        `${MERGE_BASE_NOTE} with ${mb.ref} (${mb.commit.slice(0, 12)}): ${mb.dropped} ${mb.dropped === 1 ? "entry" : "entries"} could not be read and accept nothing there`,
+        "baseline",
+        "other"
+      );
+    }
+    const base2 = readAgainst(findings, mb.baseline, mb.renamedFrom, mb.taintIncomplete);
+    const both = newAgainstBoth(findings, tree.newFindings, base2.newFindings);
+    newlyFound = both.newFindings;
+    const relaxed = /* @__PURE__ */ new Set([...tree.atBaseline, ...base2.atBaseline]);
+    const counted = new Set(newlyFound);
+    atBaseline = findings.filter((f) => relaxed.has(f) && !counted.has(f));
+    mergeBase2 = { ref: mb.ref, commit: mb.commit, present: mb.baseline !== null, not_applied: both.notApplied.length };
+  }
   if (atBaseline.length > 0) pushNote(t, describeTaintIncompleteAtBaseline(atBaseline), SEMGREP_TOOL_NAME, "other");
+  const source = input2.baselineSource ?? { from: "tree", path: BASELINE_RELATIVE_PATH };
   const blocking = newlyFound.filter(
     (finding6) => SEVERITY_ORDER[finding6.severity] >= SEVERITY_ORDER[failOn]
   );
@@ -25317,12 +25374,17 @@ function evaluateGate(input2) {
     unusedPartialParseAcceptances: [...accept.parse].filter((path3) => !t.reported.has(path3)),
     unusedTimeoutAcceptances: [...accept.timeouts].filter((path3) => !t.timedOut.has(path3)),
     suppressedByRepoConfig: t.suppressedByRepoConfig,
-    baselineSource: input2.baselineSource ?? { from: "tree", path: BASELINE_RELATIVE_PATH },
+    baselineSource: source.from === "tree" && mergeBase2 !== void 0 ? { ...source, merge_base: mergeBase2 } : source,
     rulesSource: input2.rulesSource ?? { from: "tree" },
     exclusionsReset: input2.exclusionsReset ?? null
   };
 }
-var withReason, ACCEPTABLE_PARSE_TYPES, ACCEPTABLE_TIMEOUT_TYPE, ACCEPT_TIMEOUTS_SOURCE, TAINT_AT_BASELINE_NOTE, INSTALL_HINT;
+function readAgainst(findings, baseline, renamedFrom, taint) {
+  const unknown4 = newFindings(findings, baseline, renamedFrom);
+  const atBaseline = taintIncompleteAtBaseline(unknown4, taint);
+  return { newFindings: atBaseline.length === 0 ? unknown4 : unknown4.filter((f) => !atBaseline.includes(f)), atBaseline };
+}
+var MERGE_BASE_NOTE, withReason, ACCEPTABLE_PARSE_TYPES, ACCEPTABLE_TIMEOUT_TYPE, ACCEPT_TIMEOUTS_SOURCE, TAINT_AT_BASELINE_NOTE, INSTALL_HINT;
 var init_gate = __esm({
   "src/ci/gate.ts"() {
     "use strict";
@@ -25336,6 +25398,7 @@ var init_gate = __esm({
     init_baseline();
     init_baseline();
     init_types();
+    MERGE_BASE_NOTE = "baseline at the merge base";
     withReason = (reason) => reason ? ` (${reason})` : "";
     ACCEPTABLE_PARSE_TYPES = ["PartialParsing", "Syntax error", "Lexical error"];
     ACCEPTABLE_TIMEOUT_TYPE = "Timeout";
@@ -25489,6 +25552,12 @@ function renderHuman(v, opts = {}) {
   lines.push(
     `new findings: ${v.newFindings.length} (${v.blocking.length} at or above the fail-on threshold)`
   );
+  const merge2 = v.baselineSource.from === "tree" ? v.baselineSource.merge_base : void 0;
+  if (merge2 !== void 0 && merge2.not_applied > 0) {
+    lines.push(
+      `not applied: ${merge2.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the merge base with ${merge2.ref} \u2014 one in code this change adds or edits: fix it, or suppress it inline with a reason; one in code ${merge2.ref} already holds: record the baseline on ${merge2.ref} and merge ${merge2.ref} in`
+    );
+  }
   if (v.taintIncompleteAtBaseline.length > 0) {
     const found2 = v.taintIncompleteAtBaseline;
     lines.push(
@@ -25557,7 +25626,14 @@ function shortCommit(commit) {
   return commit.slice(0, 12);
 }
 function describeBaselineSource(b) {
-  if (b.from === "tree") return `baseline: ${b.path} in the scanned tree (no --baseline-ref)`;
+  if (b.from === "tree") {
+    const tree = `baseline: ${b.path} in the scanned tree (no --baseline-ref)`;
+    const m = b.merge_base;
+    if (m === void 0) return tree;
+    if (m.error !== void 0 || m.commit === null) return `${tree} \u2014 not read at the merge base with ${m.ref}, so the tree's alone (see the notes)`;
+    const at2 = `the merge base with ${m.ref} (${shortCommit(m.commit)})`;
+    return m.present ? `${tree} and at ${at2}: a finding either one does not accept is new` : `${tree}, and none at ${at2}, so every finding is new`;
+  }
   const at = `${b.ref} (${shortCommit(b.commit)})`;
   const differs = b.tree_differs ? " \u2014 the scanned tree's copy differs and was not read" : "";
   return b.present ? `baseline: ${b.path} at ${at}${differs}` : `baseline: none at ${at}, so every finding is new${differs}`;
@@ -55965,10 +56041,12 @@ __export(refConfig_exports, {
   CiRefError: () => CiRefError,
   FROM_REF_FILES: () => FROM_REF_FILES,
   GATE_CONFIG: () => GATE_CONFIG,
+  changeMergeBase: () => changeMergeBase,
   ciEnvironment: () => ciEnvironment,
   configDifferences: () => configDifferences,
   copyConfigFromRef: () => copyConfigFromRef,
   readAtRef: () => readAtRef,
+  readBaselineAtMergeBase: () => readBaselineAtMergeBase,
   readBaselineAtRef: () => readBaselineAtRef,
   resetExclusionsFromRef: () => resetExclusionsFromRef,
   resolveCiRef: () => resolveCiRef
@@ -56044,6 +56122,23 @@ async function readBaselineAtRef(projectPath, at) {
   const bytes = await readAtRef(projectPath, at, BASELINE_RELATIVE_PATH, BASELINE_MAX_BYTES);
   const changed = await changedAgainst(projectPath, at, [literal2(BASELINE_RELATIVE_PATH)]);
   return { text: bytes === null ? null : bytes.toString("utf8"), treeDiffers: changed.size > 0 };
+}
+function changeMergeBase(projectPath, diffBase) {
+  return mergeBase(projectPath, diffBase.commit, "HEAD");
+}
+async function readBaselineAtMergeBase(projectPath, diffBase) {
+  const commit = await changeMergeBase(projectPath, diffBase);
+  if (commit === null) return { commit: null, error: `no merge base of ${diffBase.ref} and HEAD in this clone (a shallow fetch?)` };
+  const at = { ref: `the merge base with ${diffBase.ref} (${commit.slice(0, 12)})`, commit, prefix: diffBase.prefix };
+  let bytes;
+  try {
+    bytes = await readAtRef(projectPath, at, BASELINE_RELATIVE_PATH, BASELINE_MAX_BYTES);
+  } catch (e) {
+    return { commit, error: e instanceof Error ? e.message : String(e) };
+  }
+  const read3 = readBaselineText(bytes === null ? null : bytes.toString("utf8"));
+  if (read3.status === "invalid") return { commit, error: `${BASELINE_RELATIVE_PATH} at ${at.ref} cannot be read: ${read3.error}` };
+  return { commit, parsed: read3.status === "ok" ? read3.parsed : null };
 }
 function safeRelative(path3) {
   if (path3.length === 0 || path3.includes("\0") || path3.includes("\\")) return false;
@@ -132954,6 +133049,7 @@ async function loadCiModules() {
     SEVERITIES: types.SEVERITIES,
     resolveCiRef: refConfig.resolveCiRef,
     readBaselineAtRef: refConfig.readBaselineAtRef,
+    readBaselineAtMergeBase: refConfig.readBaselineAtMergeBase,
     resetExclusionsFromRef: refConfig.resetExclusionsFromRef,
     renamesSince: renames.renamesSince,
     showPrefix: git2.showPrefix,

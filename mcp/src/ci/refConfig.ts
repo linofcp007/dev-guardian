@@ -99,13 +99,13 @@ import { execGitBuffer } from '../platform/gitSafety.js';
 import '../runners/gitExec.js';
 import { readProjectText } from '../platform/projectFs.js';
 import { CONVENTIONAL_TARGETS, SEMGREP_SOURCE_PREFIX } from '../platform/projectSemgrepConfig.js';
-import { git, repoState, resolveCommit, showPrefix, splitNul } from '../runners/git.js';
+import { git, mergeBase, repoState, resolveCommit, showPrefix, splitNul } from '../runners/git.js';
 import { REPO_CONFIG, type RepoConfigRunner } from '../runners/repoConfig.js';
 import { PROJECT_TRIVYIGNORE } from '../runners/trivyRun.js';
 import { GUARDIAN_IGNORE_FILE } from '../platform/guardianIgnore.js';
 import { SCAN_SETTINGS_RELATIVE_PATH } from '../platform/scanSettings.js';
-import { BASELINE_RELATIVE_PATH } from './baseline.js';
-import type { ConfigDifference, ExclusionReset } from './types.js';
+import { BASELINE_RELATIVE_PATH, readBaselineText } from './baseline.js';
+import type { BaselineParseResult, ConfigDifference, ExclusionReset } from './types.js';
 
 export type { ConfigDifference, ExclusionReset } from './types.js';
 
@@ -299,6 +299,41 @@ export async function readBaselineAtRef(projectPath: string, at: ResolvedRef): P
   const bytes = await readAtRef(projectPath, at, BASELINE_RELATIVE_PATH, BASELINE_MAX_BYTES);
   const changed = await changedAgainst(projectPath, at, [literal(BASELINE_RELATIVE_PATH)]);
   return { text: bytes === null ? null : bytes.toString('utf8'), treeDiffers: changed.size > 0 };
+}
+
+/**
+ * The merge base of a `--diff-base` ref with HEAD: the call the diff passes make (`testintegrity/gitChanges.ts`,
+ * `runners/git.ts#mergeBase` over the ref's commit and HEAD), with their inputs — so the baseline, the accepted
+ * timeouts and the passes read one commit, never the ref's tip or a second resolution of it (3.21.0). Null: none in
+ * this clone.
+ */
+export function changeMergeBase(projectPath: string, diffBase: ResolvedRef): Promise<string | null> {
+  return mergeBase(projectPath, diffBase.commit, 'HEAD');
+}
+
+/**
+ * What `scan --diff-base <ref>` reads at that ref's merge base with HEAD (3.21.0, `ci/types.ts#MergeBaseBaselineSource`):
+ * the baseline there, parsed (null: none there), or why it was not read — no merge base, or a file that is not one
+ * the reader takes (over {@link BASELINE_MAX_BYTES}, a link out of the repository, not a document) — and then the tree's
+ * reading stands alone: what is read there only ever adds findings, so not reading it is a note, never a gap.
+ */
+export type BaselineAtMergeBase =
+  | { commit: string; parsed: BaselineParseResult | null }
+  | { commit: string | null; error: string };
+
+export async function readBaselineAtMergeBase(projectPath: string, diffBase: ResolvedRef): Promise<BaselineAtMergeBase> {
+  const commit = await changeMergeBase(projectPath, diffBase);
+  if (commit === null) return { commit: null, error: `no merge base of ${diffBase.ref} and HEAD in this clone (a shallow fetch?)` };
+  const at: ResolvedRef = { ref: `the merge base with ${diffBase.ref} (${commit.slice(0, 12)})`, commit, prefix: diffBase.prefix };
+  let bytes: Buffer | null;
+  try {
+    bytes = await readAtRef(projectPath, at, BASELINE_RELATIVE_PATH, BASELINE_MAX_BYTES);
+  } catch (e) {
+    return { commit, error: e instanceof Error ? e.message : String(e) };
+  }
+  const read = readBaselineText(bytes === null ? null : bytes.toString('utf8'));
+  if (read.status === 'invalid') return { commit, error: `${BASELINE_RELATIVE_PATH} at ${at.ref} cannot be read: ${read.error}` };
+  return { commit, parsed: read.status === 'ok' ? read.parsed : null };
 }
 
 /** A path with nothing a scanner could be pointed out of the copy with: relative, no `..`, no drive. */

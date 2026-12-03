@@ -123,6 +123,17 @@ export function renderHuman(v: GateVerdict, opts: HumanOptions = {}): string {
     `new findings: ${v.newFindings.length} (${v.blocking.length} at or above the fail-on threshold)`,
   );
 
+  // 3.21.0: the new findings only the merge base's reading made new, with the remedy for each kind — the baseline the
+  // change edits cannot accept the change's own code, and recording one on the base can accept only code the base holds.
+  const merge = v.baselineSource.from === 'tree' ? v.baselineSource.merge_base : undefined;
+  if (merge !== undefined && merge.not_applied > 0) {
+    lines.push(
+      `not applied: ${merge.not_applied} of them accepted by the scanned tree's ${v.baselineSource.path} alone, not at the ` +
+        `merge base with ${merge.ref} — one in code this change adds or edits: fix it, or suppress it inline with a reason; ` +
+        `one in code ${merge.ref} already holds: record the baseline on ${merge.ref} and merge ${merge.ref} in`,
+    );
+  }
+
   // 3.18.0 (`ci/taintIncomplete.ts`): not new, and never hidden — the first few named.
   if (v.taintIncompleteAtBaseline.length > 0) {
     const found = v.taintIncompleteAtBaseline;
@@ -219,9 +230,16 @@ function shortCommit(commit: string): string {
   return commit.slice(0, 12);
 }
 
-/** The one line naming where the baseline came from. */
+/** The one line naming where the baseline came from — under --diff-base, the merge base's reading too (3.21.0). */
 function describeBaselineSource(b: BaselineSource): string {
-  if (b.from === 'tree') return `baseline: ${b.path} in the scanned tree (no --baseline-ref)`;
+  if (b.from === 'tree') {
+    const tree = `baseline: ${b.path} in the scanned tree (no --baseline-ref)`;
+    const m = b.merge_base;
+    if (m === undefined) return tree;
+    if (m.error !== undefined || m.commit === null) return `${tree} — not read at the merge base with ${m.ref}, so the tree's alone (see the notes)`;
+    const at = `the merge base with ${m.ref} (${shortCommit(m.commit)})`;
+    return m.present ? `${tree} and at ${at}: a finding either one does not accept is new` : `${tree}, and none at ${at}, so every finding is new`;
+  }
   const at = `${b.ref} (${shortCommit(b.commit)})`;
   const differs = b.tree_differs ? " — the scanned tree's copy differs and was not read" : '';
   return b.present

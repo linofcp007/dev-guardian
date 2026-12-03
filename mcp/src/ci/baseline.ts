@@ -71,7 +71,7 @@
  * briefly, is still read.
  */
 
-import { gateMatchKeys, indexFindings, type GateKeys } from '../fingerprint/findingIdentity.js';
+import { gateMatchKeys, indexFindings, interchangeableGroupOf, type GateKeys } from '../fingerprint/findingIdentity.js';
 import { credentialSafeFingerprint } from '../redaction/secretFindingRedaction.js';
 import { SEVERITIES, type Finding, type Severity } from '../types.js';
 import { posix } from 'node:path';
@@ -310,6 +310,48 @@ export function newFindings(
   if (baseline === null) return [...findings];
   const match = baselineMatcher(baseline, findings, renamedFrom);
   return findings.filter((finding, index) => match.entryFor(finding, index) === undefined);
+}
+
+/**
+ * The findings new against TWO readings of the baseline (3.21.0) — the scanned tree's `.guardian/baseline.json` and
+ * the one at the merge base of `scan --diff-base <ref>` with HEAD — each reading's new findings given (`tree`, `base`,
+ * subsets of `findings`): a finding is new when either reading says so, so an entry the change itself adds accepts
+ * nothing the merge base would not.
+ *
+ * Counted per group of findings the identity tells apart by their order alone
+ * (`fingerprint/findingIdentity.ts#interchangeableGroupOf`): of two identical lines, which one is "the one more" cannot
+ * be told, so the two readings can name different members of one group, and a union of the named ones made two new
+ * where each reading says one. Each group has the LARGER of the two counts: every one the tree's reading names — never
+ * fewer than the shipped reading, by construction — then as many of the base's others as the base names more. A finding
+ * of no such group (a credential, a suppressions-pass finding, one with no content key) is a group of its own: new when
+ * either reading says so. `notApplied`: the ones only the base's reading made new, in `findings`' order.
+ */
+export function newAgainstBoth(
+  findings: readonly Finding[],
+  tree: readonly Finding[],
+  base: readonly Finding[],
+): { newFindings: Finding[]; notApplied: Finding[] } {
+  const inTree = new Set(tree);
+  const inBase = new Set(base);
+  const groups = new Map<string, Finding[]>();
+  findings.forEach((finding, index) => {
+    const key = interchangeableGroupOf(finding) ?? `#${index}`;
+    const members = groups.get(key);
+    if (members === undefined) groups.set(key, [finding]);
+    else members.push(finding);
+  });
+  const more = new Set<Finding>();
+  for (const members of groups.values()) {
+    const treeCount = members.filter((f) => inTree.has(f)).length;
+    const baseCount = members.filter((f) => inBase.has(f)).length;
+    const baseOnly = members.filter((f) => inBase.has(f) && !inTree.has(f));
+    // Never a negative end: `slice(0, -k)` would take all but the last k.
+    for (const f of baseOnly.slice(0, Math.max(0, baseCount - treeCount))) more.add(f);
+  }
+  return {
+    newFindings: findings.filter((f) => inTree.has(f) || more.has(f)),
+    notApplied: findings.filter((f) => more.has(f)),
+  };
 }
 
 /**
