@@ -35,7 +35,7 @@ requests. No tool, resource, skill or command is added: 50 tools, 18 resources, 
   - **An accepted timeout.** A `semgrep.accept_timeouts` acceptance is judged against that merge base too: in a
     `--diff-base` gate a listed file the change edits is not accepted (exit 2, `cause: "accepted_file_changed"`), and
     the cause's remedy names the merge base.
-  - **What a scanner directive the change adds (not one it moves) hides.** Semgrep runs once more with
+  - **What a Semgrep or gitleaks directive the change adds (not one it moves) hides.** Semgrep runs once more with
     `--disable-nosem` — the normal run's own rules, settings and exclusions, over the files holding a directive the
     change adds and the changed files the suppressions step does not read, that the normal run scanned — and gitleaks
     once more over a copy of them with `--ignore-gitleaks-allow` and the project's own configuration (the CLI gate and
