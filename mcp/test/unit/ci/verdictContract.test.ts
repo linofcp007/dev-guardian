@@ -289,6 +289,32 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
     expect(compact['compact']).toBe(true);
     expect(json['compact']).toBe(false);
   });
+
+  // 3.21.0 (INTEGRATION §3.9): dev-spec-driven 1.45's finish blocks on dev-guardian's deferral-marker findings by their
+  // rule id (`deferral-added`) whatever --fail-on is, and reads them in `new_findings`: a compact report keeps every one
+  // of them beside the blocking findings — and no other finding under the gate.
+  it('--compact keeps every deferral-added finding under the gate, in the report’s order, and no other one', () => {
+    const v = evaluateGate({
+      findings: [
+        finding({ fingerprint: 'fp-d1', tool: 'guardian-deferrals', rule_id: 'deferral-added', severity: 'medium', file_path: 'src/a.ts', line_start: 3 }),
+        finding(),
+        finding({ fingerprint: 'fp-m', severity: 'medium', rule_id: 'other-medium', file_path: 'src/b.ts' }),
+        finding({ fingerprint: 'fp-d2', tool: 'guardian-deferrals', rule_id: 'deferral-added', severity: 'medium', file_path: 'src/c.ts', line_start: 9 }),
+      ],
+      baseline: null,
+      failOn: 'high',
+      steps: [],
+      droppedBaselineEntries: 0,
+    });
+    const compact = JSON.parse(renderJson(v, { toolVersion: '3.21.0', compact: true })) as { new_findings: Finding[]; blocking_findings: Finding[]; new_findings_count: number };
+    expect(compact.blocking_findings.map((f) => f.rule_id)).toEqual(['web-js-sql-template']);
+    expect(compact.new_findings.map((f) => `${f.rule_id ?? ''} ${f.file_path ?? ''}`)).toEqual(['deferral-added src/a.ts', 'web-js-sql-template src/checkout.js', 'deferral-added src/c.ts']);
+    expect(compact.new_findings_count).toBe(4);
+    // At --fail-on medium the same findings block: listed once each.
+    const atMedium = evaluateGate({ findings: v.newFindings, baseline: null, failOn: 'medium', steps: [], droppedBaselineEntries: 0 });
+    const both = JSON.parse(renderJson(atMedium, { toolVersion: '3.21.0', compact: true })) as { new_findings: Finding[] };
+    expect(both.new_findings).toHaveLength(4);
+  });
 });
 
 // The cross-plugin review of 1.41 × 3.17.0 (RX-8): the CHANGELOG's upgrade note put `tools_run` among what the verdict

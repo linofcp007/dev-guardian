@@ -167,6 +167,12 @@ export const RUN_NAMES = {
   // The same callers' pass over the suppressions the change adds (testintegrity/suppressions.ts):
   // absent when no changed file holds a suppression's token; skipped, never failed.
   'guardian-suppressions': scanner('guardian-suppressions'),
+  // Their pass over the deferral markers the change adds (testintegrity/deferrals.ts, 3.21.0):
+  // absent when no changed file of a lexed language holds a marker's token; skipped, never failed.
+  'guardian-deferrals': scanner('guardian-deferrals'),
+  // Their pass over this machine's personal data the change adds (testintegrity/personalData.ts, 3.21.0): absent
+  // when the machine has no value to look for or no changed file holds one; skipped, never failed.
+  'guardian-personal-data': scanner('guardian-personal-data'),
   // review_pr's pass over the changed .sql files when the reviewed tree has a root .squawk.toml
   // (runners/squawkRun.ts): absent without one, or with no changed .sql file.
   squawk: scanner('squawk'),

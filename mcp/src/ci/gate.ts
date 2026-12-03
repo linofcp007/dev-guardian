@@ -75,6 +75,8 @@ import { SEVERITY_ORDER, type Finding, type RepoSuppression, type ScanCoverage, 
 import { computeCoverage } from '../tools/scanCoverage.js';
 import { FIXPOINT_TIMEOUT_TYPE } from '../runners/semgrepReport.js';
 import { PATH_TOO_LONG_TYPE } from '../runners/semgrepCoverageGaps.js';
+import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
+import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
 import { TEST_INTEGRITY_TOOL } from '../testintegrity/detect.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 import { SEMGREP_TOOL_NAME } from '../runners/scannerParsers/semgrep.js';
@@ -656,6 +658,12 @@ export function remedyFor(kind: GapKind, tool: string, detail: string, cause?: G
       if (/^baseline: /.test(detail)) return 'Regenerate .guardian/baseline.json with a dev-guardian that reads its entries, or fix the entries by hand.';
       if (tool === SUPPRESSIONS_TOOL) {
         return 'Nothing to do for the gate (not gating): the suppressions the note counts were not read — review the new suppressions in those files by hand.';
+      }
+      if (tool === PERSONAL_DATA_TOOL) {
+        return 'Nothing to do for the gate (not gating): the files the note counts were not read for your personal data — check their added lines before you push.';
+      }
+      if (tool === DEFERRALS_TOOL) {
+        return 'Nothing to do for the gate (not gating): the deferral markers the note counts were not read — review the new TODO / FIXME / XXX / HACK comments in those files by hand.';
       }
       // The weakened-tests step's flags note (`testintegrity/gitChanges.ts#flagsUnreadNote`), as the suppressions one's.
       if (tool === TEST_INTEGRITY_TOOL && /were not read: clear the flags/.test(detail)) {

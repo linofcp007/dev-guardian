@@ -66,6 +66,7 @@ import {
   REPORTED,
   rowOf,
 } from '../helpers/ignoredChange.js';
+import { inIsolatedRepo } from '../helpers/attributeRepos.js';
 import { caseText, suppressionCase } from '../helpers/suppressionCases.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -838,6 +839,35 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
       expect(rowsOf(p, res.scan_id, 'guardian-suppressions')).toEqual(['suppression-added src/sum.ts:1 medium']);
       // Its own name: nothing of it is a test-integrity finding.
       expect(res.tools_run.some((t) => t.name === 'guardian-test-integrity')).toBe(false);
+    }
+  });
+
+  // 3.21.0: the deferral markers the diff adds, a pass of its own after the suppressions one (git isolated for the row).
+  it('a deferral marker added: a finding of guardian-deferrals after the suppressions pass, read at head, checked out or not', async () => {
+    const seen = await inIsolatedRepo(async (row) => {
+      row.put('src/sum.ts', 'export {};\n');
+      row.branch();
+      row.put('src/sum.ts', `${caseText(suppressionCase('ESLint: the whole file, every rule'))}export {};\n// FIXME: the empty case\n// TODO(#12): the rest\n`);
+      row.sh('add', '-A');
+      row.sh('commit', '-qm', 'leave it');
+      const out: Array<{ names: string[]; reason: string | undefined; rows: string[] }> = [];
+      for (const args of [{ base_ref: 'main' }, { base_ref: 'main', head_ref: 'feature' }]) {
+        if ('head_ref' in args) row.sh('checkout', '-q', 'main');
+        const { r, p } = await review(row.dir, args);
+        expect(r.ok).toBe(true);
+        const res = r as unknown as ReviewResult;
+        out.push({
+          names: res.tools_run.map((t) => t.name).filter((n) => n.startsWith('guardian-')),
+          reason: res.tools_run.find((t) => t.name === 'guardian-deferrals')?.reason,
+          rows: rowsOf(p, res.scan_id, 'guardian-deferrals'),
+        });
+      }
+      return out;
+    });
+    for (const s of seen) {
+      expect(s.names).toEqual(['guardian-suppressions', 'guardian-deferrals']);
+      expect(s.reason).toMatch(/: 2 added — 1 naming no issue or task reported, 1 naming one$/);
+      expect(s.rows).toEqual(['deferral-added src/sum.ts:3 medium']);
     }
   });
 

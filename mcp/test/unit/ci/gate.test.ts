@@ -610,6 +610,23 @@ describe('evaluateGate — --accept-partial-parse (follow-up X1)', () => {
     expect(skipped.coverageNotes).toEqual([note]);
   });
 
+  // 3.21.0: the deferral-marker step's note, the same kind of note with its own remedy.
+  it("the deferral-marker step's note: not gating, its own remedy", () => {
+    const note = 'guardian-deferrals: 1 changed file(s) over 2 MiB or unreadable were not read for deferral markers';
+    const v = evaluateGate(input({ steps: [step(), step({ tool: 'guardian-deferrals', tools_run: [{ name: 'guardian-deferrals', status: 'ok' }], notes: [note] })] }));
+    expect(v.exitCode).toBe(CI_EXIT.PASS);
+    expect(v.coverageNotes).toEqual([note]);
+    expect(v.coverageGapDetails).toEqual([
+      expect.objectContaining({
+        tool: 'guardian-deferrals',
+        kind: 'other',
+        gating: false,
+        detail: note,
+        remedy: 'Nothing to do for the gate (not gating): the deferral markers the note counts were not read — review the new TODO / FIXME / XXX / HACK comments in those files by hand.',
+      }),
+    ]);
+  });
+
   it('a Fixpoint timeout beside an unaccepted parse gap: the parse gap gates, the timeout is still a note', () => {
     const v = evaluateGate(input({
       steps: [partialStep([WP, 'b.js'], {

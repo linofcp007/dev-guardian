@@ -39,11 +39,19 @@
  * token, one `--numstat` listing for the files git judges binary
  * ({@link binaryJudged}), then a `-U0` diff and the text of each one listed.
  * Its bounds and a failed listing are notes, never a gap: nothing it adds
- * gates a scan.
+ * gates a scan. Two more passes (3.21.0) read the change through the same
+ * reader ({@link readTokenChanges}), each with its own {@link TokenPass}, its
+ * own listing, bound and notes: the deferral markers it adds
+ * ({@link runDeferralCheck}, `deferrals.ts`) and this machine's personal data
+ * it adds ({@link runPersonalDataCheck}, `personalData.ts`).
  */
 
 import { createHash } from 'node:crypto';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readSmallText } from '../hooks/configFile.js';
 import { decodeUtf16 } from '../hooks/textEncoding.js';
+import { userDataDir } from '../hooks/userDataDir.js';
 import { storedAs } from '../platform/gitBlob.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
 import { readProjectBytes, readProjectText } from '../platform/projectFs.js';
@@ -60,7 +68,22 @@ import {
   type NameStatusEntry,
 } from '../runners/git.js';
 import type { Finding, ToolRun } from '../types.js';
+import { DEFERRAL_PASS, DEFERRALS_TOOL, detectDeferrals, type DeferralCounts } from './deferrals.js';
 import { detectTestWeakening, isRelevantPath, NOT_TESTS, TEST_INTEGRITY_TOOL, type ChangedFile, type DiffLine } from './detect.js';
+import {
+  detectPersonalData,
+  everyValue,
+  holdsPersonal,
+  homeAccounts,
+  identEmail,
+  PERSONAL_DATA_TOOL,
+  personalPickaxe,
+  personalRules,
+  privateTerms,
+  withoutValues,
+  type PersonalCounts,
+  type PersonalValues,
+} from './personalData.js';
 import {
   detectSuppressions,
   inPieces,
@@ -1344,6 +1367,200 @@ export async function runSuppressionCheck(
   return {
     toolRun: { name: SUPPRESSIONS_TOOL, status: 'ok', reason: [suppressionSummary(counts, from, where), ...notes].join('; ') },
     findings,
+    notes,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The deferral-marker and personal-data passes (3.21.0): the same reader, their own TokenPass and name.
+// ---------------------------------------------------------------------------
+
+/** What {@link runDeferralCheck} and {@link runPersonalDataCheck} take: the suppressions pass's options. */
+interface TokenPassOptions {
+  base: string;
+  head?: string;
+  target: ChangeTarget;
+  member?: (path: string) => boolean;
+  label?: string;
+  git?: GitRunner;
+  gitBytes?: GitBytesRunner;
+  maxFiles?: number;
+}
+
+/**
+ * The merge base a token pass reads its change from, or the result it returns without one: `skipped` (no gap, no note),
+ * `${label} names no commit` / `no merge base …`, `: the change was not read${forPass}`.
+ */
+async function tokenPassFrom(cwd: string, opts: TokenPassOptions, run: GitRunner, tool: string, forPass: string): Promise<string | SuppressionResult> {
+  const head = opts.head ?? 'HEAD';
+  const from = await mergeBase(cwd, opts.base, head, run);
+  if (from !== null) return from;
+  const label = opts.label ?? opts.base;
+  const why = (await resolveCommit(cwd, opts.base)) === null ? `${label} names no commit` : `no merge base of ${label} and ${head} in this clone`;
+  return { toolRun: { name: tool, status: 'skipped', reason: `${why}: the change was not read${forPass}` }, findings: [], notes: [] };
+}
+
+/** Where a token pass's change ends, in its reason: the staged changes, head's commit, the working tree. */
+function targetWhere(target: ChangeTarget): string {
+  return target.kind === 'index' ? 'the staged changes' : target.kind === 'commit' ? target.sha.slice(0, 12) : 'the working tree';
+}
+
+/**
+ * Of `paths` (relative to `cwd`), the ones the BASE marks generated or vendored: `linguist-generated` /
+ * `linguist-vendored` `set` or `true`, asked of the merge base's own attributes (`check-attr --source=<from>`, git 2.40
+ * and later; `$GIT_DIR/info/attributes` and `core.attributesFile` still apply — the user's own, never a change's) in
+ * batches of {@link BATCH}. Never the working tree's or head's: a change that marks its own file generated would hide
+ * the markers it adds there. A failed call — an older git among them — leaves every file read (louder), with no note.
+ */
+async function generatedInBase(cwd: string, from: string, paths: readonly string[], run: GitRunner): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < paths.length; i += BATCH) {
+    const r = await run(cwd, ['check-attr', '-z', `--source=${from}`, 'linguist-generated', 'linguist-vendored', '--', ...paths.slice(i, i + BATCH)]);
+    if (r.exitCode !== 0) return new Set();
+    // `<path> NUL <attribute> NUL <value> NUL`, one per attribute asked.
+    const f = r.stdout.split('\0');
+    for (let j = 0; j + 2 < f.length; j += 3) if (f[j + 2] === 'set' || f[j + 2] === 'true') out.add(f[j] ?? '');
+  }
+  return out;
+}
+
+function deferralSummary(c: DeferralCounts, generated: number, from: string, where: string): string {
+  const head = `read ${c.files} changed file(s) with a deferral marker from ${from.slice(0, 12)} to ${where}`;
+  const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : '';
+  const left = generated > 0 ? `; ${generated} file(s) the base marks generated or vendored (linguist-generated, linguist-vendored) not read` : '';
+  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}`;
+  const parts = [`${c.reported} naming no issue or task reported`, `${c.referenced} naming one`].filter((p) => !p.startsWith('0 '));
+  return `${head}: ${c.added} added — ${parts.join(', ')}${carried}${left}`;
+}
+
+/**
+ * The deferral-marker pass over the change from `base` (its merge base with `head`) to `target` — see `deferrals.ts`.
+ * Null when no changed file of a lexed language holds a marker's token on an added or removed line (none untracked
+ * either): the pass does not apply. A file the merge base marks generated or vendored is not read
+ * ({@link generatedInBase}). It never gates by itself: a base with no merge base, or a change git cannot list, is
+ * `skipped`; a bound that leaves files unread is a note. Its findings are medium: they block at `--fail-on medium`.
+ */
+export async function runDeferralCheck(cwd: string, opts: TokenPassOptions): Promise<SuppressionResult | null> {
+  const pg = passGit(opts);
+  const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
+  if (typeof from !== 'string') return from;
+  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
+  if ('error' in read) {
+    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read.error}): no file was read for them`;
+    return { toolRun: { name: DEFERRALS_TOOL, status: 'skipped', reason: note }, findings: [], notes: [note] };
+  }
+  if (read.empty) return null;
+  const marked = read.files.filter((f) => f.added.length > 0 && f.after !== null).map((f) => f.path);
+  const generated = await generatedInBase(cwd, from, marked, pg.run);
+  const detected = detectDeferrals(read.files.filter((f) => !generated.has(f.path)));
+  const unread = detected.counts.unread + read.unread;
+  const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${DEFERRAL_PASS.forPass}`] : [])];
+  return {
+    toolRun: { name: DEFERRALS_TOOL, status: 'ok', reason: [deferralSummary(detected.counts, generated.size, from, targetWhere(opts.target)), ...notes].join('; ') },
+    findings: detected.findings,
+    notes,
+  };
+}
+
+/** Where the personal-data pass's values come from; each defaults to this machine's (a test's seams). */
+interface MachineSeams {
+  home?: string;
+  tmp?: string;
+  /** The private list's path; null: none. Default: `personal-terms.txt` in dev-guardian's data directory. */
+  termsFile?: string | null;
+}
+
+/** The private list's name, in dev-guardian's per-user data directory (never in a repository). */
+const PRIVATE_LIST = 'personal-terms.txt';
+/** The private list's bounded read. */
+const PRIVATE_LIST_MAX_BYTES = 64 * 1024;
+
+/**
+ * This machine's personal values ({@link personalValues}'s inputs read): the home and the temporary folder, git's
+ * configured author and committer addresses in the project (`-c user.useConfigOnly=true var`: exit 128 when none is
+ * set — never the address git makes up, whose error line holds the account and the host; no output of it reaches a
+ * note), and the private list, read bounded. Its notes: the list's short lines, or why it was not read.
+ */
+async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): Promise<{ values: PersonalValues; notes: string[] }> {
+  let home = seams.home;
+  if (home === undefined) {
+    try {
+      home = homedir();
+    } catch {
+      home = '';
+    }
+  }
+  const emails = new Set<string>();
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    const r = await run(cwd, ['-c', 'user.useConfigOnly=true', 'var', ident]);
+    const email = r.exitCode === 0 ? identEmail(r.stdout) : null;
+    if (email !== null) emails.add(email);
+  }
+  let file = seams.termsFile;
+  if (file === undefined) {
+    try {
+      file = join(userDataDir(), PRIVATE_LIST);
+    } catch {
+      file = null;
+    }
+  }
+  const notes: string[] = [];
+  let terms: PersonalValues['terms'] = [];
+  const list = file === null ? ({ status: 'absent' } as const) : readSmallText(file, PRIVATE_LIST_MAX_BYTES);
+  if (list.status === 'ok') {
+    const read = privateTerms(list.text);
+    terms = read.terms;
+    notes.push(...read.notes);
+  } else if (list.status === 'refused') {
+    notes.push(`your private list (${PRIVATE_LIST}) was not read (${list.reason === 'too-large' ? 'over 64 KiB' : 'not a regular file, or unreadable'}): none of its terms was looked for`);
+  }
+  return { values: { accounts: homeAccounts(home, seams.tmp ?? tmpdir()), emails: [...emails], terms }, notes };
+}
+
+function personalSummary(c: PersonalCounts, looked: string, from: string, where: string): string {
+  const head = `read ${c.files} changed file(s) that may hold your personal data from ${from.slice(0, 12)} to ${where} (looked for: ${looked})`;
+  const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : '';
+  return c.reported === 0 ? `${head}: none added${carried}` : `${head}: ${c.reported} added value(s) reported${carried}`;
+}
+
+/**
+ * The personal-data pass over the change from `base` (its merge base with `head`) to `target` — see `personalData.ts`.
+ * Null when this machine has no value to look for (no home under `Users` / `home`, no configured address, no private
+ * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply.
+ * Every path is read — fixtures, generated and vendored files included —, `member` aside. Its reason and notes never
+ * hold a value ({@link withoutValues}); its listing holds them, folded, on git's command line for the run. It never
+ * gates by itself: a skip or a bound is a note. `machine`: a test's home, temporary folder and private list.
+ */
+export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions & { machine?: MachineSeams }): Promise<SuppressionResult | null> {
+  const pg = passGit(opts);
+  const forPass = ' for personal data';
+  const found = await machineValues(cwd, pg.run, opts.machine ?? {});
+  const values = found.values;
+  if (everyValue(values).length === 0) return null;
+  const clean = (text: string): string => withoutValues(text, values);
+  const from = await tokenPassFrom(cwd, opts, pg.run, PERSONAL_DATA_TOOL, forPass);
+  if (typeof from !== 'string') return { ...from, toolRun: { ...from.toolRun, reason: clean(from.toolRun.reason ?? '') } };
+  const pick = personalPickaxe(values);
+  const rules = personalRules({ ...values, terms: pick.terms });
+  const pass: TokenPass = { ere: pick.ere, holds: (text) => holdsPersonal(rules, text), reads: () => true, forPass, tokenName: 'a value of your personal data' };
+  const listNotes = [...found.notes, ...(pick.leftOut > 0 ? [`${pick.leftOut} term(s) of your private list were not looked for: the list is longer than one git call holds`] : [])];
+  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, pass);
+  if ('error' in read) {
+    const notes = [clean(`the change could not be listed${forPass} (${read.error}): no file was read for it`), ...listNotes];
+    return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: notes.join('; ') }, findings: [], notes };
+  }
+  if (read.empty) return null;
+  const detected = detectPersonalData(read.files, rules);
+  const unread = read.unread > 0 ? [`${read.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
+  const notes = [...read.notes, ...unread, ...listNotes].map(clean);
+  const looked = [
+    ...(values.accounts.length > 0 ? ['your home path'] : []),
+    ...(values.emails.length > 0 ? ['your git email'] : []),
+    ...(pick.terms.length > 0 ? [`${pick.terms.length} term(s) of your private list`] : []),
+  ].join(', ');
+  return {
+    toolRun: { name: PERSONAL_DATA_TOOL, status: 'ok', reason: [personalSummary(detected.counts, looked, from, targetWhere(opts.target)), ...notes].join('; ') },
+    findings: detected.findings,
     notes,
   };
 }
