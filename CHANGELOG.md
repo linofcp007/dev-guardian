@@ -50,10 +50,12 @@ tools, 18 resources, 13 skills, 10 commands.
   project needs `project_path`: a call without it is refused with `unsupported_target` instead of running on
   `C:\Windows\System32` or `/`, and the agent asks for the folder. Naming the folder at the start of a chat, or in a
   Desktop Project's instructions, saves that round trip.
-- A `.guardian` folder an earlier release left in the system folder is no longer opened or written, and dev-guardian
-  does not delete it; the history of a server started there now goes to the per-user database.
-- Also refused now: `scan_skill` with no `target` in the home folder, and `vet_packages` with no `project_path` in a
-  filesystem root or the system folder.
+- A `.guardian` folder an earlier release left in the system folder or in a filesystem root (a server started there)
+  is no longer opened or written, and dev-guardian does not delete it; the history of a server started there now goes
+  to the per-user database.
+- Also refused now: `scan_skill` with no `target` in the home folder, `vet_packages` with no `project_path` in a
+  filesystem root or the system folder, and the CLI's `--project` in the system folder (a usage error, exit 3, that
+  names it).
 
 ## [3.21.0] - 2026-12-03
 

@@ -12,7 +12,7 @@
  * or the home directory.
  */
 
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,5 +81,30 @@ describe('mcp-config --write judges its project like every other command', () =>
 
   it('a preview writes nothing, so it still runs anywhere — the home directory included', () => {
     expect(run(['mcp-config', 'cursor']).status).toBe(0);
+  });
+});
+
+// 3.21.1: the operating system's own folder is no project (a stand-in, named
+// through windir — SystemRoot cannot be moved: Node's crypto stops). Every
+// refusal reason has its own line; this one read "does not exist".
+describe('--project in the system folder is a usage error that says so', () => {
+  it.runIf(process.platform === 'win32')('status --project <the system folder>: exit 3, named as the system folder', () => {
+    const base = mkdtempSync(join(tmpdir(), 'guardian-project-arg-sys-'));
+    try {
+      const sys32 = join(base, 'Windows', 'System32');
+      mkdirSync(sys32, { recursive: true });
+      const inherited = Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'windir');
+      const r = spawnSyncCapped(process.execPath, [CLI, 'status', '--project', sys32], {
+        cwd: HOME,
+        encoding: 'utf8',
+        env: { ...Object.fromEntries(inherited), windir: join(base, 'Windows'), NO_COLOR: '1', HOME, USERPROFILE: HOME },
+        timeout: TIMEOUT_MS,
+      });
+      expect(r.stderr ?? '').toMatch(/--project must not be the operating system's own folder/);
+      expect(r.status).toBe(3);
+      expect(readdirSync(sys32)).toEqual([]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

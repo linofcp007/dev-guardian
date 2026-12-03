@@ -42,7 +42,7 @@ Measured on Codex CLI 0.165.0 (2026-11-19, Windows): the project's `.codex/confi
 | Flag | Meaning |
 | --- | --- |
 | `--write` | write or merge instead of printing |
-| `--project <path>` | the project to configure (default: current directory). With `--write` it is judged like every command's `--project`: a filesystem root, your home directory or a path that is not a directory is a usage error, so `all --write` run from `~` writes nothing there. An empty value is a usage error |
+| `--project <path>` | the project to configure (default: current directory). With `--write` it is judged like every command's `--project`: a filesystem root, your home directory, the operating system's own folder or a path that is not a directory is a usage error, so `all --write` run from `~` writes nothing there. An empty value is a usage error |
 | `--scope project\|global`, `--global` | which config to write. `all --write` skips the two global-only hosts (Windsurf, Claude Desktop) unless `--global` is given, so it never touches a global config by surprise; naming either host directly writes its global config. |
 | `--update-mcp` | refresh an entry or rules block that is already there but out of date (`--force` is a deprecated alias) |
 
