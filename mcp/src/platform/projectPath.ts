@@ -9,6 +9,10 @@
  *  4. The path is returned in CANONICAL form — see {@link canonicalPath}.
  *  5. It must not be a filesystem root or the user-home root — mass scans
  *     starting there are almost always a mistake and can take hours.
+ *  6. Nor the operating system's own folder (3.21.1, {@link isSystemFolder}).
+ *     When the path was not given, 5 and 6 say so and what to do: Claude
+ *     Desktop starts a plugin's server in its own folder (C:\Windows\System32,
+ *     / on macOS) and names no project, so every tool defaulted to that.
  *
  * Callers receive `ResolvedProjectPath`, which always carries the resolved
  * absolute path and an optional warning the caller surfaces in tool output
@@ -20,10 +24,11 @@
 
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { parse, resolve } from 'node:path';
+import { isAbsolute, parse, resolve } from 'node:path';
 import { walkLinksUnder } from '../hooks/configFile.js';
+import { isWithinDir } from './projectFs.js';
 
-type InvalidProjectPathReason = 'not_found' | 'not_a_directory' | 'root_or_home' | 'network_path';
+type InvalidProjectPathReason = 'not_found' | 'not_a_directory' | 'root_or_home' | 'network_path' | 'system_folder';
 
 const REASON_HINT: Record<InvalidProjectPathReason, string> = {
   not_found: '',
@@ -32,7 +37,13 @@ const REASON_HINT: Record<InvalidProjectPathReason, string> = {
   network_path:
     ' — a network (UNC) path: dev-guardian scans local directories only, because every file call on a ' +
     'share that does not answer blocks the whole server; scan a local copy of the project',
+  system_folder: " — the operating system's own folder: dev-guardian does not scan it",
 };
+
+/** What a refusal adds when `name` was not given and the path is the server's working directory. */
+const defaultedHint = (name: string): string =>
+  ` — ${name} was not given, so this is the server's working directory: the host started dev-guardian outside ` +
+  `any project (Claude Desktop does). Ask the user which folder the project is in and pass it as ${name} on every call`;
 
 export class InvalidProjectPathError extends Error {
   constructor(
@@ -40,8 +51,13 @@ export class InvalidProjectPathError extends Error {
     public readonly path: string,
     /** The link on the way that leads to the network, when the path itself is spelled locally. */
     via?: string,
+    /** The argument that was not given, when `path` is the working directory it defaulted to. */
+    defaultedAs?: string,
   ) {
-    super(`Invalid project_path (${reason}): ${path}${via !== undefined ? ` (through the link ${via})` : ''}${REASON_HINT[reason]}`);
+    super(
+      `Invalid project_path (${reason}): ${path}${via !== undefined ? ` (through the link ${via})` : ''}${REASON_HINT[reason]}` +
+        (defaultedAs !== undefined ? defaultedHint(defaultedAs) : ''),
+    );
     this.name = 'InvalidProjectPathError';
   }
 }
@@ -50,7 +66,7 @@ export class InvalidProjectPathError extends Error {
  * The domain error code for a `project_path` that {@link resolveProjectPath}
  * refused: `target_not_found` when nothing is there, `unsupported_target`
  * when something is but it cannot be a project (a file, a root or home
- * directory, a network path) — and for any other error resolving it. Every
+ * directory, the system folder, a network path) — and for any other error resolving it. Every
  * tool used to answer all of these with `not_a_git_repo`, which named a
  * cause none of them has (review 8, finding 16).
  */
@@ -112,8 +128,14 @@ export function networkPathProblem(name: string, raw: string): string | null {
   );
 }
 
-export function resolveProjectPath(input?: string): ResolvedProjectPath {
-  const raw = input && input.length > 0 ? input : process.cwd();
+/**
+ * `input` resolved, held to the rules above. `name` is the argument it came
+ * from, which a refusal names when it was not given (the working directory).
+ */
+export function resolveProjectPath(input?: string, name = 'project_path'): ResolvedProjectPath {
+  const given = input !== undefined && input.length > 0;
+  const raw = given ? input : process.cwd();
+  const defaultedAs = given ? undefined : name;
   // The input names the host; `resolve()` is pure, and its result is checked
   // too (a relative path under a UNC working directory). A local spelling
   // can still lead there: a link (a directory symlink, a junction) on the way
@@ -132,10 +154,52 @@ export function resolveProjectPath(input?: string): ResolvedProjectPath {
   }
   const canonical = canonicalPath(candidate);
   if (isRootOrHome(canonical)) {
-    throw new InvalidProjectPathError('root_or_home', canonical);
+    throw new InvalidProjectPathError('root_or_home', canonical, undefined, defaultedAs);
+  }
+  if (isSystemFolder(canonical)) {
+    throw new InvalidProjectPathError('system_folder', canonical, undefined, defaultedAs);
   }
 
   return { path: canonical };
+}
+
+/**
+ * Whether `dir` is the operating system's own folder: `%SystemRoot%` or
+ * `%windir%` (both `C:\Windows`; either one, when they differ) or a folder
+ * below it, on Windows. Claude Desktop starts a plugin's MCP server in its own working
+ * directory, `C:\Windows\System32` for the Store app, and names no project:
+ * 3.21.0 opened `C:\Windows\System32\.guardian\guardian.db` there, and a scan
+ * or `init_project` with no `project_path` ran on System32 (an elevated
+ * account can write it).
+ *
+ * The running account's own home and what is below it are not: a service
+ * account's profile lies inside the system folder
+ * (`…\System32\config\systemprofile`, `C:\Windows\ServiceProfiles\…`), and
+ * Jenkins run as LocalSystem keeps its workspaces there. Compared on the
+ * canonical spellings ({@link canonicalPath}: links resolved, long names),
+ * case-insensitively. Never on POSIX; a variable that is not set, or names no
+ * absolute path, names nothing.
+ */
+export function isSystemFolder(dir: string): boolean {
+  if (process.platform !== 'win32') return false;
+  const p = canonicalPath(dir);
+  const inside = [process.env['SystemRoot'], process.env['windir']].some((v) => {
+    const named = (v ?? '').trim();
+    return named !== '' && isAbsolute(named) && isWithinDir(canonicalPath(named), p);
+  });
+  return inside && !isWithinDir(canonicalPath(homedir()), p);
+}
+
+/**
+ * Whether the server's working directory `dir` holds no project for
+ * dev-guardian to keep its history in or write to: a filesystem root or the
+ * system folder ({@link isSystemFolder}). The server then opens the per-user
+ * database and leaves the folder alone (`server.ts`). Home is not: the
+ * history of a server started there has always been its `.guardian`.
+ */
+export function holdsNoProject(dir: string): boolean {
+  const p = canonicalPath(dir);
+  return parse(p).root === p || isSystemFolder(p);
 }
 
 /**

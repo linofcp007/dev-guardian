@@ -1989,7 +1989,7 @@ var init_osDetect = __esm({
 // src/platform/projectPath.ts
 import { existsSync as existsSync2, realpathSync as realpathSync3, statSync as statSync3 } from "node:fs";
 import { homedir } from "node:os";
-import { parse as parse3, resolve as resolve6 } from "node:path";
+import { isAbsolute as isAbsolute3, parse as parse3, resolve as resolve6 } from "node:path";
 function projectPathErrorCode(e) {
   return e instanceof InvalidProjectPathError && e.reason === "not_found" ? "target_not_found" : "unsupported_target";
 }
@@ -2012,8 +2012,10 @@ function networkPathProblem(name, raw) {
   const via = net.via !== void 0 ? ` (through the link ${net.via})` : "";
   return `${name} ${JSON.stringify(net.path)}${via} is a network (UNC) path: dev-guardian reads local paths only \u2014 a file call on a share authenticates to its host, and blocks while the host does not answer`;
 }
-function resolveProjectPath(input2) {
-  const raw = input2 && input2.length > 0 ? input2 : process.cwd();
+function resolveProjectPath(input2, name = "project_path") {
+  const given = input2 !== void 0 && input2.length > 0;
+  const raw = given ? input2 : process.cwd();
+  const defaultedAs = given ? void 0 : name;
   const net = networkPathOf(raw);
   if (net !== null) throw new InvalidProjectPathError("network_path", net.path, net.via);
   const candidate = resolve6(raw);
@@ -2025,9 +2027,25 @@ function resolveProjectPath(input2) {
   }
   const canonical2 = canonicalPath(candidate);
   if (isRootOrHome(canonical2)) {
-    throw new InvalidProjectPathError("root_or_home", canonical2);
+    throw new InvalidProjectPathError("root_or_home", canonical2, void 0, defaultedAs);
+  }
+  if (isSystemFolder(canonical2)) {
+    throw new InvalidProjectPathError("system_folder", canonical2, void 0, defaultedAs);
   }
   return { path: canonical2 };
+}
+function isSystemFolder(dir) {
+  if (process.platform !== "win32") return false;
+  const p = canonicalPath(dir);
+  const inside = [process.env["SystemRoot"], process.env["windir"]].some((v) => {
+    const named3 = (v ?? "").trim();
+    return named3 !== "" && isAbsolute3(named3) && isWithinDir(canonicalPath(named3), p);
+  });
+  return inside && !isWithinDir(canonicalPath(homedir()), p);
+}
+function holdsNoProject(dir) {
+  const p = canonicalPath(dir);
+  return parse3(p).root === p || isSystemFolder(p);
 }
 function canonicalPath(p) {
   const resolved = resolve6(p);
@@ -2047,20 +2065,25 @@ function isRootOrHome(p) {
   const home = resolve6(homedir());
   return p === home || p === canonicalPath(home);
 }
-var REASON_HINT, InvalidProjectPathError;
+var REASON_HINT, defaultedHint, InvalidProjectPathError;
 var init_projectPath = __esm({
   "src/platform/projectPath.ts"() {
     "use strict";
     init_configFile();
+    init_projectFs();
     REASON_HINT = {
       not_found: "",
       not_a_directory: "",
       root_or_home: "",
-      network_path: " \u2014 a network (UNC) path: dev-guardian scans local directories only, because every file call on a share that does not answer blocks the whole server; scan a local copy of the project"
+      network_path: " \u2014 a network (UNC) path: dev-guardian scans local directories only, because every file call on a share that does not answer blocks the whole server; scan a local copy of the project",
+      system_folder: " \u2014 the operating system's own folder: dev-guardian does not scan it"
     };
+    defaultedHint = (name) => ` \u2014 ${name} was not given, so this is the server's working directory: the host started dev-guardian outside any project (Claude Desktop does). Ask the user which folder the project is in and pass it as ${name} on every call`;
     InvalidProjectPathError = class extends Error {
-      constructor(reason, path3, via) {
-        super(`Invalid project_path (${reason}): ${path3}${via !== void 0 ? ` (through the link ${via})` : ""}${REASON_HINT[reason]}`);
+      constructor(reason, path3, via, defaultedAs) {
+        super(
+          `Invalid project_path (${reason}): ${path3}${via !== void 0 ? ` (through the link ${via})` : ""}${REASON_HINT[reason]}` + (defaultedAs !== void 0 ? defaultedHint(defaultedAs) : "")
+        );
         this.reason = reason;
         this.path = path3;
         this.name = "InvalidProjectPathError";
@@ -2614,7 +2637,7 @@ var init_secretScan = __esm({
 
 // src/hooks/userDataDir.ts
 import { homedir as homedir2 } from "node:os";
-import { isAbsolute as isAbsolute3, join as join8, resolve as resolve7 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join8, resolve as resolve7 } from "node:path";
 function userDataDir(ctx = {}) {
   const env = ctx.env ?? process.env;
   const override = env["GUARDIAN_DATA_DIR"]?.trim();
@@ -2622,10 +2645,10 @@ function userDataDir(ctx = {}) {
   const home = () => ctx.home ?? homedir2();
   if ((ctx.platform ?? process.platform) === "win32") {
     const local = env["LOCALAPPDATA"]?.trim();
-    return join8(local !== void 0 && isAbsolute3(local) ? local : join8(home(), "AppData", "Local"), "dev-guardian");
+    return join8(local !== void 0 && isAbsolute4(local) ? local : join8(home(), "AppData", "Local"), "dev-guardian");
   }
   const xdg = env["XDG_DATA_HOME"]?.trim();
-  return join8(xdg !== void 0 && isAbsolute3(xdg) ? xdg : join8(home(), ".local", "share"), "dev-guardian");
+  return join8(xdg !== void 0 && isAbsolute4(xdg) ? xdg : join8(home(), ".local", "share"), "dev-guardian");
 }
 var init_userDataDir = __esm({
   "src/hooks/userDataDir.ts"() {
@@ -4814,7 +4837,7 @@ var init_decimal = __esm({
 
 // src/platform/pathSpelling.ts
 import { lstatSync as lstatSync5, statSync as statSync4 } from "node:fs";
-import { isAbsolute as isAbsolute4, join as join9, parse as parse4, resolve as resolve9, sep as sep2 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join9, parse as parse4, resolve as resolve9, sep as sep2 } from "node:path";
 function isNetworkOrDevicePath(path3) {
   return /^[\\/]{2}/.test(path3) || path3.startsWith("\\??\\");
 }
@@ -4822,7 +4845,7 @@ function isUnresolvablePath(path3) {
   return isNetworkOrDevicePath(path3) || /^\/(?:proc|dev\/fd|net)(?:\/|$)/.test(path3);
 }
 function spellingOnlyCanonical(path3) {
-  if (!isAbsolute4(path3) || isUnresolvablePath(path3)) return null;
+  if (!isAbsolute5(path3) || isUnresolvablePath(path3)) return null;
   try {
     if (!statSync4(path3).isDirectory()) return null;
   } catch {
@@ -4845,7 +4868,7 @@ function spellingOnlyCanonical(path3) {
 }
 function storedPathTarget(stored, canonicalProject) {
   if (stored === canonicalProject) return "canonical";
-  if (!isAbsolute4(stored) || isUnresolvablePath(stored)) return "unresolved";
+  if (!isAbsolute5(stored) || isUnresolvablePath(stored)) return "unresolved";
   try {
     if (!statSync4(stored).isDirectory()) return "elsewhere";
   } catch {
@@ -5155,7 +5178,7 @@ var init_scanClock = __esm({
 // src/storage/dbProvenance.ts
 import { createRequire } from "node:module";
 import { existsSync as existsSync4, lstatSync as lstatSync8 } from "node:fs";
-import { isAbsolute as isAbsolute5, join as join13, relative as relative4 } from "node:path";
+import { isAbsolute as isAbsolute6, join as join13, relative as relative4 } from "node:path";
 function gitIndexAt(projectPath, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
   const r = execGitSync(projectPath, ["-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "ls-files", "-s", "-z", "--", ":(icase).guardian"], {
@@ -5225,7 +5248,7 @@ function locationProblem(projectPath, dbPath) {
   if (existing === null) return null;
   try {
     const rel2 = relative4(canonicalPath(projectPath), canonicalPath(existing));
-    if (rel2 === "" || rel2.startsWith("..") || isAbsolute5(rel2)) return "the database lies outside the project";
+    if (rel2 === "" || rel2.startsWith("..") || isAbsolute6(rel2)) return "the database lies outside the project";
   } catch {
     return "the database path could not be resolved";
   }
@@ -5407,7 +5430,7 @@ var init_findingFingerprint = __esm({
 // src/fingerprint/findingIdentity.ts
 import { createHash as createHash3 } from "node:crypto";
 import { realpathSync as realpathSync4 } from "node:fs";
-import { isAbsolute as isAbsolute6, relative as relative5, resolve as resolve10, sep as sep3 } from "node:path";
+import { isAbsolute as isAbsolute7, relative as relative5, resolve as resolve10, sep as sep3 } from "node:path";
 function assignIdentities(findings, opts = {}) {
   const located = findings.map((finding8, index) => ({
     finding: finding8,
@@ -5678,10 +5701,10 @@ function isGitleaksSecret(f) {
 function locate3(filePath, projectPath) {
   let path3 = filePath ?? "";
   if (path3 === "") return { key: "", readable: null };
-  let insideProject2 = !isAbsolute6(path3);
-  if (projectPath !== void 0 && isAbsolute6(path3)) {
+  let insideProject2 = !isAbsolute7(path3);
+  if (projectPath !== void 0 && isAbsolute7(path3)) {
     const rel2 = relative5(projectPath, path3);
-    if (rel2 !== "" && !isAbsolute6(rel2) && rel2 !== ".." && !rel2.startsWith(`..${sep3}`)) {
+    if (rel2 !== "" && !isAbsolute7(rel2) && rel2 !== ".." && !rel2.startsWith(`..${sep3}`)) {
       path3 = rel2;
       insideProject2 = true;
     }
@@ -14798,7 +14821,8 @@ function openDatabase(options) {
   let refusal;
   let keptIn = (at) => `. Meanwhile this project's scans are kept in '${at}' (not merged back later).`;
   const keptInFallback = (at) => `; history is kept in '${at}'.`;
-  if (!isDirectory(projectPath)) {
+  if (options.inProject === false) {
+  } else if (!isDirectory(projectPath)) {
     refusal = `Project path '${projectPath}' is not writable (it is not an existing directory)`;
   } else if (!existingOnly || presentInProject(projectPath, preferredPath)) {
     const verdict = judgeProjectDatabase(projectPath, preferredPath);
@@ -17116,7 +17140,7 @@ __export(git_exports, {
 import { createHash as createHash6 } from "node:crypto";
 import { existsSync as existsSync9, mkdtempSync, rmSync as rmSync4 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { isAbsolute as isAbsolute7, join as join20, parse as parse5 } from "node:path";
+import { isAbsolute as isAbsolute8, join as join20, parse as parse5 } from "node:path";
 async function git(cwd, args, timeoutMs = GIT_TIMEOUT_MS2, env) {
   const r = await execGit(cwd, args, { timeoutMs, ...env !== void 0 ? { env } : {} });
   const notApplied = {
@@ -17150,7 +17174,7 @@ async function shallowBoundary(cwd) {
   const where = await git(cwd, ["rev-parse", "--git-path", "shallow"], SHALLOW_QUERY_TIMEOUT_MS);
   const rel2 = where.stdout.trim();
   if (where.exitCode !== 0 || rel2 === "") return [SHALLOW_UNDETERMINED];
-  const path3 = isAbsolute7(rel2) ? rel2 : join20(cwd, rel2);
+  const path3 = isAbsolute8(rel2) ? rel2 : join20(cwd, rel2);
   const kind = projectEntryKindIn(parse5(path3).root, path3);
   if (kind === "absent") return null;
   if (kind !== "file") return [SHALLOW_UNDETERMINED];
@@ -17698,7 +17722,7 @@ var init_historyView = __esm({
 
 // src/ci/secretValues.ts
 import { createHmac, randomBytes as randomBytes5 } from "node:crypto";
-import { isAbsolute as isAbsolute8, join as join22 } from "node:path";
+import { isAbsolute as isAbsolute9, join as join22 } from "node:path";
 function secretValueOf(finding8) {
   return values.get(finding8);
 }
@@ -17862,7 +17886,7 @@ async function secretsHeldAt(projectPath, items, opts = {}) {
   for (const { finding: f, commit, file: file2, line } of items) {
     try {
       const path3 = (f.file_path ?? "").split("\\").join("/");
-      if (f.line_start === void 0 || path3 === "" || isAbsolute8(path3) || path3 === ".." || path3.startsWith("../")) continue;
+      if (f.line_start === void 0 || path3 === "" || isAbsolute9(path3) || path3 === ".." || path3.startsWith("../")) continue;
       const located = matches3.get(locationKey(f.rule_id ?? "", "", f.line_start, f.line_end ?? f.line_start, path3)) ?? [];
       if (located.length === 0) continue;
       const r = readProjectBytes(projectPath, path3, MAX_BLOB_BYTES);
@@ -17949,7 +17973,7 @@ ${path3}`;
       }
       if (f.line_start === void 0) continue;
       const path3 = (f.file_path ?? "").split("\\").join("/");
-      if (path3 === "" || isAbsolute8(path3) || path3 === ".." || path3.startsWith("../")) continue;
+      if (path3 === "" || isAbsolute9(path3) || path3 === ".." || path3.startsWith("../")) continue;
       try {
         const onDisk2 = commit === null ? working(path3) : null;
         const text3 = commit !== null ? await blob(commit, path3) : onDisk2?.text ?? null;
@@ -20809,7 +20833,7 @@ var init_scanCoverage = __esm({
 });
 
 // src/runners/semgrepReport.ts
-import { isAbsolute as isAbsolute9, relative as relativePath, resolve as resolvePath } from "node:path";
+import { isAbsolute as isAbsolute10, relative as relativePath, resolve as resolvePath } from "node:path";
 function checkSemgrepReport(args) {
   const { raw, exitCode, outcome, targets, projectPath } = args;
   const relative43 = (list2) => list2.map((p) => ({ ...p, file: toRelativeIfPossible(p.file, projectPath) }));
@@ -20984,10 +21008,10 @@ function errorType(entry) {
 }
 function canBeTarget(file2, projectPath) {
   if (!/\.ya?ml$/i.test(file2)) return true;
-  if (!isAbsolute9(file2)) return !file2.split(/[\\/]/).includes("..");
+  if (!isAbsolute10(file2)) return !file2.split(/[\\/]/).includes("..");
   if (projectPath === void 0) return false;
   const rel2 = relativePath(resolvePath(projectPath), resolvePath(file2));
-  return rel2.length > 0 && !rel2.split(/[\\/]/).includes("..") && !isAbsolute9(rel2);
+  return rel2.length > 0 && !rel2.split(/[\\/]/).includes("..") && !isAbsolute10(rel2);
 }
 function perFileError(entry, projectPath) {
   const type = errorType(entry);
@@ -26815,6 +26839,9 @@ function ensureReportDir(projectPath, scanId, prefix) {
     `[dev-guardian] ${join35(projectPath, ".guardian", "reports")} is a link or not a directory; this scan's reports go to the temp directory instead
 `
   );
+  return tempReportDir(scanId, prefix);
+}
+function tempReportDir(scanId, prefix) {
   const fallback = mkdtempSync4(join35(tmpdir5(), `${TEMP_REPORTS_PREFIX}${prefix}-`));
   try {
     writeFileSync7(join35(fallback, OWNER_MARKER), accountToken(), { flag: "wx" });
@@ -28717,7 +28744,7 @@ var init_fileBatchScan = __esm({
 });
 
 // src/runners/semgrepRestore.ts
-import { isAbsolute as isAbsolute10, relative as relative10 } from "node:path";
+import { isAbsolute as isAbsolute11, relative as relative10 } from "node:path";
 function scannedByReports(reports, cwd) {
   const out = /* @__PURE__ */ new Set();
   for (const raw of reports) {
@@ -28725,7 +28752,7 @@ function scannedByReports(reports, cwd) {
     if (!Array.isArray(listed2)) continue;
     for (const p of listed2) {
       if (typeof p !== "string") continue;
-      const rel2 = isAbsolute10(p) ? relative10(cwd, p) : p;
+      const rel2 = isAbsolute11(p) ? relative10(cwd, p) : p;
       out.add(rel2.replace(/\\/g, "/").replace(/^(\.\/)+/, ""));
     }
   }
@@ -60408,7 +60435,7 @@ var init_gitChanges = __esm({
 
 // src/platform/customRules.ts
 import { statSync as statSync8 } from "node:fs";
-import { isAbsolute as isAbsolute11, join as join42, relative as relative11, sep as sep8 } from "node:path";
+import { isAbsolute as isAbsolute12, join as join42, relative as relative11, sep as sep8 } from "node:path";
 function customRulesMetaKey(projectPath) {
   return `${CUSTOM_RULES_META_KEY}:${projectPath}`;
 }
@@ -60538,7 +60565,7 @@ function readList(ctx, key) {
 function isInside(root, path3) {
   const norm = (p) => process.platform === "win32" ? p.toLowerCase() : p;
   const rel2 = relative11(norm(root), norm(path3));
-  return rel2 === "" || rel2 !== ".." && !rel2.startsWith(`..${sep8}`) && !isAbsolute11(rel2);
+  return rel2 === "" || rel2 !== ".." && !rel2.startsWith(`..${sep8}`) && !isAbsolute12(rel2);
 }
 function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60691,7 +60718,7 @@ var init_schemas4 = __esm({
     init_zod();
     init_toolArgs();
     init_types2();
-    ProjectPath = external_exports.string().min(1).optional().describe("Project root. Default: the server's working directory.");
+    ProjectPath = external_exports.string().min(1).optional().describe("Project root; default: the cwd unless root/home/system.");
     SeverityMin = external_exports.enum(SEVERITIES).optional().describe(
       "Response floor only; every finding is still recorded (`severity_filter`)."
     );
@@ -60865,7 +60892,7 @@ var init_detect2 = __esm({
 // src/platform/scope.ts
 import { createHash as createHash12 } from "node:crypto";
 import { lstatSync as lstatSync13, realpathSync as realpathSync5 } from "node:fs";
-import { dirname as dirname16, isAbsolute as isAbsolute12, join as join44, relative as relative12, resolve as resolve16 } from "node:path";
+import { dirname as dirname16, isAbsolute as isAbsolute13, join as join44, relative as relative12, resolve as resolve16 } from "node:path";
 function suggestScopeForFile(filePath) {
   const file2 = resolve16(filePath);
   let root = dirname16(file2);
@@ -61029,10 +61056,10 @@ function matchesSelfOrAncestor(glob, path3) {
   return false;
 }
 function escapes(rel2) {
-  return isAbsolute12(rel2) || rel2.split(/[\\/]/)[0] === "..";
+  return isAbsolute13(rel2) || rel2.split(/[\\/]/)[0] === "..";
 }
 function toProjectRelative(projectPath, entry) {
-  const abs = isAbsolute12(entry) ? resolve16(entry) : resolve16(projectPath, entry.replace(/\\/g, "/"));
+  const abs = isAbsolute13(entry) ? resolve16(entry) : resolve16(projectPath, entry.replace(/\\/g, "/"));
   const rel2 = relative12(resolve16(projectPath), abs);
   if (escapes(rel2)) return null;
   return normaliseRelPath(rel2);
@@ -63192,7 +63219,7 @@ var init_nugetCredentials = __esm({
 
 // src/deps/dotnetRestore.ts
 import { unlinkSync as unlinkSync3 } from "node:fs";
-import { basename as basename7, dirname as dirname20, extname as extname2, isAbsolute as isAbsolute13, join as join50, relative as relative17, resolve as resolve19 } from "node:path";
+import { basename as basename7, dirname as dirname20, extname as extname2, isAbsolute as isAbsolute14, join as join50, relative as relative17, resolve as resolve19 } from "node:path";
 function findDotnetTargets(projectPath) {
   const rootEntries = listProjectDir(projectPath, projectPath).filter((e) => e.kind === "file").map((e) => e.name).sort();
   const sln = rootEntries.find((n) => n.toLowerCase().endsWith(".sln")) ?? rootEntries.find((n) => n.toLowerCase().endsWith(".slnx"));
@@ -63216,7 +63243,7 @@ function findProjectFiles(projectPath) {
 }
 function resolveFromFile(file2, written) {
   const normalised2 = written.trim().replace(/\\/g, "/");
-  return isAbsolute13(normalised2) ? resolve19(normalised2) : resolve19(dirname20(file2), normalised2);
+  return isAbsolute14(normalised2) ? resolve19(normalised2) : resolve19(dirname20(file2), normalised2);
 }
 function readText4(path3) {
   if (entryKindAnywhere(path3) === "remote") return "";
@@ -64589,7 +64616,7 @@ var init_spotbugs = __esm({
 
 // src/runners/detektRun.ts
 import { readFileSync as readFileSync8, writeFileSync as writeFileSync13 } from "node:fs";
-import { isAbsolute as isAbsolute14, join as join54, relative as relative18 } from "node:path";
+import { isAbsolute as isAbsolute15, join as join54, relative as relative18 } from "node:path";
 import { fileURLToPath as fileURLToPath7 } from "node:url";
 function javaUtf8Env(env, platform = process.platform, base2 = process.env) {
   if (platform !== "linux") return env;
@@ -64658,7 +64685,7 @@ function keepListed(report, projectPath, listed2, platform = process.platform) {
 }
 function fromProject(projectPath, abs) {
   const rel2 = relative18(projectPath, abs);
-  return rel2 === "" || rel2.startsWith("..") || isAbsolute14(rel2) ? abs : rel2.split("\\").join("/");
+  return rel2 === "" || rel2.startsWith("..") || isAbsolute15(rel2) ? abs : rel2.split("\\").join("/");
 }
 async function detektFiles(args) {
   const sources = kotlinSources(args.files);
@@ -70042,7 +70069,7 @@ var init_hadolint = __esm({
 });
 
 // src/tools/scanContainers.ts
-import { isAbsolute as isAbsolute15, join as join61, relative as relative22, resolve as resolve21, sep as sep15 } from "node:path";
+import { isAbsolute as isAbsolute16, join as join61, relative as relative22, resolve as resolve21, sep as sep15 } from "node:path";
 function findComposeFile(projectPath) {
   for (const name of COMPOSE_FILE_NAMES) {
     if (presentInProject(projectPath, name)) return join61(projectPath, name);
@@ -70099,7 +70126,7 @@ function invalidSigner(inp) {
 function isInside2(root, candidate) {
   const within2 = (base2, target) => {
     const rel2 = relative22(base2, target);
-    return rel2 !== "" && rel2 !== ".." && !rel2.startsWith(`..${sep15}`) && !isAbsolute15(rel2);
+    return rel2 !== "" && rel2 !== ".." && !rel2.startsWith(`..${sep15}`) && !isAbsolute16(rel2);
   };
   const abs = resolve21(root, candidate);
   if (!within2(root, abs)) return false;
@@ -86398,7 +86425,7 @@ var init_triageFindings = __esm({
 
 // src/platform/hookInstallTarget.ts
 import { lstatSync as lstatSync16 } from "node:fs";
-import { dirname as dirname25, isAbsolute as isAbsolute16, join as join82, resolve as resolve24 } from "node:path";
+import { dirname as dirname25, isAbsolute as isAbsolute17, join as join82, resolve as resolve24 } from "node:path";
 function lstatOrNull3(p) {
   try {
     return lstatSync16(p);
@@ -86432,7 +86459,7 @@ function gitDirFromFile(projectPath) {
   }
   return {
     ok: false,
-    reason: `.git is a file naming ${isAbsolute16(named3) ? named3 : gitDir}, which is neither a worktree of that repository (its gitdir file does not point back here) nor a submodule of one enclosing this project \u2014 pre-commit would install hooks into another repository`
+    reason: `.git is a file naming ${isAbsolute17(named3) ? named3 : gitDir}, which is neither a worktree of that repository (its gitdir file does not point back here) nor a submodule of one enclosing this project \u2014 pre-commit would install hooks into another repository`
   };
 }
 function hookInstallTarget(projectPath) {
@@ -86636,7 +86663,7 @@ var init_semgrepValidate = __esm({
 
 // src/tools/registerCustomRules.ts
 import { statSync as statSync12 } from "node:fs";
-import { isAbsolute as isAbsolute17, join as join83, resolve as resolve25 } from "node:path";
+import { isAbsolute as isAbsolute18, join as join83, resolve as resolve25 } from "node:path";
 async function handler20(inp, ctx) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -86750,7 +86777,7 @@ function collectExplicit(projectPath, paths) {
   const rejected = [];
   for (const raw of paths) {
     if (hasGlobMagic(raw)) {
-      if (isAbsolute17(raw)) {
+      if (isAbsolute18(raw)) {
         rejected.push({ path: raw, reason: "a glob must be relative to the project" });
         continue;
       }
@@ -98245,7 +98272,7 @@ var init_reportExport = __esm({
 
 // src/sarif/importSarif.ts
 import { createHash as createHash18 } from "node:crypto";
-import { isAbsolute as isAbsolute18, relative as relative28, resolve as resolve27 } from "node:path";
+import { isAbsolute as isAbsolute19, relative as relative28, resolve as resolve27 } from "node:path";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
 function importSarif(text3, ctx) {
   const runs = parseLog(text3);
@@ -98529,7 +98556,7 @@ function decode4(s) {
 }
 function insideRoot(p, root) {
   const rel2 = relative28(root, p);
-  if (rel2 === "" || rel2 === ".." || rel2.startsWith("..\\") || rel2.startsWith("../") || isAbsolute18(rel2)) return void 0;
+  if (rel2 === "" || rel2 === ".." || rel2.startsWith("..\\") || rel2.startsWith("../") || isAbsolute19(rel2)) return void 0;
   return rel2.replace(/\\/g, "/");
 }
 function relativeInProject(uri, baseId, rc) {
@@ -100344,7 +100371,7 @@ var init_wpscan = __esm({
 
 // src/wordpress/siteKeys.ts
 import { existsSync as existsSync20 } from "node:fs";
-import { isAbsolute as isAbsolute19, resolve as resolve29 } from "node:path";
+import { isAbsolute as isAbsolute20, resolve as resolve29 } from "node:path";
 function wpSiteKey(url2) {
   return url2.replace(/\/$/, "");
 }
@@ -100362,7 +100389,7 @@ function wpInstallKeys(canonical2, raw) {
   return unique3(keys);
 }
 function namesOneInstall(raw) {
-  return isAbsolute19(raw) || existsSync20(raw);
+  return isAbsolute20(raw) || existsSync20(raw);
 }
 function wpSiteKeys(url2) {
   const key = wpSiteKey(url2);
@@ -101590,7 +101617,7 @@ import { randomUUID as randomUUID11 } from "node:crypto";
 async function handler28(inp, ctx) {
   let installPath;
   try {
-    installPath = resolveProjectPath(inp.wp_install_path).path;
+    installPath = resolveProjectPath(inp.wp_install_path, "wp_install_path").path;
   } catch (e) {
     return failDomain14("not_a_wordpress_install", e.message);
   }
@@ -106264,7 +106291,7 @@ import {
   writeFileSync as writeFileSync27
 } from "node:fs";
 import { tmpdir as tmpdir14 } from "node:os";
-import { basename as basename11, dirname as dirname31, isAbsolute as isAbsolute20, join as join99, relative as relative34, resolve as resolve30 } from "node:path";
+import { basename as basename11, dirname as dirname31, isAbsolute as isAbsolute21, join as join99, relative as relative34, resolve as resolve30 } from "node:path";
 function extOf(name) {
   const dot = name.lastIndexOf(".");
   return dot === -1 ? "" : name.slice(dot).toLowerCase();
@@ -106595,7 +106622,7 @@ async function tryExtract(zipPath, destDir, limits) {
 }
 function isPathWithinRoot(candidate, root) {
   const rel2 = relative34(root, candidate);
-  return rel2 === "" || !rel2.startsWith("..") && !isAbsolute20(rel2);
+  return rel2 === "" || !rel2.startsWith("..") && !isAbsolute21(rel2);
 }
 function collectDir(root, limits = DEFAULT_WALK_LIMITS) {
   const files = [];
@@ -106882,14 +106909,19 @@ import { createHash as createHash20, randomUUID as randomUUID17 } from "node:cry
 import { writeFileSync as writeFileSync28 } from "node:fs";
 import { join as join100 } from "node:path";
 async function handler39(inp, ctx, callMeta) {
-  let basePath;
+  let project = null;
+  let refusal = null;
   try {
-    basePath = resolveProjectPath(void 0).path;
+    project = resolveProjectPath(void 0, "target").path;
   } catch (e) {
-    if (e instanceof InvalidProjectPathError) basePath = process.cwd();
-    else throw e;
+    if (!(e instanceof InvalidProjectPathError)) throw e;
+    refusal = e;
   }
-  const target = inp.target ?? basePath;
+  const target = inp.target ?? project;
+  if (target === null) {
+    return { ok: false, error: { code: projectPathErrorCode(refusal), message: refusal?.message ?? "no target" } };
+  }
+  const basePath = project ?? (holdsNoProject(process.cwd()) ? null : process.cwd());
   const ingest = await ingestTarget(target);
   if (!ingest.ok) {
     return { ok: false, error: { code: ingest.code, message: ingest.message } };
@@ -106961,7 +106993,7 @@ async function handler39(inp, ctx, callMeta) {
     const reportPaths = [];
     if (inp.write_reports !== false) {
       try {
-        const outDir = ensureReportDir(basePath, scanId, "skill-audit");
+        const outDir = basePath === null ? tempReportDir(scanId, "skill-audit") : ensureReportDir(basePath, scanId, "skill-audit");
         const sarifPath = join100(outDir, "report.sarif");
         const jsonPath = join100(outDir, "report.json");
         writeFileSync28(sarifPath, toSarif(findings, { toolName: "guardian-scanskill" }), "utf8");
@@ -108486,7 +108518,7 @@ var init_specImport = __esm({
 });
 
 // src/tools/mapAttackSurface.ts
-import { isAbsolute as isAbsolute21, join as join105, resolve as resolve32 } from "node:path";
+import { isAbsolute as isAbsolute22, join as join105, resolve as resolve32 } from "node:path";
 async function handler40(inp, ctx) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -108654,7 +108686,7 @@ async function handler40(inp, ctx) {
 function readSources(parsed2, projectPath) {
   const sources = /* @__PURE__ */ new Map();
   for (const path3 of collectAllFiles(parsed2)) {
-    const read3 = readProjectBytes(projectPath, isAbsolute21(path3) ? path3 : join105(projectPath, path3));
+    const read3 = readProjectBytes(projectPath, isAbsolute22(path3) ? path3 : join105(projectPath, path3));
     if (read3.status !== "ok") continue;
     const buffer = read3.bytes;
     const text3 = buffer.toString("utf8");
@@ -108814,7 +108846,7 @@ function importSpecs(projectPath, specPaths2) {
   return { specRoutes, specFiles, specsParsed };
 }
 function resolveExplicitSpecPath(projectPath, path3) {
-  return resolve32(isAbsolute21(path3) ? path3 : join105(projectPath, path3));
+  return resolve32(isAbsolute22(path3) ? path3 : join105(projectPath, path3));
 }
 function resultsArrayOf(parsed2) {
   const results = parsed2.results;
@@ -111424,7 +111456,7 @@ var init_validateFinding = __esm({
 
 // src/fixpr/apply.ts
 import { rmSync as rmSync20 } from "node:fs";
-import { isAbsolute as isAbsolute22, join as join109, relative as relative36, resolve as resolve33, sep as sep22 } from "node:path";
+import { isAbsolute as isAbsolute23, join as join109, relative as relative36, resolve as resolve33, sep as sep22 } from "node:path";
 async function applyGroup(opts) {
   const run2 = opts.run ?? runProcess;
   if (opts.group.source === "semgrep") {
@@ -111576,7 +111608,7 @@ function editPipPin(worktreePath, step2) {
   if (file2.length === 0) return { ok: false, label: label2, reason: "the pip step names no file to edit" };
   const target = resolve33(worktreePath, file2);
   const rel2 = relative36(worktreePath, target);
-  if (isAbsolute22(file2) || rel2 === "" || rel2 === ".." || rel2.startsWith(`..${sep22}`) || isAbsolute22(rel2)) {
+  if (isAbsolute23(file2) || rel2 === "" || rel2 === ".." || rel2.startsWith(`..${sep22}`) || isAbsolute23(rel2)) {
     return { ok: false, label: label2, reason: `'${file2}' is not a file inside the project` };
   }
   const read3 = readProjectBytes(worktreePath, file2, PROJECT_FILE_MAX_BYTES);
@@ -113088,7 +113120,7 @@ var init_worktree = __esm({
 
 // src/tools/createFixPr.ts
 import { rmSync as rmSync23 } from "node:fs";
-import { isAbsolute as isAbsolute23, join as join112, relative as relative37 } from "node:path";
+import { isAbsolute as isAbsolute24, join as join112, relative as relative37 } from "node:path";
 async function handler43(inp, ctx, callMeta) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -113322,7 +113354,7 @@ function inWorktree(root, prefix) {
   return join112(root, ...prefix.split("/").filter((segment) => segment.length > 0));
 }
 function projectRelative(projectPath, filePath) {
-  const rel2 = isAbsolute23(filePath) ? relative37(projectPath, filePath) : filePath;
+  const rel2 = isAbsolute24(filePath) ? relative37(projectPath, filePath) : filePath;
   return rel2.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
 }
 async function processGroup(opts) {
@@ -113947,7 +113979,7 @@ var init_jsonc = __esm({
 
 // src/agentaudit/configSources.ts
 import { homedir as homedir12 } from "node:os";
-import { dirname as dirname34, isAbsolute as isAbsolute24, join as join113, relative as relative38 } from "node:path";
+import { dirname as dirname34, isAbsolute as isAbsolute25, join as join113, relative as relative38 } from "node:path";
 function hostPathEnv() {
   return { os: detectOs(), home: homedir12(), appData: process.env["APPDATA"], projectPath: "" };
 }
@@ -114001,7 +114033,7 @@ function refusalMessage(reason, cap) {
 }
 function isWithin(root, path3) {
   const rel2 = relative38(root, path3);
-  return rel2 !== "" && !rel2.startsWith("..") && !isAbsolute24(rel2);
+  return rel2 !== "" && !rel2.startsWith("..") && !isAbsolute25(rel2);
 }
 function walkRoot(kind, projectPath, path3) {
   if (kind === "project") return projectPath;
@@ -114915,7 +114947,7 @@ var init_auditAgentConfig = __esm({
     init_tools();
     init_counts();
     inputSchema46 = {
-      project_path: external_exports.string().min(1).optional().describe("The project to audit. Default: the server's working directory."),
+      project_path: external_exports.string().min(1).optional().describe("The project to audit; default: the cwd unless root/home/system."),
       include_user_config: external_exports.boolean().optional().default(false).describe(
         "Also read the user-level configs every project shares. Default false."
       ),
@@ -119111,7 +119143,7 @@ var init_streamableHttp = __esm({
 // src/mcpaudit/launch.ts
 import { spawn as spawn3 } from "node:child_process";
 import { stat as stat3 } from "node:fs/promises";
-import { delimiter as delimiter4, extname as extname3, isAbsolute as isAbsolute25, resolve as resolve36 } from "node:path";
+import { delimiter as delimiter4, extname as extname3, isAbsolute as isAbsolute26, resolve as resolve36 } from "node:path";
 function urlAt(text3, start) {
   const rest = text3.slice(start);
   const end = rest.search(URL_END);
@@ -119293,7 +119325,7 @@ async function resolveCommand2(command, env, cwd, deadline) {
   const withExts = (base2) => extname3(base2) !== "" ? [base2, ...exts.map((e) => base2 + e)] : exts.map((e) => base2 + e);
   let candidates2;
   const skipped2 = [];
-  if (/[\\/]/.test(command) || isAbsolute25(command)) {
+  if (/[\\/]/.test(command) || isAbsolute26(command)) {
     candidates2 = withExts(resolve36(cwd, command));
   } else {
     const dirs = (envValue5(env, "PATH") ?? "").split(delimiter4).filter((d) => d !== "");
@@ -120248,7 +120280,7 @@ var init_auditMcpTools = __esm({
     DEFAULT_TIMEOUT_MS8 = 2e4;
     DEFAULT_AUDIT_BUDGET_MS = 10 * 60 * 1e3;
     inputSchema47 = {
-      project_path: external_exports.string().min(1).optional().describe("The project whose MCP configs declare them. Default: the server's working directory."),
+      project_path: external_exports.string().min(1).optional().describe("The project whose MCP configs declare them; default: the cwd unless root/home/system."),
       servers: external_exports.array(external_exports.string().min(1).regex(/^[^*?]+$/, "exact server names only: no wildcards")).min(1).max(50).describe(
         'Config entry names to start and audit (e.g. ["github"]), or `<source>::<name>`. No wildcard.'
       ),
@@ -122083,7 +122115,7 @@ var init_popular = __esm({
 // src/pkgvet/privateRegistry.ts
 import { lstatSync as lstatSync19, readdirSync as readdirSync20 } from "node:fs";
 import { homedir as homedir13 } from "node:os";
-import { basename as basename15, dirname as dirname35, isAbsolute as isAbsolute26, join as join115, parse as parse11, relative as relative39, resolve as resolve37 } from "node:path";
+import { basename as basename15, dirname as dirname35, isAbsolute as isAbsolute27, join as join115, parse as parse11, relative as relative39, resolve as resolve37 } from "node:path";
 function registryCache() {
   return { reads: /* @__PURE__ */ new Map(), workspaces: /* @__PURE__ */ new Map() };
 }
@@ -122102,7 +122134,7 @@ function isPublicRegistryUrl(ecosystem, url2) {
 }
 function isInside4(dir, path3) {
   const rel2 = relative39(dir, path3);
-  return rel2 !== "" && !climbsOut(rel2) && !isAbsolute26(rel2);
+  return rel2 !== "" && !climbsOut(rel2) && !isAbsolute27(rel2);
 }
 function walkRoot2(path3, ctx, under) {
   const abs = resolve37(path3);
@@ -123692,7 +123724,7 @@ async function handler46(inp, _ctx, callMeta) {
     return { ok: false, error: { code: "unsupported_target", message: `unsupported ecosystem '${inp.ecosystem}'` } };
   }
   let projectDir = process.cwd();
-  if (inp.project_path !== void 0 && inp.project_path !== "") {
+  if (inp.project_path !== void 0 && inp.project_path !== "" || holdsNoProject(projectDir)) {
     const resolved = toolProjectPath(inp.project_path);
     if (typeof resolved !== "string") return resolved;
     projectDir = resolved;
@@ -123731,6 +123763,7 @@ var init_vetPackages = __esm({
     init_zod();
     init_parseCommand();
     init_vet();
+    init_projectPath();
     init_schemas4();
     init_tools();
     init_projectArg();
@@ -123754,7 +123787,7 @@ var init_vetPackages = __esm({
       ecosystem: external_exports.enum(Object.keys(ECOSYSTEM_ALIASES)).describe("npm (also pnpm/yarn/bun), pypi (pip/uv/poetry), packagist (composer) or nuget (dotnet)."),
       packages: external_exports.array(external_exports.string().min(1).max(214)).min(1).max(50).describe('Package specs: "name" or "name@version".'),
       project_path: ProjectPath.describe(
-        "The project whose registry configuration applies. Default: the server's working directory."
+        "The project whose registry configuration applies; default: the cwd unless root/system."
       )
     };
     tool49 = defineTool({
@@ -124167,11 +124200,11 @@ var init_types8 = __esm({
 });
 
 // src/llmscan/plan.ts
-import { isAbsolute as isAbsolute27, relative as relative40 } from "node:path";
+import { isAbsolute as isAbsolute28, relative as relative40 } from "node:path";
 function relativize(file2, projectPath) {
-  const rel2 = isAbsolute27(file2) ? relative40(projectPath, file2) : file2;
+  const rel2 = isAbsolute28(file2) ? relative40(projectPath, file2) : file2;
   const posix8 = rel2.replace(/\\/g, "/");
-  if (posix8 === "" || posix8 === ".." || posix8.startsWith("../") || isAbsolute27(posix8) || /^[A-Za-z]:/.test(posix8)) return null;
+  if (posix8 === "" || posix8 === ".." || posix8.startsWith("../") || isAbsolute28(posix8) || /^[A-Za-z]:/.test(posix8)) return null;
   return posix8.replace(/^\.\//, "");
 }
 function entryPointId(route, projectPath) {
@@ -124699,13 +124732,13 @@ var init_planRecord = __esm({
 
 // src/llmscan/service.ts
 import { createHash as createHash24, randomUUID as randomUUID22 } from "node:crypto";
-import { posix as posix7, relative as relative41, isAbsolute as isAbsolute28 } from "node:path";
+import { posix as posix7, relative as relative41, isAbsolute as isAbsolute29 } from "node:path";
 function listed(items) {
   return { items: items.slice(0, MAX_LISTED2), total: items.length };
 }
 function relPosix(project, file2) {
-  const rel2 = (isAbsolute28(file2) ? relative41(project, file2) : file2).replace(/\\/g, "/");
-  return rel2 === "" || rel2.startsWith("../") || rel2 === ".." || isAbsolute28(rel2) ? null : rel2.replace(/^\.\//, "");
+  const rel2 = (isAbsolute29(file2) ? relative41(project, file2) : file2).replace(/\\/g, "/");
+  return rel2 === "" || rel2.startsWith("../") || rel2 === ".." || isAbsolute29(rel2) ? null : rel2.replace(/^\.\//, "");
 }
 function fileHash(project, rel2) {
   const read3 = readProjectBytes(project, rel2);
@@ -129307,9 +129340,11 @@ async function main() {
   const projectPath = resolve38(process.cwd());
   const droppedPath = hardenCommandSearch();
   if (droppedPath.length > 0) logErr(`PATH: dropped relative entries ${droppedPath.map((e) => JSON.stringify(e)).join(", ")} (they name the current directory)`);
-  const { db, path: dbPath, warning: storageWarning } = openDatabase({ projectPath });
+  const noProject = holdsNoProject(projectPath);
+  const { db, path: dbPath, warning: storageWarning } = openDatabase({ projectPath, ...noProject ? { inProject: false } : {} });
   const storage = new Storage(db);
   logErr(`db opened: ${dbPath}`);
+  if (noProject) logErr(`working directory ${projectPath} is no project: history in ${dbPath}; every tool needs project_path`);
   if (storageWarning) logErr(`db warning: ${storageWarning}`);
   setScanClockLog((line) => logErr(`clock: ${line}`));
   reapOrphanedScans(storage, logErr);
@@ -129318,9 +129353,9 @@ async function main() {
   const userBin = ensureUserBinOnPath();
   if (userBin.added && userBin.dir !== null) logErr(`PATH: appended ${userBin.dir} (the pinned installers' directory)`);
   const shellProbe = probeShell(storage.runtimeMeta);
-  const guard = ensureGuardianIgnored(projectPath);
-  if (guard.updated) logErr(`.gitignore ${guard.reason} for .guardian/`);
-  else if (guard.reason === "refused" || guard.reason === "unwritable") {
+  const guard = noProject ? null : ensureGuardianIgnored(projectPath);
+  if (guard?.updated) logErr(`.gitignore ${guard.reason} for .guardian/`);
+  else if (guard?.reason === "refused" || guard?.reason === "unwritable") {
     logErr(`.gitignore left alone (${guard.reason}): ${guard.detail ?? "no detail"}`);
   }
   const mcp = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION2 }, { instructions: SERVER_INSTRUCTIONS });
@@ -129409,6 +129444,7 @@ var init_server3 = __esm({
     init_mcp();
     init_stdio3();
     init_binaryPath();
+    init_projectPath();
     init_gitignoreGuard();
     init_scriptsDir();
     init_shellProbe();

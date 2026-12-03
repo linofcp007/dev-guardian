@@ -14,7 +14,7 @@ export const ProjectPath = z
   .string()
   .min(1)
   .optional()
-  .describe("Project root. Default: the server's working directory.");
+  .describe('Project root; default: the cwd unless root/home/system.');
 
 export const SeverityMin = z
   .enum(SEVERITIES)

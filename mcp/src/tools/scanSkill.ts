@@ -18,12 +18,12 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { ensureReportDir } from './scanHelpers.js';
+import { ensureReportDir, tempReportDir } from './scanHelpers.js';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { PluginContext } from '../context.js';
 import type { ToolCallMeta } from './index.js';
-import { InvalidProjectPathError, resolveProjectPath } from '../platform/projectPath.js';
+import { holdsNoProject, InvalidProjectPathError, projectPathErrorCode, resolveProjectPath } from '../platform/projectPath.js';
 import { toSarif } from '../report/sarif.js';
 import { filterFindings } from '../severity/filter.js';
 import { analyzeSkill } from '../skillaudit/analyze.js';
@@ -105,16 +105,24 @@ async function handler(
   callMeta?: ToolCallMeta,
 ): Promise<ToolResult<Record<string, unknown>>> {
 
-  // Resolve where reports + the DB live (current project / cwd).
-  let basePath: string;
+  // The current project: the default target, and where the reports live. A working directory that is none (a root,
+  // home, the system folder — Claude Desktop starts the server in C:\Windows\System32) is never the target: with no
+  // `target`, refused as every tool's missing project_path is (3.21.0 audited System32 and wrote its reports there).
+  let project: string | null = null;
+  let refusal: InvalidProjectPathError | null = null;
   try {
-    basePath = resolveProjectPath(undefined).path;
+    project = resolveProjectPath(undefined, 'target').path;
   } catch (e) {
-    if (e instanceof InvalidProjectPathError) basePath = process.cwd();
-    else throw e;
+    if (!(e instanceof InvalidProjectPathError)) throw e;
+    refusal = e;
   }
-
-  const target = inp.target ?? basePath;
+  const target = inp.target ?? project;
+  if (target === null) {
+    return { ok: false, error: { code: projectPathErrorCode(refusal), message: refusal?.message ?? 'no target' } };
+  }
+  // The reports of a target named there: home's `.guardian` as before, a root's or the system folder's never — the
+  // temp directory instead (null).
+  const basePath = project ?? (holdsNoProject(process.cwd()) ? null : process.cwd());
 
   const ingest = await ingestTarget(target);
   if (!ingest.ok) {
@@ -214,7 +222,7 @@ async function handler(
       try {
         // A verified real directory of the project's, or a temp one
         // (`ensureReportDir`): never created through a `.guardian` link.
-        const outDir = ensureReportDir(basePath, scanId, 'skill-audit');
+        const outDir = basePath === null ? tempReportDir(scanId, 'skill-audit') : ensureReportDir(basePath, scanId, 'skill-audit');
         const sarifPath = join(outDir, 'report.sarif');
         const jsonPath = join(outDir, 'report.json');
         writeFileSync(sarifPath, toSarif(findings, { toolName: 'guardian-scanskill' }), 'utf8');

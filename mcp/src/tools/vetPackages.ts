@@ -12,6 +12,7 @@ import type { PluginContext } from '../context.js';
 import { parsePackageSpec } from '../pkgvet/parseCommand.js';
 import type { PackageSpec, PkgEcosystem, SkippedSpec } from '../pkgvet/types.js';
 import { TOOL_BUDGET_MS, vetPackages, worstVerdict } from '../pkgvet/vet.js';
+import { holdsNoProject } from '../platform/projectPath.js';
 import { ProjectPath } from '../schemas.js';
 import type { ToolResult } from '../types.js';
 import type { ToolCallMeta } from './index.js';
@@ -45,7 +46,7 @@ const inputSchema = {
     .max(50)
     .describe('Package specs: "name" or "name@version".'),
   project_path: ProjectPath.describe(
-    "The project whose registry configuration applies. Default: the server's working directory.",
+    'The project whose registry configuration applies; default: the cwd unless root/system.',
   ),
 };
 
@@ -76,9 +77,13 @@ async function handler(
   // from here: held to every tool's `project_path` rule (`toolProjectPath`),
   // never resolved on its own — a UNC path, `//host/…`, `\\?\UNC\…` or a link
   // to a share made Windows authenticate to a host the caller chose (review
-  // 11, finding 8). Without one, the server's working directory, as before.
+  // 11, finding 8). Without one, the server's working directory, as before —
+  // home included: a lookup answers there (as wp_plugin_check does). Unless it
+  // holds no project (a root, the system folder: Claude Desktop starts the
+  // server in C:\Windows\System32), whose configuration is no project's:
+  // refused then as every tool's missing project_path is (3.21.1).
   let projectDir = process.cwd();
-  if (inp.project_path !== undefined && inp.project_path !== '') {
+  if ((inp.project_path !== undefined && inp.project_path !== '') || holdsNoProject(projectDir)) {
     const resolved = toolProjectPath(inp.project_path);
     if (typeof resolved !== 'string') return resolved;
     projectDir = resolved;

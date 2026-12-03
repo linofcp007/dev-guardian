@@ -7,7 +7,7 @@
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
@@ -39,10 +39,14 @@ afterEach(() => {
 });
 
 function startServer(cwd: string, nodeArgs: string[] = [], env: Record<string, string> = {}): ServerRun {
+  // A variable `env` sets replaces this process's in any spelling: Windows' names have no case, and of two
+  // spellings in one block (WINDIR, windir) the child gets this process's.
+  const names = new Set(Object.keys(env).map((k) => k.toLowerCase()));
+  const inherited = Object.entries(process.env).filter(([k]) => process.platform !== 'win32' || !names.has(k.toLowerCase()));
   const child = spawn(process.execPath, [...nodeArgs, ...TSX_NODE_ARGS, SERVER], {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, ...env },
+    env: { ...Object.fromEntries(inherited), ...env },
   });
   running.push(child);
   let err = '';
@@ -279,6 +283,98 @@ const INITIALIZE =
     method: 'initialize',
     params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } },
   }) + '\n';
+
+/** Sends `method` to the server over stdio and resolves with its response (one JSON-RPC message per line). */
+function rpcClient(server: ServerRun): (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> {
+  let buf = '';
+  let nextId = 1;
+  const pending = new Map<number, (m: Record<string, unknown>) => void>();
+  server.child.stdout?.on('data', (d: Buffer) => {
+    buf += d.toString();
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line === '') continue;
+      const m = JSON.parse(line) as Record<string, unknown>;
+      const answer = typeof m['id'] === 'number' ? pending.get(m['id']) : undefined;
+      if (answer !== undefined && m['method'] === undefined) answer(m);
+    }
+  });
+  return (method, params) => {
+    const id = nextId++;
+    server.child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    return new Promise((resolve) => pending.set(id, resolve));
+  };
+}
+
+/** A tool call's answer: its `structuredContent` (an error's too). */
+async function callTool(
+  rpc: ReturnType<typeof rpcClient>,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: boolean; error?: { code: string; message: string } }> {
+  const res = (await rpc('tools/call', { name, arguments: args }))['result'] as { structuredContent?: Record<string, unknown> };
+  return (res.structuredContent ?? { ok: false }) as { ok: boolean; error?: { code: string; message: string } };
+}
+
+// 3.21.1: Claude Desktop starts a plugin's MCP server in its own folder — C:\Windows\System32 for the Store app — and
+// names no project. 3.21.0 opened System32\.guardian\guardian.db there (the owner's machine has one, made by
+// Desktop), and every tool given no project_path ran on System32. A stand-in here: windir names it, SystemRoot stays
+// the real one (Node's crypto stops without it), and home moves beside it (the temp directory lies in the real home).
+describe('server startup in a folder that holds no project (3.21.1)', () => {
+  it.runIf(process.platform === 'win32')(
+    'the system folder: the per-user database, nothing written there, and every tool asks for project_path',
+    async () => {
+      const base = makeTempDir('guardian-server-sysfolder-');
+      const sys32 = join(base, 'Windows', 'System32');
+      const home = join(base, 'home');
+      const data = join(base, 'data');
+      const project = join(base, 'project');
+      // A `.git` there too: the .gitignore edit would have written one.
+      for (const d of [join(sys32, '.git'), home, project]) mkdirSync(d, { recursive: true });
+
+      const server = startServer(sys32, [], {
+        windir: join(base, 'Windows'),
+        USERPROFILE: home,
+        HOME: home,
+        GUARDIAN_DATA_DIR: data,
+      });
+      await server.waitFor(/listening on stdio/);
+      expect(readdirSync(sys32)).toEqual(['.git']);
+      const log = server.stderr();
+      expect(log).toMatch(/is no project: history in .*; every tool needs project_path/);
+      const opened = /db opened: (.*)/.exec(log)?.[1]?.trim() ?? '';
+      expect(opened.startsWith(data)).toBe(true);
+
+      const rpc = rpcClient(server);
+      await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'desktop-shaped', version: '0' } });
+      server.child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+      const scan = await callTool(rpc, 'scan_secrets', {});
+      expect(scan.ok).toBe(false);
+      expect(scan.error?.code).toBe('unsupported_target');
+      expect(scan.error?.message).toContain('(system_folder)');
+      expect(scan.error?.message).toContain('Ask the user which folder the project is in and pass it as project_path on every call');
+      const init = await callTool(rpc, 'init_project', {});
+      expect(init.ok).toBe(false);
+      expect(init.error?.code).toBe('unsupported_target');
+      expect((await callTool(rpc, 'init_project', { project_path: project, apply: false })).ok).toBe(true);
+      expect((await callTool(rpc, 'health_status', {})).ok).toBe(true);
+      expect(readdirSync(sys32)).toEqual(['.git']);
+    },
+    90_000,
+  );
+
+  it('a home working directory is unchanged: its .guardian database', async () => {
+    const base = makeTempDir('guardian-server-homecwd-');
+    const home = join(base, 'home');
+    mkdirSync(home);
+    const server = startServer(home, [], { USERPROFILE: home, HOME: home });
+    await server.waitFor(/listening on stdio/);
+    expect(server.stderr()).toContain(`db opened: ${join(home, '.guardian', 'guardian.db')}`);
+    expect(server.stderr()).not.toMatch(/is no project/);
+  }, 60_000);
+});
 
 describe('server exits', () => {
   it('exits 1 with a one-line explanation when node:sqlite is unavailable', async () => {

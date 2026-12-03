@@ -447,6 +447,13 @@ export interface OpenOptions {
    * without creating a database anywhere.
    */
   existingOnly?: boolean;
+  /**
+   * false: never the project's own `.guardian/guardian.db`, not even read —
+   * the per-user database for `projectPath`, with no warning. For a server
+   * whose working directory holds no project (a filesystem root, the system
+   * folder: `platform/projectPath.ts#holdsNoProject`), where nothing is written.
+   */
+  inProject?: false;
 }
 
 export interface OpenedDatabase {
@@ -517,7 +524,9 @@ export function openDatabase(options: OpenOptions): OpenedDatabase {
   // How the warning ends: where the history goes meanwhile.
   let keptIn = (at: string): string => `. Meanwhile this project's scans are kept in '${at}' (not merged back later).`;
   const keptInFallback = (at: string): string => `; history is kept in '${at}'.`;
-  if (!isDirectory(projectPath)) {
+  if (options.inProject === false) {
+    // A working directory that holds no project: the per-user database, nothing looked at in it.
+  } else if (!isDirectory(projectPath)) {
     // Caller's responsibility to have a real project dir; if it doesn't
     // exist, we can't write there.
     refusal = `Project path '${projectPath}' is not writable (it is not an existing directory)`;
