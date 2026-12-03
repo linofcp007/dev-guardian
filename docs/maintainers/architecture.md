@@ -125,8 +125,11 @@ personal data):
   directory) on any added line of any path — generated files included: DEF's skip is DEF's alone. Its pickaxe is built
   from the values (the account anchored on `users` / `home` and a separator, never alone: a short account would list
   every file), at most `ERE_MAX` characters, the home and addresses first. Every reason and note goes through
-  `withoutValues` (a value as a token, or its folded form); its findings are keyed without their line
-  (`fingerprint/findingIdentity.ts#keyedWithoutLine`).
+  `withoutValues` (a value as a token, or its folded form, and a term wherever `termTest` finds one); its findings are
+  keyed without their line (`fingerprint/findingIdentity.ts#keyedWithoutLine`). The private list is decoded by its
+  byte-order mark alone (`hooks/textEncoding.ts#decodeMarked`, never the hooks' NUL-interleaving guess: a list Windows
+  PowerShell 5.1's `>>` extended is two encodings), and its notes (not read, a short line, terms past `ERE_MAX`) are in
+  every run's result — a run the pass would not otherwise apply to returns them alone (review 2 of 3.21.0).
 
 The three token passes share ONE change reader, `gitChanges.ts#readTokenChanges(…, pass: TokenPass)` (3.21.0's R-1,
 landed alone with a differential against 3.20's results): a `TokenPass` is its only pass-specific input — the `-G`

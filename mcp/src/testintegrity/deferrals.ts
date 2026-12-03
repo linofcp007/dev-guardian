@@ -16,7 +16,7 @@
  * `XXX-XXX-XXXX` are no markers, nor `// Todo list item` or `// Hack around …`.
  * The way out is to name what tracks the work right after the word — one
  * optional blank, then `(` or `[` around an id that carries a number:
- * `#123`, `PROJ-123`, a dev-spec-driven task `T-7`, `b/123456`, `org/repo#4`
+ * `#123`, `PROJ-123`, a dev-spec-driven test ID `T-7`, `b/123456`, `org/repo#4`
  * ({@link REF}). Such a marker is counted on the pass's reason line, never
  * reported. The id is not looked up: any number in that shape passes.
  *

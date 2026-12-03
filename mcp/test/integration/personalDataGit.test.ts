@@ -505,6 +505,14 @@ it('Q23 a non-ASCII term in another case on a tracked line: listed and reported'
     });
     expect(findingRows(r), line).toEqual(['private-term-added a.txt:2']);
   }
+  // The home's account folds the same way: a non-ASCII account in capitals.
+  const r = await inIsolatedRepo(async (row) => {
+    row.put('a.txt', 'x\n');
+    row.branch();
+    row.put('a.txt', `x\ncd C:${BS}USERS${BS}ÅSA-BERG${BS}proj\n`);
+    return runPersonalDataCheck(row.dir, { ...row.at('commit'), machine: { home: `C:${BS}Users${BS}åsa-berg`, tmp: TMP, termsFile: null } });
+  });
+  expect(findingRows(r)).toEqual(['home-path-added a.txt:2']);
 });
 
 // Review 2 of 3.21.0, R2-DGFX-07: the binary listing (`-G <pattern> --text` over 100 `:(literal)` entries a call, a
