@@ -513,10 +513,15 @@ describe('taint_incomplete records in the baseline', () => {
 // 3.21.0 (HD-1): `scan --diff-base` reads the baseline at the merge base too — a finding is new when either reading says
 // so, counted per group of findings the identity tells apart by their order alone.
 describe('newAgainstBoth — the tree\'s reading and the merge base\'s', () => {
+  /** Entries matching `fs` by identity alone (a fingerprint of their own) — by fingerprint for a finding with no identity. */
   const entriesOf = (fs: readonly Finding[]): BaselineFile => ({
     version: 1,
     generated_at: 'x',
-    entries: fs.map((f, i) => ({ ...(f.identity !== undefined ? { identity: f.identity } : {}), fingerprint: `entry-${i}-${f.fingerprint}`, severity: f.severity, title: f.title, added: 'd' })),
+    entries: fs.map((f, i) =>
+      f.identity !== undefined
+        ? { identity: f.identity, fingerprint: `entry-${i}-${f.fingerprint}`, severity: f.severity, title: f.title, added: 'd' }
+        : { fingerprint: f.fingerprint, severity: f.severity, title: f.title, added: 'd' },
+    ),
   });
   /** Both readings over `fs`: the findings each baseline does not accept, then the union. */
   const both = (fs: Finding[], tree: readonly Finding[], base: readonly Finding[]) =>

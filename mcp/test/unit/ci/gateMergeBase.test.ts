@@ -140,6 +140,18 @@ describe('the baseline at the merge base (HD-1)', () => {
     expect(bothRecords.exitCode).toBe(CI_EXIT.PASS);
     expect(bothRecords.taintIncompleteAtBaseline).toEqual([f]);
     expect(bothRecords.coverageNotes).toHaveLength(1);
+    // Accepted by the tree's entry, relaxed by the merge base's record alone: not new, and listed — never silently.
+    const baseRelaxed = evaluateGate({
+      findings: [f],
+      baseline: accepting([f]),
+      failOn: 'high',
+      steps: [step],
+      droppedBaselineEntries: 0,
+      mergeBaseBaseline: read(accepting([]), { taintIncomplete: taint }),
+    });
+    expect(baseRelaxed.exitCode).toBe(CI_EXIT.PASS);
+    expect(baseRelaxed.taintIncompleteAtBaseline).toEqual([f]);
+    expect(baseRelaxed.coverageNotes).toHaveLength(1);
   });
 
   it('entries the merge base\'s file holds that this build cannot read: a note — the findings they named are new against it', () => {
