@@ -575,6 +575,8 @@ describe('runPersonalDataCheck: a UTF-16 list another tool extended', () => {
     }
   });
 
+  // Still-pass (3.21.1 passes the rows from here on too): what the tail must leave as the shipped reading has it —
+  // L1-6 a replacing reading or the tail's notes (mutants M5, M11), L1-7 M4, L1-9 M11, L1-10 M9, L1-11 M8, the refused list M12.
   it('L1-6 a legit last line in Gurmukhi with no final break (ends with byte 0x0A, no NUL): still found, and no note at all', async () => {
     // Its UTF-8 reading is four one-byte pieces: no term, and none of them a short-line note.
     const r = await termsOnly(LE('acme-intranet\r\nਸਿੰਘ'), 'by ਸਿੰਘ\n');

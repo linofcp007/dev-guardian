@@ -253,6 +253,7 @@ describe('detectDeferrals: the rule', () => {
       }
     });
 
+    // Still-pass (3.21.1 passes it too): the tag's lookahead (mutant D7A-3).
     it('not a marker: a longer word, a tag inside a line, a string', () => {
       for (const [p, t] of [
         ['a.php', '/**\n * @todos are listed below\n */'],

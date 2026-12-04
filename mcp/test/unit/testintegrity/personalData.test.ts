@@ -281,6 +281,7 @@ describe('detectPersonalData: the rule', () => {
       expect(five).not.toEqual(three);
     });
 
+    // Still-pass (3.21.1 passes it too): the identities OCC must not change (mutants OCC-4, OCC-4b).
     it('the same term moved in the file keeps its identity; so does a home path, as in 3.21 (the literal identity)', () => {
       expect(identity(40, 'host acme.corp')).toEqual(identity(12, 'host acme.corp'));
       const home = identity(12, '/home/fixture-person/x');
