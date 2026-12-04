@@ -718,7 +718,14 @@ function contentSource(
   // Checked before anything reads the file, so a credential line is not even
   // loaded for this finding.
   if (isSuppressionsFinding(f)) return `suppression\n${f.rule_id ?? ''}\n${f.subcategory ?? ''}`;
-  if (isPersonalDataFinding(f)) return `personal\n${f.rule_id ?? ''}`;
+  // A private term's subcategory names which term of the list it is after its `:` (3.22.0: `personal-data:term-<k>`,
+  // the list's line, never the value): keyed in, so accepting one term never hides another in the same file. A home
+  // path's or an address's has no `:` — its identity is 3.21's.
+  if (isPersonalDataFinding(f)) {
+    const sub = f.subcategory ?? '';
+    const which = sub.includes(':') ? `\n${sub.slice(sub.indexOf(':') + 1)}` : '';
+    return `personal\n${f.rule_id ?? ''}${which}`;
+  }
   if (isCredentialFinding(f)) {
     const locator = isHistoryLocator(f) && f.snippet !== undefined ? `\n${collapse(f.snippet)}` : '';
     return `secret\n${f.rule_id ?? ''}${locator}`;

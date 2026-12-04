@@ -279,8 +279,14 @@ const reviewPr = makeScanTool({
           if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
           out.cancelled ||= r.cancelled;
         }
-        // The deferral markers the change adds (3.21.0): the same reader, its own pass and name, the same member.
-        const deferrals = await runDeferralCheck(ctx.projectPath, { base, head, target, ...(member !== null ? { member } : {}) });
+        // The deferral markers the change adds (3.21.0): the same reader, its own pass and name, the same member — a path
+        // the list leaves out read when the merge base's list keeps it (3.22.0), the pass's findings filtered by that rule.
+        const deferrals = await runDeferralCheck(ctx.projectPath, {
+          base,
+          head,
+          target,
+          ...(member !== null && exclusions !== null ? { member, ignored: (p: string): boolean => exclusions.ignores(p) } : {}),
+        });
         if (deferrals !== null) {
           out.tools_run.push(deferrals.toolRun);
           const deferred = deferrals.findings;

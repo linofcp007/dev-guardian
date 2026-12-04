@@ -18,6 +18,7 @@ import type { Finding, Severity } from '../types.js';
 import { sarifTaxonomyTags } from '../frameworks/taxonomy.js';
 import { resolveVersion } from '../platform/version.js';
 import { credentialSafeFingerprint } from '../redaction/secretFindingRedaction.js';
+import { PERSONAL_DATA_TOOL } from '../testintegrity/personalData.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
 
 interface SarifOptions {
@@ -65,12 +66,14 @@ type SarifLevel = 'error' | 'warning' | 'note' | 'none';
  * suppressions pass's subcategory is `suppression:<kind>` — each finding's own
  * directive kind — while its rule is one of two whatever the kind, so its name
  * is the text before the first `:` (`suppression`), never the kind of
- * whichever finding came first. Another tool's subcategory is the name as it
- * is; every result keeps its own whole subcategory.
+ * whichever finding came first. The personal-data pass's likewise (3.22.0: a
+ * private term's is `personal-data:term-<k>`, which term of the list it is).
+ * Another tool's subcategory is the name as it is; every result keeps its own
+ * whole subcategory.
  */
 function ruleName(f: Finding): string {
   const name = f.subcategory ?? f.category;
-  return f.tool === SUPPRESSIONS_TOOL ? (name.split(':')[0] ?? name) : name;
+  return f.tool === SUPPRESSIONS_TOOL || f.tool === PERSONAL_DATA_TOOL ? (name.split(':')[0] ?? name) : name;
 }
 
 export function toSarif(findings: Finding[], opts: SarifOptions = {}): string {

@@ -114,7 +114,10 @@ personal data):
   3.21.0 the step also carries what a directive the change adds hides (below, "A diff cannot gate itself"): a
   restored finding at the scanner's own severity, and a second run that fails as the step's gap.
 - `guardian-deferrals` (3.21.0, `deferrals.ts`, `gitChanges.ts#runDeferralCheck`): a comment the change adds that
-  starts with a deferral marker and names no issue or task, medium. The suppressions lexer reads it in the file's
+  starts with a deferral marker and names no issue or task, medium (3.22.0, DEF-7a: the doc tag `@todo` / `\todo` too,
+  tried after the two word readings — its `word` the tag as found, lower-cased, its carry key the word in capitals —
+  and two `DEFERRAL_ERE` tokens for it; glibc's git reads them as V8 does, checked on bookworm's 2.39.5). The
+  suppressions lexer reads it in the file's
   context; its own `reads` (`DEFERRAL_PASS`: the lexed languages, never `NOT_TESTS` — the same expression as the
   suppressions pass's today, two rules, two predicates); `read.files` only (the extra readings exist to keep a
   security read never below 3.18.0, and a new quality pass has no shipped reading to stay above). Its one accept read
@@ -123,7 +126,14 @@ personal data):
   git among them: the Docker images' 2.39.5 refuses `--source`, so the rows that need the skip branch on
   `gitAtLeast(2, 40)`, `test/helpers/gitVersion.ts`) — never the working tree's, where the change could mark its own
   file. dev-spec-driven reads it by its rule id (`deferral-added`), and
-  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report.
+  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report. Its `.guardianignore` is the same property
+  (3.22.0, DG-IGN): a path the caller's list leaves out (`TokenPassOptions.ignored`: what `member` drops for the list
+  alone, a scope's other limits kept) is read unless the merge base's list leaves it out too — the base's file read by
+  `ci/refConfig.ts#readAtRef` at the project's prefix and compiled by `compileIgnore`, only once the tree's list left a
+  changed path out (a first read with `member`, recording them; a second with the union only when the base keeps one),
+  any outcome but a matcher keeping every path with no note (a note of this pass means "part of the change unread").
+  The pass filters its own findings by that rule, so its three callers' result filters leave them alone (the factory's
+  skips `DEFERRALS_TOOL`, the CLI applies none to them); every other pass keeps the caller's list.
 - `guardian-personal-data` (3.21.0, `personalData.ts`, `gitChanges.ts#runPersonalDataCheck`): this machine's values
   (the home's account under `Users` / `home` and the 8.3 name, git's configured addresses, the private list in the data
   directory) on any added line of any path — generated files included: DEF's skip is DEF's alone. Its pickaxe is built
@@ -133,7 +143,19 @@ personal data):
   keyed without their line (`fingerprint/findingIdentity.ts#keyedWithoutLine`). The private list is decoded by its
   byte-order mark alone (`hooks/textEncoding.ts#decodeMarked`, never the hooks' NUL-interleaving guess: a list Windows
   PowerShell 5.1's `>>` extended is two encodings), and its notes (not read, a short line, terms past `ERE_MAX`) are in
-  every run's result — a run the pass would not otherwise apply to returns them alone (review 2 of 3.21.0).
+  every run's result — a run the pass would not otherwise apply to returns them alone (review 2 of 3.21.0). A UTF-16
+  list another tool extended is also read after its last own-order line break the way that tool wrote it
+  (`textEncoding.ts#appendedTail`, 3.22.0, PUB-L1): a union — the shipped reading stays whole, the tail adds terms
+  (deduplicated, never one `NOT_DECODED` refuses), never notes, and drops a short-line note only on a line it looks for
+  a term on; read only after the list's own refusals. A term's finding names its list line in its subcategory
+  (`personal-data:term-<k>`, 3.22.0, OCC): its identity holds which term it is, a home path's and an address's are
+  3.21's, and SARIF's rule name splits at the `:` as for the suppressions pass.
+
+In the CLI each of the four is a step flagged `ScanStepResult.reads_change` (3.22.0, W-P) — `testIntegrityStep`,
+`tokenStep`, and the suppressions step `configChangesStep` makes for its note when that pass did not apply — and the
+verdict's `diff_passes` lists them (`gate.ts`, in step order): dev-spec-driven takes its set of diff passes from there.
+The two properties a reader relies on are pinned as properties (`ciDiffPasses.test.ts`), never as a name list: a step
+is flagged exactly when it is named `guardian-<name>`, and every note of a flagged step starts with its name and `: `.
 
 The three token passes share ONE change reader, `gitChanges.ts#readTokenChanges(…, pass: TokenPass)` (3.21.0's R-1,
 landed alone with a differential against 3.20's results): a `TokenPass` is its only pass-specific input — the `-G`

@@ -176,3 +176,12 @@ export async function loadDbModules() {
   requireNodeSqlite(db);
   return { inspectProjectDatabase: db.inspectProjectDatabase, registerProjectDatabase: db.registerProjectDatabase };
 }
+
+/**
+ * `personal-data` (3.22.0): the diff gate's personal-data pass, over every tracked line of HEAD (`oneShotOptions`). It
+ * opens no database — there is no `node:sqlite` to check for.
+ */
+export async function loadPersonalDataModules() {
+  const changes = await import('./testintegrity/gitChanges.js');
+  return { runPersonalDataCheck: changes.runPersonalDataCheck, oneShotOptions: changes.oneShotOptions };
+}
