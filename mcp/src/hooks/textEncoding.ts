@@ -67,3 +67,51 @@ export function decodeText(bytes: Uint8Array): string {
 export function decodeMarked(bytes: Uint8Array): string {
   return byMark(bytes) ?? Buffer.from(bytes).toString('utf8');
 }
+
+const LF = 0x0a;
+
+/**
+ * What another tool appended to a file with a UTF-16 byte-order mark (3.22.0), read the way that tool wrote it — or
+ * null. The tail is everything after the file's last line break in its own byte order; `line` is the file's line it
+ * starts on. It reads as UTF-8 when it holds no NUL and ends with a LF byte (`echo x >> list` from Git Bash or
+ * PowerShell 7), each line decoded strictly — one that is not UTF-8 reads as blank; as UTF-16 in the other byte
+ * order when it holds a line break of that order (Windows PowerShell 5.1's `>>` onto a big-endian file, an odd last
+ * byte dropped). Anything else is no tail: no mark, a file ending with its own line break, an editor-saved last line
+ * with no final break. The caller reads terms from it beside the file's own reading ({@link decodeMarked}).
+ */
+export function appendedTail(bytes: Uint8Array): { text: string; line: number } | null {
+  const le = bytes[0] === 0xff && bytes[1] === 0xfe;
+  const be = bytes[0] === 0xfe && bytes[1] === 0xff;
+  if (!le && !be) return null;
+  let cut = 2;
+  let line = 1;
+  for (let i = 2; i + 1 < bytes.length; i += 2) {
+    if (le ? bytes[i] === LF && bytes[i + 1] === 0 : bytes[i] === 0 && bytes[i + 1] === LF) {
+      cut = i + 2;
+      line += 1;
+    }
+  }
+  const tail = bytes.subarray(cut);
+  if (tail.length === 0) return null;
+  if (!tail.includes(0) && tail[tail.length - 1] === LF) {
+    const strict = new TextDecoder('utf-8', { fatal: true });
+    const pieces: string[] = [];
+    let from = 0;
+    for (let i = 0; i < tail.length; i += 1) {
+      if (tail[i] !== LF) continue;
+      try {
+        pieces.push(strict.decode(tail.subarray(from, i)));
+      } catch {
+        pieces.push('');
+      }
+      from = i + 1;
+    }
+    return { text: pieces.join('\n'), line };
+  }
+  for (let i = 0; i + 1 < tail.length; i += 2) {
+    if (le ? tail[i] === 0 && tail[i + 1] === LF : tail[i] === LF && tail[i + 1] === 0) {
+      return { text: decodeUtf16(tail, le ? 'be' : 'le'), line };
+    }
+  }
+  return null;
+}

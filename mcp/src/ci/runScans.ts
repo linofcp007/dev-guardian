@@ -269,8 +269,10 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const declared = opts.diffBase !== undefined ? await declaredPaths(opts.projectPath, ctx) : null;
       const suppressions = opts.diffBase !== undefined ? await suppressionsStep(opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (suppressions !== null) steps.push(suppressions.step);
-      // The same change's deferral markers (3.21.0): a step of their own, the same member and result filter.
-      const deferrals = opts.diffBase !== undefined ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
+      // The same change's deferral markers (3.21.0): a step of their own, the same member — and, since 3.22.0 (DG-IGN),
+      // a path the list leaves out read when the merge base's list keeps it, the pass's findings filtered by that rule.
+      const deferrals =
+        opts.diffBase !== undefined ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null, declared?.ignored) : null;
       if (deferrals !== null) steps.push(deferrals.step);
       // This machine's personal data the change adds (3.21.0): its own step, every path, the same member and filter.
       const personal = opts.diffBase !== undefined ? await tokenStep(PERSONAL_DATA_STEP, runPersonalDataCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
@@ -296,7 +298,8 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         ...wholeFiles,
         ...(integrity?.findings ?? []),
         ...(suppressions?.findings ?? []).filter(notIgnored),
-        ...(deferrals?.findings ?? []).filter(notIgnored),
+        // The pass applied its own rule (the tree's list united with the merge base's): never the tree's alone here.
+        ...(deferrals?.findings ?? []),
         ...(personal?.findings ?? []).filter(notIgnored),
       ]);
       // The gate keys secrets by their values, read in memory from where
@@ -370,6 +373,7 @@ async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise
     step: {
       tool: TEST_INTEGRITY_STEP,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: result.missing,
       ...(notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}),
@@ -396,7 +400,8 @@ async function suppressionsStep(
 /**
  * One of the change's token passes (`testintegrity/gitChanges.ts#readTokenChanges`' callers: the suppressions, the
  * deferral-marker and the personal-data passes) as the step `step`, over the change since `ref` (the working tree,
- * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name.
+ * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name,
+ * the step flagged `reads_change` (3.22.0, the verdict's `diff_passes`).
  */
 async function tokenStep(
   step: string,
@@ -404,18 +409,21 @@ async function tokenStep(
   projectPath: string,
   ref: ResolvedRef,
   member: ((path: string) => boolean) | null,
+  ignored?: (path: string) => boolean,
 ): Promise<{ step: ScanStepResult; findings: Finding[]; handOff?: DirectiveHandOff } | null> {
   const result = await check(projectPath, {
     base: ref.commit,
     target: { kind: 'worktree', untracked: true },
     label: ref.ref,
     ...(member !== null ? { member } : {}),
+    ...(ignored !== undefined ? { ignored } : {}),
   });
   if (result === null) return null;
   return {
     step: {
       tool: step,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: [],
       ...(result.notes.length > 0 ? { notes: result.notes.map((n) => `${step}: ${n}`) } : {}),
@@ -445,7 +453,8 @@ async function configChangesStep(
     steps.flatMap((s) => s.tools_run),
   );
   if (r.note !== null) {
-    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    // A step made for the note when the suppressions pass did not apply is that pass's: it reads the change (W4).
+    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
     step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step);
   }
@@ -551,18 +560,20 @@ async function restoreStep(
  * ignore — a git listing holds only project paths, so one of a listed tree the
  * change deletes whole is left out too. `kept`, the step's findings: the
  * scan-tool factory's result filter
- * (`platform/guardianIgnore.ts#keptByExclusions`). Null when there is no such
+ * (`platform/guardianIgnore.ts#keptByExclusions`). `ignored`, the file's own
+ * test, for the deferral-marker step (3.22.0: a path it lists is read there
+ * when the merge base's list keeps it). Null when there is no such
  * file, or it cannot be read — then nothing is left out (the scans' own
  * warning says so).
  */
 async function declaredPaths(
   projectPath: string,
   ctx: PluginContext,
-): Promise<{ member: (path: string) => boolean; kept: (path: string) => boolean } | null> {
+): Promise<{ member: (path: string) => boolean; ignored: (path: string) => boolean; kept: (path: string) => boolean } | null> {
   const project = scannedProject(projectPath);
   const exclusions = await loadProjectExclusions(project, ctx.repoConfigFromRef?.root ?? project);
   if (exclusions === null || 'error' in exclusions) return null;
-  return { member: (p) => !exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
+  return { member: (p) => !exclusions.ignores(p), ignored: (p) => exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
 }
 
 /** `SCAN_SEQUENCE`, minus `scan_dast` when the caller gave no base url. */

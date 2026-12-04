@@ -4587,11 +4587,48 @@ function decodeText(bytes) {
 function decodeMarked(bytes) {
   return byMark(bytes) ?? Buffer.from(bytes).toString("utf8");
 }
-var SAMPLE;
+function appendedTail(bytes) {
+  const le = bytes[0] === 255 && bytes[1] === 254;
+  const be = bytes[0] === 254 && bytes[1] === 255;
+  if (!le && !be) return null;
+  let cut = 2;
+  let line = 1;
+  for (let i = 2; i + 1 < bytes.length; i += 2) {
+    if (le ? bytes[i] === LF && bytes[i + 1] === 0 : bytes[i] === 0 && bytes[i + 1] === LF) {
+      cut = i + 2;
+      line += 1;
+    }
+  }
+  const tail2 = bytes.subarray(cut);
+  if (tail2.length === 0) return null;
+  if (!tail2.includes(0) && tail2[tail2.length - 1] === LF) {
+    const strict = new TextDecoder("utf-8", { fatal: true });
+    const pieces = [];
+    let from = 0;
+    for (let i = 0; i < tail2.length; i += 1) {
+      if (tail2[i] !== LF) continue;
+      try {
+        pieces.push(strict.decode(tail2.subarray(from, i)));
+      } catch {
+        pieces.push("");
+      }
+      from = i + 1;
+    }
+    return { text: pieces.join("\n"), line };
+  }
+  for (let i = 0; i + 1 < tail2.length; i += 2) {
+    if (le ? tail2[i] === 0 && tail2[i + 1] === LF : tail2[i] === LF && tail2[i + 1] === 0) {
+      return { text: decodeUtf16(tail2, le ? "be" : "le"), line };
+    }
+  }
+  return null;
+}
+var SAMPLE, LF;
 var init_textEncoding = __esm({
   "src/hooks/textEncoding.ts"() {
     "use strict";
     SAMPLE = 4096;
+    LF = 10;
   }
 });
 
@@ -4755,6 +4792,28 @@ var init_version = __esm({
   "src/platform/version.ts"() {
     "use strict";
     FALLBACK_VERSION = "0.0.0";
+  }
+});
+
+// src/fixpr/policy.ts
+function offValue(name, env) {
+  const raw = env[name]?.trim();
+  if (raw === void 0) return null;
+  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
+}
+function pullRequestsOff(env = process.env) {
+  return offValue(PULL_REQUESTS_ENV, env);
+}
+function ciPipelinesOff(env = process.env) {
+  return offValue(CI_PIPELINES_ENV, env);
+}
+var PULL_REQUESTS_ENV, CI_PIPELINES_ENV, OFF_VALUES;
+var init_policy = __esm({
+  "src/fixpr/policy.ts"() {
+    "use strict";
+    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
+    CI_PIPELINES_ENV = "GUARDIAN_CI_PIPELINES";
+    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
   }
 });
 
@@ -5730,8 +5789,13 @@ ${dependency.name}@${dependency.version}`;
   if (isSuppressionsFinding(f)) return `suppression
 ${f.rule_id ?? ""}
 ${f.subcategory ?? ""}`;
-  if (isPersonalDataFinding(f)) return `personal
-${f.rule_id ?? ""}`;
+  if (isPersonalDataFinding(f)) {
+    const sub = f.subcategory ?? "";
+    const which = sub.includes(":") ? `
+${sub.slice(sub.indexOf(":") + 1)}` : "";
+    return `personal
+${f.rule_id ?? ""}${which}`;
+  }
   if (isCredentialFinding(f)) {
     const locator = isHistoryLocator(f) && f.snippet !== void 0 ? `
 ${collapse(f.snippet)}` : "";
@@ -24134,7 +24198,7 @@ function inPieces(files) {
     if (!(f.after !== null && PIECE_BREAK.test(f.after)) && !f.removed.some(holds) && !(f.removedOwn ?? []).some(holds)) return f;
     const removed = { removed: split(f.removed), ...f.removedOwn !== void 0 ? { removedOwn: split(f.removedOwn) } : {} };
     if (f.after === null) return { path: f.path, added: f.added, ...removed, after: null };
-    const gitLines = f.after.split(LF);
+    const gitLines = f.after.split(LF2);
     const startOf = [];
     const gitOf = [];
     const pieces = /* @__PURE__ */ new Set();
@@ -24152,7 +24216,7 @@ function inPieces(files) {
     const added = f.added.flatMap(
       (a) => agreesWith(raw, a) ? piecesOf(addedTextOf(a), (j) => pieceLineOf(a.line) + j) : [{ line: pieceLineOf(a.line), text: a.text }]
     );
-    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF), pieces };
+    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF2), pieces };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
     const lang = suppressionLanguageOf(f.path);
     const mine = lang === null ? /* @__PURE__ */ new Map() : splitBorn(f.removed, removed.removed, lang);
@@ -24162,7 +24226,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF2, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24717,7 +24781,7 @@ var init_suppressions = __esm({
     BOM2 = String.fromCharCode(65279);
     DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
     directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
-    LF = "\n";
+    LF2 = "\n";
     PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => c === "\r" ? "\\r(?!\\n)" : c).join("|"));
   }
 });
@@ -24739,12 +24803,19 @@ function markerIn(text3) {
     ANY.lastIndex = at;
     m = ANY.exec(text3);
   }
-  const found2 = m?.[1];
-  if (found2 === void 0) return null;
-  const word = found2.toUpperCase();
+  let tag = false;
+  if (m === null) {
+    TAG.lastIndex = at;
+    m = TAG.exec(text3);
+    tag = m !== null;
+  }
+  const found2 = m?.[0];
+  const name = m?.[1];
+  if (found2 === void 0 || name === void 0) return null;
+  const upper = name.toUpperCase();
   const after2 = at + found2.length;
   REF.lastIndex = after2;
-  return { word, key: `${word}${text3.slice(after2)}`.replace(/\s+/g, " ").trim(), referenced: REF.test(text3) };
+  return { word: tag ? found2.toLowerCase() : upper, key: `${upper}${text3.slice(after2)}`.replace(/\s+/g, " ").trim(), referenced: REF.test(text3) };
 }
 function markerOn(line, read3) {
   if (read3.literal) return null;
@@ -24819,7 +24890,7 @@ function detectDeferrals(files) {
   }
   return { findings, counts };
 }
-var DEFERRALS_TOOL, DEFERRAL_RULE, GUTTER, UPPER, ANY, REF, DEFERRAL_ERE, DEFERRAL_JS, DEFERRAL_PASS, STAR_LED;
+var DEFERRALS_TOOL, DEFERRAL_RULE, GUTTER, UPPER, ANY, TAG, REF, DEFERRAL_ERE, DEFERRAL_JS, DEFERRAL_PASS, STAR_LED;
 var init_deferrals = __esm({
   "src/testintegrity/deferrals.ts"() {
     "use strict";
@@ -24831,6 +24902,7 @@ var init_deferrals = __esm({
     GUTTER = /[\s*/!#]*/y;
     UPPER = /(TODO|FIXME|XXX|HACK)(?=$|[\s:([!,.;])/y;
     ANY = /(todo|fixme|xxx|hack)(?=[:(])/iy;
+    TAG = /[@\\](todo)(?=$|[\s:([!,.;])/iy;
     REF = /[ \t]?[([][ \t]*(?:#\d+|[A-Za-z][A-Za-z0-9_]*-\d+|[A-Za-z][\w.-]*\/\d+|[\w.-]+\/[\w.-]+#\d+)[ \t]*[)\]]/y;
     DEFERRAL_ERE = [
       "TODO",
@@ -24840,7 +24912,10 @@ var init_deferrals = __esm({
       "[Tt][Oo][Dd][Oo][(:]",
       "[Ff][Ii][Xx][Mm][Ee][(:]",
       "[Xx][Xx][Xx][(:]",
-      "[Hh][Aa][Cc][Kk][(:]"
+      "[Hh][Aa][Cc][Kk][(:]",
+      // The doc tags (3.22.0): `@todo`, and `\todo` — a backslash escaped for the ERE, V8 reading it alike.
+      "@[Tt][Oo][Dd][Oo]",
+      "\\\\[Tt][Oo][Dd][Oo]"
     ].join("|");
     DEFERRAL_JS = new RegExp(DEFERRAL_ERE);
     DEFERRAL_PASS = {
@@ -24872,16 +24947,19 @@ function identEmail(ident) {
   if (email3 === void 0) return null;
   return /(?:^|\.)noreply\./i.test(email3.slice(email3.lastIndexOf("@") + 1)) ? null : email3;
 }
-function privateTerms(text3) {
+function shortNote(line) {
+  return `line ${String(line)} of your private list is shorter than ${String(TERM_FLOOR)} characters: not looked for`;
+}
+function privateTerms(text3, first = 1) {
   const terms = [];
-  const notes = [];
+  const short2 = [];
   text3.split(/\r?\n/).forEach((raw, i) => {
     const term = raw.trim();
     if (term === "" || term.startsWith("#")) return;
-    if ([...term].length < TERM_FLOOR) notes.push(`line ${String(i + 1)} of your private list is shorter than ${String(TERM_FLOOR)} characters: not looked for`);
-    else terms.push({ term, line: i + 1 });
+    if ([...term].length < TERM_FLOOR) short2.push(first + i);
+    else terms.push({ term, line: first + i });
   });
-  return { terms, notes };
+  return { terms, notes: short2.map(shortNote), short: short2 };
 }
 function everyValue(v) {
   return [...v.accounts, ...v.emails, ...v.terms.map((t) => t.term)];
@@ -24981,6 +25059,7 @@ function finding3(r, path3, line) {
   }
   return makeFinding({
     ...common,
+    subcategory: `personal-data:term-${String(r.at ?? 0)}`,
     title: `${path3}:${line} adds the term on line ${String(r.at ?? 0)} of your private list`,
     message: "A term you listed in your private list (personal-terms.txt in dev-guardian's data directory) as never to be committed. Remove it, or take it off the list. The term is not repeated here."
   });
@@ -25868,6 +25947,7 @@ function evaluateGate(input2) {
     coverageGaps: t.coverageGaps,
     coverageGapDetails: [...t.gapDetails, ...t.acceptedDetails, ...t.noteDetails],
     coverageNotes: t.coverageNotes,
+    diffPasses: steps.filter((s) => s.reads_change === true).map((s) => s.tool),
     baselineAbsent: baseline === null,
     acceptedGaps: t.acceptedGaps,
     acceptedGapDetails: t.acceptedGapDetails,
@@ -25917,7 +25997,7 @@ var init_gate = __esm({
 // src/report/sarif.ts
 function ruleName(f) {
   const name = f.subcategory ?? f.category;
-  return f.tool === SUPPRESSIONS_TOOL ? name.split(":")[0] ?? name : name;
+  return f.tool === SUPPRESSIONS_TOOL || f.tool === PERSONAL_DATA_TOOL ? name.split(":")[0] ?? name : name;
 }
 function toSarif(findings, opts = {}) {
   const suppressed = opts.suppressed ?? [];
@@ -26012,6 +26092,7 @@ var init_sarif = __esm({
     init_taxonomy();
     init_version();
     init_secretFindingRedaction();
+    init_personalData();
     init_suppressions();
     DEFAULT_TOOL_VERSION = resolveVersion();
     SARIF_LEVEL_BY_SEVERITY = {
@@ -26191,7 +26272,8 @@ function renderJson(v, opts = {}) {
     suppressed_by_repo_config: v.suppressedByRepoConfig,
     baseline_source: v.baselineSource,
     rules_source: v.rulesSource,
-    exclusions_reset: v.exclusionsReset
+    exclusions_reset: v.exclusionsReset,
+    diff_passes: v.diffPasses
   };
   return JSON.stringify(payload, null, compact ? void 0 : 2);
 }
@@ -28007,6 +28089,7 @@ function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
   let apartOverTotal = 0;
   let notOnDisk = 0;
   let total = 0;
+  const madeDirs = /* @__PURE__ */ new Set();
   for (const rel2 of candidates2) {
     const from = join36(opts.projectPath, rel2);
     const isApart = apart.has(rel2);
@@ -28046,7 +28129,11 @@ function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
     }
     try {
       const to = join36(tmp, rel2);
-      mkdirSync7(dirname14(to), { recursive: true });
+      const dir = dirname14(to);
+      if (!madeDirs.has(dir)) {
+        mkdirSync7(dir, { recursive: true });
+        madeDirs.add(dir);
+      }
       writeFileSync8(to, read3.bytes);
       copied += 1;
       if (isApart) apartCopied.push(rel2);
@@ -59732,6 +59819,20 @@ var init_changedSince = __esm({
 });
 
 // src/testintegrity/gitChanges.ts
+var gitChanges_exports = {};
+__export(gitChanges_exports, {
+  MAX_PAIR_COMPARISONS: () => MAX_PAIR_COMPARISONS,
+  PERSONAL_DATA_FAILED: () => PERSONAL_DATA_FAILED,
+  oneShotOptions: () => oneShotOptions,
+  pairMoves: () => pairMoves,
+  parseNumstat: () => parseNumstat,
+  parseUnifiedZero: () => parseUnifiedZero,
+  readChangeSet: () => readChangeSet,
+  runDeferralCheck: () => runDeferralCheck,
+  runPersonalDataCheck: () => runPersonalDataCheck,
+  runSuppressionCheck: () => runSuppressionCheck,
+  runTestIntegrityCheck: () => runTestIntegrityCheck
+});
 import { createHash as createHash10 } from "node:crypto";
 import { homedir as homedir7, tmpdir as tmpdir8 } from "node:os";
 import { join as join41 } from "node:path";
@@ -60463,6 +60564,7 @@ async function runSuppressionCheck(cwd, opts) {
   };
 }
 async function tokenPassFrom(cwd, opts, run2, tool54, forPass) {
+  if (opts.from !== void 0) return opts.from;
   const head = opts.head ?? "HEAD";
   const from = await mergeBase(cwd, opts.base, head, run2);
   if (from !== null) return from;
@@ -60483,32 +60585,79 @@ async function generatedInBase(cwd, from, paths, run2) {
   }
   return out;
 }
-function deferralSummary(c, generated, from, where) {
+async function baseListKeeps(cwd, from, label2, run2, paths) {
+  const everything = () => true;
+  const prefix = await run2(cwd, ["rev-parse", "--show-prefix"]);
+  if (prefix.exitCode !== 0) return everything;
+  let bytes;
+  try {
+    bytes = await readAtRef(cwd, { ref: `the merge base of ${label2}`, commit: from, prefix: prefix.stdout.trim() }, GUARDIAN_IGNORE_FILE, MAX_GUARDIAN_IGNORE_BYTES);
+  } catch {
+    return everything;
+  }
+  if (bytes === null) return everything;
+  const matcher = compileIgnore(textOf(bytes));
+  if (matcher.refused !== void 0) return everything;
+  for (const p of paths) matcher.ignores(p);
+  if (matcher.overBudget > 0) return everything;
+  return (path3) => !matcher.ignores(path3);
+}
+function deferralSummary(c, generated, anyway, from, where) {
   const head = `read ${c.files} changed file(s) with a deferral marker from ${from.slice(0, 12)} to ${where}`;
   const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : "";
   const left = generated > 0 ? `; ${generated} file(s) the base marks generated or vendored (linguist-generated, linguist-vendored) not read` : "";
-  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}`;
+  const listed2 = anyway > 0 ? `; ${anyway} file(s) the change's own .guardianignore lists read anyway` : "";
+  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}${listed2}`;
   const parts = [`${c.reported} naming no issue or task reported`, `${c.referenced} naming one`].filter((p) => !p.startsWith("0 "));
-  return `${head}: ${c.added} added \u2014 ${parts.join(", ")}${carried}${left}`;
+  return `${head}: ${c.added} added \u2014 ${parts.join(", ")}${carried}${left}${listed2}`;
 }
 async function runDeferralCheck(cwd, opts) {
   const pg = passGit(opts);
   const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
   if (typeof from !== "string") return { ...from, notes: [from.toolRun.reason ?? ""] };
-  const read3 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
-  if ("error" in read3) {
-    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read3.error}): no file was read for them`;
+  const cap = opts.maxFiles ?? MAX_FILES;
+  const listingFailed = (error62) => {
+    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${error62}): no file was read for them`;
     return { toolRun: { name: DEFERRALS_TOOL, status: "skipped", reason: note }, findings: [], notes: [note] };
+  };
+  const { member, ignored } = opts;
+  const left = /* @__PURE__ */ new Set();
+  const byTree = member === void 0 || ignored === void 0 ? member : (p) => {
+    if (member(p)) return true;
+    if (ignored(p)) left.add(p);
+    return false;
+  };
+  let read3 = await readTokenChanges(cwd, from, opts.target, byTree, pg, cap, DEFERRAL_PASS);
+  if ("error" in read3) return listingFailed(read3.error);
+  let baseKeeps = null;
+  const loadBase = async (paths) => baseKeeps ??= await baseListKeeps(cwd, from, opts.label ?? opts.base, pg.run, paths);
+  let anyway = 0;
+  if (member !== void 0 && ignored !== void 0 && left.size > 0) {
+    const keeps = await loadBase([...left]);
+    if ([...left].some(keeps)) {
+      const readByTree = new Set(read3.files.map((f) => f.path));
+      read3 = await readTokenChanges(cwd, from, opts.target, (p) => member(p) || ignored(p) && keeps(p), pg, cap, DEFERRAL_PASS);
+      if ("error" in read3) return listingFailed(read3.error);
+      anyway = read3.files.filter((f) => !readByTree.has(f.path)).length;
+    }
   }
   if (read3.empty) return null;
   const marked = read3.files.filter((f) => f.added.length > 0 && f.after !== null).map((f) => f.path);
   const generated = await generatedInBase(cwd, from, marked, pg.run);
   const detected = detectDeferrals(read3.files.filter((f) => !generated.has(f.path)));
+  let findings = detected.findings;
+  if (ignored !== void 0) {
+    const listedPaths = findings.flatMap((f) => f.file_path !== void 0 && ignored(f.file_path) ? [f.file_path] : []);
+    if (listedPaths.length > 0) {
+      const keeps = await loadBase(listedPaths);
+      findings = findings.filter((f) => f.file_path === void 0 || !ignored(f.file_path) || keeps(f.file_path));
+    }
+  }
   const unread = detected.counts.unread + read3.unread;
   const notes = [...read3.notes, ...unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${DEFERRAL_PASS.forPass}`] : []];
   return {
-    toolRun: { name: DEFERRALS_TOOL, status: "ok", reason: [deferralSummary(detected.counts, generated.size, from, targetWhere(opts.target)), ...notes].join("; ") },
-    findings: detected.findings,
+    toolRun: { name: DEFERRALS_TOOL, status: "ok", reason: [deferralSummary(detected.counts, generated.size, anyway, from, targetWhere(opts.target)), ...notes].join("; ") },
+    findings,
     notes
   };
 }
@@ -60547,8 +60696,12 @@ async function machineValues(cwd, run2, seams) {
     if (garbled !== void 0) {
       notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
     } else {
-      terms = read3.terms;
-      notes.push(...read3.notes);
+      const tail2 = appendedTail(list2.bytes);
+      const added = tail2 === null ? [] : privateTerms(tail2.text, tail2.line).terms.filter((t) => !NOT_DECODED.test(t.term));
+      const lookedOn = new Set(added.map((t) => t.line));
+      terms = [...read3.terms];
+      for (const t of added) if (!terms.some((u) => u.term === t.term)) terms.push(t);
+      notes.push(...read3.short.filter((line) => !lookedOn.has(line)).map(shortNote));
     }
   } else if (list2.status === "refused") {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list2.reason === "too-large" ? "over 64 KiB" : "not a regular file, or unreadable"}): none of its terms was looked for`);
@@ -60566,6 +60719,9 @@ async function runPersonalDataCheck(cwd, opts) {
   } catch {
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
   }
+}
+function oneShotOptions(sha, emptyTree) {
+  return { base: sha, head: sha, from: emptyTree, label: "HEAD", target: { kind: "commit", sha }, maxFiles: Infinity };
 }
 async function personalDataCheck(cwd, opts) {
   const pg = passGit(opts);
@@ -60587,7 +60743,7 @@ async function personalDataCheck(cwd, opts) {
     const notes2 = [clean(`the change could not be listed${forPass} (${read3.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: notes2.join("; ") }, findings: [], notes: notes2 };
   }
-  if (read3.empty && listNotes.length === 0) return null;
+  if (read3.empty && listNotes.length === 0 && opts.from === void 0) return null;
   const detected = detectPersonalData(read3.files, rules2);
   const unread = read3.unread > 0 ? [`${read3.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
   const notes = [...read3.notes.map(clean), ...unread, ...listNotes];
@@ -60606,10 +60762,12 @@ var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, i
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
+    init_refConfig();
     init_configFile();
     init_textEncoding();
     init_userDataDir();
     init_gitBlob();
+    init_guardianIgnore();
     init_gitSafety();
     init_projectFs();
     init_git();
@@ -61424,7 +61582,7 @@ async function resolveDiff(projectPath, diff) {
   const notCompared = [];
   let filtersNotRun = [];
   if (diff.staged === true) {
-    tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
+    tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMRT", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
     const unstaged = new Set(
       await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--no-renames", "--ignore-submodules=dirty", "--"])
     );
@@ -62418,13 +62576,14 @@ async function runScanBody(args) {
     const before = findings.length;
     findings = findings.filter((f) => {
       const p = placed(f);
-      if (p === null || test(p)) return true;
+      if (p === null || test(p, f)) return true;
       dropped.push(f);
       return false;
     });
     return before - findings.length;
   };
-  const findingsExcluded = exclusions === null ? 0 : keepIf(keptByExclusions(exclusions, projectPath, invocation.inProject));
+  const byList = exclusions === null ? null : keptByExclusions(exclusions, projectPath, invocation.inProject);
+  const findingsExcluded = byList === null ? 0 : keepIf((p, f) => f.tool === DEFERRALS_TOOL || byList(p));
   const outsideScope = scope === null ? 0 : keepIf((p) => scope.member(p));
   if (dropped.length > 0 && cves.length > 0) {
     const still = cvesStillFound(cves, findings, dropped);
@@ -62682,6 +62841,7 @@ var init_scanToolFactory = __esm({
     init_version();
     init_projectFs();
     init_scanSettings();
+    init_deferrals();
     init_budgets();
     init_progressEmitter();
     init_concurrencyLimiter();
@@ -67148,7 +67308,10 @@ async function runTokenPass(args, name, check2) {
   const result = await check2(ctx.projectPath, {
     base: changes.base,
     target: changes.target === "index" ? { kind: "index" } : { kind: "worktree", untracked: changes.untracked },
-    ...scope !== null ? { member: (p) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {}
+    ...scope !== null ? { member: (p) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {},
+    // What the member leaves out for `.guardianignore` alone, the scope kept: the deferral pass reads such a path when
+    // the merge base's list keeps it (3.22.0); the other passes take the member alone.
+    ...scope !== null && exclusions !== null ? { ignored: (p) => scope.member(p) && exclusions.ignores(p) } : {}
   });
   if (result === null) return void 0;
   tools_run.push(result.toolRun);
@@ -73191,7 +73354,12 @@ var init_reviewPr = __esm({
               if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
               out.cancelled ||= r.cancelled;
             }
-            const deferrals = await runDeferralCheck(ctx.projectPath, { base: base2, head, target, ...member !== null ? { member } : {} });
+            const deferrals = await runDeferralCheck(ctx.projectPath, {
+              base: base2,
+              head,
+              target,
+              ...member !== null && exclusions !== null ? { member, ignored: (p) => exclusions.ignores(p) } : {}
+            });
             if (deferrals !== null) {
               out.tools_run.push(deferrals.toolRun);
               const deferred = deferrals.findings;
@@ -78780,21 +78948,6 @@ var init_refresh = __esm({
     init_hash();
     init_header();
     init_manifest();
-  }
-});
-
-// src/fixpr/policy.ts
-function pullRequestsOff(env = process.env) {
-  const raw = env[PULL_REQUESTS_ENV]?.trim();
-  if (raw === void 0) return null;
-  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
-}
-var PULL_REQUESTS_ENV, OFF_VALUES;
-var init_policy = __esm({
-  "src/fixpr/policy.ts"() {
-    "use strict";
-    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
-    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
   }
 });
 
@@ -112198,7 +112351,7 @@ async function prExists(opts) {
 }
 async function commitFix(opts) {
   const run2 = opts.run ?? runProcess;
-  const { worktreePath, title, scope } = opts;
+  const { worktreePath, title, body, scope } = opts;
   const status = await run2({
     command: GIT_COMMAND,
     // No submodule is initialised in the worktree; `dirty` keeps git out of
@@ -112223,7 +112376,13 @@ async function commitFix(opts) {
   if (hasFailed(add2)) {
     return { status: "failed", step: "add", reason: describeFailure3(add2, "git add"), notApplied: [] };
   }
-  const commit = await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath });
+  const commit = body === void 0 ? await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath }) : await withTextFile(
+    `${title}
+
+${body}
+`,
+    (file2) => run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "--cleanup=verbatim", "-F", file2], cwd: worktreePath })
+  );
   const notApplied = [.../* @__PURE__ */ new Set([...add2.gitNotApplied ?? [], ...commit.gitNotApplied ?? []])];
   if (hasFailed(commit)) {
     return { status: "failed", step: "commit", reason: describeFailure3(commit, "git commit"), notApplied };
@@ -113754,7 +113913,12 @@ async function processGroup(opts) {
     setAside.restore();
     const title = buildPrTitle(group, targets.length);
     if (!apply) {
-      const committed = await commitFix({ worktreePath: worktree.path, title, scope: commitScopeFor(group, prefix) });
+      const committed = await commitFix({
+        worktreePath: worktree.path,
+        title,
+        body: buildPrBody({ group, findings, commands, scan: scanVerdict, tests: testVerdict, raised: trying, delivery: "commit" }),
+        scope: commitScopeFor(group, prefix)
+      });
       const tip = committed.status === "committed" ? await localBranchTip(projectPath, branch) : null;
       const localResult = localOutcomeOf(committed, branch, tip);
       keepBranch = localResult.status === "committed";
@@ -113927,14 +114091,17 @@ function buildPrTitle(group, findingCount) {
 function buildPrBody(opts) {
   const { group, findings, commands, scan: scan2, tests } = opts;
   const raised = opts.raised ?? [];
+  const commit = opts.delivery === "commit";
+  const thisChange = commit ? "this commit" : "this pull request";
   const lines = [];
   lines.push(
-    `Automated fix opened by dev-guardian's \`create_fix_pr\` for the **${group.key}** (${group.source}) group.`
+    `Automated fix ${commit ? "committed" : "opened"} by dev-guardian's \`create_fix_pr\` for the **${group.key}** (${group.source}) group.`
   );
   lines.push("", "## Findings covered");
   for (const f of findings) {
     const loc = f.file_path ? ` (\`${f.file_path}${f.line_start ? `:${f.line_start}` : ""}\`)` : "";
-    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${f.title}${loc}`);
+    const what = commit ? `\`${f.rule_id ?? f.tool}\`` : f.title;
+    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${what}${loc}`);
   }
   lines.push("", "## Commands run");
   for (const c of commands) lines.push(`- \`${c}\``);
@@ -113942,7 +114109,7 @@ function buildPrBody(opts) {
     lines.push(
       "",
       "## Target raised",
-      "The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it did not verify. This pull request installs the version that clears that one too; the commands above are every attempt, each made from the base commit."
+      `The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it did not verify. ${commit ? "This commit" : "This pull request"} installs the version that clears that one too; the commands above are every attempt, each made from the base commit.`
     );
     for (const r of raised) {
       lines.push(`- \`${r.package_name}\`: planned ${r.planned_version}, applied ${r.applied_version} \u2014 ${r.advisories.join(", ")}`);
@@ -113956,7 +114123,7 @@ function buildPrBody(opts) {
     `- New findings introduced: ${scan2.new_findings.length}`
   );
   for (const nf of scan2.new_findings) {
-    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}] ${nf.title}`);
+    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}]${commit ? "" : ` ${nf.title}`}`);
   }
   lines.push("", "## Test verdict");
   switch (tests.outcome) {
@@ -113970,13 +114137,13 @@ function buildPrBody(opts) {
       lines.push(
         `The test suite was already failing on the base commit BEFORE this change (not caused by this fix): \`${tests.command ?? ""}\` (${tests.origin ?? "unknown origin"}).`
       );
-      if (tests.output_head) lines.push("", "```", tests.output_head, "```");
+      if (tests.output_head && !commit) lines.push("", "```", tests.output_head, "```");
       break;
     case "broken_by_fix":
-      lines.push("the fix broke the test suite; this pull request should not exist.");
+      lines.push(`the fix broke the test suite; ${thisChange} should not exist.`);
       break;
     case "unattributed":
-      lines.push("the tests failed and the base-commit comparison could not run; this pull request should not exist.");
+      lines.push(`the tests failed and the base-commit comparison could not run; ${thisChange} should not exist.`);
       break;
   }
   lines.push(
@@ -117118,7 +117285,7 @@ function createParser(config2) {
         const firstCharCode = chunk.charCodeAt(searchIndex);
         if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
           const valueStart = chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5, value = chunk.slice(valueStart, lfIndex);
-          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF2) {
+          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF3) {
             onEvent({ id, event: eventType, data: value }), id = void 0, data = "", eventType = void 0, searchIndex = lfIndex + 2, lfIndex = chunk.indexOf(`
 `, searchIndex);
             continue;
@@ -117140,7 +117307,7 @@ ${value}`, dataLines++;
       let lineEnd = -1;
       if (crIndex !== -1 && lfIndex !== -1 ? lineEnd = crIndex < lfIndex ? crIndex : lfIndex : crIndex !== -1 ? crIndex === chunk.length - 1 ? lineEnd = -1 : lineEnd = crIndex : lfIndex !== -1 && (lineEnd = lfIndex), lineEnd === -1)
         break;
-      parseLine2(chunk, searchIndex, lineEnd), searchIndex = lineEnd + 1, chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF2 && searchIndex++;
+      parseLine2(chunk, searchIndex, lineEnd), searchIndex = lineEnd + 1, chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF3 && searchIndex++;
     }
     return chunk.slice(searchIndex);
   }
@@ -117233,7 +117400,7 @@ function isDataPrefix(chunk, i, firstCharCode) {
 function isEventPrefix(chunk, i, firstCharCode) {
   return firstCharCode === 101 && chunk.charCodeAt(i + 1) === 118 && chunk.charCodeAt(i + 2) === 101 && chunk.charCodeAt(i + 3) === 110 && chunk.charCodeAt(i + 4) === 116 && chunk.charCodeAt(i + 5) === 58;
 }
-var ParseError, LF2, CR, SPACE;
+var ParseError, LF3, CR, SPACE;
 var init_dist = __esm({
   "node_modules/eventsource-parser/dist/index.js"() {
     ParseError = class extends Error {
@@ -117241,7 +117408,7 @@ var init_dist = __esm({
         super(message3), this.name = "ParseError", this.type = options.type, this.field = options.field, this.value = options.value, this.line = options.line;
       }
     };
-    LF2 = 10;
+    LF3 = 10;
     CR = 13;
     SPACE = 32;
   }
@@ -126592,7 +126759,7 @@ async function runScans(opts) {
       const declared = opts.diffBase !== void 0 ? await declaredPaths(opts.projectPath, ctx) : null;
       const suppressions = opts.diffBase !== void 0 ? await suppressionsStep(opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (suppressions !== null) steps.push(suppressions.step);
-      const deferrals = opts.diffBase !== void 0 ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
+      const deferrals = opts.diffBase !== void 0 ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null, declared?.ignored) : null;
       if (deferrals !== null) steps.push(deferrals.step);
       const personal = opts.diffBase !== void 0 ? await tokenStep(PERSONAL_DATA_STEP, runPersonalDataCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (personal !== null) steps.push(personal.step);
@@ -126610,7 +126777,8 @@ async function runScans(opts) {
         ...wholeFiles,
         ...integrity?.findings ?? [],
         ...(suppressions?.findings ?? []).filter(notIgnored),
-        ...(deferrals?.findings ?? []).filter(notIgnored),
+        // The pass applied its own rule (the tree's list united with the merge base's): never the tree's alone here.
+        ...deferrals?.findings ?? [],
         ...(personal?.findings ?? []).filter(notIgnored)
       ]);
       await rememberSecretValues(scannedProject(opts.projectPath), all, {
@@ -126653,6 +126821,7 @@ async function testIntegrityStep(projectPath, ref) {
     step: {
       tool: TEST_INTEGRITY_STEP,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: result.missing,
       ...notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}
@@ -126663,18 +126832,20 @@ async function testIntegrityStep(projectPath, ref) {
 async function suppressionsStep(projectPath, ref, member) {
   return tokenStep(SUPPRESSIONS_STEP, runSuppressionCheck, projectPath, ref, member);
 }
-async function tokenStep(step2, check2, projectPath, ref, member) {
+async function tokenStep(step2, check2, projectPath, ref, member, ignored) {
   const result = await check2(projectPath, {
     base: ref.commit,
     target: { kind: "worktree", untracked: true },
     label: ref.ref,
-    ...member !== null ? { member } : {}
+    ...member !== null ? { member } : {},
+    ...ignored !== void 0 ? { ignored } : {}
   });
   if (result === null) return null;
   return {
     step: {
       tool: step2,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: [],
       ...result.notes.length > 0 ? { notes: result.notes.map((n) => `${step2}: ${n}`) } : {}
@@ -126692,7 +126863,7 @@ async function configChangesStep(opts, refCopy, steps, suppressions) {
     steps.flatMap((s) => s.tools_run)
   );
   if (r.note !== null) {
-    const step2 = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    const step2 = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
     step2.notes = [...step2.notes ?? [], `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step2);
   }
@@ -126768,7 +126939,7 @@ async function declaredPaths(projectPath, ctx) {
   const project = scannedProject(projectPath);
   const exclusions = await loadProjectExclusions(project, ctx.repoConfigFromRef?.root ?? project);
   if (exclusions === null || "error" in exclusions) return null;
-  return { member: (p) => !exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
+  return { member: (p) => !exclusions.ignores(p), ignored: (p) => exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
 }
 function buildSequence(opts) {
   if (opts.baseUrl !== void 0) return SCAN_SEQUENCE;
@@ -128301,7 +128472,7 @@ function createWorkspace(tmpRoot = tmpdir19()) {
   const rules2 = join120(dir, "rules");
   const state = join120(dir, "state");
   for (const d of [project, reports, rules2, state]) mkdirSync18(d, { recursive: true, mode: 448 });
-  return { dir, project, reports, rules: rules2, state, ino: lstatSync21(dir).ino };
+  return { dir, project, reports, rules: rules2, state, ino: lstatSync21(dir, { bigint: true }).ino };
 }
 function filesBelow(dir, base2 = dir) {
   const out = [];
@@ -128344,12 +128515,12 @@ function canaryPresent(ws, rel2) {
 function removeWorkspace(ws) {
   let st;
   try {
-    st = lstatSync21(ws.dir);
+    st = lstatSync21(ws.dir, { bigint: true });
   } catch (error62) {
     if (error62.code === "ENOENT") return;
     throw error62;
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || ws.ino !== 0 && st.ino !== 0 && st.ino !== ws.ino) {
+  if (st.isSymbolicLink() || !st.isDirectory() || ws.ino !== 0n && st.ino !== 0n && st.ino !== ws.ino) {
     throw new Error(`${ws.dir} is no longer the directory this selftest created: not removed`);
   }
   rmSync24(ws.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -133993,6 +134164,7 @@ function assessReadings(readings, cut, now, deadline, where, source) {
 init_textEncoding();
 init_untrustedText();
 init_version();
+init_policy();
 init_projectFs();
 
 // src/metrics/compare.ts
@@ -134494,6 +134666,10 @@ async function loadDbModules() {
   requireNodeSqlite(db);
   return { inspectProjectDatabase: db.inspectProjectDatabase, registerProjectDatabase: db.registerProjectDatabase };
 }
+async function loadPersonalDataModules() {
+  const changes = await Promise.resolve().then(() => (init_gitChanges(), gitChanges_exports));
+  return { runPersonalDataCheck: changes.runPersonalDataCheck, oneShotOptions: changes.oneShotOptions };
+}
 
 // src/engine.ts
 async function startServer() {
@@ -134501,10 +134677,12 @@ async function startServer() {
 }
 export {
   ALL_HOSTS,
+  CI_PIPELINES_ENV,
   InvalidProjectPathError,
   PROJECT_LOCKFILE_MAX_BYTES,
   assessBashCommand,
   canonicalPath,
+  ciPipelinesOff,
   compareMetricOutputs,
   decodeText,
   describeReadRefusal,
@@ -134518,6 +134696,7 @@ export {
   loadDashboardModules,
   loadDbModules,
   loadImportSarifModules,
+  loadPersonalDataModules,
   loadSelftestModules,
   metricsExitCode,
   metricsHuman,

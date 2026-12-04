@@ -7,9 +7,10 @@
  */
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { compileIgnore } from '../../src/platform/guardianIgnore.js';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
 import { runDeferralCheck } from '../../src/testintegrity/gitChanges.js';
-import { findingRows, inIsolatedRepo, type GitRow } from '../helpers/attributeRepos.js';
+import { findingRows, inIsolatedRepo, onEachTarget, type GitRow } from '../helpers/attributeRepos.js';
 import { gitAtLeast } from '../helpers/gitVersion.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
 
@@ -81,6 +82,30 @@ describe('runDeferralCheck on each target', () => {
     });
     expect(findingRows(r)).toEqual(['deferral-added src/a.ts:3']);
     expect(r?.toolRun.reason).toMatch(/: 2 added — 1 naming no issue or task reported, 1 naming one$/);
+  });
+
+  it('DEF-7a a doc tag the only marker of a tracked file (@todo, its Doxygen backslash form, any case): git -G lists the file, reported on every target', async () => {
+    // No word in capitals, none before `:` or `(`: only the tag's own tokens list these files.
+    const BS = String.fromCharCode(92);
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.php', '<?php\n/**\n * Loads it.\n */\nfunction load() {}\n');
+      row.put('src/b.cpp', 'int b();\n');
+      row.put('src/c.ts', 'export const c = 1;\n');
+      row.branch();
+      row.put('src/a.php', '<?php\n/**\n * Loads it.\n * @todo wire the cache\n */\nfunction load() {}\n');
+      row.put('src/b.cpp', `int b();\n/// ${BS}todo later\n`);
+      row.put('src/c.ts', 'export const c = 1;\n// @Todo, then\n');
+      return onEachTarget(row, (opts) => runDeferralCheck(row.dir, opts));
+    });
+    for (const [target, r] of Object.entries(got)) {
+      expect(findingRows(r), target).toEqual(['deferral-added src/a.php:4', 'deferral-added src/b.cpp:2', 'deferral-added src/c.ts:2']);
+      expect(r?.findings.map((f) => f.title), target).toEqual([
+        'src/a.php:4 adds a @todo comment that names no issue or task',
+        `src/b.cpp:2 adds a ${BS}todo comment that names no issue or task`,
+        'src/c.ts:2 adds a @todo comment that names no issue or task',
+      ]);
+      expect(r?.toolRun.reason, target).toMatch(/^read 3 changed file\(s\) with a deferral marker /);
+    }
   });
 });
 
@@ -250,5 +275,188 @@ describe('the null rule, the carry, the bounds and the failures', () => {
     });
     const note = 'the change could not be listed for deferral markers (fatal: refused): no file was read for them';
     expect(r).toEqual({ toolRun: { name: 'guardian-deferrals', status: 'skipped', reason: note }, findings: [], notes: [note] });
+  });
+});
+
+// 3.22.0 (DG-IGN): a `.guardianignore` line the change adds hides none of the markers it adds — a path the caller's
+// list leaves out is read unless the merge base's list leaves it out too. The caller's list is handed over as its
+// callers hand it (`member` and `ignored`, from one compiled text); the base's is read by the pass at the merge base.
+describe('DG-IGN: a path the tree’s .guardianignore lists is read unless the merge base’s lists it too', () => {
+  /** The caller's options for a `.guardianignore` holding `text`, as the CLI and review_pr build them. */
+  const byList = (text: string): { member: (p: string) => boolean; ignored: (p: string) => boolean } => {
+    const m = compileIgnore(text);
+    return { member: (p) => !m.ignores(p), ignored: (p) => m.ignores(p) };
+  };
+  const ANYWAY = (n: number): string => `; ${String(n)} file(s) the change's own .guardianignore lists read anyway`;
+
+  it('I1 the change lists its own file: read and reported on every target, the reason counts it, no note — with or without a list at the base', async () => {
+    for (const baseList of [null, 'docs/\n']) {
+      const got = await inIsolatedRepo(async (row) => {
+        if (baseList !== null) row.put('.guardianignore', baseList);
+        row.put('src/x.ts', 'export const x = 1;\n');
+        row.branch();
+        const tree = `${baseList ?? ''}src/x.ts\n`;
+        row.put('.guardianignore', tree);
+        row.put('src/x.ts', `export const x = 1;\n${TODO}`);
+        const from = base12(row);
+        return { from, on: await onEachTarget(row, (opts) => runDeferralCheck(row.dir, { ...opts, ...byList(tree) })) };
+      });
+      for (const [target, r] of Object.entries(got.on)) {
+        expect(findingRows(r), `${String(baseList)} ${target}`).toEqual(['deferral-added src/x.ts:2']);
+        expect(r?.notes, `${String(baseList)} ${target}`).toEqual([]);
+        expect(r?.toolRun.reason, `${String(baseList)} ${target}`).toMatch(new RegExp(`^read 1 changed file\\(s\\) with a deferral marker from ${got.from} to .*: 1 added — 1 naming no issue or task reported${ANYWAY(1).replace(/[().]/g, '\\$&')}$`));
+      }
+    }
+  });
+
+  it("I3 a base line widened by the change: the widened part read; I2 the base's own line, and a negation the change adds, decide as before", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.guardianignore', 'vendor/\ngen/*\n');
+      for (const p of ['src/x.ts', 'gen/keep.ts', 'gen/other.ts']) row.put(p, 'export {};\n');
+      row.branch();
+      const tree = 'vendor/\ngen/*\n!gen/keep.ts\nsrc/\n';
+      row.put('.guardianignore', tree);
+      for (const p of ['src/x.ts', 'vendor/lib.ts', 'gen/keep.ts', 'gen/other.ts']) row.put(p, `export {};\n${TODO}`);
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList(tree) });
+    });
+    // src/ only the change lists: read. vendor/ and gen/other.ts both lists leave out: not read. gen/keep.ts the tree
+    // keeps: read as before.
+    expect(findingRows(got)).toEqual(['deferral-added gen/keep.ts:2', 'deferral-added src/x.ts:2']);
+    expect(got?.toolRun.reason).toMatch(new RegExp(`^read 2 changed file.*${ANYWAY(1).replace(/[().]/g, '\\$&')}$`));
+  });
+
+  it('a line moved from one file to another: the file only the base lists and the one only the change lists are both read', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('.guardianignore', 'src/x.ts\n');
+      for (const p of ['src/x.ts', 'src/y.ts']) row.put(p, 'export {};\n');
+      row.branch();
+      const tree = 'src/y.ts\n';
+      row.put('.guardianignore', tree);
+      for (const p of ['src/x.ts', 'src/y.ts']) row.put(p, `export {};\n${TODO}`);
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList(tree) });
+    });
+    expect(findingRows(got)).toEqual(['deferral-added src/x.ts:2', 'deferral-added src/y.ts:2']);
+  });
+
+  it("the base's list is read only when the tree's leaves a changed file out — once, through the pass's own git", async () => {
+    const calls: string[][] = [];
+    const counting = async (cwd: string, args: readonly string[]): Promise<GitResult> => {
+      calls.push([...args]);
+      return realGit(cwd, args);
+    };
+    const prefixCalls = (): number => calls.filter((a) => a[0] === 'rev-parse' && a.includes('--show-prefix')).length;
+    const listings = (): number => calls.filter((a) => a[0] === 'diff' && a.includes('--name-status')).length;
+    const run = async (tree: string, baseList: string | null = null) =>
+      inIsolatedRepo(async (row) => {
+        if (baseList !== null) row.put('.guardianignore', baseList);
+        for (const p of ['src/a.ts', 'src/x.ts']) row.put(p, 'export {};\n');
+        row.branch();
+        row.put('.guardianignore', tree);
+        for (const p of ['src/a.ts', 'src/x.ts']) row.put(p, `export {};\n${TODO}`);
+        return runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList(tree), git: counting });
+      });
+    const nothingLeft = await run('docs/\n');
+    expect(findingRows(nothingLeft)).toEqual(['deferral-added src/a.ts:2', 'deferral-added src/x.ts:2']);
+    expect([prefixCalls(), listings()]).toEqual([0, 1]);
+    calls.length = 0;
+    // The base keeps the file the change lists: the change listed again with the union.
+    const one = await run('docs/\nsrc/x.ts\n');
+    expect(findingRows(one)).toEqual(['deferral-added src/a.ts:2', 'deferral-added src/x.ts:2']);
+    expect([prefixCalls(), listings()]).toEqual([1, 2]);
+    calls.length = 0;
+    // The base lists it too: its list read once, the change listed once.
+    const both = await run('docs/\nsrc/x.ts\n', 'src/x.ts\n');
+    expect(findingRows(both)).toEqual(['deferral-added src/a.ts:2']);
+    expect([prefixCalls(), listings()]).toEqual([1, 1]);
+    calls.length = 0;
+    // A scope that leaves a path out for itself (a diff-scoped scan_sast with paths): no list left it out, nothing read.
+    const scoped = await inIsolatedRepo(async (row) => {
+      for (const p of ['src/a.ts', 'lib/y.ts']) row.put(p, 'export {};\n');
+      row.branch();
+      row.put('.guardianignore', 'docs/\n');
+      for (const p of ['src/a.ts', 'lib/y.ts']) row.put(p, `export {};\n${TODO}`);
+      const list = compileIgnore('docs/\n');
+      const inScope = (p: string): boolean => p.startsWith('src/');
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), member: (p) => inScope(p) && !list.ignores(p), ignored: (p) => inScope(p) && list.ignores(p), git: counting });
+    });
+    expect(findingRows(scoped)).toEqual(['deferral-added src/a.ts:2']);
+    expect([prefixCalls(), listings()]).toEqual([0, 1]);
+  });
+
+  it("git failing the project's prefix: the base's list is not read, every file kept, no note", async () => {
+    const failingPrefix = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+      args[0] === 'rev-parse' && args.includes('--show-prefix') ? { exitCode: 128, stdout: '', stderr: 'fatal: a fixture' } : realGit(cwd, args);
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.guardianignore', 'src/x.ts\n');
+      row.put('src/x.ts', 'export const x = 1;\n');
+      row.branch();
+      row.put('src/x.ts', `export const x = 1;\n${TODO}`);
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList('src/x.ts\n'), git: failingPrefix });
+    });
+    // The base lists the file: read anyway (louder), as for any base list that is no matcher.
+    expect(findingRows(r)).toEqual(['deferral-added src/x.ts:2']);
+    expect(r?.notes).toEqual([]);
+  });
+
+  it('a base list that is no matcher keeps every file — over 1 MiB, past the compiler’s caps, a path past its step budget — with no note', async () => {
+    const crafted = Array.from({ length: 50 }, (_, i) => `*${'a'.repeat(60)}b${String(i)}*`).join('\n');
+    const longName = `x/${'a'.repeat(120)}.ts`;
+    const cases: Array<{ base: string; tree: string; changed: string[]; expected: string[] }> = [
+      // gibig: the base's file over the read bound, the change rewrites it small.
+      { base: `src/x.ts\n${'#'.repeat(1024 * 1024 + 1)}\n`, tree: 'src/x.ts\n', changed: ['src/x.ts'], expected: ['deferral-added src/x.ts:2'] },
+      // More patterns than an ignore file is applied up to.
+      { base: Array.from({ length: 2001 }, (_, i) => `p${String(i)}/`).join('\n') + '\nsrc/x.ts\n', tree: 'src/x.ts\n', changed: ['src/x.ts'], expected: ['deferral-added src/x.ts:2'] },
+      // A path past its step budget: the base keeps every file, lib/z.ts too, which it lists.
+      { base: `${crafted}\nlib/\n`, tree: 'x/\nlib/\n', changed: [longName, 'lib/z.ts'], expected: ['deferral-added lib/z.ts:2', `deferral-added ${longName}:2`] },
+    ];
+    for (const c of cases) {
+      const r = await inIsolatedRepo(async (row) => {
+        row.put('.guardianignore', c.base);
+        for (const p of c.changed) row.put(p, 'export {};\n');
+        row.branch();
+        row.put('.guardianignore', c.tree);
+        for (const p of c.changed) row.put(p, `export {};\n${TODO}`);
+        return runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList(c.tree) });
+      });
+      expect(findingRows(r), c.tree).toEqual(c.expected);
+      expect(r?.notes, c.tree).toEqual([]);
+      expect(r?.toolRun.reason, c.tree).toContain(ANYWAY(c.changed.length));
+    }
+  });
+
+  it('gimv: a file renamed into a folder both lists leave out is not reported; one renamed where only the change lists it is', async () => {
+    const kept = Array.from({ length: 40 }, (_, i) => `export const v${String(i)} = ${String(i)};\n`).join('');
+    const rows = async (tree: string, to: string) =>
+      inIsolatedRepo(async (row) => {
+        row.put('.guardianignore', 'vendor/\n');
+        row.put('src/moved.ts', kept);
+        row.put('src/a.ts', 'export {};\n');
+        row.branch();
+        row.put('.guardianignore', tree);
+        row.sh('rm', '-q', '--', 'src/moved.ts');
+        row.put(to, `${kept}${TODO}`);
+        row.put('src/a.ts', `export {};\n${TODO}`);
+        row.sh('add', '-A');
+        return findingRows(await runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList(tree) }));
+      });
+    // Read by its old path (kept), found at its new one: the pass drops it there as the result filter did.
+    expect(await rows('vendor/\n', 'vendor/moved.ts')).toEqual(['deferral-added src/a.ts:2']);
+    expect(await rows('vendor/\nlib/\n', 'lib/moved.ts')).toEqual(['deferral-added lib/moved.ts:41', 'deferral-added src/a.ts:2']);
+  });
+
+  it("a project in a subfolder of its repository: the base's list is the project's own, read at its prefix", async () => {
+    const run = async (baseList: string | null) =>
+      inIsolatedRepo(async (row) => {
+        if (baseList !== null) row.put('app/.guardianignore', baseList);
+        row.put('.guardianignore', 'nothing/\n');
+        for (const p of ['app/src/a.ts', 'app/vendor/x.ts']) row.put(p, 'export {};\n');
+        row.branch();
+        row.put('app/.guardianignore', 'vendor/\n');
+        for (const p of ['app/src/a.ts', 'app/vendor/x.ts']) row.put(p, `export {};\n${TODO}`);
+        return findingRows(await runDeferralCheck(`${row.dir}/app`, { ...row.at('worktree'), ...byList('vendor/\n') }));
+      });
+    // The project's own list at the base leaves vendor/ out: not read. None there: the change's line is read past.
+    expect(await run('vendor/\n')).toEqual(['deferral-added src/a.ts:2']);
+    expect(await run(null)).toEqual(['deferral-added src/a.ts:2', 'deferral-added vendor/x.ts:2']);
   });
 });

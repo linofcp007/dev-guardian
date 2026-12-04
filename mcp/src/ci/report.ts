@@ -353,6 +353,12 @@ export interface JsonVerdict {
   baseline_source: BaselineSource;
   rules_source: RulesSource;
   exclusions_reset: ExclusionReset | null;
+  /**
+   * The passes that read the change itself under `--diff-base`, each that ran, in run order (3.22.0) — dev-spec-driven
+   * takes its set of diff passes from here; `[]` without `--diff-base`. Each is named `guardian-<name>`, and each
+   * `coverage_notes` line of one starts with its name and `: `.
+   */
+  diff_passes: string[];
 }
 
 export interface JsonOptions {
@@ -412,6 +418,7 @@ export function renderJson(v: GateVerdict, opts: JsonOptions = {}): string {
     baseline_source: v.baselineSource,
     rules_source: v.rulesSource,
     exclusions_reset: v.exclusionsReset,
+    diff_passes: v.diffPasses,
   };
   return JSON.stringify(payload, null, compact ? undefined : 2);
 }

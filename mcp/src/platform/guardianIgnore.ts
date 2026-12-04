@@ -55,8 +55,8 @@ import { listProjectFiles, SCANNED_WALK_EXCLUDE } from '../runners/projectFiles.
 import { isGuardianOutput } from './guardianOutput.js';
 import { describeReadRefusal, presentInProject, projectEntryKind, readProjectText, readProjectTextOrUndefined } from './projectFs.js';
 
-/** The largest `.guardianignore` read; a real one is a few KB. */
-const MAX_GUARDIAN_IGNORE_BYTES = 1024 * 1024;
+/** The largest `.guardianignore` read — the tree's, and the merge base's the deferral pass reads (3.22.0); a real one is a few KB. */
+export const MAX_GUARDIAN_IGNORE_BYTES = 1024 * 1024;
 
 export const GUARDIAN_IGNORE_FILE = '.guardianignore';
 

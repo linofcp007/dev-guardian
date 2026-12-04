@@ -232,6 +232,11 @@ export interface GateVerdict {
    */
   coverageNotes: string[];
   /**
+   * The steps that read the change itself (`ScanStepResult.reads_change`, 3.22.0), in step order — the verdict JSON's
+   * `diff_passes`, which a reader takes its set of diff passes from. Empty without `--diff-base`.
+   */
+  diffPasses: string[];
+  /**
    * True exactly when `GateInput.baseline` was `null` — no baseline file
    * could be read at all (absent, unparseable, or the wrong shape at the
    * document level; see `parseBaseline`'s module doc in `./baseline.ts`),
@@ -944,6 +949,7 @@ export function evaluateGate(input: GateInput): GateVerdict {
     coverageGaps: t.coverageGaps,
     coverageGapDetails: [...t.gapDetails, ...t.acceptedDetails, ...t.noteDetails],
     coverageNotes: t.coverageNotes,
+    diffPasses: steps.filter((s) => s.reads_change === true).map((s) => s.tool),
     baselineAbsent: baseline === null,
     acceptedGaps: t.acceptedGaps,
     acceptedGapDetails: t.acceptedGapDetails,

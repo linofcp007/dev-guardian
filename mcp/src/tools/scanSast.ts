@@ -1332,6 +1332,9 @@ async function runTokenPass(args: Collect & { ctx: InvokeContext }, name: string
     base: changes.base,
     target: changes.target === 'index' ? { kind: 'index' } : { kind: 'worktree', untracked: changes.untracked },
     ...(scope !== null ? { member: (p: string) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {}),
+    // What the member leaves out for `.guardianignore` alone, the scope kept: the deferral pass reads such a path when
+    // the merge base's list keeps it (3.22.0); the other passes take the member alone.
+    ...(scope !== null && exclusions !== null ? { ignored: (p: string) => scope.member(p) && exclusions.ignores(p) } : {}),
   });
   if (result === null) return undefined;
   tools_run.push(result.toolRun);

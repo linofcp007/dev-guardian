@@ -63,7 +63,8 @@
  *                             Needs network + git: resolves the release tag to its
  *                             commit SHA and pins that, not just the tag.
  *                             Exit codes: 0 done, 1 refused overwrite, 3 usage
- *                             error (a missing/unknown target too)
+ *                             error (a missing/unknown target too, or
+ *                             GUARDIAN_CI_PIPELINES=off: nothing printed or written)
  *   metrics                 Compare the METRIC lines (metric-lines/1) of two
  *                           outputs a pipeline wrote: --head <file> against
  *                           --base <file>, by the base line's terms. Opens no
@@ -98,6 +99,12 @@
  *                                                      project's rows filed under
  *                                                      a path that leads to it
  *                                                      to its canonical path
+ *   personal-data           This machine's personal data (your home path, git
+ *                           email, private terms) in every tracked line of
+ *                           HEAD — the diff gate's pass, before a repository
+ *                           goes public. Prints file, line and rule, never a
+ *                           value. Exit 0 none, 1 found, 2 a note, 3 usage.
+ *                             --project <path>        default: cwd
  *
  *   node cli/dev-guardian.mjs mcp-config <host|all> [--write] [--scope …]
  *   node cli/dev-guardian.mjs check --file path/to/file
@@ -107,6 +114,7 @@
  *   node cli/dev-guardian.mjs status --project .
  *   node cli/dev-guardian.mjs dashboard --project .
  *   node cli/dev-guardian.mjs db adopt --project . --yes
+ *   node cli/dev-guardian.mjs personal-data --project .
  *   node cli/dev-guardian.mjs metrics --head head.txt --base base.txt
  *
  * `--start-command`, and why it may only come from argv:
@@ -263,6 +271,8 @@ const ENGINE_EXPORTS = [
   'ALL_HOSTS',
   'assessBashCommand',
   'canonicalPath',
+  'CI_PIPELINES_ENV',
+  'ciPipelinesOff',
   'compareMetricOutputs',
   'decodeText',
   'describeReadRefusal',
@@ -277,6 +287,7 @@ const ENGINE_EXPORTS = [
   'loadDashboardModules',
   'loadDbModules',
   'loadImportSarifModules',
+  'loadPersonalDataModules',
   'loadSelftestModules',
   'metricsExitCode',
   'metricsHuman',
@@ -370,6 +381,8 @@ const {
   ALL_HOSTS,
   assessBashCommand,
   canonicalPath,
+  CI_PIPELINES_ENV,
+  ciPipelinesOff,
   compareMetricOutputs,
   decodeText,
   describeReadRefusal,
@@ -384,6 +397,7 @@ const {
   loadDashboardModules: loadDashboardEngine,
   loadDbModules: loadDbEngine,
   loadImportSarifModules: loadImportSarifEngine,
+  loadPersonalDataModules: loadPersonalDataEngine,
   loadSelftestModules: loadSelftestEngine,
   metricsExitCode,
   metricsHuman,
@@ -504,6 +518,7 @@ Usage:
   node cli/dev-guardian.mjs status [--project <path>]
   node cli/dev-guardian.mjs dashboard [--project <path>] [--out <path>] [--no-open]
   node cli/dev-guardian.mjs db adopt [--project <path>] [--yes [--rehome]]
+  node cli/dev-guardian.mjs personal-data [--project <path>]
   node cli/dev-guardian.mjs import-sarif <file> [--project <path>] [--allow-outside-project] [--max-results <n>]
   node cli/dev-guardian.mjs selftest [--json] [--keep] [--no-save] [--history]
   node cli/dev-guardian.mjs metrics --head <file> [--base <file>] [--format human|json|markdown] [--strict]
@@ -760,7 +775,8 @@ ci-init <github|gitlab|bitbucket> — generate a CI pipeline for the project bei
   never through a symlink that escapes it either way (read or write).
   Exit codes: 0 preview/write completed, 1 an existing pipeline file
               refused without --force, 3 usage or configuration error (a
-              missing/unknown target too), or a --force refused on a
+              missing/unknown target too, or GUARDIAN_CI_PIPELINES=off:
+              nothing printed or written), or a --force refused on a
               symlink (same convention as scan/baseline update).
 
 status — one-screen terminal summary of the latest scan for this project
@@ -831,6 +847,22 @@ selftest — does each core control DETECT on this machine? (installed is not th
   Exit codes: 0 every core control detected, 1 a control is silent,
               2 none is silent and one is unverified or missing (or the
               temporary directory could not be removed), 3 usage error.
+
+personal-data — this machine's personal data in every tracked line of HEAD
+  --project <path>      Target project directory (default: current directory)
+  The diff gate's personal-data pass (scan --diff-base, docs/ci.md) over
+  every tracked line of the last commit, read as added: your home path, the
+  email git commits under here and the terms of your private list. Every
+  tracked path is read, the ones .guardianignore lists too. Prints each
+  file, line and rule, never the line's text or a value (a file path that
+  holds one is printed). Not read: the history, a file in UTF-16, what a
+  binary format compresses, a submodule's or Git LFS object's files, and
+  what is not committed. Seconds on a small repository, about 40 s on a
+  15,000-file one, two git calls more for each file holding a value.
+  Exit codes: 0 none found (or nothing to look for on this machine),
+              1 a line holds one, 2 none found and a note (something was
+              not looked at), 3 usage error, not a git repository, or
+              no commit yet.
 
 metrics — compare the METRIC lines of two outputs (metric-lines/1, docs/ci.md)
   --head <file>         The change's output (required)
@@ -3365,6 +3397,15 @@ const ATTEST_SCOPE_NOTE =
 function cmdCiInit(argv) {
   const parsed = parseCiInitArgs(argv);
   if (parsed.error !== undefined) return usageError(parsed.error);
+  // The user's no-CI policy (3.22.0, docs/env.md): before the target, the project, any file read and git — the
+  // preview too, since printing a pipeline to paste is proposing one. Read on every run, from this process's env.
+  const ciOff = ciPipelinesOff();
+  if (ciOff !== null) {
+    return usageError(
+      `ci-init: refusing to run: CI pipelines are off for this user (${CI_PIPELINES_ENV}=${ciOff}) — no pipeline was ` +
+        `printed or written. Run the same gate locally: ${CLI_COMMAND} scan`,
+    );
+  }
   const args = parsed.value;
 
   const targetArg = args._[0];
@@ -3781,6 +3822,72 @@ async function cmdStatus(argv) {
   // inside one synchronous flush.
   process.exitCode = 0;
   return;
+}
+
+// ---------------------------------------------------------------------------
+// personal-data — this machine's personal values in every tracked line of HEAD
+// ---------------------------------------------------------------------------
+
+/** `personal-data`: the personal-data pass and the options it reads HEAD with, lazily — see loadOrExit. */
+function loadPersonalDataModules() {
+  return loadOrExit(loadPersonalDataEngine);
+}
+
+/** The tail when no line holds a value: what the command does not read. */
+const PERSONAL_DATA_NONE =
+  "none found in the tracked lines (not read: the history, a file in UTF-16, what a binary format compresses, a submodule's or Git LFS object's files).";
+
+/**
+ * `personal-data` (3.22.0): the diff gate's personal-data pass over every tracked line of HEAD, read as added from the
+ * empty tree (`oneShotOptions`) — before a repository goes public. The head is the pass's own reason (value-free:
+ * never parsed here); each finding is its file, line and rule — and which line of the private list for a term, from
+ * its subcategory —, never the line's text. Exit 1 with a finding, else 2 with any note (the pass did not look at
+ * everything, or a term was not looked for), else 0; 3 for a usage error, no git repository or no commit. Never
+ * through dev-spec-driven's launcher.
+ *
+ * @param {string[]} argv
+ */
+async function cmdPersonalData(argv) {
+  const parsed = parseStatusArgs(argv);
+  if (parsed.error !== undefined) return usageError(parsed.error);
+  const projectPath = resolveProjectOrExit(parsed.value.project);
+  const head = execGitSync(projectPath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { timeoutMs: 30_000 });
+  if (head.status === null) return usageError('personal-data: git could not be run in the project');
+  const sha = head.status === 0 ? head.stdout.trim() : '';
+  if (sha === '') {
+    const repo = execGitSync(projectPath, ['rev-parse', '--git-dir'], { timeoutMs: 30_000 });
+    return usageError(repo.status === 0 ? 'personal-data: the project has no commit yet' : 'personal-data: the project is not in a git repository');
+  }
+  // The repository's own empty tree (SHA-1 or SHA-256): hashed, never written.
+  const tree = execGitSync(projectPath, ['hash-object', '-t', 'tree', '--stdin'], { timeoutMs: 30_000 });
+  const emptyTree = tree.status === 0 ? tree.stdout.trim() : '';
+  if (emptyTree === '') return usageError('personal-data: git could not name the empty tree');
+  const mods = await loadPersonalDataModules();
+  const r = await mods.runPersonalDataCheck(projectPath, mods.oneShotOptions(sha, emptyTree));
+  /** @type {string[]} */
+  const out = [];
+  if (r === null) {
+    out.push('dev-guardian personal-data: nothing to look for: no home account, git email or private list on this machine.');
+  } else {
+    out.push(`dev-guardian personal-data: the tracked lines of HEAD (${sha.slice(0, 12)}) — ${untrustedText(r.toolRun.reason ?? '')}`);
+    for (const f of r.findings) {
+      const k = /^personal-data:term-(\d+)$/.exec(f.subcategory ?? '')?.[1];
+      const listLine = k === undefined ? '' : ` (line ${k} of your private list)`;
+      out.push(`  ${untrustedText(f.file_path ?? '', { multiline: false })}:${String(f.line_start ?? '')} ${f.rule_id ?? ''}${listLine}`);
+    }
+    for (const n of r.notes) out.push(`  note: ${untrustedText(n)}`);
+    if (r.findings.length > 0) {
+      const files = new Set(r.findings.map((f) => f.file_path)).size;
+      out.push(
+        `${r.findings.length} line(s) in ${files} file(s) hold your personal data. Replace each with a path relative to the project, ` +
+          '~ / $HOME / %USERPROFILE%, or an invented value — before the repository goes public. Lines already pushed stay in ' +
+          'its history: rewriting it is your call.',
+      );
+    } else out.push(PERSONAL_DATA_NONE);
+  }
+  process.stdout.write(`${out.join('\n')}\n`);
+  // `process.exitCode`, never `process.exit()`: stdout to a pipe is asynchronous on POSIX (see cmdStatus).
+  process.exitCode = r === null ? 0 : r.findings.length > 0 ? 1 : r.notes.length > 0 ? 2 : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -4465,6 +4572,7 @@ function main() {
     }
   }
   if (cmd === 'status') return void cmdStatus(argv.slice(1)).catch(fatal);
+  if (cmd === 'personal-data') return void cmdPersonalData(argv.slice(1)).catch(fatal);
   if (cmd === 'dashboard') return void cmdDashboard(argv.slice(1)).catch(fatal);
   if (cmd === 'db') return void cmdDb(argv.slice(1)).catch(fatal);
   if (cmd === 'import-sarif') return void cmdImportSarif(argv.slice(1)).catch(fatal);

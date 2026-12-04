@@ -14,7 +14,7 @@
  */
 
 import { execa } from 'execa';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +26,8 @@ const faults = vi.hoisted(() => ({
   uncommittedFails: false,
   countFails: false,
   copies: 0,
+  /** `mkdirSync` calls inside the scan's own `guardian-gitleaks-*` copy (3.22.0: one per folder, not per file). */
+  mkdirs: 0,
   /** Every `guardian-gitleaks-*` copy the scan made, removed after each test. */
   copyDirs: [] as string[],
 }));
@@ -46,6 +48,10 @@ vi.mock('node:fs', async (importOriginal) => {
     writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
       if (String(args[0]).includes('guardian-gitleaks-')) faults.copies += 1;
       actual.writeFileSync(...args);
+    },
+    mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => {
+      if (String(args[0]).includes('guardian-gitleaks-')) faults.mkdirs += 1;
+      return actual.mkdirSync(...args);
     },
     mkdtempSync: (prefix: string) => {
       const dir = actual.mkdtempSync(prefix);
@@ -121,7 +127,7 @@ async function fakeGitleaks(opts: ProcessRunOptions): Promise<ProcessRunResult> 
 
 beforeEach(() => {
   calls = [];
-  Object.assign(faults, { copyFails: null, rmFails: false, uncommittedFails: false, countFails: false, copies: 0 });
+  Object.assign(faults, { copyFails: null, rmFails: false, uncommittedFails: false, countFails: false, copies: 0, mkdirs: 0 });
   vi.mocked(scannerAvailable).mockReset();
   vi.mocked(scannerAvailable).mockResolvedValue('/fake/bin/gitleaks');
   vi.mocked(runProcess).mockReset();
@@ -239,6 +245,35 @@ describe('gitleaks helper — nothing it meets takes the scan down', () => {
     expect(wt?.status).toBe('ok');
     expect(wt?.reason).toMatch(/1 file\(s\) not scanned: over the 6-byte total/);
     expect(out.missing_tools).toContain('gitleaks-working-tree');
+  });
+
+  // 3.22.0: the copy makes each folder once, not once per file (−1.1 to −1.7 s per 10,000 copied files on Windows).
+  // A count, not a time: the same files read, the same bytes written, two folders made for ten files.
+  it('the working-tree copy makes each folder once: ten files in two folders, two mkdirs', async () => {
+    // git reads none of the machine's own configuration here: an empty global file, no system file, a home in tmp.
+    const home = makeTempDir('gl-robust-home-');
+    writeFileSync(join(home, 'empty.gitconfig'), '');
+    for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+    const isolated = { GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') };
+    for (const [k, v] of Object.entries(isolated)) vi.stubEnv(k, v);
+    try {
+      const dir = await repo();
+      for (const n of ['a', 'b', 'c', 'd']) writeFileSync(join(dir, `${n}.env`), 'k=v\n');
+      mkdirSync(join(dir, 'src'));
+      for (const n of ['e', 'f', 'g', 'h']) writeFileSync(join(dir, 'src', `${n}.env`), 'k=v\n');
+      const out = await runGitleaksScan({
+        projectPath: dir,
+        reportDir: makeTempDir('gl-robust-report-'),
+        scope: { kind: 'project' },
+        env: process.env,
+        signal: new AbortController().signal,
+      });
+      expect(out.tools_run.find((t) => t.name === 'gitleaks-working-tree')?.status).toBe('ok');
+      expect(faults.copies).toBe(10);
+      expect(faults.mkdirs).toBe(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
