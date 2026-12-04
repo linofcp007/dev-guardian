@@ -81,6 +81,15 @@ describe('the restorable directives the change adds', () => {
     expect(handed([`  /* ${SEM} */ }); // ${ALLOW}`, 'const k = 1;'])).toEqual(['1 next bare', '1 own bare']);
   });
 
+  it('3.22.0 (M1): one read on its line as the line above alone is handed on nextOnly — it covers the next line, never its own', () => {
+    // No blank before the word: Semgrep's inline reading misses it, its reading of the line above does not.
+    const alone = detectSuppressions([file('src/a.js', [`/*${SEM}*/ eval(x);`, 'eval(y);'])]).scannerDirectives;
+    expect(alone).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: true, nextOnly: true, reasoned: false }]);
+    // With the blank: the inline reading's hit, its own line too.
+    const inline = detectSuppressions([file('src/a.js', [`/* ${SEM} */ eval(x);`, 'eval(y);'])]).scannerDirectives;
+    expect(inline).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: true, reasoned: false }]);
+  });
+
   it("a reason is text inside the directive's own comment — never the code after a closed block comment, nor anything after a directive no comment holds", () => {
     // A block comment, then code: no reason — and the pass's own medium reports it (3.21.0; it was counted as reasoned).
     const block = detectSuppressions([file('src/a.js', ['export function run(input) {', `  /* ${SEM} */ return eval(input);`, '}'])]);
