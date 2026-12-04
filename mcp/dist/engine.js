@@ -60273,32 +60273,79 @@ async function generatedInBase(cwd, from, paths, run2) {
   }
   return out;
 }
-function deferralSummary(c, generated, from, where) {
+async function baseListKeeps(cwd, from, label2, run2, paths) {
+  const everything = () => true;
+  const prefix = await run2(cwd, ["rev-parse", "--show-prefix"]);
+  if (prefix.exitCode !== 0) return everything;
+  let bytes;
+  try {
+    bytes = await readAtRef(cwd, { ref: `the merge base of ${label2}`, commit: from, prefix: prefix.stdout.trim() }, GUARDIAN_IGNORE_FILE, MAX_GUARDIAN_IGNORE_BYTES);
+  } catch {
+    return everything;
+  }
+  if (bytes === null) return everything;
+  const matcher = compileIgnore(textOf(bytes));
+  if (matcher.refused !== void 0) return everything;
+  for (const p of paths) matcher.ignores(p);
+  if (matcher.overBudget > 0) return everything;
+  return (path3) => !matcher.ignores(path3);
+}
+function deferralSummary(c, generated, anyway, from, where) {
   const head = `read ${c.files} changed file(s) with a deferral marker from ${from.slice(0, 12)} to ${where}`;
   const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : "";
   const left = generated > 0 ? `; ${generated} file(s) the base marks generated or vendored (linguist-generated, linguist-vendored) not read` : "";
-  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}`;
+  const listed2 = anyway > 0 ? `; ${anyway} file(s) the change's own .guardianignore lists read anyway` : "";
+  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}${listed2}`;
   const parts = [`${c.reported} naming no issue or task reported`, `${c.referenced} naming one`].filter((p) => !p.startsWith("0 "));
-  return `${head}: ${c.added} added \u2014 ${parts.join(", ")}${carried}${left}`;
+  return `${head}: ${c.added} added \u2014 ${parts.join(", ")}${carried}${left}${listed2}`;
 }
 async function runDeferralCheck(cwd, opts) {
   const pg = passGit(opts);
   const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
   if (typeof from !== "string") return { ...from, notes: [from.toolRun.reason ?? ""] };
-  const read3 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
-  if ("error" in read3) {
-    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read3.error}): no file was read for them`;
+  const cap = opts.maxFiles ?? MAX_FILES;
+  const listingFailed = (error62) => {
+    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${error62}): no file was read for them`;
     return { toolRun: { name: DEFERRALS_TOOL, status: "skipped", reason: note }, findings: [], notes: [note] };
+  };
+  const { member, ignored } = opts;
+  const left = /* @__PURE__ */ new Set();
+  const byTree = member === void 0 || ignored === void 0 ? member : (p) => {
+    if (member(p)) return true;
+    if (ignored(p)) left.add(p);
+    return false;
+  };
+  let read3 = await readTokenChanges(cwd, from, opts.target, byTree, pg, cap, DEFERRAL_PASS);
+  if ("error" in read3) return listingFailed(read3.error);
+  let baseKeeps = null;
+  const loadBase = async (paths) => baseKeeps ??= await baseListKeeps(cwd, from, opts.label ?? opts.base, pg.run, paths);
+  let anyway = 0;
+  if (member !== void 0 && ignored !== void 0 && left.size > 0) {
+    const keeps = await loadBase([...left]);
+    if ([...left].some(keeps)) {
+      const readByTree = new Set(read3.files.map((f) => f.path));
+      read3 = await readTokenChanges(cwd, from, opts.target, (p) => member(p) || ignored(p) && keeps(p), pg, cap, DEFERRAL_PASS);
+      if ("error" in read3) return listingFailed(read3.error);
+      anyway = read3.files.filter((f) => !readByTree.has(f.path)).length;
+    }
   }
   if (read3.empty) return null;
   const marked = read3.files.filter((f) => f.added.length > 0 && f.after !== null).map((f) => f.path);
   const generated = await generatedInBase(cwd, from, marked, pg.run);
   const detected = detectDeferrals(read3.files.filter((f) => !generated.has(f.path)));
+  let findings = detected.findings;
+  if (ignored !== void 0) {
+    const listedPaths = findings.flatMap((f) => f.file_path !== void 0 && ignored(f.file_path) ? [f.file_path] : []);
+    if (listedPaths.length > 0) {
+      const keeps = await loadBase(listedPaths);
+      findings = findings.filter((f) => f.file_path === void 0 || !ignored(f.file_path) || keeps(f.file_path));
+    }
+  }
   const unread = detected.counts.unread + read3.unread;
   const notes = [...read3.notes, ...unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${DEFERRAL_PASS.forPass}`] : []];
   return {
-    toolRun: { name: DEFERRALS_TOOL, status: "ok", reason: [deferralSummary(detected.counts, generated.size, from, targetWhere(opts.target)), ...notes].join("; ") },
-    findings: detected.findings,
+    toolRun: { name: DEFERRALS_TOOL, status: "ok", reason: [deferralSummary(detected.counts, generated.size, anyway, from, targetWhere(opts.target)), ...notes].join("; ") },
+    findings,
     notes
   };
 }
@@ -60396,10 +60443,12 @@ var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, i
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
+    init_refConfig();
     init_configFile();
     init_textEncoding();
     init_userDataDir();
     init_gitBlob();
+    init_guardianIgnore();
     init_gitSafety();
     init_projectFs();
     init_git();
@@ -62208,13 +62257,14 @@ async function runScanBody(args) {
     const before = findings.length;
     findings = findings.filter((f) => {
       const p = placed(f);
-      if (p === null || test(p)) return true;
+      if (p === null || test(p, f)) return true;
       dropped.push(f);
       return false;
     });
     return before - findings.length;
   };
-  const findingsExcluded = exclusions === null ? 0 : keepIf(keptByExclusions(exclusions, projectPath, invocation.inProject));
+  const byList = exclusions === null ? null : keptByExclusions(exclusions, projectPath, invocation.inProject);
+  const findingsExcluded = byList === null ? 0 : keepIf((p, f) => f.tool === DEFERRALS_TOOL || byList(p));
   const outsideScope = scope === null ? 0 : keepIf((p) => scope.member(p));
   if (dropped.length > 0 && cves.length > 0) {
     const still = cvesStillFound(cves, findings, dropped);
@@ -62472,6 +62522,7 @@ var init_scanToolFactory = __esm({
     init_version();
     init_projectFs();
     init_scanSettings();
+    init_deferrals();
     init_budgets();
     init_progressEmitter();
     init_concurrencyLimiter();
@@ -66985,7 +67036,10 @@ async function runTokenPass(args, name, check2) {
   const result = await check2(ctx.projectPath, {
     base: changes.base,
     target: changes.target === "index" ? { kind: "index" } : { kind: "worktree", untracked: changes.untracked },
-    ...scope !== null ? { member: (p) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {}
+    ...scope !== null ? { member: (p) => scope.member(p) && (exclusions === null || !exclusions.ignores(p)) } : {},
+    // What the member leaves out for `.guardianignore` alone, the scope kept: the deferral pass reads such a path when
+    // the merge base's list keeps it (3.22.0); the other passes take the member alone.
+    ...scope !== null && exclusions !== null ? { ignored: (p) => scope.member(p) && exclusions.ignores(p) } : {}
   });
   if (result === null) return void 0;
   tools_run.push(result.toolRun);
@@ -73006,7 +73060,12 @@ var init_reviewPr = __esm({
               if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
               out.cancelled ||= r.cancelled;
             }
-            const deferrals = await runDeferralCheck(ctx.projectPath, { base: base2, head, target, ...member !== null ? { member } : {} });
+            const deferrals = await runDeferralCheck(ctx.projectPath, {
+              base: base2,
+              head,
+              target,
+              ...member !== null && exclusions !== null ? { member, ignored: (p) => exclusions.ignores(p) } : {}
+            });
             if (deferrals !== null) {
               out.tools_run.push(deferrals.toolRun);
               const deferred = deferrals.findings;
@@ -126405,7 +126464,7 @@ async function runScans(opts) {
       const declared = opts.diffBase !== void 0 ? await declaredPaths(opts.projectPath, ctx) : null;
       const suppressions = opts.diffBase !== void 0 ? await suppressionsStep(opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (suppressions !== null) steps.push(suppressions.step);
-      const deferrals = opts.diffBase !== void 0 ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
+      const deferrals = opts.diffBase !== void 0 ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null, declared?.ignored) : null;
       if (deferrals !== null) steps.push(deferrals.step);
       const personal = opts.diffBase !== void 0 ? await tokenStep(PERSONAL_DATA_STEP, runPersonalDataCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (personal !== null) steps.push(personal.step);
@@ -126423,7 +126482,8 @@ async function runScans(opts) {
         ...wholeFiles,
         ...integrity?.findings ?? [],
         ...(suppressions?.findings ?? []).filter(notIgnored),
-        ...(deferrals?.findings ?? []).filter(notIgnored),
+        // The pass applied its own rule (the tree's list united with the merge base's): never the tree's alone here.
+        ...deferrals?.findings ?? [],
         ...(personal?.findings ?? []).filter(notIgnored)
       ]);
       await rememberSecretValues(scannedProject(opts.projectPath), all, {
@@ -126468,12 +126528,13 @@ async function testIntegrityStep(projectPath, ref) {
 async function suppressionsStep(projectPath, ref, member) {
   return tokenStep(SUPPRESSIONS_STEP, runSuppressionCheck, projectPath, ref, member);
 }
-async function tokenStep(step2, check2, projectPath, ref, member) {
+async function tokenStep(step2, check2, projectPath, ref, member, ignored) {
   const result = await check2(projectPath, {
     base: ref.commit,
     target: { kind: "worktree", untracked: true },
     label: ref.ref,
-    ...member !== null ? { member } : {}
+    ...member !== null ? { member } : {},
+    ...ignored !== void 0 ? { ignored } : {}
   });
   if (result === null) return null;
   return {
@@ -126556,7 +126617,7 @@ async function declaredPaths(projectPath, ctx) {
   const project = scannedProject(projectPath);
   const exclusions = await loadProjectExclusions(project, ctx.repoConfigFromRef?.root ?? project);
   if (exclusions === null || "error" in exclusions) return null;
-  return { member: (p) => !exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
+  return { member: (p) => !exclusions.ignores(p), ignored: (p) => exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
 }
 function buildSequence(opts) {
   if (opts.baseUrl !== void 0) return SCAN_SEQUENCE;

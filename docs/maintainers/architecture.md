@@ -123,7 +123,14 @@ personal data):
   git among them: the Docker images' 2.39.5 refuses `--source`, so the rows that need the skip branch on
   `gitAtLeast(2, 40)`, `test/helpers/gitVersion.ts`) — never the working tree's, where the change could mark its own
   file. dev-spec-driven reads it by its rule id (`deferral-added`), and
-  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report.
+  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report. Its `.guardianignore` is the same property
+  (3.22.0, DG-IGN): a path the caller's list leaves out (`TokenPassOptions.ignored`: what `member` drops for the list
+  alone, a scope's other limits kept) is read unless the merge base's list leaves it out too — the base's file read by
+  `ci/refConfig.ts#readAtRef` at the project's prefix and compiled by `compileIgnore`, only once the tree's list left a
+  changed path out (a first read with `member`, recording them; a second with the union only when the base keeps one),
+  any outcome but a matcher keeping every path with no note (a note of this pass means "part of the change unread").
+  The pass filters its own findings by that rule, so its three callers' result filters leave them alone (the factory's
+  skips `DEFERRALS_TOOL`, the CLI applies none to them); every other pass keeps the caller's list.
 - `guardian-personal-data` (3.21.0, `personalData.ts`, `gitChanges.ts#runPersonalDataCheck`): this machine's values
   (the home's account under `Users` / `home` and the 8.3 name, git's configured addresses, the private list in the data
   directory) on any added line of any path — generated files included: DEF's skip is DEF's alone. Its pickaxe is built

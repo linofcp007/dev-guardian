@@ -193,6 +193,24 @@ describe('scan_sast with a change scope reports the deferral markers it adds, as
     expect(got.paths.run).toBeUndefined();
     expect(got.paths.rows).toEqual([]);
   });
+
+  // 3.22.0 (DG-IGN): a .guardianignore line the change adds hides none of the markers it adds, here too — the pass
+  // reads a listed path the merge base's list keeps, the factory's filter leaves its findings to it; a path the scope's
+  // `paths` leave out stays out (not read, not counted).
+  it('scope.diff {}: a file the change lists in .guardianignore is read and reported; with paths, one outside them is not read', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      for (const p of ['src/x.ts', 'lib/y.ts']) row.put(p, 'export {};\n');
+      row.branch();
+      row.put('.guardianignore', 'src/x.ts\nlib/\n');
+      for (const p of ['src/x.ts', 'lib/y.ts']) row.put(p, 'export {};\n// TODO: later\n');
+      return { all: await scan(row.dir, { diff: {} }, 'guardian-deferrals'), src: await scan(row.dir, { diff: {}, paths: ['src'] }, 'guardian-deferrals') };
+    });
+    expect(got.all.rows).toEqual(['deferral-added lib/y.ts:2', 'deferral-added src/x.ts:2']);
+    // The factory's own clause follows (it names the list the scan honoured).
+    expect(got.all.run?.reason).toMatch(/^read 2 changed file\(s\) .*: 2 added — 2 naming no issue or task reported; 2 file\(s\) the change's own \.guardianignore lists read anyway; /);
+    expect(got.src.rows).toEqual(['deferral-added src/x.ts:2']);
+    expect(got.src.run?.reason).toMatch(/^read 1 changed file\(s\) .*: 1 added — 1 naming no issue or task reported; 1 file\(s\) the change's own \.guardianignore lists read anyway; /);
+  });
 });
 
 // 3.21.0: this machine's personal data the change adds, a pass of its own on the same scopes — an invented home
