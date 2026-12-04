@@ -59141,7 +59141,8 @@ __export(refConfig_exports, {
   readBaselineAtMergeBase: () => readBaselineAtMergeBase,
   readBaselineAtRef: () => readBaselineAtRef,
   resetExclusionsFromRef: () => resetExclusionsFromRef,
-  resolveCiRef: () => resolveCiRef
+  resolveCiRef: () => resolveCiRef,
+  semgrepIgnoresAt: () => semgrepIgnoresAt
 });
 import { lstatSync as lstatSync12, mkdirSync as mkdirSync8, unlinkSync as unlinkSync2, writeFileSync as writeFileSync9 } from "node:fs";
 import { dirname as dirname15, join as join39, posix as posix4 } from "node:path";
@@ -59269,6 +59270,17 @@ async function copyConfigFromRef(projectPath, at, into) {
 function literal2(rel2) {
   return `:(literal)${rel2}`;
 }
+async function treePathsMatching(cwd, commit, pathspecs, relative44, label2) {
+  const empty = await git(cwd, ["hash-object", "-t", "tree", "--stdin"]);
+  const emptyTree = empty.stdout.trim();
+  if (empty.exitCode !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(emptyTree)) {
+    throw new CiRefError(`git hash-object -t tree failed: ${firstLine5(empty.stderr) || emptyTree}`);
+  }
+  const args = ["diff-tree", "-r", "-z", "--name-only", "--no-renames", ...relative44 ? ["--relative"] : [], emptyTree, commit, "--", ...pathspecs];
+  const listed2 = await git(cwd, args);
+  if (listed2.exitCode !== 0) throw new CiRefError(`git diff-tree ${label2} failed: ${firstLine5(listed2.stderr)}`);
+  return splitNul(listed2.stdout);
+}
 function pathspecsOf(file2, nested) {
   return nested ? [`:(glob,icase)**/${file2}`] : [`:(literal,icase)${file2}`];
 }
@@ -59276,12 +59288,13 @@ function isConfigPath(path3, file2, nested) {
   const name = nested ? path3.split("/").pop() ?? path3 : path3;
   return name.toLowerCase() === file2.toLowerCase();
 }
+async function semgrepIgnoresAt(projectPath, at) {
+  const listed2 = await treePathsMatching(projectPath, at.commit, pathspecsOf(SEMGREP_IGNORE, true), true, at.ref);
+  return listed2.filter((path3) => isConfigPath(path3, SEMGREP_IGNORE, true));
+}
 async function semgrepIncludes(projectPath, at) {
-  const listed2 = await git(projectPath, ["ls-tree", "-r", "-z", "--name-only", at.commit]);
-  if (listed2.exitCode !== 0) throw new CiRefError(`git ls-tree ${at.ref} failed: ${firstLine5(listed2.stderr)}`);
   const out = /* @__PURE__ */ new Set();
-  for (const path3 of splitNul(listed2.stdout)) {
-    if (!isConfigPath(path3, SEMGREP_IGNORE, true)) continue;
+  for (const path3 of await semgrepIgnoresAt(projectPath, at)) {
     const bytes = await readAtRef(projectPath, at, path3, CONFIG_MAX_BYTES).catch(() => null);
     if (bytes === null) continue;
     const dir = posix4.dirname(path3);
@@ -59430,11 +59443,11 @@ async function resetExclusionsFromRef(projectPath, at, env = process.env) {
   };
   const candidates2 = new Set(RESET_ROOT_FILES.map((f) => `${prefix}${f}`));
   const listed2 = await git(repoRoot, ["ls-files", "-z", "--cached", "--", `:(glob)**/${RESET_NESTED_FILE}`]);
-  const atRef = await git(repoRoot, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", at.commit]);
-  if (listed2.exitCode !== 0 || atRef.exitCode !== 0) {
-    throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${firstLine5(listed2.stderr || atRef.stderr)}`);
-  }
-  for (const rel2 of [...splitNul(listed2.stdout), ...splitNul(atRef.stdout)]) {
+  if (listed2.exitCode !== 0) throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${firstLine5(listed2.stderr)}`);
+  const atRef = await treePathsMatching(repoRoot, at.commit, [`:(glob)**/${RESET_NESTED_FILE}`], false, at.ref).catch((e) => {
+    throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${e instanceof Error ? e.message : String(e)}`);
+  });
+  for (const rel2 of [...splitNul(listed2.stdout), ...atRef]) {
     if (posix4.basename(rel2) === RESET_NESTED_FILE && inScope(rel2)) candidates2.add(rel2);
   }
   const loose = await git(repoRoot, [

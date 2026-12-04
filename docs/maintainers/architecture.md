@@ -161,7 +161,9 @@ reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` ca
 the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
 suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
 per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
-run, never a list of files).
+run, never a list of files). The files a merge-base `.semgrepignore` includes come from `semgrepIgnoresAt`, and
+`--reset-exclusions-from` reads the ref's `.semgrepignore` files the same way: `treePathsMatching`, a `git diff-tree`
+from the empty tree limited by a glob pathspec (3.22.0, HD-4; `ls-tree -r` before, whose output grew with the tree).
 
 The suppressions pass lists only the paths `.guardianignore` does not ignore: its three callers hand it
 `(p) => !exclusions.ignores(p)` as `member`, applied before its bounds, so a left-out tree never fills them — one the
