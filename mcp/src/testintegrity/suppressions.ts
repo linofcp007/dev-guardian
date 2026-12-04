@@ -1097,7 +1097,7 @@ export function mayHoldSuppression(text: string): boolean {
 /** The tokens of the restorable scanner directives' rows ({@link ScannerDirectiveKind}): every one of their matches holds one. */
 const RESTORABLE_JS = new RegExp(ROWS.filter((r) => RESTORABLE[r.id] !== undefined).flatMap((r) => r.tokens).join('|'));
 
-/** Whether `text` may hold a restorable scanner directive (a Semgrep or gitleaks token) — for a file this pass does not read. */
+/** Whether `text` may hold a restorable scanner directive (a Semgrep, gitleaks or Bandit token) — for a file this pass does not read. */
 export function mayHoldRestorable(text: string): boolean {
   return RESTORABLE_JS.test(text);
 }
