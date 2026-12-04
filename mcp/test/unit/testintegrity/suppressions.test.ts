@@ -20,7 +20,9 @@ import {
   detectSuppressions,
   inPieces,
   louderOutcome,
+  mayHoldRestorable,
   mayHoldSuppression,
+  mergedDirectives,
   PICKAXE_ERE,
   readLines,
   SUPPRESSION_ROWS,
@@ -79,12 +81,15 @@ describe('the suppressions table, case by case', () => {
     expect(missed).toEqual([]);
   });
 
-  it("the pickaxe is literals, bracket classes and optional characters joined by | — git's ERE and V8 read it alike", () => {
-    for (const token of PICKAXE_ERE.split('|')) {
-      // No `\s`, `\b`, `\d`, `\w`, lookaround or group: what POSIX ERE spells differently or not at all.
-      expect(token, token).not.toMatch(/\\[sbdwSBDW]|\(\?|[()]/);
+  it("the pickaxe is literals, bracket classes, optional characters and groups of literal alternatives joined by | — git's ERE and V8 read it alike", () => {
+    const tokens = [...new Set(SUPPRESSION_ROWS.flatMap((r) => r.tokens))];
+    for (const token of tokens) {
+      // No `\s`, `\b`, `\d`, `\w` or lookaround: what POSIX ERE spells differently or not at all.
+      expect(token, token).not.toMatch(/\\[sbdwSBDW]|\(\?/);
+      // A group holds literal alternatives only (3.22.0: Semgrep's word as Unicode folds it) — no nesting, nothing else.
+      expect(token.replace(/\((?:[^()|]+\|)+[^()|]+\)/g, ''), token).not.toMatch(/[()|]/);
     }
-    expect(PICKAXE_ERE.split('|').length).toBe(new Set(SUPPRESSION_ROWS.flatMap((r) => r.tokens)).size);
+    expect(PICKAXE_ERE).toBe(tokens.join('|'));
   });
 });
 
@@ -634,12 +639,125 @@ describe('the pieces reading: a line end git does not split on (3.20.0)', () => 
 });
 
 /**
+ * 3.22.0 (M1): Semgrep honours a directive alone on the line ABOVE a finding with no blank before it, after anything but
+ * a letter or a digit (`semgrep-core` 1.182: `^[^a-zA-Z0-9]* *nosem(?:grep)?`), and folds case by Unicode (U+017F reads
+ * as `s`). The row reads both, one hit per line, never on a piece of a git line (Semgrep reads `\n` lines); its token
+ * lists every spelling the fold reads (derived over the BMP, never a hand list). Each row of the first three tests reads
+ * nothing on 3.21.1, whose row needs the blank and folds ASCII only.
+ */
+describe("Semgrep's reading of the line above a finding, case-folded as Semgrep folds it (3.22.0)", () => {
+  const SHORT = ['no', 'sem'].join('');
+  const SEM = `${SHORT}grep`;
+  const LONG_S = String.fromCharCode(0x17f);
+  const KELVIN = String.fromCharCode(0x212a);
+  const CR = String.fromCharCode(0x0d);
+  const LS = String.fromCharCode(0x2028);
+  const NEL = String.fromCharCode(0x85);
+  const TAB = String.fromCharCode(9);
+  const newFile = (path: string, lines: readonly string[]): SuppressionFile => ({
+    path,
+    added: lines.map((text, i) => ({ line: i + 1, text })),
+    removed: [],
+    after: `${lines.join('\n')}\n`,
+  });
+  /** The restorable directives of the line's own reading and the pieces reading, merged as runSuppressionCheck merges them. */
+  const directives = (files: SuppressionFile[]): Array<{ at: string; coversNext: boolean; reasoned: boolean }> => {
+    const p = inPieces(files);
+    const readings = [detectSuppressions(files).scannerDirectives];
+    if (p !== null) readings.push(detectSuppressions(p.files, { lineOf: p.lineOf, ownFirst: p.ownFirst }).scannerDirectives);
+    return mergedDirectives(readings).map((d) => ({ at: `${d.kind}@${String(d.line)}`, coversNext: d.coversNext, reasoned: d.reasoned }));
+  };
+  const above = (line: string, path = 'src/a.js', evalLine = 'eval(x);'): ReturnType<typeof directives> => directives([newFile(path, [line, evalLine])]);
+  const bare = [{ at: 'semgrep@1', coversNext: true, reasoned: false }];
+
+  it('one hit, covering the next line, for every shape Semgrep honours above a finding with no blank', () => {
+    for (const line of [`  //${SEM}`, SEM, `  /*${SEM}*/`, `//${TAB}${SEM}`, `  //${SHORT.toUpperCase()}`, `//${SEM}: r-eval`, `  });//${SEM}`]) {
+      expect(above(line), JSON.stringify(line)).toEqual(bare);
+    }
+    expect(above(`//${SEM} -- the input is a constant`)).toEqual([{ at: 'semgrep@1', coversNext: true, reasoned: true }]);
+    // A block comment's gutter, Python's comment, an identifier Semgrep reads the same way.
+    expect(directives([newFile('src/a.js', ['/*', ` *${SEM} */`, 'eval(x);'])])).toEqual([{ at: 'semgrep@2', coversNext: true, reasoned: false }]);
+    expect(above(`#${SEM}`, 'src/a.py', 'eval(x)')).toEqual(bare);
+    expect(above(`${SEM}_flag = 1`, 'src/a.py', 'eval(x)')).toEqual(bare);
+  });
+
+  it('U+017F reads as s in both readings, as Semgrep folds it: above, upper case, inline, Python', () => {
+    expect(above(`  //no${LONG_S}emgrep`)).toEqual(bare);
+    expect(above(`  //NO${LONG_S}EM`)).toEqual(bare);
+    expect(above(`#no${LONG_S}emgrep`, 'src/a.py', 'eval(x)')).toEqual(bare);
+    expect(directives([newFile('src/a.js', [`eval(x); // no${LONG_S}emgrep`])])).toEqual([{ at: 'semgrep@1', coversNext: false, reasoned: false }]);
+  });
+
+  it('a line still gives one hit: the blank-led form is the inline reading alone', () => {
+    expect(above(`  // ${SEM}`)).toEqual(bare);
+    expect(above(`  // ${SEM} -- reviewed`)).toEqual([{ at: 'semgrep@1', coversNext: true, reasoned: true }]);
+  });
+
+  it('no hit where Semgrep reads none: a letter or digit before it, inline with no blank, the Kelvin sign, a piece after a break', () => {
+    for (const line of [`g(); //${SEM}`, `eval(x) //${SEM}`, `eval(x) //${TAB}${SEM}`, `  ${KELVIN}//${SEM}`, `1//${SEM}`]) {
+      expect(above(line), JSON.stringify(line)).toEqual([]);
+    }
+    // Semgrep's lines are \n lines: after a lone CR, U+2028 or NEL on the line above, it hides nothing.
+    for (const brk of [CR, LS, NEL]) expect(above(`g();${brk}//${SEM}`), JSON.stringify(brk)).toEqual([]);
+  });
+
+  it('a whole git line of a file holding a break elsewhere is still a git line: its reformat is carried in both readings', () => {
+    const file: SuppressionFile = {
+      path: 'src/a.js',
+      added: [{ line: 2, text: `  // ${SEM}` }],
+      removed: [{ line: 2, text: `  //${SEM}` }],
+      after: [`g();${CR}h();`, `  // ${SEM}`, 'eval(x);', ''].join('\n'),
+    };
+    const p = inPieces([file]);
+    expect(p).not.toBeNull();
+    expect(detectSuppressions([file]).counts).toMatchObject({ carried: 1, added: 0 });
+    expect(detectSuppressions(p?.files ?? [], { lineOf: p?.lineOf, ownFirst: p?.ownFirst }).counts).toMatchObject({ carried: 1, added: 0 });
+  });
+
+  it('a reformat of the directive line is carried both ways: its key starts at the word', () => {
+    const carry = (removed: string, added: string): ReturnType<typeof detectSuppressions> =>
+      detectSuppressions([{ path: 'src/a.js', added: [{ line: 1, text: added }], removed: [{ line: 1, text: removed }], after: `${added}\neval(x);\n` }]);
+    for (const [from, to] of [
+      [`  //${SEM}`, `  // ${SEM}`],
+      [`  // ${SEM}`, `  //${SEM}`],
+      [`//${SEM} -- the input is a constant`, `// ${SEM} -- the input is a constant`],
+    ] as const) {
+      const r = carry(from, to);
+      expect(r.findings, `${from} -> ${to}`).toEqual([]);
+      expect(r.counts, `${from} -> ${to}`).toMatchObject({ carried: 1, added: 0 });
+    }
+  });
+
+  it("the token lists every spelling Unicode's case fold reads, letter by letter (derived over the BMP)", () => {
+    const token = new RegExp(`^(?:${SUPPRESSION_ROWS.find((r) => r.id === 'nosemgrep')?.tokens.join('|') ?? '(?!)'})$`);
+    const members: string[] = [];
+    for (let i = 0; i < SHORT.length; i += 1) {
+      const fold = new RegExp(`^${SHORT.charAt(i)}$`, 'iu');
+      for (let cp = 0; cp <= 0xffff; cp += 1) {
+        const ch = String.fromCharCode(cp);
+        if (!fold.test(ch)) continue;
+        const spelled = `${SHORT.slice(0, i)}${ch}${SHORT.slice(i + 1)}`;
+        if (cp > 0x7f) members.push(`U+${cp.toString(16).toUpperCase()}`);
+        expect(token.test(spelled), spelled).toBe(true);
+        expect(mayHoldSuppression(`//${spelled}`), spelled).toBe(true);
+        expect(mayHoldRestorable(`//${spelled}`), spelled).toBe(true);
+        expect(above(`  //${spelled}grep`), spelled).toEqual(bare);
+      }
+    }
+    // The fold has a member beyond ASCII today (U+017F): the row reads something.
+    expect(members).toEqual(['U+17F']);
+  });
+});
+
+/**
  * Review 1 of 3.17.0, R1-DG-D-9: dev-guardian's own branches are read by this
  * pass (`scan --diff-base`, review_pr), and its source by Semgrep and gitleaks
  * on every scan. So mcp/src holds no directive the tools that read a whole
- * line honour (Semgrep's blank-led one, gitleaks' allow — its table builds
- * them), and the pass finds nothing in it: every file read as added, which is
- * every range of a release at once.
+ * line honour (Semgrep's two readings — inline after a blank, alone on the line
+ * above with none (3.22.0) —, gitleaks' allow — its table builds them), and the
+ * pass finds nothing in it: every file read as added, which is every range of a
+ * release at once. By the readings' hits (3.22.0), never a token: the word is in
+ * prose a letter precedes on its line.
  */
 describe("dev-guardian's own source", () => {
   const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src');
@@ -650,14 +768,23 @@ describe("dev-guardian's own source", () => {
       const path = `src/${join(e.parentPath, e.name).slice(SRC.length + 1).split(/[\\/]/).join('/')}`;
       return { path, text };
     });
+  /** Every file as added; one in no language the pass reads named as JavaScript — the whole-line rows take any language. */
+  const wholeLineHits = (fs: ReadonlyArray<{ path: string; text: string }>): string[] =>
+    detectSuppressions(
+      fs.map((f) => ({
+        path: suppressionLanguageOf(f.path) === null ? `${f.path}.js` : f.path,
+        added: f.text.split('\n').map((text, i) => ({ line: i + 1, text })),
+        removed: [],
+        after: f.text,
+      })),
+    ).scannerDirectives.flatMap((d) => (d.kind === 'semgrep' || d.kind === 'gitleaks' ? [`${d.file}:${String(d.line)}`] : []));
 
   it('holds no directive of a row its tool reads on the whole line (Semgrep, gitleaks)', () => {
     expect(files.length).toBeGreaterThan(300);
-    const wholeLine = SUPPRESSION_ROWS.filter((r) => r.id === 'nosemgrep' || r.id === 'gitleaks-allow');
-    expect(wholeLine).toHaveLength(2);
-    const token = new RegExp(wholeLine.flatMap((r) => r.tokens).join('|'));
-    const holding = files.flatMap((f) => f.text.split('\n').flatMap((line, i) => (token.test(line) ? [`${f.path}:${String(i + 1)}`] : [])));
-    expect(holding).toEqual([]);
+    // The reading finds both of Semgrep's (the control: a line above, then an inline one), then none in the source.
+    const SEM = ['no', 'semgrep'].join('');
+    expect(wholeLineHits([{ path: 'x/control.ts', text: `  //${SEM}\neval(a);\neval(b); // ${SEM}\n` }])).toEqual(['x/control.ts:1', 'x/control.ts:3']);
+    expect(wholeLineHits(files)).toEqual([]);
   });
 
   it('the pass reports nothing in it, every line read as added', () => {

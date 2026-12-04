@@ -33,8 +33,8 @@
  * `--show-ignored`-style tooling can see it) but the repo owner already made
  * this call in their own CI config. Reporting it again as a fresh finding
  * would be `suggest_fix` telling them to undo something they deliberately
- * annotated, so it is dropped here rather than downgraded — same shape as a
- * `nosemgrep` line already being invisible to `scan_sast` before this parser
+ * annotated, so it is dropped here rather than downgraded — same shape as
+ * a `nosemgrep` line already being invisible to `scan_sast` before this parser
  * ever runs.
  *
  * `locations[]` almost always holds several entries for one finding — the

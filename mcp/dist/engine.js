@@ -23767,12 +23767,17 @@ function inComment(c, part, text3) {
   }
   return null;
 }
-function hitsOn(line, read3, lang) {
+function aboveHit(row, line) {
+  const m = row.above?.exec(line) ?? null;
+  if (m === null) return null;
+  return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null };
+}
+function hitsOn(line, read3, lang, wholeLine = true) {
   const hits = [];
   const rows2 = COMPILED.get(lang) ?? [];
   for (const c of rows2) {
     if (c.row.at === "line") {
-      const h = searchIn(c, line, 0, null);
+      const h = searchIn(c, line, 0, null) ?? (wholeLine ? aboveHit(c.row, line) : null);
       if (h !== null) hits.push(h);
     } else if (c.row.at === "code" && !read3.literal) {
       c.search.lastIndex = 0;
@@ -23830,7 +23835,7 @@ function sameLineReason(line, read3, hits, h, lang) {
   if (LETTERS.test(line.slice(h.end, Math.min(h.part.end, next)))) return true;
   return h.row.at === "inside" && LETTERS.test(line.slice(Math.max(prev, h.part.start), h.start));
 }
-function aboveReason(lines, raw, idx, lang, doubt) {
+function aboveReason(lines, raw, idx, lang, doubt, wholeAbove) {
   const r = lines[idx - 1];
   const text3 = raw[idx - 1];
   if (r === void 0 || text3 === void 0) return false;
@@ -23838,7 +23843,7 @@ function aboveReason(lines, raw, idx, lang, doubt) {
   if (r.substance || r.comments.length === 0) return false;
   if (idx === 1 && text3.startsWith("#!")) return false;
   if (idx <= 2 && MAGIC_COMMENTS.some((m) => m.test(text3))) return false;
-  if (hitsOn(text3, r, lang).length > 0) return false;
+  if (hitsOn(text3, r, lang, wholeAbove).length > 0) return false;
   return r.comments.some((p) => LETTERS.test(text3.slice(p.start, p.end)));
 }
 function readHit(h, line, where, testFile) {
@@ -23929,7 +23934,7 @@ function countRemoved(removed, lang, into) {
     const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
     const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
     const lexed = readLine(text3, LEXERS[lang], CODE).read;
-    for (const h of hitsOn(text3, lexed, lang)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
+    for (const h of hitsOn(text3, lexed, lang, r.piece !== true)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
   }
 }
 function louderOutcome(was, now) {
@@ -23943,7 +23948,7 @@ function agreesWith(raw, a) {
   return raw[a.line - 1] === addedTextOf(a);
 }
 function coversNextLine(kind, line, read3) {
-  return !read3.substance || kind === "semgrep" && SEMGREP_PREVIOUS_LINE.test(line);
+  return !read3.substance || kind === "semgrep" && SEMGREP_ABOVE.test(line);
 }
 function mergedDirectives(readings) {
   const byKey = /* @__PURE__ */ new Map();
@@ -23970,12 +23975,12 @@ function directivesOf(f, after2, lang, lineOf) {
     const lineText = addedTextOf(a);
     const agree = lexed !== void 0 && agreesWith(raw, a);
     const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-    const hits = hitsOn(lineText, lineLexed, lang);
+    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true);
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
       const onLine2 = () => sameLineReason(lineText, lineLexed, hits, h, lang);
-      const above = (doubt) => agree && aboveReason(lines, raw, idx, lang, doubt);
+      const above = (doubt) => agree && aboveReason(lines, raw, idx, lang, doubt, f.pieces?.has(idx) !== true);
       const restorable = RESTORABLE[h.row.id];
       out.push({
         h,
@@ -24064,7 +24069,11 @@ function detectSuppressions(files, opts = {}) {
 }
 function inPieces(files) {
   const holds = (l) => PIECE_BREAK.test(l.text);
-  const split = (ls) => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text3) => ({ line: l.line, text: text3 })));
+  const piecesOf = (text3, lineOfPiece) => {
+    const parts = text3.split(PIECE_BREAK);
+    return parts.map((t, j) => parts.length > 1 ? { line: lineOfPiece(j), text: t, piece: true } : { line: lineOfPiece(j), text: t });
+  };
+  const split = (ls) => ls.flatMap((l) => piecesOf(l.text, () => l.line));
   const maps = /* @__PURE__ */ new Map();
   const born = /* @__PURE__ */ new Map();
   const splitBorn = (whole, pieces, lang) => {
@@ -24081,18 +24090,22 @@ function inPieces(files) {
     const gitLines = f.after.split(LF);
     const startOf = [];
     const gitOf = [];
+    const pieces = /* @__PURE__ */ new Set();
     for (let i = 0; i < gitLines.length; i += 1) {
       const g = gitLines[i] ?? "";
       const breaks = g.split(PIECE_BREAK).length - 1 - (i < gitLines.length - 1 && g.endsWith("\r") ? 1 : 0);
       startOf.push(gitOf.length + 1);
-      for (let k = 0; k <= breaks; k += 1) gitOf.push(i + 1);
+      for (let k = 0; k <= breaks; k += 1) {
+        gitOf.push(i + 1);
+        if (breaks > 0) pieces.add(gitOf.length);
+      }
     }
     const pieceLineOf = (line) => startOf[line - 1] ?? gitOf.length + line - gitLines.length;
     const raw = splitLines2(withoutBom(f.after));
     const added = f.added.flatMap(
-      (a) => agreesWith(raw, a) ? addedTextOf(a).split(PIECE_BREAK).map((text3, j) => ({ line: pieceLineOf(a.line) + j, text: text3 })) : [{ line: pieceLineOf(a.line), text: a.text }]
+      (a) => agreesWith(raw, a) ? piecesOf(addedTextOf(a), (j) => pieceLineOf(a.line) + j) : [{ line: pieceLineOf(a.line), text: a.text }]
     );
-    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
+    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF), pieces };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
     const lang = suppressionLanguageOf(f.path);
     const mine = lang === null ? /* @__PURE__ */ new Map() : splitBorn(f.removed, removed.removed, lang);
@@ -24102,7 +24115,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, SEMGREP_PREVIOUS_LINE, LF, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24150,6 +24163,12 @@ var init_suppressions = __esm({
     CODES = String.raw`[a-z]+\d+(?:[\s,]+[a-z]+\d+)*`;
     SEMGREP_SHORT = ["no", "sem"].join("");
     GITLEAKS_ALLOW = ["gitleaks", "allow"].join(":");
+    LONG_S = String.fromCharCode(383);
+    SEMGREP_WORD = `${SEMGREP_SHORT}(?:grep)?`;
+    SEMGREP_FLAGS = "iu";
+    SEMGREP_NAMES = String.raw`(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`;
+    SEMGREP_ABOVE = new RegExp(`^(?<lead>[^a-zA-Z0-9]*)${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS);
+    SEMGREP_TOKEN = `[Nn][Oo]([Ss]|${LONG_S})[Ee][Mm]`;
     RESTORABLE = { ["nosemgrep"]: "semgrep", ["gitleaks-allow"]: "gitleaks" };
     ROWS = [
       // ---- the scanners dev-guardian runs: hidden from its own scans and gate
@@ -24159,14 +24178,16 @@ var init_suppressions = __esm({
         cls: "scanner",
         langs: ALL_LANGS,
         at: "line",
-        // Semgrep's own reading: a blank, then `nosem` or `nosemgrep` in any case; `:` or `=` and ids name the rules (read
+        // Semgrep's own two readings: inline, a blank, then `nosem` or `nosemgrep` in any case; on the line above a finding,
+        // the word after anything but a letter or a digit ({@link SEMGREP_ABOVE}). `:` or `=` and ids name the rules (read
         // here up to a `--`, so the reason after the documented `nosemgrep: <id> -- <reason>` stays one).
-        re: new RegExp(String.raw` ${SEMGREP_SHORT}(?:grep)?(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`, "i"),
+        re: new RegExp(` ${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS),
+        above: SEMGREP_ABOVE,
         scope: "line",
         label: "nosemgrep",
         form: "`nosemgrep: <rule-id> -- <reason>`",
         hides: "Semgrep's findings on this line (and on the next one when no letter or digit comes before it on its line)",
-        tokens: [" [Nn][Oo][Ss][Ee][Mm]"]
+        tokens: [SEMGREP_TOKEN]
       },
       {
         id: "bandit-nosec",
@@ -24649,7 +24670,6 @@ var init_suppressions = __esm({
     BOM2 = String.fromCharCode(65279);
     DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
     directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
-    SEMGREP_PREVIOUS_LINE = new RegExp(`^[^a-zA-Z0-9]*${SEMGREP_SHORT}`, "i");
     LF = "\n";
     PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => c === "\r" ? "\\r(?!\\n)" : c).join("|"));
   }
@@ -69315,7 +69335,7 @@ function goField(obj, name) {
   return value;
 }
 function goFold(key) {
-  return key.split(LONG_S).join("s").split(KELVIN).join("k").toLowerCase();
+  return key.split(LONG_S2).join("s").split(KELVIN).join("k").toLowerCase();
 }
 function layersOf(body) {
   const manifest = body === null ? void 0 : firstJsonObject(body);
@@ -69953,7 +69973,7 @@ function describePolicy(policy) {
   const issuer = policy.issuer !== void 0 ? `issuer ${policy.issuer}` : `issuer matching ${policy.issuerRegexp ?? "?"}`;
   return `${identity}, ${issuer}`;
 }
-var SIGNATURE_NOT_VERIFIED_CWE, AUTHENTICITY_NOT_VERIFIABLE_CWE, COSIGN_VERIFY_TOOL_NAME, COSIGN_REFERRERS_TOOL_NAME, COSIGN_TIMEOUT_MS, DEFAULT_IMAGE_BUDGET_MS, COSIGN_MIN_VERSION, UNSAFE_CHAR_CLASS, UNSAFE_CHARS, DIGEST_REF, REGISTRY_ONLY_NOTE, SIGN_PREDICATE, VERIFIED_SIGNATURE_TYPES, BUNDLE_MEDIA_TYPE, PREDICATE_ANNOTATION, PROVENANCE_PREDICATE_TYPES, TRACE_RECORD, TRACE_REQUEST, TRACE_STATUS, TRACE_TRANSPORT_ERROR, TRACE_DUMP_FAILED, REGISTRY_PATH, FALLBACK_TAG, FALLS_BACK, TRUNCATED, LONG_S, KELVIN, IDENTITY_MISMATCH, NO_KEY_MATERIAL, BAD_REGEXP, NETWORK, REGISTRY, SIGSTORE_SERVICE, SERVICE_STATUS, NETWORKISH, UNVERIFIED_NOTE, TRACED_CAP_BYTES, UNREADABLE_BUNDLE;
+var SIGNATURE_NOT_VERIFIED_CWE, AUTHENTICITY_NOT_VERIFIABLE_CWE, COSIGN_VERIFY_TOOL_NAME, COSIGN_REFERRERS_TOOL_NAME, COSIGN_TIMEOUT_MS, DEFAULT_IMAGE_BUDGET_MS, COSIGN_MIN_VERSION, UNSAFE_CHAR_CLASS, UNSAFE_CHARS, DIGEST_REF, REGISTRY_ONLY_NOTE, SIGN_PREDICATE, VERIFIED_SIGNATURE_TYPES, BUNDLE_MEDIA_TYPE, PREDICATE_ANNOTATION, PROVENANCE_PREDICATE_TYPES, TRACE_RECORD, TRACE_REQUEST, TRACE_STATUS, TRACE_TRANSPORT_ERROR, TRACE_DUMP_FAILED, REGISTRY_PATH, FALLBACK_TAG, FALLS_BACK, TRUNCATED, LONG_S2, KELVIN, IDENTITY_MISMATCH, NO_KEY_MATERIAL, BAD_REGEXP, NETWORK, REGISTRY, SIGSTORE_SERVICE, SERVICE_STATUS, NETWORKISH, UNVERIFIED_NOTE, TRACED_CAP_BYTES, UNREADABLE_BUNDLE;
 var init_cosignCheck = __esm({
   "src/runners/cosignCheck.ts"() {
     "use strict";
@@ -69986,7 +70006,7 @@ var init_cosignCheck = __esm({
     FALLBACK_TAG = /^([a-z0-9]+)-([0-9a-f]{32,})$/;
     FALLS_BACK = /* @__PURE__ */ new Set([404, 400, 406]);
     TRUNCATED = "\u2026(truncated)\n";
-    LONG_S = String.fromCharCode(383);
+    LONG_S2 = String.fromCharCode(383);
     KELVIN = String.fromCharCode(8490);
     IDENTITY_MISMATCH = /none of the expected identities matched|no matching CertificateIdentity found|expected (?:SAN|issuer) value/;
     NO_KEY_MATERIAL = /no certificate found on signature|empty key/;
@@ -129675,8 +129695,8 @@ Declare independence honestly: a \`same_context\` verdict never demotes or confi
 \`node ${CLI_PATH_PLACEHOLDER} scan\` runs the same pipeline headless, gated against a committed \`.guardian/baseline.json\`
 (exit \`0\` pass, \`1\` blocked, \`2\` incomplete \u2014 never a pass, \`3\` usage error); only
 \`node ${CLI_PATH_PLACEHOLDER} baseline update\` writes that file, and it accepts EVERY current finding \u2014 never run it to accept
-one finding: leave it to the user. Accept one reviewed finding inline, with a reason
-(\`nosemgrep: <rule> -- <reason>\`, \`# nosec <id>  # <reason>\`). Pipelines and pull requests: the plugin's \`docs/ci.md\`.
+one finding: leave it to the user. Accept one reviewed finding inline, with a
+reason (\`nosemgrep: <rule> -- <reason>\`, \`# nosec <id>  # <reason>\`). Pipelines and pull requests: the plugin's \`docs/ci.md\`.
 \`.gitignore\` keeps \`.guardian/\` out of git but its shared files: \`**/.guardian/*\`, \`!**/.guardian/baseline.json\`,
 \`!**/.guardian/budgets.yml\`, \`!**/.guardian/hooks.config.json\`, \`!**/.guardian/hooks-allowlist.json\`,
 \`!**/.guardian/scan.yml\` (never a bare \`.guardian/\`). dev-spec-driven 1.29+ runs this gate when it closes a feature; from

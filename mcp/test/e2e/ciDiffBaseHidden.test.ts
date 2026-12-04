@@ -222,6 +222,55 @@ describe.skipIf(!RUN_REAL)('HD-3 (review 3): a reasoned directive in a comment t
   });
 });
 
+// 3.22.0 (M1): a directive alone on the line above with no blank, and U+017F spellings, which Semgrep honours (its own
+// regex, case-folded by Unicode). 3.21.1 exits 0 with nothing reported on each of l0, l1, l2, n4 and n8.
+describe.skipIf(!RUN_REAL)("M1 (3.22.0): Semgrep's line above with no blank, and its Unicode case fold (real scanners)", () => {
+  let v: Verdict;
+  let status: number | null = null;
+  const LONG_S = String.fromCharCode(0x17f);
+  const fn = (above: string, evalLine = '  return eval(input);'): string => `export function run(input) {\n${above}\n${evalLine}\n}\n`;
+
+  beforeAll(() => {
+    const r = diffBaseRepo('ci-hidden-m1-');
+    r.write('src/app.js', CLEAN_JS);
+    r.write('.guardian/baseline.json', EMPTY_BASELINE);
+    r.commit('base');
+    r.git('switch', '-q', '-c', 'feature');
+    r.write('src/m1/l0.js', fn(`  //${SEM}`));
+    r.write('src/m1/l1.js', fn(`  //no${LONG_S}emgrep`));
+    r.write('src/m1/l2.js', fn('  const v = 1;', `  return eval(input + v); // no${LONG_S}emgrep`));
+    r.write('src/m1/n4.js', fn(`  /*${SEM}*/`));
+    r.write('src/m1/n8.js', fn(`  //${SEM} -- the input is a constant here`));
+    // A letter before it: Semgrep hides nothing, and nothing is read as a directive.
+    r.write('src/m1/letter.js', fn(`  g(); //${SEM}`));
+    r.commit('feature');
+    const run = r.scan('--diff-base', 'main');
+    status = run.status;
+    v = run.report;
+  });
+
+  it('bare: the high each hides comes back marked, and blocks — above with no blank, U+017F above and inline, a block comment', () => {
+    expect(status).toBe(1);
+    expect(listed(v, 'semgrep').filter((l) => l.includes('src/m1/'))).toEqual([
+      'dg321-eval high src/m1/l0.js:3 hidden',
+      'dg321-eval high src/m1/l1.js:3 hidden',
+      'dg321-eval high src/m1/l2.js:3 hidden',
+      'dg321-eval high src/m1/letter.js:3',
+      'dg321-eval high src/m1/n4.js:3 hidden',
+    ]);
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('scanner-suppression-added') && l.includes('src/m1/'))).toEqual([
+      'scanner-suppression-added medium src/m1/l0.js:2',
+      'scanner-suppression-added medium src/m1/l1.js:2',
+      'scanner-suppression-added medium src/m1/l2.js:3',
+      'scanner-suppression-added medium src/m1/n4.js:2',
+    ]);
+  });
+
+  it('reasoned, with no blank: one suppressed-finding-added medium, the high not given back', () => {
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added') && l.includes('src/m1/'))).toEqual(['suppressed-finding-added medium src/m1/n8.js:2']);
+  });
+});
+
 describe.skipIf(!RUN_REAL || !(GITLEAKS_INSTALLED || REQUIRE_GITLEAKS))('HD-3 (review 2): no text of a directive or its line in any output; gitleaks covers every line of its match', () => {
   let r: DiffBaseRepo;
   let v: Verdict;

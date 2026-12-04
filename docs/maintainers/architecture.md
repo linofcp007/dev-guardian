@@ -187,16 +187,22 @@ A suppressions-pass finding is keyed like a credential
 group's count, never the line: a bare gitleaks allow line holds the secret).
 
 The suppressions table (`ROWS`) is closed: each row is read the way its tool reads it (Semgrep anywhere on the line,
-strings included; Bandit and gosec in comments only), and a line inside a multi-line literal is not read — the
+strings included, and on the line above a finding with no blank — its two regexes, case-folded by Unicode as
+Semgrep folds them, flags `iu`, 3.22.0; Bandit and gosec in comments only), and a line inside a multi-line literal is not read — the
 lexer (`readLines`) carries a block comment, a string that runs on, a heredoc from line to line. Every row's match
-holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?` — POSIX ERE and
-V8 alike) is the one `git diff -G` listing, so a file whose diff holds no token is never diffed. A new row needs a
+holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?`, a group of literal
+alternatives — POSIX ERE and V8 alike; Semgrep's is `[Nn][Oo]([Ss]|<U+017F>)[Ee][Mm]`, its `s` as Unicode folds it,
+U+017F built: git's ERE reads bytes, so a bracket class holding it lists nothing; a row of `suppressions.test.ts`
+derives the fold over the BMP, never a hand list) is the one `git diff -G` listing, so a file whose diff holds no
+token is never diffed. A new row needs a
 case in `test/fixtures/suppressions/examples.json` (bare and reasoned), a token its match always holds, and a
 timing row (`suppressionsTiming.test.ts` loops over every row): a row's arguments grammar is the likeliest place
 for a superlinear regex. The cases live under `test/fixtures/` because the pass never reads it: a test source that
 held a bare `nosemgrep` in a string would be a real Semgrep suppression on dev-guardian's own branches. For the same
-reason the table builds the two directives read on a whole line (gitleaks' allow, Semgrep's blank-led one) instead
-of spelling them, and `suppressions.test.ts` holds every file of `mcp/src` to no token of those rows and no finding.
+reason the table builds the directives read on a whole line (gitleaks' allow, both of Semgrep's readings from
+`SEMGREP_SHORT`: the inline one and the line above's) instead of spelling them, and `suppressions.test.ts` holds
+every file of `mcp/src` to no hit of those readings (3.22.0: by hits, not tokens — prose holds the word after a
+letter) and no finding.
 A tracked file git judges binary — `binary` / `-diff` from any attributes file, a diff driver's `binary = true`, a NUL
 byte; the bundles in `mcp/dist/` (`.gitattributes`) too — is read (3.19.0). `git diff -G` never searches it, so one
 `--numstat` listing of the range (no `-G`, no `--text`, no pathspec) picks the entries git reports `-\t-` in a read

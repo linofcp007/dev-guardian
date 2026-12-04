@@ -9,8 +9,8 @@
  * (docs/maintainers/prose.md, Bodies). Which code spans are offered is read
  * per sentence, by syntax: a sentence that asks for the form "with a reason"
  * (or in the READMEs' Portuguese or Spanish), or that shows one complete form,
- * offers forms to write — every `nosec` /
- * `nosemgrep` span in it must be complete; a sentence that only names the
+ * offers forms to write — every
+ * `nosec` / `nosemgrep` span in it must be complete; a sentence that only names the
  * bare forms (what the pass reports, what a scanner reads) offers none. So a
  * form to avoid is named in a sentence of its own.
  *
