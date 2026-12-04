@@ -1038,7 +1038,14 @@ async function processGroup(opts: {
     if (!apply) {
       // The local delivery: the fix committed on its branch, which is kept;
       // nothing is pushed and `gh` never runs. The user reviews and merges it.
-      const committed = await commitFix({ worktreePath: worktree.path, title, scope: commitScopeFor(group, prefix) });
+      // Its message carries what a pull request's body would (3.22.0): once the tool's response is gone, the commit is
+      // the record of what dev-guardian verified — by rule id, never a finding's text or the test output.
+      const committed = await commitFix({
+        worktreePath: worktree.path,
+        title,
+        body: buildPrBody({ group, findings, commands, scan: scanVerdict, tests: testVerdict, raised: trying, delivery: 'commit' }),
+        scope: commitScopeFor(group, prefix),
+      });
       const tip = committed.status === 'committed' ? await localBranchTip(projectPath, branch) : null;
       const localResult = localOutcomeOf(committed, branch, tip);
       keepBranch = localResult.status === 'committed';
@@ -1339,20 +1346,31 @@ export function buildPrBody(opts: {
   tests: TestVerdict;
   /** Packages installed above the first plan's version, and why (`fixpr/raise.ts`). */
   raised?: readonly Raised[];
+  /**
+   * Where the text goes (3.22.0): a pull request's description (the default — byte-identical to before), or the body
+   * of `create_fix_pr { local_branch: true }`'s commit, worded for a commit. A commit message enters the repository's
+   * history at the next push, so it names each finding by its rule id (the tool's name when it has none), never its
+   * title — a Semgrep title is the rule's message with its metavariables filled from the matched code — and carries
+   * no test output. The tool's response still carries both.
+   */
+  delivery?: 'pull_request' | 'commit';
 }): string {
   const { group, findings, commands, scan, tests } = opts;
   const raised = opts.raised ?? [];
+  const commit = opts.delivery === 'commit';
+  const thisChange = commit ? 'this commit' : 'this pull request';
   const lines: string[] = [];
 
   lines.push(
-    `Automated fix opened by dev-guardian's \`create_fix_pr\` for the **${group.key}** ` +
+    `Automated fix ${commit ? 'committed' : 'opened'} by dev-guardian's \`create_fix_pr\` for the **${group.key}** ` +
       `(${group.source}) group.`,
   );
 
   lines.push('', '## Findings covered');
   for (const f of findings) {
     const loc = f.file_path ? ` (\`${f.file_path}${f.line_start ? `:${f.line_start}` : ''}\`)` : '';
-    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${f.title}${loc}`);
+    const what = commit ? `\`${f.rule_id ?? f.tool}\`` : f.title;
+    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${what}${loc}`);
   }
 
   lines.push('', '## Commands run');
@@ -1363,7 +1381,7 @@ export function buildPrBody(opts: {
       '',
       '## Target raised',
       'The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it ' +
-        'did not verify. This pull request installs the version that clears that one too; the commands above are ' +
+        `did not verify. ${commit ? 'This commit' : 'This pull request'} installs the version that clears that one too; the commands above are ` +
         'every attempt, each made from the base commit.',
     );
     for (const r of raised) {
@@ -1379,7 +1397,8 @@ export function buildPrBody(opts: {
     `- New findings introduced: ${scan.new_findings.length}`,
   );
   for (const nf of scan.new_findings) {
-    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}] ${nf.title}`);
+    // Never reached for a commit (`mayOpenPr` wants none); its title left out there all the same.
+    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}]${commit ? '' : ` ${nf.title}`}`);
   }
 
   lines.push('', '## Test verdict');
@@ -1395,17 +1414,18 @@ export function buildPrBody(opts: {
         `The test suite was already failing on the base commit BEFORE this change ` +
           `(not caused by this fix): \`${tests.command ?? ''}\` (${tests.origin ?? 'unknown origin'}).`,
       );
-      if (tests.output_head) lines.push('', '```', tests.output_head, '```');
+      // Test output can hold anything — a home path, a value: never in a commit.
+      if (tests.output_head && !commit) lines.push('', '```', tests.output_head, '```');
       break;
     case 'broken_by_fix':
       // Never actually reaches here — mayOpenPr refuses a PR whenever
       // outcome === 'broken_by_fix'. Handled anyway so every TestOutcome has
       // an explicit branch rather than a silently-missing one.
-      lines.push('the fix broke the test suite; this pull request should not exist.');
+      lines.push(`the fix broke the test suite; ${thisChange} should not exist.`);
       break;
     case 'unattributed':
       // Never reaches here either — mayOpenPr refuses it too.
-      lines.push('the tests failed and the base-commit comparison could not run; this pull request should not exist.');
+      lines.push(`the tests failed and the base-commit comparison could not run; ${thisChange} should not exist.`);
       break;
   }
 

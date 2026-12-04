@@ -57,8 +57,11 @@ export interface Workspace {
   rules: string;
   /** Where a scanner's own state goes instead of the user's home: Semgrep's settings and log files, one pair per run. */
   state: string;
-  /** The directory's identity when it was made, checked before it is removed. */
-  ino: number;
+  /**
+   * The directory's identity when it was made, checked before it is removed: the 64-bit file ID as a bigint, as
+   * `hooks/guardedPath.ts` compares them — a Number rounds an NTFS ID past 2^53, and a neighbouring one then reads equal.
+   */
+  ino: bigint;
 }
 
 /** A new, empty, private directory under `tmpRoot`. Throws when it cannot be made. */
@@ -70,7 +73,7 @@ export function createWorkspace(tmpRoot: string = tmpdir()): Workspace {
   const rules = join(dir, 'rules');
   const state = join(dir, 'state');
   for (const d of [project, reports, rules, state]) mkdirSync(d, { recursive: true, mode: 0o700 });
-  return { dir, project, reports, rules, state, ino: lstatSync(dir).ino };
+  return { dir, project, reports, rules, state, ino: lstatSync(dir, { bigint: true }).ino };
 }
 
 /** Every file below `dir`, relative, with forward slashes. Links are listed, never followed. */
@@ -134,12 +137,12 @@ export function canaryPresent(ws: Workspace, rel: string): boolean {
 export function removeWorkspace(ws: Workspace): void {
   let st;
   try {
-    st = lstatSync(ws.dir);
+    st = lstatSync(ws.dir, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || (ws.ino !== 0 && st.ino !== 0 && st.ino !== ws.ino)) {
+  if (st.isSymbolicLink() || !st.isDirectory() || (ws.ino !== 0n && st.ino !== 0n && st.ino !== ws.ino)) {
     throw new Error(`${ws.dir} is no longer the directory this selftest created: not removed`);
   }
   rmSync(ws.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

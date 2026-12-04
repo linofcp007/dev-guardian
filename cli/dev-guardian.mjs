@@ -63,7 +63,8 @@
  *                             Needs network + git: resolves the release tag to its
  *                             commit SHA and pins that, not just the tag.
  *                             Exit codes: 0 done, 1 refused overwrite, 3 usage
- *                             error (a missing/unknown target too)
+ *                             error (a missing/unknown target too, or
+ *                             GUARDIAN_CI_PIPELINES=off: nothing printed or written)
  *   metrics                 Compare the METRIC lines (metric-lines/1) of two
  *                           outputs a pipeline wrote: --head <file> against
  *                           --base <file>, by the base line's terms. Opens no
@@ -263,6 +264,8 @@ const ENGINE_EXPORTS = [
   'ALL_HOSTS',
   'assessBashCommand',
   'canonicalPath',
+  'CI_PIPELINES_ENV',
+  'ciPipelinesOff',
   'compareMetricOutputs',
   'decodeText',
   'describeReadRefusal',
@@ -370,6 +373,8 @@ const {
   ALL_HOSTS,
   assessBashCommand,
   canonicalPath,
+  CI_PIPELINES_ENV,
+  ciPipelinesOff,
   compareMetricOutputs,
   decodeText,
   describeReadRefusal,
@@ -760,7 +765,8 @@ ci-init <github|gitlab|bitbucket> — generate a CI pipeline for the project bei
   never through a symlink that escapes it either way (read or write).
   Exit codes: 0 preview/write completed, 1 an existing pipeline file
               refused without --force, 3 usage or configuration error (a
-              missing/unknown target too), or a --force refused on a
+              missing/unknown target too, or GUARDIAN_CI_PIPELINES=off:
+              nothing printed or written), or a --force refused on a
               symlink (same convention as scan/baseline update).
 
 status — one-screen terminal summary of the latest scan for this project
@@ -3365,6 +3371,15 @@ const ATTEST_SCOPE_NOTE =
 function cmdCiInit(argv) {
   const parsed = parseCiInitArgs(argv);
   if (parsed.error !== undefined) return usageError(parsed.error);
+  // The user's no-CI policy (3.22.0, docs/env.md): before the target, the project, any file read and git — the
+  // preview too, since printing a pipeline to paste is proposing one. Read on every run, from this process's env.
+  const ciOff = ciPipelinesOff();
+  if (ciOff !== null) {
+    return usageError(
+      `ci-init: refusing to run: CI pipelines are off for this user (${CI_PIPELINES_ENV}=${ciOff}) — no pipeline was ` +
+        `printed or written. Run the same gate locally: ${CLI_COMMAND} scan`,
+    );
+  }
   const args = parsed.value;
 
   const targetArg = args._[0];
