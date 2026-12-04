@@ -5767,8 +5767,13 @@ ${dependency.name}@${dependency.version}`;
   if (isSuppressionsFinding(f)) return `suppression
 ${f.rule_id ?? ""}
 ${f.subcategory ?? ""}`;
-  if (isPersonalDataFinding(f)) return `personal
-${f.rule_id ?? ""}`;
+  if (isPersonalDataFinding(f)) {
+    const sub = f.subcategory ?? "";
+    const which = sub.includes(":") ? `
+${sub.slice(sub.indexOf(":") + 1)}` : "";
+    return `personal
+${f.rule_id ?? ""}${which}`;
+  }
   if (isCredentialFinding(f)) {
     const locator = isHistoryLocator(f) && f.snippet !== void 0 ? `
 ${collapse(f.snippet)}` : "";
@@ -24965,6 +24970,7 @@ function finding3(r, path3, line) {
   }
   return makeFinding({
     ...common,
+    subcategory: `personal-data:term-${String(r.at ?? 0)}`,
     title: `${path3}:${line} adds the term on line ${String(r.at ?? 0)} of your private list`,
     message: "A term you listed in your private list (personal-terms.txt in dev-guardian's data directory) as never to be committed. Remove it, or take it off the list. The term is not repeated here."
   });
@@ -25897,7 +25903,7 @@ var init_gate = __esm({
 // src/report/sarif.ts
 function ruleName(f) {
   const name = f.subcategory ?? f.category;
-  return f.tool === SUPPRESSIONS_TOOL ? name.split(":")[0] ?? name : name;
+  return f.tool === SUPPRESSIONS_TOOL || f.tool === PERSONAL_DATA_TOOL ? name.split(":")[0] ?? name : name;
 }
 function toSarif(findings, opts = {}) {
   const suppressed = opts.suppressed ?? [];
@@ -25992,6 +25998,7 @@ var init_sarif = __esm({
     init_taxonomy();
     init_version();
     init_secretFindingRedaction();
+    init_personalData();
     init_suppressions();
     DEFAULT_TOOL_VERSION = resolveVersion();
     SARIF_LEVEL_BY_SEVERITY = {

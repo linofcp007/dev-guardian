@@ -283,8 +283,11 @@ function finding(r: PersonalRule, path: string, line: number): Finding {
         "forge's no-reply address. The value is not repeated here.",
     });
   }
+  // Which term of the list it is (3.22.0): its line, after the `:` — the identity's key, so accepting one term never
+  // hides another in the same file (`fingerprint/findingIdentity.ts`). A home path and an address keep `personal-data`.
   return makeFinding({
     ...common,
+    subcategory: `personal-data:term-${String(r.at ?? 0)}`,
     title: `${path}:${line} adds the term on line ${String(r.at ?? 0)} of your private list`,
     message:
       "A term you listed in your private list (personal-terms.txt in dev-guardian's data directory) as never to be committed. " +
