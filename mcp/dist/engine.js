@@ -25796,6 +25796,7 @@ function evaluateGate(input2) {
     coverageGaps: t.coverageGaps,
     coverageGapDetails: [...t.gapDetails, ...t.acceptedDetails, ...t.noteDetails],
     coverageNotes: t.coverageNotes,
+    diffPasses: steps.filter((s) => s.reads_change === true).map((s) => s.tool),
     baselineAbsent: baseline === null,
     acceptedGaps: t.acceptedGaps,
     acceptedGapDetails: t.acceptedGapDetails,
@@ -26119,7 +26120,8 @@ function renderJson(v, opts = {}) {
     suppressed_by_repo_config: v.suppressedByRepoConfig,
     baseline_source: v.baselineSource,
     rules_source: v.rulesSource,
-    exclusions_reset: v.exclusionsReset
+    exclusions_reset: v.exclusionsReset,
+    diff_passes: v.diffPasses
   };
   return JSON.stringify(payload, null, compact ? void 0 : 2);
 }
@@ -126518,6 +126520,7 @@ async function testIntegrityStep(projectPath, ref) {
     step: {
       tool: TEST_INTEGRITY_STEP,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: result.missing,
       ...notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}
@@ -126541,6 +126544,7 @@ async function tokenStep(step2, check2, projectPath, ref, member, ignored) {
     step: {
       tool: step2,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: [],
       ...result.notes.length > 0 ? { notes: result.notes.map((n) => `${step2}: ${n}`) } : {}
@@ -126558,7 +126562,7 @@ async function configChangesStep(opts, refCopy, steps, suppressions) {
     steps.flatMap((s) => s.tools_run)
   );
   if (r.note !== null) {
-    const step2 = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    const step2 = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
     step2.notes = [...step2.notes ?? [], `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step2);
   }

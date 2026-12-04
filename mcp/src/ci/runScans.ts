@@ -346,6 +346,7 @@ async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise
     step: {
       tool: TEST_INTEGRITY_STEP,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: result.missing,
       ...(notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}),
@@ -372,7 +373,8 @@ async function suppressionsStep(
 /**
  * One of the change's token passes (`testintegrity/gitChanges.ts#readTokenChanges`' callers: the suppressions, the
  * deferral-marker and the personal-data passes) as the step `step`, over the change since `ref` (the working tree,
- * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name.
+ * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name,
+ * the step flagged `reads_change` (3.22.0, the verdict's `diff_passes`).
  */
 async function tokenStep(
   step: string,
@@ -394,6 +396,7 @@ async function tokenStep(
     step: {
       tool: step,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: [],
       ...(result.notes.length > 0 ? { notes: result.notes.map((n) => `${step}: ${n}`) } : {}),
@@ -423,7 +426,8 @@ async function configChangesStep(
     steps.flatMap((s) => s.tools_run),
   );
   if (r.note !== null) {
-    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
+    // A step made for the note when the suppressions pass did not apply is that pass's: it reads the change (W4).
+    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
     step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step);
   }

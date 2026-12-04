@@ -125,6 +125,12 @@ export interface ScanStepResult {
    * fail a scan it would not have failed. Absent when there are none.
    */
   notes?: string[];
+  /**
+   * The step reads the change itself, not the tree (3.22.0): a `--diff-base` pass, named `guardian-<name>` — the
+   * verdict's `diff_passes` (`gate.ts`). Each of its `notes` starts with its `tool` and `: ` and means the pass did not
+   * look at everything (a file of the change, or a value it was given). Absent on every other step.
+   */
+  reads_change?: true;
 }
 
 /** One file a step's scanner could read only in part, and Semgrep's error type for it. */
