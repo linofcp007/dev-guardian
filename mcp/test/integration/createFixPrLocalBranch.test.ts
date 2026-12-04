@@ -160,12 +160,22 @@ describe('create_fix_pr { local_branch: true } — real git, real Semgrep', () =
       const tip = git('rev-parse', `refs/heads/${g.branch}`);
       expect(g.local).toEqual({ status: 'committed', branch: g.branch, commit: tip, detail: null });
       expect(g.branch).toMatch(/^dev-guardian\/fix-semgrep-[0-9a-f]+$/);
-      // One commit over HEAD, holding the fix and nothing else, with the title as its message.
+      // One commit over HEAD, holding the fix and nothing else, with the title as its subject.
       expect(git('rev-list', '--count', `${head}..${g.branch}`)).toBe('1');
       expect(git('rev-parse', `${g.branch}~1`)).toBe(head);
       expect(git('diff', '--name-only', head, g.branch)).toBe('app.js');
       expect(git('show', `${g.branch}:app.js`)).toBe('safeEval(userInput);');
       expect(git('log', '-1', '--format=%s', g.branch)).toBe('dev-guardian: automated Semgrep fix (1 finding)');
+      // 3.22.0: its body carries what a pull request's would — the findings by rule id (never a finding's title: a
+      // Semgrep title is the rule's message, filled from the matched code), the commands, the differential, the verdict.
+      const message = git('log', '-1', '--format=%B', g.branch);
+      expect(message.startsWith('dev-guardian: automated Semgrep fix (1 finding)\n\nAutomated fix committed by')).toBe(true);
+      expect(message).toContain('## Findings covered');
+      expect(message).toMatch(/\[\w+\] `[^`\n]*no-eval-fixable` \(`app\.js:1`\)/);
+      expect(message).toContain('## Scan differential');
+      expect(message).toContain('## Test verdict');
+      expect(message).not.toContain('eval is dangerous');
+      expect(message).not.toMatch(/pull request/i);
       // The user's checkout is as it was.
       expect(git('rev-parse', 'HEAD')).toBe(head);
       expect(git('status', '--porcelain')).toBe(statusBefore);
@@ -201,6 +211,23 @@ describe('create_fix_pr { local_branch: true } — real git, real Semgrep', () =
       expect(ghPrCalls('list')).toBe(1);
       expect(ghPrCalls('create')).toBe(0);
       expect(git('rev-parse', `refs/heads/${g.branch}`)).toBe(tip);
+    },
+    REGISTRY_BACKED_TIMEOUT_MS,
+  );
+
+  it.skipIf(!REQUIRE_SEMGREP && !SEMGREP_INSTALLED)(
+    "T-LB1c the commit body keeps its headings under the repository's own commit.cleanup=strip (written verbatim)",
+    async () => {
+      const c = ctx();
+      await setupFixableRepo(c);
+      git('config', 'commit.cleanup', 'strip');
+      const g = onlyGroup(await createFixPr(c, { sources: ['semgrep'], local_branch: true }));
+      expect(g.outcome, g.note).toBe('committed_locally');
+      const message = git('log', '-1', '--format=%B', g.branch);
+      for (const heading of ['## Findings covered', '## Commands run', '## Scan differential', '## Test verdict']) {
+        expect(message, heading).toContain(heading);
+      }
+      expect(ghLogContents()).toBe('');
     },
     REGISTRY_BACKED_TIMEOUT_MS,
   );

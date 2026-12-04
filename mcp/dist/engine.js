@@ -112020,7 +112020,7 @@ async function prExists(opts) {
 }
 async function commitFix(opts) {
   const run2 = opts.run ?? runProcess;
-  const { worktreePath, title, scope } = opts;
+  const { worktreePath, title, body, scope } = opts;
   const status = await run2({
     command: GIT_COMMAND,
     // No submodule is initialised in the worktree; `dirty` keeps git out of
@@ -112045,7 +112045,13 @@ async function commitFix(opts) {
   if (hasFailed(add2)) {
     return { status: "failed", step: "add", reason: describeFailure3(add2, "git add"), notApplied: [] };
   }
-  const commit = await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath });
+  const commit = body === void 0 ? await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath }) : await withTextFile(
+    `${title}
+
+${body}
+`,
+    (file2) => run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "--cleanup=verbatim", "-F", file2], cwd: worktreePath })
+  );
   const notApplied = [.../* @__PURE__ */ new Set([...add2.gitNotApplied ?? [], ...commit.gitNotApplied ?? []])];
   if (hasFailed(commit)) {
     return { status: "failed", step: "commit", reason: describeFailure3(commit, "git commit"), notApplied };
@@ -113576,7 +113582,12 @@ async function processGroup(opts) {
     setAside.restore();
     const title = buildPrTitle(group, targets.length);
     if (!apply) {
-      const committed = await commitFix({ worktreePath: worktree.path, title, scope: commitScopeFor(group, prefix) });
+      const committed = await commitFix({
+        worktreePath: worktree.path,
+        title,
+        body: buildPrBody({ group, findings, commands, scan: scanVerdict, tests: testVerdict, raised: trying, delivery: "commit" }),
+        scope: commitScopeFor(group, prefix)
+      });
       const tip = committed.status === "committed" ? await localBranchTip(projectPath, branch) : null;
       const localResult = localOutcomeOf(committed, branch, tip);
       keepBranch = localResult.status === "committed";
@@ -113749,14 +113760,17 @@ function buildPrTitle(group, findingCount) {
 function buildPrBody(opts) {
   const { group, findings, commands, scan: scan2, tests } = opts;
   const raised = opts.raised ?? [];
+  const commit = opts.delivery === "commit";
+  const thisChange = commit ? "this commit" : "this pull request";
   const lines = [];
   lines.push(
-    `Automated fix opened by dev-guardian's \`create_fix_pr\` for the **${group.key}** (${group.source}) group.`
+    `Automated fix ${commit ? "committed" : "opened"} by dev-guardian's \`create_fix_pr\` for the **${group.key}** (${group.source}) group.`
   );
   lines.push("", "## Findings covered");
   for (const f of findings) {
     const loc = f.file_path ? ` (\`${f.file_path}${f.line_start ? `:${f.line_start}` : ""}\`)` : "";
-    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${f.title}${loc}`);
+    const what = commit ? `\`${f.rule_id ?? f.tool}\`` : f.title;
+    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${what}${loc}`);
   }
   lines.push("", "## Commands run");
   for (const c of commands) lines.push(`- \`${c}\``);
@@ -113764,7 +113778,7 @@ function buildPrBody(opts) {
     lines.push(
       "",
       "## Target raised",
-      "The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it did not verify. This pull request installs the version that clears that one too; the commands above are every attempt, each made from the base commit."
+      `The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it did not verify. ${commit ? "This commit" : "This pull request"} installs the version that clears that one too; the commands above are every attempt, each made from the base commit.`
     );
     for (const r of raised) {
       lines.push(`- \`${r.package_name}\`: planned ${r.planned_version}, applied ${r.applied_version} \u2014 ${r.advisories.join(", ")}`);
@@ -113778,7 +113792,7 @@ function buildPrBody(opts) {
     `- New findings introduced: ${scan2.new_findings.length}`
   );
   for (const nf of scan2.new_findings) {
-    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}] ${nf.title}`);
+    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}]${commit ? "" : ` ${nf.title}`}`);
   }
   lines.push("", "## Test verdict");
   switch (tests.outcome) {
@@ -113792,13 +113806,13 @@ function buildPrBody(opts) {
       lines.push(
         `The test suite was already failing on the base commit BEFORE this change (not caused by this fix): \`${tests.command ?? ""}\` (${tests.origin ?? "unknown origin"}).`
       );
-      if (tests.output_head) lines.push("", "```", tests.output_head, "```");
+      if (tests.output_head && !commit) lines.push("", "```", tests.output_head, "```");
       break;
     case "broken_by_fix":
-      lines.push("the fix broke the test suite; this pull request should not exist.");
+      lines.push(`the fix broke the test suite; ${thisChange} should not exist.`);
       break;
     case "unattributed":
-      lines.push("the tests failed and the base-commit comparison could not run; this pull request should not exist.");
+      lines.push(`the tests failed and the base-commit comparison could not run; ${thisChange} should not exist.`);
       break;
   }
   lines.push(

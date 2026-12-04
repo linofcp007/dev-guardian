@@ -257,12 +257,17 @@ export type CommitOutcome =
 export async function commitFix(opts: {
   worktreePath: string;
   title: string;
+  /**
+   * The commit message's body (3.22.0, the local delivery's: `buildPrBody { delivery: 'commit' }`). Without it the
+   * commit is the title alone — the pull-request flow, whose body is the PR's.
+   */
+  body?: string;
   /** What the commit may hold (`commitScope.ts`): exactly these paths are staged. */
   scope: CommitScope;
   run?: typeof runProcess;
 }): Promise<CommitOutcome> {
   const run = opts.run ?? runProcess;
-  const { worktreePath, title, scope } = opts;
+  const { worktreePath, title, body, scope } = opts;
 
   // Explicit empty-diff check — see the module comment (C1). Excludes
   // .guardian the same way the `git add` below does, so the re-scan's own
@@ -301,8 +306,15 @@ export async function commitFix(opts: {
   // `--no-verify`: no pre-commit or commit-msg hook. It is not enough on its
   // own — git still runs prepare-commit-msg, post-commit and
   // reference-transaction (measured) — so `runProcess` also points
-  // core.hooksPath where no hook can exist (`platform/gitSafety.ts`).
-  const commit = await run({ command: GIT_COMMAND, args: ['commit', '--no-verify', '-m', title], cwd: worktreePath });
+  // core.hooksPath where no hook can exist (`platform/gitSafety.ts`). A body goes through a file (`argFile.ts`: a
+  // multi-line or long argument is refused for a batch-file git, and runs past cmd.exe's line), and
+  // `--cleanup=verbatim` keeps its `## …` headings — a repository's own `commit.cleanup=strip` would drop them.
+  const commit =
+    body === undefined
+      ? await run({ command: GIT_COMMAND, args: ['commit', '--no-verify', '-m', title], cwd: worktreePath })
+      : await withTextFile(`${title}\n\n${body}\n`, (file) =>
+          run({ command: GIT_COMMAND, args: ['commit', '--no-verify', '--cleanup=verbatim', '-F', file], cwd: worktreePath }),
+        );
   const notApplied = [...new Set<string>([...(add.gitNotApplied ?? []), ...(commit.gitNotApplied ?? [])])];
   if (hasFailed(commit)) {
     return { status: 'failed', step: 'commit', reason: describeFailure(commit, 'git commit'), notApplied };
