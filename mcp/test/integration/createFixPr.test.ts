@@ -535,6 +535,12 @@ describe('buildPrBody (task-7-review.md M7)', () => {
     ].join('\n');
     expect(buildPrBody(full)).toBe(expected);
     expect(buildPrBody({ ...full, delivery: 'pull_request' })).toBe(expected);
+    // The two verdicts a pull request never reaches (`mayOpenPr` refuses them) keep their shipped sentences too.
+    const verdict = (outcome: 'broken_by_fix' | 'unattributed'): string => buildPrBody({ ...full, tests: { ...full.tests, outcome } });
+    expect(verdict('broken_by_fix')).toContain('\n## Test verdict\nthe fix broke the test suite; this pull request should not exist.\n');
+    expect(verdict('unattributed')).toContain(
+      '\n## Test verdict\nthe tests failed and the base-commit comparison could not run; this pull request should not exist.\n',
+    );
   });
 
   it('delivery commit: the same facts worded for a commit — each finding by rule id, no test output', () => {
