@@ -151,6 +151,18 @@ describe('scan_sast with a change scope reports the suppressions it adds, as gua
     expect(run?.reason).toMatch(CAP_REASON);
   });
 
+  // Review 1 of 3.22.0 (R1-DGDEF-04, older): the factory's .guardianignore filter dropped the configuration check's
+  // finding on a list that lists itself (review_pr goes through the same filter); it keeps that one finding now.
+  it('scope.diff {}: a .guardianignore that lists itself — its own edit is named', async () => {
+    const rows = await inIsolatedRepo(async (row) => {
+      row.put('src/x.ts', 'export {};\n');
+      row.branch();
+      row.put('.guardianignore', '.guardianignore\nsrc/x.ts\n');
+      return (await scan(row.dir, { diff: {} }, 'guardian-suppressions')).rows;
+    });
+    expect(rows).toEqual(['scanner-config-changed .guardianignore:-']);
+  });
+
   // Review 3 of 3.17.0, R3-DG-1: a listed tree the change DELETES whole is in the diff scope (a deletion is a
   // member) and no longer in the project; the pass still never lists it — its member is .guardianignore's own test.
   it("scope.diff {}: a listed tree's 600 files the change deletes never fill the pass's bound", async () => {

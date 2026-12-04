@@ -36,6 +36,8 @@ interface Row {
   put: (rel: string, text: string) => void;
   commit: () => void;
   cli: (...args: string[]) => { status: number | null; stdout: string; stderr: string };
+  /** The command run from `cwd` instead of the row's folder. */
+  cliIn: (cwd: string, ...args: string[]) => { status: number | null; stdout: string; stderr: string };
 }
 
 /** A row's folder: the invented home, the data directory holding `list` (none: null), git isolated, an empty repository. */
@@ -73,6 +75,10 @@ function row(list: string | null): Row {
   git('init', '-q');
   git('symbolic-ref', 'HEAD', 'refs/heads/main');
   git('config', 'core.autocrlf', 'false');
+  const cliIn = (cwd: string, ...args: string[]): { status: number | null; stdout: string; stderr: string } => {
+    const r = spawnSyncCapped(process.execPath, [CLI, 'personal-data', ...args], { cwd, env, encoding: 'utf8', timeout: TIMEOUT_MS });
+    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
   return {
     repo,
     env,
@@ -86,10 +92,8 @@ function row(list: string | null): Row {
       git('add', '-A');
       git('commit', '-qm', 'change', '--allow-empty');
     },
-    cli: (...args) => {
-      const r = spawnSyncCapped(process.execPath, [CLI, 'personal-data', ...args], { cwd: root, env, encoding: 'utf8', timeout: TIMEOUT_MS });
-      return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-    },
+    cli: (...args) => cliIn(root, ...args),
+    cliIn,
   };
 }
 
@@ -124,6 +128,28 @@ describe('the personal-data command: every tracked line of HEAD (PUB-6a)', () =>
     const r = r0.cli('--project', r0.repo);
     expect(r.status, r.stderr).toBe(1);
     expect(lines(r.stdout).slice(1, 2)).toEqual(['  dist/bundle.js:3 home-path-added']);
+  });
+
+  // Review 1 of 3.22.0 (R1-DGDEF-01): the pass lists the change relative to the folder it runs in, so a project in a
+  // sub-folder of its repository had every other tracked file unread — and was told "none found", exit 0. The command
+  // reads the whole repository from its top level, wherever it starts, and prints the paths from there. A bare clone
+  // (no work tree: git's paths are the repository's) reads as before — a still-pass part, the fallback's (M01d).
+  it.skipIf(!CAN_SPAWN)('a project in a sub-folder: the whole repository is read, its paths from the top level; a bare clone as before', () => {
+    const r0 = row(null);
+    r0.put('tools/build.js', 'a\nconst out = "/Users/fixture-person/out";\n');
+    r0.put('web/app.js', 'module.exports = 1;\n');
+    r0.commit();
+    const bare = join(r0.repo, '..', 'bare.git');
+    r0.git('clone', '-q', '--bare', r0.repo, bare);
+    for (const [label, r] of [
+      ['--project web', r0.cli('--project', join(r0.repo, 'web'))],
+      ['run in web/', r0.cliIn(join(r0.repo, 'web'))],
+      ['a bare clone', r0.cli('--project', bare)],
+    ] as const) {
+      expect(r.status, `${label}: ${r.stderr}`).toBe(1);
+      expect(lines(r.stdout).slice(1, 2), label).toEqual(['  tools/build.js:2 home-path-added']);
+      expect(`${r.stdout}${r.stderr}`, label).not.toMatch(/fixture-person/i);
+    }
   });
 
   it.skipIf(!CAN_SPAWN)('no tracked line holds a value: exit 0, the none line saying what is not read', () => {

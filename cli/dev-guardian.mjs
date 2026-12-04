@@ -101,8 +101,9 @@
  *                                                      to its canonical path
  *   personal-data           This machine's personal data (your home path, git
  *                           email, private terms) in every tracked line of
- *                           HEAD — the diff gate's pass, before a repository
- *                           goes public. Prints file, line and rule, never a
+ *                           HEAD, the whole repository from a sub-folder too
+ *                           — the diff gate's pass, before a repository goes
+ *                           public. Prints file, line and rule, never a
  *                           value. Exit 0 none, 1 found, 2 a note, 3 usage.
  *                             --project <path>        default: cwd
  *
@@ -853,11 +854,13 @@ personal-data — this machine's personal data in every tracked line of HEAD
   The diff gate's personal-data pass (scan --diff-base, docs/ci.md) over
   every tracked line of the last commit, read as added: your home path, the
   email git commits under here and the terms of your private list. Every
-  tracked path is read, the ones .guardianignore lists too. Prints each
-  file, line and rule, never the line's text or a value (a file path that
-  holds one is printed). Not read: the history, a file in UTF-16, what a
-  binary format compresses, a submodule's or Git LFS object's files, and
-  what is not committed. Seconds on a small repository, about 40 s on a
+  tracked path of the repository is read, the ones .guardianignore lists
+  too — from a project in a sub-folder, the whole repository, its paths
+  printed from the top level. Prints each file, line and rule, never the
+  line's text or a value (a file path that holds one is printed). Not
+  read: the history, a file in UTF-16, what a binary format compresses, a
+  submodule's or Git LFS object's files, and what is not committed.
+  Seconds on a small repository, about 40 s on a
   15,000-file one, two git calls more for each file holding a value.
   Exit codes: 0 none found (or nothing to look for on this machine),
               1 a line holds one, 2 none found and a note (something was
@@ -3839,7 +3842,8 @@ const PERSONAL_DATA_NONE =
 
 /**
  * `personal-data` (3.22.0): the diff gate's personal-data pass over every tracked line of HEAD, read as added from the
- * empty tree (`oneShotOptions`) — before a repository goes public. The head is the pass's own reason (value-free:
+ * empty tree (`oneShotOptions`) at the repository's top level, from a sub-folder project too — before a repository goes
+ * public. The head is the pass's own reason (value-free:
  * never parsed here); each finding is its file, line and rule — and which line of the private list for a term, from
  * its subcategory —, never the line's text. Exit 1 with a finding, else 2 with any note (the pass did not look at
  * everything, or a term was not looked for), else 0; 3 for a usage error, no git repository or no commit. Never
@@ -3862,8 +3866,14 @@ async function cmdPersonalData(argv) {
   const tree = execGitSync(projectPath, ['hash-object', '-t', 'tree', '--stdin'], { timeoutMs: 30_000 });
   const emptyTree = tree.status === 0 ? tree.stdout.trim() : '';
   if (emptyTree === '') return usageError('personal-data: git could not name the empty tree');
+  // The whole repository, wherever the command starts (review 1 of 3.22.0): the pass lists the change relative to the
+  // folder it runs in, so from a project in a sub-folder it read that folder alone and said "none found". It runs at the
+  // top level, its paths printed from there; with no work tree (a bare repository, the `.git` folder) git's paths are the
+  // repository's already, and the project folder stays.
+  const top = execGitSync(projectPath, ['rev-parse', '--show-toplevel'], { timeoutMs: 30_000 });
+  const root = top.status === 0 ? top.stdout.replace(/\r?\n$/, '') : projectPath;
   const mods = await loadPersonalDataModules();
-  const r = await mods.runPersonalDataCheck(projectPath, mods.oneShotOptions(sha, emptyTree));
+  const r = await mods.runPersonalDataCheck(root, mods.oneShotOptions(sha, emptyTree));
   /** @type {string[]} */
   const out = [];
   if (r === null) {

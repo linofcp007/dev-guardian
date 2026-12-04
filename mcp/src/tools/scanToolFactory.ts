@@ -99,6 +99,7 @@ import { resolveVersion } from '../platform/version.js';
 import { hashProjectFile } from '../platform/projectFs.js';
 import { SCAN_SETTINGS_RELATIVE_PATH } from '../platform/scanSettings.js';
 import { DEFERRALS_TOOL } from '../testintegrity/deferrals.js';
+import { namesTheIgnoreList } from '../ci/configChanged.js';
 import { BUDGETS_RELATIVE_PATH } from '../budgets/budgets.js';
 import { makeProgressEmitter, type ProgressEmitter } from '../progress/progressEmitter.js';
 import {
@@ -914,9 +915,11 @@ async function runScanBody<TInput extends ScanToolBaseInput>(args: {
   // come through here too. The deferral-marker pass's do not (3.22.0, DG-IGN):
   // it applied its own rule — this list united with the merge base's, so a
   // line the change adds hides none of its markers — and this filter, the
-  // list alone, would drop what it kept.
+  // list alone, would drop what it kept. Nor does the configuration check's
+  // finding on `.guardianignore` itself (review 1 of 3.22.0): a list that
+  // lists itself never hides its own edit.
   const byList = exclusions === null ? null : keptByExclusions(exclusions, projectPath, invocation.inProject);
-  const findingsExcluded = byList === null ? 0 : keepIf((p, f) => f.tool === DEFERRALS_TOOL || byList(p));
+  const findingsExcluded = byList === null ? 0 : keepIf((p, f) => f.tool === DEFERRALS_TOOL || namesTheIgnoreList(f) || byList(p));
   const outsideScope = scope === null ? 0 : keepIf((p) => scope.member(p));
   if (dropped.length > 0 && cves.length > 0) {
     const still = cvesStillFound(cves, findings, dropped);
