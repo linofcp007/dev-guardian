@@ -22,6 +22,10 @@
  *     there gives a reason is not known, so a fixture's or a mock's reasoned one does not fail the gate, and its finding
  *     still reaches the finish batch.
  *
+ * A directive a removed one carries (3.22.0: a moved block, an edited line that kept its directive) is handed on too,
+ * and covers a finding only where the change writes new code under it — a line of the finding's range among its
+ * {@link AddedScannerDirective.newCode} — at the tier its form gives: code moved with it keeps the accept it had.
+ *
  * Several added directives over one finding: a bare one decides (louder). The directive's own medium stays beside the
  * restored finding: dropping it would be quieter at `--fail-on medium`. Pure: the callers run the scanners.
  */
@@ -63,21 +67,30 @@ function beyondNormal(normal: readonly Finding[], rerun: readonly Finding[]): Fi
  * Whether directive `d` hides a finding over lines `first`–`last`, as its scanner honours it (measured: Semgrep 1.182,
  * gitleaks 8.30.1). Semgrep reads a match's first line and the line above it (`d.coversNext`: as Semgrep reads that
  * line); gitleaks reads every line of its match. The line above a gitleaks finding stays covered when the directive is
- * alone on its line (the first reading of 3.21.0: a union, never fewer lines).
+ * alone on its line (the first reading of 3.21.0: a union, never fewer lines). A Semgrep directive read on its line as
+ * the line above alone (`d.nextOnly`, 3.22.0) covers the next line only.
  */
 function covers(d: AddedScannerDirective, first: number, last: number): boolean {
   if (d.coversNext && d.line + 1 === first) return true;
-  if (d.kind === 'semgrep') return d.line === first;
+  if (d.kind === 'semgrep') return d.line === first && d.nextOnly !== true;
   return d.line >= first && d.line <= last;
 }
 
-/** The directive of `kind` the change adds over `f` — a bare one when any covers it — or undefined. */
+/** Whether the change writes new code over lines `first`–`last` under a carried directive: any line of them is its new code. */
+function writesNewCode(d: AddedScannerDirective, first: number, last: number): boolean {
+  return (d.newCode ?? []).some((n) => n >= first && n <= last);
+}
+
+/**
+ * The directive of `kind` the change adds over `f` — a bare one when any covers it — or undefined. A carried one covers
+ * it only where the change writes new code over its lines (3.22.0).
+ */
 function directiveOver(directives: readonly AddedScannerDirective[], kind: ScannerDirectiveKind, f: Finding): AddedScannerDirective | undefined {
   const file = (f.file_path ?? '').replace(/\\/g, '/');
   const first = f.line_start;
   if (first === undefined) return undefined;
   const last = Math.max(first, f.line_end ?? first);
-  const over = directives.filter((d) => d.kind === kind && d.file === file && covers(d, first, last));
+  const over = directives.filter((d) => d.kind === kind && d.file === file && covers(d, first, last) && (d.carried !== true || writesNewCode(d, first, last)));
   return over.find((d) => !d.reasoned) ?? over[0];
 }
 

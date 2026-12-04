@@ -688,6 +688,21 @@ describe("Semgrep's reading of the line above a finding, case-folded as Semgrep 
     expect(directives([newFile('src/a.js', [`eval(x); // no${LONG_S}emgrep`])])).toEqual([{ at: 'semgrep@1', coversNext: false, reasoned: false }]);
   });
 
+  it('a hit of the line-above reading alone covers the next line only (Semgrep reads its inline form with a blank); an inline hit, its own line too', () => {
+    const lines = (files: SuppressionFile[]): string[] => {
+      const p = inPieces(files);
+      const readings = [detectSuppressions(files).scannerDirectives];
+      if (p !== null) readings.push(detectSuppressions(p.files, { lineOf: p.lineOf, ownFirst: p.ownFirst }).scannerDirectives);
+      return mergedDirectives(readings).map((d) => `${String(d.line)} next=${String(d.coversNext)} own=${String(d.nextOnly !== true)}`);
+    };
+    expect(lines([newFile('src/a.js', ['  // nothing', `  /*${SEM}*/ eval(x);`])])).toEqual(['2 next=true own=false']);
+    expect(lines([newFile('src/a.js', [`  //${SEM}${CR}  eval(x);`])])).toEqual(['1 next=true own=false']);
+    expect(lines([newFile('src/a.js', [`  //${SEM}${LS}  eval(x);`])])).toEqual(['1 next=true own=false']);
+    expect(lines([newFile('src/a.js', [`eval(x); // ${SEM}`])])).toEqual(['1 next=false own=true']);
+    expect(lines([newFile('src/a.js', [`  // ${SEM}`, 'eval(x);'])])).toEqual(['1 next=true own=true']);
+    expect(lines([newFile('src/a.js', [`  // ${SEM}${CR}  eval(x);`])])).toEqual(['1 next=true own=true']);
+  });
+
   it('a line still gives one hit: the blank-led form is the inline reading alone', () => {
     expect(above(`  // ${SEM}`)).toEqual(bare);
     expect(above(`  // ${SEM} -- reviewed`)).toEqual([{ at: 'semgrep@1', coversNext: true, reasoned: true }]);

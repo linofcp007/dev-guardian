@@ -23770,7 +23770,7 @@ function inComment(c, part, text3) {
 function aboveHit(row, line) {
   const m = row.above?.exec(line) ?? null;
   if (m === null) return null;
-  return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null };
+  return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
 }
 function hitsOn(line, read3, lang, wholeLine = true) {
   const hits = [];
@@ -23950,13 +23950,30 @@ function agreesWith(raw, a) {
 function coversNextLine(kind, line, read3) {
   return !read3.substance || kind === "semgrep" && SEMGREP_ABOVE.test(line);
 }
+function collapsedText(text3) {
+  return text3.replace(/\s+/g, " ").trim();
+}
 function mergedDirectives(readings) {
   const byKey = /* @__PURE__ */ new Map();
   for (const r of readings) {
     for (const d of r) {
       const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
       const was = byKey.get(key);
-      byKey.set(key, was === void 0 ? d : { ...was, reasoned: was.reasoned && d.reasoned, coversNext: was.coversNext || d.coversNext });
+      if (was === void 0) {
+        byKey.set(key, d);
+        continue;
+      }
+      const carried = was.carried === true && d.carried === true;
+      byKey.set(key, {
+        file: was.file,
+        line: was.line,
+        kind: was.kind,
+        label: was.label,
+        coversNext: was.coversNext || d.coversNext,
+        ...was.nextOnly === true && d.nextOnly === true ? { nextOnly: true } : {},
+        reasoned: was.reasoned && d.reasoned,
+        ...carried ? { carried: true, newCode: [.../* @__PURE__ */ new Set([...was.newCode ?? [], ...d.newCode ?? []])].sort((a, b) => a - b) } : {}
+      });
     }
   }
   return [...byKey.values()];
@@ -23989,7 +24006,8 @@ function directivesOf(f, after2, lang, lineOf) {
         gitLine,
         reasoned: () => onLine2() || above(true),
         reasonedInComments: () => onLine2() || above(false),
-        coversNext: restorable !== void 0 && coversNextLine(restorable, lineText, lineLexed)
+        coversNext: restorable !== void 0 && coversNextLine(restorable, lineText, lineLexed),
+        nextOnly: h.above === true
       });
     }
   }
@@ -24008,6 +24026,21 @@ function detectSuppressions(files, opts = {}) {
   const outcomes = /* @__PURE__ */ new Map();
   const scannerDirectives = [];
   const read3 = files.filter((f) => !NOT_TESTS.test(f.path));
+  let removedTexts = null;
+  const newCodeOf = /* @__PURE__ */ new Map();
+  const newCode = (f) => {
+    const known = newCodeOf.get(f);
+    if (known !== void 0) return known;
+    const gone = removedTexts ??= new Set(read3.flatMap((r) => r.removed.map((l) => collapsedText(l.text))));
+    const lines = /* @__PURE__ */ new Set();
+    for (const a of f.added) {
+      const text3 = collapsedText(addedTextOf(a));
+      if (text3 !== "" && !gone.has(text3)) lines.add(lineOf(f, a.line));
+    }
+    const sorted = [...lines].sort((x, y) => x - y);
+    newCodeOf.set(f, sorted);
+    return sorted;
+  };
   const carried = /* @__PURE__ */ new Map();
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
@@ -24043,17 +24076,29 @@ function detectSuppressions(files, opts = {}) {
     for (const d of judged.get(f) ?? directivesOf(f, withoutBom(f.after), lang, lineOf)) {
       const { h, what } = d;
       const directive = directiveKey(kindOf(h.row), f.path, d.gitLine);
+      const restorable = RESTORABLE[h.row.id];
+      const handOn = (more) => {
+        if (restorable === void 0) return;
+        const label2 = typeof h.row.label === "string" ? h.row.label : h.row.label(h.groups);
+        scannerDirectives.push({
+          file: f.path,
+          line: d.gitLine,
+          kind: restorable,
+          label: label2,
+          coversNext: d.coversNext,
+          ...d.nextOnly ? { nextOnly: true } : {},
+          reasoned: d.reasonedInComments(),
+          ...more
+        });
+      };
       if (take(own2, d.key) || take(mine, d.key) || take(carried, d.key)) {
         counts.carried += 1;
         outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
+        handOn({ carried: true, newCode: newCode(f) });
         continue;
       }
       const reasoned = d.reasoned();
-      const restorable = RESTORABLE[h.row.id];
-      if (restorable !== void 0) {
-        const label2 = typeof h.row.label === "string" ? h.row.label : h.row.label(h.groups);
-        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label: label2, coversNext: d.coversNext, reasoned: d.reasonedInComments() });
-      }
+      handOn({});
       const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
       counts.added += 1;
       if (outcome === "named") counts.named += 1;
@@ -28410,15 +28455,18 @@ function beyondNormal(normal, rerun) {
 }
 function covers(d, first, last) {
   if (d.coversNext && d.line + 1 === first) return true;
-  if (d.kind === "semgrep") return d.line === first;
+  if (d.kind === "semgrep") return d.line === first && d.nextOnly !== true;
   return d.line >= first && d.line <= last;
+}
+function writesNewCode(d, first, last) {
+  return (d.newCode ?? []).some((n) => n >= first && n <= last);
 }
 function directiveOver(directives, kind, f) {
   const file2 = (f.file_path ?? "").replace(/\\/g, "/");
   const first = f.line_start;
   if (first === void 0) return void 0;
   const last = Math.max(first, f.line_end ?? first);
-  const over = directives.filter((d) => d.kind === kind && d.file === file2 && covers(d, first, last));
+  const over = directives.filter((d) => d.kind === kind && d.file === file2 && covers(d, first, last) && (d.carried !== true || writesNewCode(d, first, last)));
   return over.find((d) => !d.reasoned) ?? over[0];
 }
 function cappedAtMedium(s) {

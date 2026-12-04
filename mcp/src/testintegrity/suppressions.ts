@@ -48,7 +48,9 @@
  *
  * A removed directive carries one added one with the same text (a moved
  * block, an edited line that kept its directive, a file moved without
- * `git mv`): that one is not new. Files under `NOT_TESTS` (fixtures,
+ * `git mv`): that one is not new — nothing here reports it, but a Semgrep or
+ * gitleaks one is handed on (3.22.0) with its file's new code: what it hides
+ * counts there (`hiddenByDirective.ts`). Files under `NOT_TESTS` (fixtures,
  * `testdata`, snapshots) are not read; `@ts-expect-error` in a test file
  * asserts a compile error, and is not one.
  *
@@ -1133,6 +1135,8 @@ interface Hit {
   groups: Readonly<Record<string, string | undefined>>;
   /** The comment it is in; null for a `line` or `code` row. */
   part: CommentPart | null;
+  /** Found by its row's {@link Row.above} reading alone: its scanner honours it for the next line only (3.22.0). */
+  above?: true;
 }
 
 function groupsOf(m: RegExpExecArray): Readonly<Record<string, string | undefined>> {
@@ -1184,7 +1188,7 @@ function inComment(c: Compiled, part: CommentPart, text: string): Hit | null {
 function aboveHit(row: Row, line: string): Hit | null {
   const m = row.above?.exec(line) ?? null;
   if (m === null) return null;
-  return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null };
+  return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
 }
 
 /**
@@ -1351,7 +1355,7 @@ function keyOf(h: Hit, line: string): string {
 }
 
 /** A changed line as the pass reads it. */
-export interface SuppressionLine extends DiffLine {
+interface SuppressionLine extends DiffLine {
   /**
    * A piece of a git line that holds a line end git does not split on ({@link inPieces}), not the whole line: Semgrep
    * reads `\n` lines, so its reading of the line above a finding ({@link Row.above}) is not tried on it.
@@ -1543,6 +1547,8 @@ interface Judged {
   reasonedInComments: () => boolean;
   /** It covers the next line too ({@link coversNextLine}). */
   coversNext: boolean;
+  /** It covers the next line only ({@link Hit.above}). */
+  nextOnly: boolean;
 }
 
 /**
@@ -1559,9 +1565,9 @@ function coversNextLine(kind: ScannerDirectiveKind, line: string, read: LineRead
 }
 
 /**
- * One restorable scanner directive the change adds — never one a removed directive carries. Never its text, nor any
- * of its line's (gitleaks' allow line, or the comment above one, can hold the secret): a finding built from it names
- * the rule, the file and the line only (3.21.0).
+ * One restorable scanner directive the change adds — one a removed directive carries too, marked (3.22.0). Never its
+ * text, nor any of its line's (gitleaks' allow line, or the comment above one, can hold the secret): a finding built
+ * from it names the rule, the file and the line only (3.21.0).
  */
 export interface AddedScannerDirective {
   /** Project-relative, `/`-separated. */
@@ -1574,8 +1580,29 @@ export interface AddedScannerDirective {
   label: string;
   /** It covers the next line too, as its scanner reads the line above a finding ({@link coversNextLine}). */
   coversNext: boolean;
+  /**
+   * It covers the next line only, never its own (3.22.0): found on its line by Semgrep's reading of the line above a
+   * finding alone — a block comment's directive with code after it, a lone CR between the directive and code; Semgrep's
+   * inline reading needs a blank before its word (measured on 1.182). Absent: its own line too.
+   */
+  nextOnly?: true;
   /** It gives a reason, read in comment text alone: in its own comment after it, or a whole-line comment above. */
   reasoned: boolean;
+  /**
+   * A removed directive of the same text carries it (3.22.0: a moved block, an edited line that kept its directive): what
+   * it hides counts only where the change writes new code ({@link newCode}) — the pass reports nothing of its own for it.
+   */
+  carried?: true;
+  /**
+   * A carried directive's: the git lines of its file the change adds whose text, blanks collapsed, no removed line of the
+   * files the pass read holds ({@link collapsedText}) — sorted. A line whose text a removed line held reads as moved.
+   */
+  newCode?: readonly number[];
+}
+
+/** A line's text as the carry of code compares it: every run of whitespace one blank, none at either end (3.22.0). */
+function collapsedText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -1590,7 +1617,8 @@ export interface DirectiveHandOff {
 
 /**
  * The directives of several readings of one change, once each (kind, file, line) — with no reason when any reading gave
- * it none, covering the next line when any reading says so.
+ * it none, covering the next line when any reading says so, and its own line when any reading says so; carried only
+ * when every reading carries it, its new code then every reading's.
  */
 export function mergedDirectives(readings: ReadonlyArray<readonly AddedScannerDirective[]>): AddedScannerDirective[] {
   const byKey = new Map<string, AddedScannerDirective>();
@@ -1598,7 +1626,21 @@ export function mergedDirectives(readings: ReadonlyArray<readonly AddedScannerDi
     for (const d of r) {
       const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
       const was = byKey.get(key);
-      byKey.set(key, was === undefined ? d : { ...was, reasoned: was.reasoned && d.reasoned, coversNext: was.coversNext || d.coversNext });
+      if (was === undefined) {
+        byKey.set(key, d);
+        continue;
+      }
+      const carried = was.carried === true && d.carried === true;
+      byKey.set(key, {
+        file: was.file,
+        line: was.line,
+        kind: was.kind,
+        label: was.label,
+        coversNext: was.coversNext || d.coversNext,
+        ...(was.nextOnly === true && d.nextOnly === true ? { nextOnly: true as const } : {}),
+        reasoned: was.reasoned && d.reasoned,
+        ...(carried ? { carried: true as const, newCode: [...new Set([...(was.newCode ?? []), ...(d.newCode ?? [])])].sort((a, b) => a - b) } : {}),
+      });
     }
   }
   return [...byKey.values()];
@@ -1639,6 +1681,7 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
         reasoned: () => onLine() || above(true),
         reasonedInComments: () => onLine() || above(false),
         coversNext: restorable !== undefined && coversNextLine(restorable, lineText, lineLexed),
+        nextOnly: h.above === true,
       });
     }
   }
@@ -1677,6 +1720,23 @@ export function detectSuppressions(
   const outcomes = new Map<string, DirectiveOutcome>();
   const scannerDirectives: AddedScannerDirective[] = [];
   const read = files.filter((f) => !NOT_TESTS.test(f.path));
+  // A carried directive's file's new code (3.22.0): its added lines whose text, blanks collapsed, no removed line of the
+  // files read holds — built at the first carried directive, once a file.
+  let removedTexts: ReadonlySet<string> | null = null;
+  const newCodeOf = new Map<SuppressionFile, readonly number[]>();
+  const newCode = (f: SuppressionFile): readonly number[] => {
+    const known = newCodeOf.get(f);
+    if (known !== undefined) return known;
+    const gone = (removedTexts ??= new Set(read.flatMap((r) => r.removed.map((l) => collapsedText(l.text)))));
+    const lines = new Set<number>();
+    for (const a of f.added) {
+      const text = collapsedText(addedTextOf(a));
+      if (text !== '' && !gone.has(text)) lines.add(lineOf(f, a.line));
+    }
+    const sorted = [...lines].sort((x, y) => x - y);
+    newCodeOf.set(f, sorted);
+    return sorted;
+  };
   // Every removed directive of the change, by its text: each carries one added directive.
   const carried = new Map<string, number>();
   for (const f of read) {
@@ -1716,17 +1776,30 @@ export function detectSuppressions(
     for (const d of judged.get(f) ?? directivesOf(f, withoutBom(f.after), lang, lineOf)) {
       const { h, what } = d;
       const directive = directiveKey(kindOf(h.row), f.path, d.gitLine);
+      const restorable = RESTORABLE[h.row.id];
+      const handOn = (more: Pick<AddedScannerDirective, 'carried' | 'newCode'>): void => {
+        if (restorable === undefined) return;
+        const label = typeof h.row.label === 'string' ? h.row.label : h.row.label(h.groups);
+        scannerDirectives.push({
+          file: f.path,
+          line: d.gitLine,
+          kind: restorable,
+          label,
+          coversNext: d.coversNext,
+          ...(d.nextOnly ? { nextOnly: true as const } : {}),
+          reasoned: d.reasonedInComments(),
+          ...more,
+        });
+      };
       if (take(own, d.key) || take(mine, d.key) || take(carried, d.key)) {
         counts.carried += 1;
         outcomes.set(directive, louderOutcome(outcomes.get(directive), 'carried'));
+        // Handed on too (3.22.0): what it hides counts where the change writes new code under it.
+        handOn({ carried: true, newCode: newCode(f) });
         continue;
       }
       const reasoned = d.reasoned();
-      const restorable = RESTORABLE[h.row.id];
-      if (restorable !== undefined) {
-        const label = typeof h.row.label === 'string' ? h.row.label : h.row.label(h.groups);
-        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label, coversNext: d.coversNext, reasoned: d.reasonedInComments() });
-      }
+      handOn({});
       const outcome = what.doubt && !reasoned ? 'named' : outcomeOf(h.row.cls, what.names, what.file, reasoned);
       counts.added += 1;
       if (outcome === 'named') counts.named += 1;
