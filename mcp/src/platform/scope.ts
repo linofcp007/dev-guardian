@@ -593,8 +593,11 @@ async function resolveDiff(projectPath: string, diff: NonNullable<ScanScope['dif
   const notCompared: string[] = [];
   let filtersNotRun: readonly string[] = [];
   if (diff.staged === true) {
+    // T too (3.22.0): a link or a submodule turned into a regular file is a file the commit adds; one turned into a
+    // link or a folder stays out (`onDisk` reads regular files only), and one whose disk copy differs from the index is
+    // the `staged-content` gap below. The range lists (`changedFiles`) keep ACMR: their key is read by the history pass.
     tracked = hasCommits
-      ? await listZ(projectPath, ['diff', '-z', '--name-only', '--relative', '--cached', '--diff-filter=ACMR', '--no-renames', 'HEAD', '--'])
+      ? await listZ(projectPath, ['diff', '-z', '--name-only', '--relative', '--cached', '--diff-filter=ACMRT', '--no-renames', 'HEAD', '--'])
       : await listZ(projectPath, ['ls-files', '-z', '--cached']);
     // The scanners read the working tree, and the index holds what the commit
     // carries: a staged file changed (or deleted) again since `git add` is

@@ -379,9 +379,11 @@ describe('setupHost — a user-scope config is replaced in one step', () => {
     const config = configIn(home);
     mkdirSync(dirname(config), { recursive: true });
     writeFileSync(config, OTHER);
-    const before = statSync(config).ino;
+    // The 64-bit file ID as a bigint: a Number rounds an NTFS ID past 2^53, and two neighbouring files then read as one
+    // (a flake under load). A ReFS / Dev Drive volume does not guarantee a unique 64-bit ID.
+    const before = statSync(config, { bigint: true }).ino;
     expect(runGlobal(home)?.mcp.status).toBe('merged');
-    expect(statSync(config).ino).not.toBe(before);
+    expect(statSync(config, { bigint: true }).ino).not.toBe(before);
     expect(JSON.parse(readFileSync(config, 'utf8'))).toMatchObject({ mcpServers: { mine: { command: 'x' }, 'dev-guardian': {} } });
     expect(readdirSync(dirname(config))).toEqual(['mcp_config.json']);
   });

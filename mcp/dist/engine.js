@@ -4758,6 +4758,28 @@ var init_version = __esm({
   }
 });
 
+// src/fixpr/policy.ts
+function offValue(name, env) {
+  const raw = env[name]?.trim();
+  if (raw === void 0) return null;
+  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
+}
+function pullRequestsOff(env = process.env) {
+  return offValue(PULL_REQUESTS_ENV, env);
+}
+function ciPipelinesOff(env = process.env) {
+  return offValue(CI_PIPELINES_ENV, env);
+}
+var PULL_REQUESTS_ENV, CI_PIPELINES_ENV, OFF_VALUES;
+var init_policy = __esm({
+  "src/fixpr/policy.ts"() {
+    "use strict";
+    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
+    CI_PIPELINES_ENV = "GUARDIAN_CI_PIPELINES";
+    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
+  }
+});
+
 // src/metrics/decimal.ts
 function pow10(n) {
   const hit = pow10Cache.get(n);
@@ -27935,6 +27957,7 @@ function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
   let apartOverTotal = 0;
   let notOnDisk = 0;
   let total = 0;
+  const madeDirs = /* @__PURE__ */ new Set();
   for (const rel2 of candidates2) {
     const from = join36(opts.projectPath, rel2);
     const isApart = apart.has(rel2);
@@ -27974,7 +27997,11 @@ function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
     }
     try {
       const to = join36(tmp, rel2);
-      mkdirSync7(dirname14(to), { recursive: true });
+      const dir = dirname14(to);
+      if (!madeDirs.has(dir)) {
+        mkdirSync7(dir, { recursive: true });
+        madeDirs.add(dir);
+      }
       writeFileSync8(to, read3.bytes);
       copied += 1;
       if (isApart) apartCopied.push(rel2);
@@ -61214,7 +61241,7 @@ async function resolveDiff(projectPath, diff) {
   const notCompared = [];
   let filtersNotRun = [];
   if (diff.staged === true) {
-    tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
+    tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMRT", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
     const unstaged = new Set(
       await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--no-renames", "--ignore-submodules=dirty", "--"])
     );
@@ -78595,21 +78622,6 @@ var init_refresh = __esm({
     init_hash();
     init_header();
     init_manifest();
-  }
-});
-
-// src/fixpr/policy.ts
-function pullRequestsOff(env = process.env) {
-  const raw = env[PULL_REQUESTS_ENV]?.trim();
-  if (raw === void 0) return null;
-  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
-}
-var PULL_REQUESTS_ENV, OFF_VALUES;
-var init_policy = __esm({
-  "src/fixpr/policy.ts"() {
-    "use strict";
-    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
-    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
   }
 });
 
@@ -112013,7 +112025,7 @@ async function prExists(opts) {
 }
 async function commitFix(opts) {
   const run2 = opts.run ?? runProcess;
-  const { worktreePath, title, scope } = opts;
+  const { worktreePath, title, body, scope } = opts;
   const status = await run2({
     command: GIT_COMMAND,
     // No submodule is initialised in the worktree; `dirty` keeps git out of
@@ -112038,7 +112050,13 @@ async function commitFix(opts) {
   if (hasFailed(add2)) {
     return { status: "failed", step: "add", reason: describeFailure3(add2, "git add"), notApplied: [] };
   }
-  const commit = await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath });
+  const commit = body === void 0 ? await run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "-m", title], cwd: worktreePath }) : await withTextFile(
+    `${title}
+
+${body}
+`,
+    (file2) => run2({ command: GIT_COMMAND, args: ["commit", "--no-verify", "--cleanup=verbatim", "-F", file2], cwd: worktreePath })
+  );
   const notApplied = [.../* @__PURE__ */ new Set([...add2.gitNotApplied ?? [], ...commit.gitNotApplied ?? []])];
   if (hasFailed(commit)) {
     return { status: "failed", step: "commit", reason: describeFailure3(commit, "git commit"), notApplied };
@@ -113569,7 +113587,12 @@ async function processGroup(opts) {
     setAside.restore();
     const title = buildPrTitle(group, targets.length);
     if (!apply) {
-      const committed = await commitFix({ worktreePath: worktree.path, title, scope: commitScopeFor(group, prefix) });
+      const committed = await commitFix({
+        worktreePath: worktree.path,
+        title,
+        body: buildPrBody({ group, findings, commands, scan: scanVerdict, tests: testVerdict, raised: trying, delivery: "commit" }),
+        scope: commitScopeFor(group, prefix)
+      });
       const tip = committed.status === "committed" ? await localBranchTip(projectPath, branch) : null;
       const localResult = localOutcomeOf(committed, branch, tip);
       keepBranch = localResult.status === "committed";
@@ -113742,14 +113765,17 @@ function buildPrTitle(group, findingCount) {
 function buildPrBody(opts) {
   const { group, findings, commands, scan: scan2, tests } = opts;
   const raised = opts.raised ?? [];
+  const commit = opts.delivery === "commit";
+  const thisChange = commit ? "this commit" : "this pull request";
   const lines = [];
   lines.push(
-    `Automated fix opened by dev-guardian's \`create_fix_pr\` for the **${group.key}** (${group.source}) group.`
+    `Automated fix ${commit ? "committed" : "opened"} by dev-guardian's \`create_fix_pr\` for the **${group.key}** (${group.source}) group.`
   );
   lines.push("", "## Findings covered");
   for (const f of findings) {
     const loc = f.file_path ? ` (\`${f.file_path}${f.line_start ? `:${f.line_start}` : ""}\`)` : "";
-    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${f.title}${loc}`);
+    const what = commit ? `\`${f.rule_id ?? f.tool}\`` : f.title;
+    lines.push(`- \`${f.fingerprint.slice(0, 12)}\` [${f.severity}] ${what}${loc}`);
   }
   lines.push("", "## Commands run");
   for (const c of commands) lines.push(`- \`${c}\``);
@@ -113757,7 +113783,7 @@ function buildPrBody(opts) {
     lines.push(
       "",
       "## Target raised",
-      "The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it did not verify. This pull request installs the version that clears that one too; the commands above are every attempt, each made from the base commit."
+      `The lowest version that resolves the findings above has an advisory of its own, so a first attempt at it did not verify. ${commit ? "This commit" : "This pull request"} installs the version that clears that one too; the commands above are every attempt, each made from the base commit.`
     );
     for (const r of raised) {
       lines.push(`- \`${r.package_name}\`: planned ${r.planned_version}, applied ${r.applied_version} \u2014 ${r.advisories.join(", ")}`);
@@ -113771,7 +113797,7 @@ function buildPrBody(opts) {
     `- New findings introduced: ${scan2.new_findings.length}`
   );
   for (const nf of scan2.new_findings) {
-    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}] ${nf.title}`);
+    lines.push(`  - \`${nf.fingerprint.slice(0, 12)}\` [${nf.severity}]${commit ? "" : ` ${nf.title}`}`);
   }
   lines.push("", "## Test verdict");
   switch (tests.outcome) {
@@ -113785,13 +113811,13 @@ function buildPrBody(opts) {
       lines.push(
         `The test suite was already failing on the base commit BEFORE this change (not caused by this fix): \`${tests.command ?? ""}\` (${tests.origin ?? "unknown origin"}).`
       );
-      if (tests.output_head) lines.push("", "```", tests.output_head, "```");
+      if (tests.output_head && !commit) lines.push("", "```", tests.output_head, "```");
       break;
     case "broken_by_fix":
-      lines.push("the fix broke the test suite; this pull request should not exist.");
+      lines.push(`the fix broke the test suite; ${thisChange} should not exist.`);
       break;
     case "unattributed":
-      lines.push("the tests failed and the base-commit comparison could not run; this pull request should not exist.");
+      lines.push(`the tests failed and the base-commit comparison could not run; ${thisChange} should not exist.`);
       break;
   }
   lines.push(
@@ -128085,7 +128111,7 @@ function createWorkspace(tmpRoot = tmpdir19()) {
   const rules2 = join120(dir, "rules");
   const state = join120(dir, "state");
   for (const d of [project, reports, rules2, state]) mkdirSync18(d, { recursive: true, mode: 448 });
-  return { dir, project, reports, rules: rules2, state, ino: lstatSync21(dir).ino };
+  return { dir, project, reports, rules: rules2, state, ino: lstatSync21(dir, { bigint: true }).ino };
 }
 function filesBelow(dir, base2 = dir) {
   const out = [];
@@ -128128,12 +128154,12 @@ function canaryPresent(ws, rel2) {
 function removeWorkspace(ws) {
   let st;
   try {
-    st = lstatSync21(ws.dir);
+    st = lstatSync21(ws.dir, { bigint: true });
   } catch (error62) {
     if (error62.code === "ENOENT") return;
     throw error62;
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || ws.ino !== 0 && st.ino !== 0 && st.ino !== ws.ino) {
+  if (st.isSymbolicLink() || !st.isDirectory() || ws.ino !== 0n && st.ino !== 0n && st.ino !== ws.ino) {
     throw new Error(`${ws.dir} is no longer the directory this selftest created: not removed`);
   }
   rmSync24(ws.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -133777,6 +133803,7 @@ function assessReadings(readings, cut, now, deadline, where, source) {
 init_textEncoding();
 init_untrustedText();
 init_version();
+init_policy();
 init_projectFs();
 
 // src/metrics/compare.ts
@@ -134285,10 +134312,12 @@ async function startServer() {
 }
 export {
   ALL_HOSTS,
+  CI_PIPELINES_ENV,
   InvalidProjectPathError,
   PROJECT_LOCKFILE_MAX_BYTES,
   assessBashCommand,
   canonicalPath,
+  ciPipelinesOff,
   compareMetricOutputs,
   decodeText,
   describeReadRefusal,

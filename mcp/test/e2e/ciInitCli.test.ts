@@ -185,6 +185,55 @@ describe('ci-init: preview (no --write)', () => {
   });
 });
 
+// 3.22.0, LB-6: the user's no-CI policy. `GUARDIAN_CI_PIPELINES=off` makes `ci-init` refuse (exit 3) before anything
+// else — the preview too: printing a pipeline to paste is proposing one. Its own variable: `GUARDIAN_PULL_REQUESTS`
+// is another rule and never implies it. The suite's setup drops the shell's own value, so each row sets what it needs.
+describe('ci-init: GUARDIAN_CI_PIPELINES=off (the user\'s no-CI policy)', () => {
+  const OFF = /^error: ci-init: refusing to run: CI pipelines are off for this user \(GUARDIAN_CI_PIPELINES=off\) — no pipeline was printed or written\. Run the same gate locally: node ".+" scan$/;
+
+  it.each(['github', 'gitlab', 'bitbucket'])('CI-OFF-1 %s --write: exit 3, the variable named, nothing written or printed', (target) => {
+    const project = makeProject();
+    const r = runCli(['ci-init', target, '--write', '--project', project], { GUARDIAN_CI_PIPELINES: 'off' });
+    expect(r.status).toBe(3);
+    expect(r.stderr.trim()).toMatch(OFF);
+    expect(r.stdout).toBe('');
+    expect(readdirSync(project)).toEqual([]);
+  });
+
+  it('CI-OFF-2 the preview is refused too, for any spelling of off (trimmed, any case)', () => {
+    const project = makeProject();
+    const r = runCli(['ci-init', 'github', '--project', project], { GUARDIAN_CI_PIPELINES: ' NO ' });
+    expect(r.status).toBe(3);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('(GUARDIAN_CI_PIPELINES=NO)');
+  });
+
+  it('CI-OFF-3 GUARDIAN_PULL_REQUESTS=off alone does not refuse it (two rules, two variables)', () => {
+    const project = makeProject();
+    const r = runCli(['ci-init', 'github', '--project', project], { GUARDIAN_PULL_REQUESTS: 'off' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/name: dev-guardian/);
+  });
+
+  it('CI-OFF-4 a value that is not off leaves it alone', () => {
+    const project = makeProject();
+    const r = runCli(['ci-init', 'github', '--project', project], { GUARDIAN_CI_PIPELINES: 'on' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/name: dev-guardian/);
+  });
+
+  it('CI-OFF-5 refused before anything else: a --project that does not exist, or a target it does not know, still gets the policy\'s refusal', () => {
+    const missing = join(makeProject(), 'not-there');
+    const r = runCli(['ci-init', 'github', '--project', missing], { GUARDIAN_CI_PIPELINES: 'off' });
+    expect(r.status).toBe(3);
+    expect(r.stderr.trim()).toMatch(OFF);
+    expect(r.stderr).not.toMatch(/--project does not exist/);
+    const unknown = runCli(['ci-init', 'jenkins', '--project', makeProject()], { GUARDIAN_CI_PIPELINES: 'off' });
+    expect(unknown.status).toBe(3);
+    expect(unknown.stderr.trim()).toMatch(OFF);
+  });
+});
+
 describe('ci-init: --write / --force', () => {
   it('writes github -> .github/workflows/dev-guardian.yml', () => {
     const project = makeProject();
