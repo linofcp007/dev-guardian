@@ -166,8 +166,27 @@ function staticConfig(hooksPath: string): ConfigPair[] {
  * opens an editor when asked for a message it was not given — neither is
  * reachable from a dev-guardian spawn (measured) — so these are depth, not
  * the fix.
+ *
+ * And git's four global pathspec switches at their default, `0` (3.22.0,
+ * review 1, R1-DGHD-01 / -05): an inherited `GIT_LITERAL_PATHSPECS=1` reads
+ * every pathspec as a literal path, magic included, so each `:(glob)`,
+ * `:(literal,icase)` or `:/` listing dev-guardian runs listed nothing — the
+ * configuration check named no widened `.semgrepignore`, the reset left an
+ * edited one in place, a binary-judged file's directive went unread, a
+ * submodule's configuration went unread — and `GIT_ICASE_PATHSPECS=1` or
+ * `GIT_GLOB_PATHSPECS=1` made `ls-tree -- <path>` die. The CI job's
+ * environment is the operator's, but no listing of dev-guardian's reads a
+ * pathspec any other way than git's default.
  */
-const STATIC_VARS: Readonly<Record<string, string>> = { GIT_PAGER: 'cat', GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':' };
+const STATIC_VARS: Readonly<Record<string, string>> = {
+  GIT_PAGER: 'cat',
+  GIT_EDITOR: ':',
+  GIT_SEQUENCE_EDITOR: ':',
+  GIT_LITERAL_PATHSPECS: '0',
+  GIT_GLOB_PATHSPECS: '0',
+  GIT_NOGLOB_PATHSPECS: '0',
+  GIT_ICASE_PATHSPECS: '0',
+};
 
 /**
  * `safety` without the `core.hooksPath` redirect — for the one child whose

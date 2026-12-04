@@ -1928,7 +1928,15 @@ var init_gitSafety = __esm({
     PROBE_TIMEOUT_MS = 1e4;
     PROBE_MAX_BYTES = 1024 * 1024;
     MAX_REPOSITORY_KEYS = 200;
-    STATIC_VARS = { GIT_PAGER: "cat", GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" };
+    STATIC_VARS = {
+      GIT_PAGER: "cat",
+      GIT_EDITOR: ":",
+      GIT_SEQUENCE_EDITOR: ":",
+      GIT_LITERAL_PATHSPECS: "0",
+      GIT_GLOB_PATHSPECS: "0",
+      GIT_NOGLOB_PATHSPECS: "0",
+      GIT_ICASE_PATHSPECS: "0"
+    };
     COMMAND_KEYS_REGEX = "^(" + [
       "filter\\..+\\.(clean|smudge|process)",
       "diff\\..+\\.(textconv|command)",
