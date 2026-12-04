@@ -27957,6 +27957,7 @@ function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
   let apartOverTotal = 0;
   let notOnDisk = 0;
   let total = 0;
+  const madeDirs = /* @__PURE__ */ new Set();
   for (const rel2 of candidates2) {
     const from = join36(opts.projectPath, rel2);
     const isApart = apart.has(rel2);
@@ -27996,7 +27997,11 @@ function copyForScan(opts, candidates2, tmp, limits, apart, declared) {
     }
     try {
       const to = join36(tmp, rel2);
-      mkdirSync7(dirname14(to), { recursive: true });
+      const dir = dirname14(to);
+      if (!madeDirs.has(dir)) {
+        mkdirSync7(dir, { recursive: true });
+        madeDirs.add(dir);
+      }
       writeFileSync8(to, read3.bytes);
       copied += 1;
       if (isApart) apartCopied.push(rel2);
