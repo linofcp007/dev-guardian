@@ -61214,7 +61214,7 @@ async function resolveDiff(projectPath, diff) {
   const notCompared = [];
   let filtersNotRun = [];
   if (diff.staged === true) {
-    tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMR", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
+    tracked = hasCommits ? await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--cached", "--diff-filter=ACMRT", "--no-renames", "HEAD", "--"]) : await listZ(projectPath, ["ls-files", "-z", "--cached"]);
     const unstaged = new Set(
       await listZ(projectPath, ["diff", "-z", "--name-only", "--relative", "--no-renames", "--ignore-submodules=dirty", "--"])
     );

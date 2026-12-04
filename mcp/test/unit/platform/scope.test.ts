@@ -6,7 +6,7 @@
 import { execa } from 'execa';
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadProjectExclusions, type ProjectExclusions } from '../../../src/platform/guardianIgnore.js';
 import { resolveProjectPath } from '../../../src/platform/projectPath.js';
 import { resolveScope, ScopeError, type ScanScope } from '../../../src/platform/scope.js';
@@ -169,6 +169,97 @@ describe('scope.diff', () => {
     await git(dir, 'add', 'b.py');
     const r = await resolve(dir, { diff: { staged: true } });
     expect(r.files).toEqual(['b.py']);
+  });
+
+  // 3.22.0: the staged listing left a type change (T) out — a link or a submodule turned into a regular file holding a
+  // key was read by no staged scan. It lists ACMRT now; `onDisk` still reads regular files only, and a T entry whose
+  // disk copy differs from the index is the `staged-content` gap. git is isolated for the rows (an empty global
+  // configuration, no inherited GIT_*), and every link / gitlink is made in the index, so no row needs a privilege
+  // but S-T3's.
+  describe('a staged type change', () => {
+    beforeEach(() => {
+      const home = makeTempDir('scope-git-home-');
+      writeFileSync(join(home, 'empty.gitconfig'), '');
+      for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+      const isolated = { GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') };
+      for (const [k, v] of Object.entries(isolated)) vi.stubEnv(k, v);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    /** A repository whose HEAD holds `app.env` as a link (made in the index: no privilege needed). */
+    async function linkCommitted(): Promise<string> {
+      const dir = await repo({ 'README.md': '# x\n' });
+      const target = (await execa('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'shared/app.env' })).stdout.trim();
+      await git(dir, 'update-index', '--add', '--cacheinfo', `120000,${target},app.env`);
+      await git(dir, 'commit', '-q', '-m', 'a link');
+      return dir;
+    }
+
+    /** The link at `app.env` turned into a regular file and staged: `git diff --cached --raw HEAD` reads T. */
+    async function linkToFileStaged(): Promise<string> {
+      const dir = await linkCommitted();
+      await git(dir, 'update-index', '--force-remove', 'app.env');
+      write(dir, 'app.env', 'k=1\n');
+      await git(dir, 'add', 'app.env');
+      expect(await git(dir, 'diff', '--cached', '--name-status', '--no-renames', 'HEAD')).toBe('T\tapp.env');
+      return dir;
+    }
+
+    it('S-T1 a link turned into a regular file and staged is a staged file', async () => {
+      const dir = await linkToFileStaged();
+      const r = await resolve(dir, { diff: { staged: true } });
+      expect(r.files).toEqual(['app.env']);
+      expect(r.notAsStaged).toEqual([]);
+    });
+
+    it('S-T2 a submodule (gitlink) turned into a regular file and staged is a staged file', async () => {
+      const dir = await repo({ 'README.md': '# x\n' });
+      await git(dir, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},vendor/lib`);
+      await git(dir, 'commit', '-q', '-m', 'a gitlink');
+      await git(dir, 'update-index', '--force-remove', 'vendor/lib');
+      write(dir, 'vendor/lib', 'k=1\n');
+      await git(dir, 'add', 'vendor/lib');
+      expect(await git(dir, 'diff', '--cached', '--name-status', '--no-renames', 'HEAD')).toBe('T\tvendor/lib');
+      const r = await resolve(dir, { diff: { staged: true } });
+      expect(r.files).toEqual(['vendor/lib']);
+    });
+
+    it('S-T3 a regular file turned into a link and staged is not read (nothing on disk but a link)', async (ctx) => {
+      const dir = await repo({ 'app.env': 'k=1\n' });
+      rmSync(join(dir, 'app.env'));
+      try {
+        symlinkSync('README.md', join(dir, 'app.env'), 'file');
+      } catch {
+        ctx.skip(); // no privilege to make a link here: S-T3b pins the same property on every host
+      }
+      await git(dir, 'config', 'core.symlinks', 'true');
+      await git(dir, 'add', 'app.env');
+      expect(await git(dir, 'diff', '--cached', '--name-status', '--no-renames', 'HEAD')).toBe('T\tapp.env');
+      const r = await resolve(dir, { diff: { staged: true } });
+      expect(r.files).toEqual([]);
+    });
+
+    it('S-T3b a regular file turned into a gitlink, a plain folder on disk: the folder is not read, no gap', async () => {
+      const dir = await repo({ 'vendor/lib': 'k=1\n' });
+      await git(dir, 'update-index', '--cacheinfo', `160000,${'1'.repeat(40)},vendor/lib`);
+      rmSync(join(dir, 'vendor', 'lib'));
+      write(dir, 'vendor/lib/inner.env', 'k=2\n');
+      expect(await git(dir, 'diff', '--cached', '--name-status', '--no-renames', 'HEAD')).toBe('T\tvendor/lib');
+      const r = await resolve(dir, { diff: { staged: true } });
+      expect(r.files).toEqual([]);
+      expect(r.notAsStaged).toEqual([]);
+    });
+
+    it('S-T5 a link turned into a file and staged, its disk copy then replaced by a folder: the staged-content gap names it', async () => {
+      const dir = await linkToFileStaged();
+      rmSync(join(dir, 'app.env'));
+      write(dir, 'app.env/inner.env', 'k=2\n');
+      const r = await resolve(dir, { diff: { staged: true } });
+      expect(r.notAsStaged).toEqual(['app.env']);
+      expect(r.files).toEqual([]);
+    });
   });
 
   it('base: the files changed since the merge base, the commit range for history, refs resolved to ids', async () => {
