@@ -139,6 +139,7 @@ import { runProcess, type ProcessRunResult } from '../runners/processRunner.js';
 import { nameRepoConfig } from '../runners/repoConfig.js';
 import { longDirsNote, metricsEnvProblem, runSemgrep as spawnSemgrep, semgrepErrorLine, semgrepScanFlags } from '../runners/semgrepRun.js';
 import { restoreSemgrep, type SemgrepRunTrace } from '../runners/semgrepRestore.js';
+import { restoreBandit, type BanditRunTrace } from '../runners/banditRestore.js';
 import { scannerConfigChanges } from '../ci/configChanged.js';
 import {
   localRuleIdNormalizer,
@@ -285,8 +286,10 @@ registerToolModule(
       let passes: ScannerPass[];
       if (ctx.scope !== null) {
         const files = ctx.scope.files;
-        // The restore pass's inputs (3.21.0): Semgrep's run as made, and what the suppressions pass hands on.
+        // The restore pass's inputs (3.21.0): Semgrep's run as made (Bandit's too, 3.22.0), and what the suppressions
+        // pass hands on.
         let trace: SemgrepRunTrace | null = null;
+        let banditTrace: BanditRunTrace | null = null;
         let handOff: DirectiveHandOff | null = null;
         passes = [
           {
@@ -299,7 +302,17 @@ registerToolModule(
                 },
               }),
           },
-          { name: 'bandit', after: afterSemgrep, run: (c) => runBanditOnScope({ ctx, reportDir, files: files.filter(isPython), ...c }) },
+          {
+            name: 'bandit',
+            after: afterSemgrep,
+            run: (c) =>
+              runBanditOnScope({
+                ctx, reportDir, files: files.filter(isPython), ...c,
+                trace: (t) => {
+                  banditTrace = t;
+                },
+              }),
+          },
           { name: 'gosec', after: afterSemgrep, run: (c) => runGosec({ ctx, reportDir, files: files.filter(isGoSource), ...c }) },
           { name: 'cppcheck', after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), scoped: true, ...c }) },
           // Psalm reads the whole project's PHP for a scope's (a taint flow crosses files); the factory keeps the scope's findings.
@@ -331,8 +344,8 @@ registerToolModule(
                 },
               }),
           },
-          // What a directive the change adds hides (3.21.0): after both, never side by side with them.
-          { name: RESTORE_PASS, after: ['semgrep', SUPPRESSIONS_TOOL], run: (c) => runRestore({ ctx, reportDir, trace, handOff, ...c }) },
+          // What a directive the change adds hides (3.21.0; Bandit's, 3.22.0): after them, never side by side with them.
+          { name: RESTORE_PASS, after: ['semgrep', 'bandit', SUPPRESSIONS_TOOL], run: (c) => runRestore({ ctx, reportDir, trace, banditTrace, handOff, ...c }) },
           { name: DEFERRALS_TOOL, run: (c) => runDeferrals({ ctx, ...c }) },
           { name: PERSONAL_DATA_TOOL, run: (c) => runPersonalData({ ctx, ...c }) },
         ];
@@ -409,7 +422,7 @@ interface Collect {
  * (`platform/customRules.ts`), and every CLI run works in a throwaway one
  * (`ci/runScans.ts`): registering never gives the CLI rules.
  */
-/** The scope's pass that runs Semgrep again over the files holding a directive the change adds (3.21.0). */
+/** The scope's pass that runs Semgrep (and Bandit, 3.22.0) again over the files holding a directive the change adds (3.21.0). */
 const RESTORE_PASS = 'semgrep-restore';
 
 const NO_LOCAL_RULES =
@@ -586,17 +599,26 @@ function semgrepRulesOf(plan: ReturnType<typeof planSemgrepConfigs>, ctx: Invoke
 /**
  * A scope's restore pass (3.21.0, `runners/semgrepRestore.ts`): once Semgrep and the suppressions pass are done,
  * Semgrep again over the scope's files holding a directive the change adds, `--disable-nosem`, its run's own
- * arguments; what it restores joins the scan's findings, and a run that failed is a gap. Nothing without both.
+ * arguments — and Bandit, once it is done too (3.22.0, `runners/banditRestore.ts`), `--ignore-nosec`, its run's own
+ * `--ini`; what each restores joins the scan's findings, and a run that failed is a gap. Nothing without a run and the
+ * hand-off.
  */
-async function runRestore(args: Collect & { ctx: InvokeContext; reportDir: string; trace: SemgrepRunTrace | null; handOff: DirectiveHandOff | null }): Promise<void> {
-  const { ctx, trace, handOff, tools_run, missing_tools, parser_inputs } = args;
-  if (trace === null || handOff === null) return;
-  const r = await restoreSemgrep(trace, handOff, { reportDir: args.reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...(ctx.onLog ? { onLog: ctx.onLog } : {}) });
-  if (r.toolRun === null) return;
-  tools_run.push(r.toolRun);
-  if (r.gap) markMissing(missing_tools, r.toolRun.name);
-  const found = [...r.restored, ...r.reasoned];
-  parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: found, cves: [] }) }, input: null });
+async function runRestore(
+  args: Collect & { ctx: InvokeContext; reportDir: string; trace: SemgrepRunTrace | null; banditTrace: BanditRunTrace | null; handOff: DirectiveHandOff | null },
+): Promise<void> {
+  const { ctx, trace, banditTrace, handOff, tools_run, missing_tools, parser_inputs } = args;
+  if (handOff === null) return;
+  const io = { reportDir: args.reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...(ctx.onLog ? { onLog: ctx.onLog } : {}) };
+  const runs = [];
+  if (trace !== null) runs.push(await restoreSemgrep(trace, handOff, io));
+  if (banditTrace !== null) runs.push(await restoreBandit(banditTrace, handOff, io));
+  for (const r of runs) {
+    if (r.toolRun === null) continue;
+    tools_run.push(r.toolRun);
+    if (r.gap) markMissing(missing_tools, r.toolRun.name);
+    const found = [...r.restored, ...r.reasoned];
+    parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: found, cves: [] }) }, input: null });
+  }
 }
 
 /**
@@ -818,6 +840,7 @@ async function runBandit(args: Collect & { ctx: InvokeContext; reportDir: string
     return;
   }
   const outFile = join(reportDir, 'bandit.json');
+  const exclude = banditExcludeArgs(ctx.exclusions, ctx.projectPath);
   const result = await runProcess({
     command: 'bandit',
     args: [
@@ -825,7 +848,7 @@ async function runBandit(args: Collect & { ctx: InvokeContext; reportDir: string
       ctx.projectPath,
       '--ini',
       ini.path,
-      ...banditExcludeArgs(ctx.exclusions, ctx.projectPath),
+      ...exclude,
       '-f',
       'json',
       '-o',
@@ -851,6 +874,11 @@ async function runBandit(args: Collect & { ctx: InvokeContext; reportDir: string
   // is for Semgrep (review 8, finding 2).
   const long = check.ok ? await banditLongFiles({ ctx, raw, named: parsed, ini: ini.path, reportDir }) : NO_LONG_FILES;
   for (const report of long.reports) parser_inputs.push({ parser: banditParser, input: report });
+  // The CI gate under --diff-base (3.22.0): the run as made, for its second run over the files holding a `# nosec` the
+  // change adds (runners/banditRestore.ts) — the same --ini and -x.
+  if (ctx.plugin.banditRuns !== undefined && raw !== null) {
+    ctx.plugin.banditRuns.push({ ini: ini.path, exclude, cwd: ctx.projectPath, reports: [raw, ...long.reports] });
+  }
   const unparsed = [...parsed, ...long.partial];
   const partial = [...unparsed, ...long.tooLong];
   const reason = [
@@ -1088,7 +1116,9 @@ async function runSemgrepOnScope(args: Collect & {
  * B101, the same `a.py` read B404 and B602 whole-project and B101 too
  * scoped). Named the same way, too.
  */
-async function runBanditOnScope(args: Collect & { ctx: InvokeContext; reportDir: string; files: readonly string[] }): Promise<void> {
+async function runBanditOnScope(
+  args: Collect & { ctx: InvokeContext; reportDir: string; files: readonly string[]; trace?: (t: BanditRunTrace) => void },
+): Promise<void> {
   const { ctx, reportDir, files, tools_run, missing_tools, parser_inputs } = args;
   if (files.length === 0) return;
   if (!(await scannerAvailable('bandit'))) {
@@ -1112,6 +1142,8 @@ async function runBanditOnScope(args: Collect & { ctx: InvokeContext; reportDir:
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
   });
   for (const raw of run.reports) parser_inputs.push({ parser: banditParser, input: raw });
+  // The run as made (3.22.0): what the restore pass's run over the files holding a `# nosec` the change adds repeats.
+  args.trace?.({ ini: ini.path, cwd: ctx.projectPath, reports: run.reports });
   tools_run.push(ini.honoured ? await nameRepoConfig(run.toolRun, ctx.configRoot, 'bandit') : run.toolRun);
 }
 

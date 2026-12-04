@@ -136,13 +136,33 @@ describe('the restorable directives the change adds', () => {
     expect(reasoned.scannerDirectives.map((d) => d.reasoned)).toEqual([true]);
   });
 
-  it("Bandit's and gosec's directives and the linters' are not handed on (no off switch is run for them)", () => {
+  it("gosec's directives and the linters' are not handed on (no off switch is run for them)", () => {
     const { scannerDirectives, findings } = detectSuppressions([
-      file('app.py', ['import subprocess', ['subprocess.call(x)  # no', 'sec'].join('')]),
+      file('src/c.go', ['package c', ['exec.Command(x) // #no', 'sec G204'].join('')]),
       file('src/b.js', [['// eslint', '-disable-next-line'].join(''), 'eval(x);']),
     ]);
     expect(findings.length).toBeGreaterThan(0);
     expect(scannerDirectives).toEqual([]);
+  });
+
+  it("3.22.0: Bandit's is handed on — inline, bare, naming its test or reasoned — and never covers the next line (Bandit reads no line above)", () => {
+    const NOSEC = ['no', 'sec'].join('');
+    const { scannerDirectives } = detectSuppressions([
+      file('app.py', [
+        'import subprocess',
+        `subprocess.call(x, shell=True)  # ${NOSEC}`,
+        `subprocess.call(x, shell=True)  # ${NOSEC} B602`,
+        `subprocess.call(x, shell=True)  # ${NOSEC} B602 -- the value is a literal`,
+        `# ${NOSEC}`,
+        'subprocess.call(x, shell=True)',
+      ]),
+    ]);
+    expect(scannerDirectives.map((d) => `${d.kind} ${String(d.line)} ${d.coversNext ? 'next' : 'own'} ${d.reasoned ? 'reasoned' : 'bare'}`)).toEqual([
+      'bandit 2 own bare',
+      'bandit 3 own bare',
+      'bandit 4 own reasoned',
+      'bandit 5 own bare',
+    ]);
   });
 
   it('mergedDirectives: once per kind, file and line — with no reason when any reading gave it none, covering the next line when any reads it so', () => {

@@ -147,10 +147,12 @@ A diff cannot gate itself (3.21.0; user-facing: docs/ci.md "A diff cannot gate i
 read against that same merge base, each reading only ever adding findings. The baseline (`scan --diff-base` without
 `--baseline-ref`): `ci/refConfig.ts#readBaselineAtMergeBase`, then `ci/baseline.ts#newAgainstBoth` (new when either
 copy says so, per group of identical lines) and `baseline_source.merge_base` (`ci/gate.ts`); `semgrep.accept_timeouts`
-is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks directive the
+is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks / Bandit (3.22.0) directive the
 change adds (3.22.0: one a removed directive carries too, `carried` with its file's `newCode` — it covers only there) and
 the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
-the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem` and
+the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem`, `runners/banditRestore.ts#restoreBandit` the
+normal Bandit run (`PluginContext.banditRuns`: its `--ini` and `-x`; a Bandit finding's `span_start`, never stored, is
+its statement's first line) with `--ignore-nosec`, and
 `runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
 run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
 reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of

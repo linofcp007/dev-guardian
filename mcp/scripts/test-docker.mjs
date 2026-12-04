@@ -16,7 +16,7 @@
  * the list. `--toolchain` adds pinned Semgrep, Bandit and squawk (pip; squawk
  * at the catalog's PyPI pin) and gitleaks, Trivy and k6 (release archives, the
  * same versions and sha256 sums as `src/runners/installCatalog.ts`) and sets
- * `GUARDIAN_REQUIRE_SEMGREP=1`, `GUARDIAN_REQUIRE_GITLEAKS=1`,
+ * `GUARDIAN_REQUIRE_SEMGREP=1`, `GUARDIAN_REQUIRE_GITLEAKS=1`, `GUARDIAN_REQUIRE_BANDIT=1`,
  * `GUARDIAN_REQUIRE_K6=1` and `GUARDIAN_REQUIRE_SQUAWK=1`, so a missing scanner
  * fails instead of skipping.
  *
@@ -259,7 +259,7 @@ function runIn(ref, image, o, tar) {
     'npm ci --no-audit --no-fund --loglevel=error',
     `exec ${vitest.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(' ')}`,
   ].join('\n');
-  const env = o.toolchain ? ['-e', 'GUARDIAN_REQUIRE_SEMGREP=1', '-e', 'GUARDIAN_REQUIRE_GITLEAKS=1', '-e', 'GUARDIAN_REQUIRE_K6=1', '-e', 'GUARDIAN_REQUIRE_SQUAWK=1'] : [];
+  const env = o.toolchain ? ['-e', 'GUARDIAN_REQUIRE_SEMGREP=1', '-e', 'GUARDIAN_REQUIRE_GITLEAKS=1', '-e', 'GUARDIAN_REQUIRE_BANDIT=1', '-e', 'GUARDIAN_REQUIRE_K6=1', '-e', 'GUARDIAN_REQUIRE_SQUAWK=1'] : [];
   const name = `dev-guardian-test-${process.pid}-${Date.now()}`;
   return new Promise((resolveRun) => {
     const child = spawn('docker', ['run', '--rm', '--init', '-i', '--name', name, '--user', 'node', '-e', 'HOME=/home/node', ...env, ref, 'sh', '-c', script], {

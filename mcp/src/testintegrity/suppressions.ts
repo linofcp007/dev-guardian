@@ -600,11 +600,11 @@ const SEMGREP_TOKEN = `[Nn][Oo]([Ss]|${LONG_S})[Ee][Mm]`;
 
 /**
  * The scanners whose directives dev-guardian can undo (3.21.0, `testintegrity/hiddenByDirective.ts`), by their row's
- * id: Semgrep's and gitleaks' — each scanner has an off switch for its own (`--disable-nosem`,
- * `--ignore-gitleaks-allow`). Bandit's and gosec's are not undone (their bare ones stay this pass's medium).
+ * id: Semgrep's, gitleaks' and (3.22.0) Bandit's — each scanner has an off switch for its own (`--disable-nosem`,
+ * `--ignore-gitleaks-allow`, `--ignore-nosec`). gosec's is not undone (its bare one stays this pass's medium).
  */
-export type ScannerDirectiveKind = 'semgrep' | 'gitleaks';
-const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = { ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks' };
+export type ScannerDirectiveKind = 'semgrep' | 'gitleaks' | 'bandit';
+const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = { ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks', ['bandit-nosec']: 'bandit' };
 
 const ROWS: readonly Row[] = [
   // ---- the scanners dev-guardian runs: hidden from its own scans and gate
@@ -1558,9 +1558,11 @@ interface Judged {
  * block comment before code, an indent; a letter or digit before it leaves the next line reported), with the shipped
  * one — nothing but comments and blanks on the line — beside it (a union: never fewer lines than 3.21.0's first
  * reading). gitleaks honours its directive on the lines of its match only ({@link AddedScannerDirective.line} against
- * the finding's span, `hiddenByDirective.ts`): the shipped reading alone.
+ * the finding's span, `hiddenByDirective.ts`): the shipped reading alone. Bandit honours its own on the lines of the
+ * statement only, never on the line above (3.22.0, measured on 1.9.4): never the next line.
  */
 function coversNextLine(kind: ScannerDirectiveKind, line: string, read: LineRead): boolean {
+  if (kind === 'bandit') return false;
   return !read.substance || (kind === 'semgrep' && SEMGREP_ABOVE.test(line));
 }
 

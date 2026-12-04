@@ -80,10 +80,12 @@ import { assignIdentities, makeSourceReader } from '../fingerprint/findingIdenti
 import { dedupeFindings } from '../runners/findingMerge.js';
 import { GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, gitleaksWithoutAllow } from '../runners/gitleaksScan.js';
 import { gitleaksParser } from '../runners/scannerParsers/gitleaks.js';
+import { restoreBandit } from '../runners/banditRestore.js';
 import { restoreSemgrep } from '../runners/semgrepRestore.js';
 import { FIXPOINT_TIMEOUT_PACK_TYPE } from '../runners/semgrepReport.js';
 import { probeShell } from '../platform/shellProbe.js';
 import { jobsAboveDefaultNote, loadScanSettings, type ScanSettingsLoad } from '../platform/scanSettings.js';
+import { BANDIT_TOOL_NAME } from '../runners/scannerParsers/bandit.js';
 import { SEMGREP_TOOL_NAME } from '../runners/scannerParsers/semgrep.js';
 import { GuardianDatabase } from '../storage/db.js';
 import { runMigrations } from '../storage/migrations/runner.js';
@@ -220,8 +222,8 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         progressNotifier: { send: () => {} },
         ...(opts.buildRefused !== undefined ? { buildRefused: opts.buildRefused } : {}),
         // 3.21.0: scan_sast's whole-project run, as made — what the second run over the files holding a directive the
-        // change adds repeats (runners/semgrepRestore.ts).
-        ...(opts.diffBase !== undefined ? { semgrepRuns: [] } : {}),
+        // change adds repeats (runners/semgrepRestore.ts; Bandit's, 3.22.0, runners/banditRestore.ts).
+        ...(opts.diffBase !== undefined ? { semgrepRuns: [], banditRuns: [] } : {}),
       };
 
       let rulesSource: RulesSource = { from: 'tree' };
@@ -428,11 +430,12 @@ async function configChangesStep(
 /**
  * What the directives the change adds hide (3.21.0, `testintegrity/hiddenByDirective.ts`), for the suppressions step
  * `step`: Semgrep again with its whole-project run's own arguments (`PluginContext.semgrepRuns`) and `--disable-nosem`,
- * and gitleaks again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds — each only when the
- * security scan of `steps` ran it (one that did not run hid nothing; its own step says so); `collected`, the scan's
- * findings, is what each normal run reported. Each run joins `step` — one that failed, was cancelled or read its files
- * only in part is the step's gap, never "nothing hidden" — and so is a Semgrep directive when that Semgrep ran but
- * left no run to repeat (through Docker). `findings`: the restored ones, their identities counted with the normal
+ * Bandit again with its own `--ini` and `-x` (`PluginContext.banditRuns`, 3.22.0) and `--ignore-nosec`, and gitleaks
+ * again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds — each only when the security scan of
+ * `steps` ran it (one that did not run hid nothing; its own step says so); `collected`, the scan's findings, is what
+ * each normal run reported. Each run joins `step` — one that failed, was cancelled or read its files only in part is the
+ * step's gap, never "nothing hidden" — and so is a Semgrep or Bandit directive when that scanner ran but left no run to
+ * repeat (Semgrep through Docker, Bandit with no report). `findings`: the restored ones, their identities counted with the normal
  * findings of their tool and file (`rekeyed`: those, keyed again — one more of a group of identical lines is one more
  * new), and the reasoned directives' mediums.
  */
@@ -470,6 +473,24 @@ async function restoreStep(
       reason: 'this scan ran Semgrep with no run of its own to repeat (through Docker): what a directive this change adds hides was not looked for',
     });
     gaps.push(SEMGREP_TOOL_NAME);
+  }
+  // Bandit again (3.22.0), with its whole-project run's own --ini and -x and --ignore-nosec.
+  const banditTrace = ctx.banditRuns?.at(-1);
+  if (banditTrace !== undefined) {
+    const r = await restoreBandit(banditTrace, handOff, io);
+    if (r.toolRun !== null) {
+      runs.push(r.toolRun);
+      if (r.gap) gaps.push(r.toolRun.name);
+      restored.push(...r.restored);
+      reasoned.push(...r.reasoned);
+    }
+  } else if (handOff.directives.some((d) => d.kind === 'bandit') && ran(BANDIT_TOOL_NAME)) {
+    runs.push({
+      name: BANDIT_TOOL_NAME,
+      status: 'skipped',
+      reason: 'this scan ran Bandit with no report of its own to repeat: what a # nosec this change adds hides was not looked for',
+    });
+    gaps.push(BANDIT_TOOL_NAME);
   }
   const leaks = ran(GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE) ? filesToRerun(handOff, 'gitleaks', () => true) : [];
   if (leaks.length > 0) {

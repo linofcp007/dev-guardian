@@ -113,6 +113,18 @@ describe('hiddenFindings', () => {
     expect([both.restored.length, both.reasoned.length]).toEqual([0, 1]);
   });
 
+  it("3.22.0: Bandit's directive covers its finding on any line of the statement — from span_start — and never the line above", () => {
+    const nosec = (line: number, over: Partial<AddedScannerDirective> = {}): AddedScannerDirective =>
+      directive({ file: 'app/b.py', kind: 'bandit', label: '# nosec', line, ...over });
+    const b602 = finding({ tool: 'bandit', rule_id: 'B602', file_path: 'app/b.py', line_start: 5, line_end: 5, span_start: 4 });
+    expect(hiddenFindings(handOff([nosec(4)]), 'bandit', [], [b602]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([nosec(5)]), 'bandit', [], [b602]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([nosec(3), nosec(6)]), 'bandit', [], [b602]).restored).toEqual([]);
+    // span_start is read for Bandit only: a Semgrep finding carrying one (none does) keeps its first line.
+    const semgrepAt5 = finding({ line_start: 5, line_end: 5, span_start: 4 });
+    expect(hiddenFindings(handOff([directive({ line: 4 })]), 'semgrep', [], [semgrepAt5]).restored).toEqual([]);
+  });
+
   it("Semgrep's directive covers a multi-line finding on its FIRST line only (Semgrep reads the match's first line)", () => {
     const spanning = finding({ line_start: 2, line_end: 4 });
     expect(hiddenFindings(handOff([directive({ line: 2 })]), 'semgrep', [], [spanning]).restored).toHaveLength(1);

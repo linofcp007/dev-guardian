@@ -24,7 +24,7 @@ import {
   type ScannerParser,
 } from './index.js';
 
-const BANDIT_TOOL_NAME = 'bandit';
+export const BANDIT_TOOL_NAME = 'bandit';
 
 export const banditParser: ScannerParser = {
   name: BANDIT_TOOL_NAME,
@@ -84,5 +84,11 @@ function mapResult(raw: unknown, ctx: ParserContext): Finding | null {
   // password straight into `code`, line-number prefix and all — redacted at
   // the source rather than trusted to a later step, the same defence in
   // depth `gitleaks.ts` already applies to its own snippet.
-  return redactCredentialSnippet(makeFinding(input));
+  const finding = redactCredentialSnippet(makeFinding(input));
+  // 3.22.0: the statement's first line, when above the reported one — a `# nosec` there hides it too (measured on
+  // 1.9.4: `subprocess.call(  # nosec` over two lines, reported at its second). Beside the lines, never in them: no
+  // key, fingerprint or baseline changes.
+  const first = lineRange[0];
+  if (typeof first === 'number' && lineStart !== undefined && first < lineStart) finding.span_start = first;
+  return finding;
 }
