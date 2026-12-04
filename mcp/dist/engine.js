@@ -15434,6 +15434,7 @@ var init_types = __esm({
       "path_too_long",
       "scanner_failed",
       "skipped",
+      "no_merge_base",
       "other"
     ];
   }
@@ -25629,6 +25630,7 @@ function kindOfRefusal(reason) {
   if (reason === void 0) return "other";
   if (/^missing_scanner\b/.test(reason)) return "missing_tool";
   if (/^scanner_failed\b/.test(reason)) return "scanner_failed";
+  if (/^no_merge_base:/.test(reason)) return "no_merge_base";
   return "other";
 }
 function remedyFor(kind, tool54, detail, cause) {
@@ -25652,6 +25654,10 @@ function remedyFor(kind, tool54, detail, cause) {
       }
       const hint = INSTALL_HINT[scanner2];
       return hint !== void 0 ? `Install ${scanner2} (\`${hint}\`) and put it on PATH, then rerun the scan.` : `Install ${scanner2} and put it on PATH (the install_toolchain MCP tool can), then rerun the scan.`;
+    }
+    case "no_merge_base": {
+      const ref = /no merge base of (\S+) and HEAD, and this clone is not shallow/.exec(detail)?.[1] ?? "the --diff-base ref";
+      return `Base the change on ${ref} \u2014 rebase it onto ${ref}, or merge ${ref} into it \u2014 or name the commit it was made from in --diff-base, and rerun.`;
     }
     case "no_lockfile":
       return "Commit the lockfile Trivy reads for that ecosystem (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, packages.lock.json, \u2026) and rerun.";
@@ -126566,6 +126572,8 @@ async function runScans(opts) {
       const jobsNote = jobsAboveDefaultNote(scanSettings.settings);
       const semgrepStep = jobsNote !== null ? steps.find((s) => s.ran && s.tools_run.some((r) => r.name === SEMGREP_TOOL_NAME)) : void 0;
       if (jobsNote !== null && semgrepStep !== void 0) semgrepStep.notes = [...semgrepStep.notes ?? [], `semgrep: ${jobsNote}`];
+      const unrelated = opts.diffBase !== void 0 ? await noMergeBaseStep(opts.projectPath, opts.diffBase) : null;
+      if (unrelated !== null) steps.push(unrelated);
       const integrity = opts.diffBase !== void 0 ? await testIntegrityStep(opts.projectPath, opts.diffBase) : null;
       if (integrity !== null) steps.push(integrity.step);
       const declared = opts.diffBase !== void 0 ? await declaredPaths(opts.projectPath, ctx) : null;
@@ -126611,6 +126619,14 @@ async function runScans(opts) {
     } catch {
     }
   }
+}
+async function noMergeBaseStep(projectPath, ref) {
+  if (await changeMergeBase(projectPath, ref) !== null) return null;
+  if (await shallowBoundary(projectPath) !== null) return null;
+  return refusedStep(
+    NO_MERGE_BASE_STEP,
+    `no_merge_base: no merge base of ${ref.ref} and HEAD, and this clone is not shallow: the change shares no commit with its base (an orphan branch, or a base from another history) \u2014 nothing was judged against the base`
+  );
 }
 async function testIntegrityStep(projectPath, ref) {
   const result = await runTestIntegrityCheck(projectPath, {
@@ -126873,7 +126889,7 @@ function scannedProject(projectPath) {
     return canonicalPath(projectPath);
   }
 }
-var SCAN_SEQUENCE, TEMP_DIR_PREFIX, TEST_INTEGRITY_STEP, SUPPRESSIONS_STEP, DEFERRALS_STEP, PERSONAL_DATA_STEP, FULL_CONTENT_STEP, FULL_CONTENT_BATCH, DAST_PARTIAL_SURFACE;
+var SCAN_SEQUENCE, TEMP_DIR_PREFIX, TEST_INTEGRITY_STEP, SUPPRESSIONS_STEP, DEFERRALS_STEP, PERSONAL_DATA_STEP, FULL_CONTENT_STEP, FULL_CONTENT_BATCH, NO_MERGE_BASE_STEP, DAST_PARTIAL_SURFACE;
 var init_runScans = __esm({
   "src/ci/runScans.ts"() {
     "use strict";
@@ -126898,6 +126914,7 @@ var init_runScans = __esm({
     init_tools();
     init_configChanged();
     init_refConfig();
+    init_git();
     init_changedSince();
     init_gitleaksIgnore();
     init_historyHunks();
@@ -126924,6 +126941,7 @@ var init_runScans = __esm({
     PERSONAL_DATA_STEP = PERSONAL_DATA_TOOL;
     FULL_CONTENT_STEP = "scan_secrets";
     FULL_CONTENT_BATCH = 1e3;
+    NO_MERGE_BASE_STEP = "git";
     DAST_PARTIAL_SURFACE = "guardian-dast:partial-surface";
   }
 });

@@ -563,6 +563,8 @@ function kindOfRefusal(reason: string | undefined): GapKind {
   if (reason === undefined) return 'other';
   if (/^missing_scanner\b/.test(reason)) return 'missing_tool';
   if (/^scanner_failed\b/.test(reason)) return 'scanner_failed';
+  // `scan --diff-base` in a clone that is not shallow, with no merge base (3.22.0, `runScans.ts#noMergeBaseStep`).
+  if (/^no_merge_base:/.test(reason)) return 'no_merge_base';
   return 'other';
 }
 
@@ -613,6 +615,11 @@ export function remedyFor(kind: GapKind, tool: string, detail: string, cause?: G
       return hint !== undefined
         ? `Install ${scanner} (\`${hint}\`) and put it on PATH, then rerun the scan.`
         : `Install ${scanner} and put it on PATH (the install_toolchain MCP tool can), then rerun the scan.`;
+    }
+    case 'no_merge_base': {
+      // The ref as the detail names it (no blank in a branch or tag name); one with a blank reads as the flag's.
+      const ref = /no merge base of (\S+) and HEAD, and this clone is not shallow/.exec(detail)?.[1] ?? 'the --diff-base ref';
+      return `Base the change on ${ref} — rebase it onto ${ref}, or merge ${ref} into it — or name the commit it was made from in --diff-base, and rerun.`;
     }
     case 'no_lockfile':
       return 'Commit the lockfile Trivy reads for that ecosystem (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, packages.lock.json, …) and rerun.';

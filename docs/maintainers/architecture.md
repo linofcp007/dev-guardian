@@ -147,7 +147,9 @@ A diff cannot gate itself (3.21.0; user-facing: docs/ci.md "A diff cannot gate i
 read against that same merge base, each reading only ever adding findings. The baseline (`scan --diff-base` without
 `--baseline-ref`): `ci/refConfig.ts#readBaselineAtMergeBase`, then `ci/baseline.ts#newAgainstBoth` (new when either
 copy says so, per group of identical lines) and `baseline_source.merge_base` (`ci/gate.ts`); `semgrep.accept_timeouts`
-is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks / Bandit (3.22.0) directive the
+is judged against it in the CLI. With no merge base in a clone git does not call shallow (`runners/git.ts#shallowBoundary`
+null), `ci/runScans.ts#noMergeBaseStep` refuses the step `git` with `no_merge_base: …` (3.22.0, -08): a gating gap of
+that kind (`ci/gate.ts#kindOfRefusal`); a shallow clone keeps the baseline's note alone. The directives: the suppressions pass hands on every Semgrep / gitleaks / Bandit (3.22.0) directive the
 change adds (3.22.0: one a removed directive carries too, `carried` with its file's `newCode` — it covers only there) and
 the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
 the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem`, `runners/banditRestore.ts#restoreBandit` the

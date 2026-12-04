@@ -93,7 +93,8 @@ import { Storage } from '../storage/index.js';
 import { TOOLS } from '../tools/index.js';
 import type { Finding, ToolRun } from '../types.js';
 import { scannerConfigChanges } from './configChanged.js';
-import { configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
+import { changeMergeBase, configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
+import { shallowBoundary } from '../runners/git.js';
 import { filesChangedFrom } from './changedSince.js';
 import { acceptedByHistoryIgnores } from './gitleaksIgnore.js';
 import { readInHistoryHunks } from './historyHunks.js';
@@ -258,6 +259,9 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const semgrepStep = jobsNote !== null ? steps.find((s) => s.ran && s.tools_run.some((r) => r.name === SEMGREP_TOOL_NAME)) : undefined;
       if (jobsNote !== null && semgrepStep !== undefined) semgrepStep.notes = [...(semgrepStep.notes ?? []), `semgrep: ${jobsNote}`];
 
+      // 3.22.0 (-08): a change that shares no commit with its base, in a clone that is not shallow, is a gap.
+      const unrelated = opts.diffBase !== undefined ? await noMergeBaseStep(opts.projectPath, opts.diffBase) : null;
+      if (unrelated !== null) steps.push(unrelated);
       const integrity = opts.diffBase !== undefined ? await testIntegrityStep(opts.projectPath, opts.diffBase) : null;
       if (integrity !== null) steps.push(integrity.step);
       // No tool handler makes the suppressions step's findings, so .guardianignore is applied here: what it
@@ -321,6 +325,27 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       /* best-effort cleanup; a stray temp dir is a leak, not a correctness bug */
     }
   }
+}
+
+/** The step that says a `--diff-base` change shares no commit with its base: git, which found no merge base. */
+const NO_MERGE_BASE_STEP = 'git';
+
+/**
+ * A gating gap (3.22.0, -08) when `ref` and HEAD have no merge base and this clone is not shallow — an orphan branch,
+ * or a base from another history: the diff passes then read no change and the baseline, the accepted timeouts and the
+ * configuration check read nothing at the base, so the change's own accepts would stand unjudged. Null otherwise. A
+ * shallow clone (or one git cannot tell, `runners/git.ts#shallowBoundary`) keeps the note the baseline reading gives,
+ * whose remedy is to fetch the history. A `.git/shallow` written by hand reads as shallow: stated in docs/ci.md.
+ * Cost: the merge-base call the passes make; `shallowBoundary`'s calls only when there is none.
+ */
+async function noMergeBaseStep(projectPath: string, ref: ResolvedRef): Promise<ScanStepResult | null> {
+  if ((await changeMergeBase(projectPath, ref)) !== null) return null;
+  if ((await shallowBoundary(projectPath)) !== null) return null;
+  return refusedStep(
+    NO_MERGE_BASE_STEP,
+    `no_merge_base: no merge base of ${ref.ref} and HEAD, and this clone is not shallow: the change shares no commit with ` +
+      'its base (an orphan branch, or a base from another history) — nothing was judged against the base',
+  );
 }
 
 /**

@@ -61,6 +61,8 @@ const CONTRACT_GAP_KINDS = [
   'skipped',
   'other',
 ];
+/** Kinds dev-guardian adds that the contract does not list (3.22.0): `other` there, their remedy relayed. */
+const BEYOND_CONTRACT_GAP_KINDS = ['no_merge_base'];
 
 function finding(over: Partial<Finding> = {}): Finding {
   return {
@@ -313,8 +315,10 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
     expect(unread).toMatchObject({ commit: null, present: false, not_applied: 0 });
   });
 
-  it('the GapKind set is exactly the contract’s', () => {
-    expect([...GAP_KINDS].sort()).toEqual([...CONTRACT_GAP_KINDS].sort());
+  // 3.22.0 (-08): `no_merge_base` is a kind the contract does not list. dev-spec-driven reads a kind it does not know as
+  // `other` and relays the gap's remedy (its guardian.js), which says what to do — the gap still gates through the exit.
+  it('the GapKind set is the contract’s, plus the kinds dev-spec-driven reads as other', () => {
+    expect([...GAP_KINDS].sort()).toEqual([...CONTRACT_GAP_KINDS, ...BEYOND_CONTRACT_GAP_KINDS].sort());
   });
 
   it('--compact: the same keys, new_findings cut to the blocking ones, with the full count and per-severity counts', () => {
