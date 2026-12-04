@@ -24672,12 +24672,19 @@ function markerIn(text3) {
     ANY.lastIndex = at;
     m = ANY.exec(text3);
   }
-  const found2 = m?.[1];
-  if (found2 === void 0) return null;
-  const word = found2.toUpperCase();
+  let tag = false;
+  if (m === null) {
+    TAG.lastIndex = at;
+    m = TAG.exec(text3);
+    tag = m !== null;
+  }
+  const found2 = m?.[0];
+  const name = m?.[1];
+  if (found2 === void 0 || name === void 0) return null;
+  const upper = name.toUpperCase();
   const after2 = at + found2.length;
   REF.lastIndex = after2;
-  return { word, key: `${word}${text3.slice(after2)}`.replace(/\s+/g, " ").trim(), referenced: REF.test(text3) };
+  return { word: tag ? found2.toLowerCase() : upper, key: `${upper}${text3.slice(after2)}`.replace(/\s+/g, " ").trim(), referenced: REF.test(text3) };
 }
 function markerOn(line, read3) {
   if (read3.literal) return null;
@@ -24752,7 +24759,7 @@ function detectDeferrals(files) {
   }
   return { findings, counts };
 }
-var DEFERRALS_TOOL, DEFERRAL_RULE, GUTTER, UPPER, ANY, REF, DEFERRAL_ERE, DEFERRAL_JS, DEFERRAL_PASS, STAR_LED;
+var DEFERRALS_TOOL, DEFERRAL_RULE, GUTTER, UPPER, ANY, TAG, REF, DEFERRAL_ERE, DEFERRAL_JS, DEFERRAL_PASS, STAR_LED;
 var init_deferrals = __esm({
   "src/testintegrity/deferrals.ts"() {
     "use strict";
@@ -24764,6 +24771,7 @@ var init_deferrals = __esm({
     GUTTER = /[\s*/!#]*/y;
     UPPER = /(TODO|FIXME|XXX|HACK)(?=$|[\s:([!,.;])/y;
     ANY = /(todo|fixme|xxx|hack)(?=[:(])/iy;
+    TAG = /[@\\](todo)(?=$|[\s:([!,.;])/iy;
     REF = /[ \t]?[([][ \t]*(?:#\d+|[A-Za-z][A-Za-z0-9_]*-\d+|[A-Za-z][\w.-]*\/\d+|[\w.-]+\/[\w.-]+#\d+)[ \t]*[)\]]/y;
     DEFERRAL_ERE = [
       "TODO",
@@ -24773,7 +24781,10 @@ var init_deferrals = __esm({
       "[Tt][Oo][Dd][Oo][(:]",
       "[Ff][Ii][Xx][Mm][Ee][(:]",
       "[Xx][Xx][Xx][(:]",
-      "[Hh][Aa][Cc][Kk][(:]"
+      "[Hh][Aa][Cc][Kk][(:]",
+      // The doc tags (3.22.0): `@todo`, and `\todo` — a backslash escaped for the ERE, V8 reading it alike.
+      "@[Tt][Oo][Dd][Oo]",
+      "\\\\[Tt][Oo][Dd][Oo]"
     ].join("|");
     DEFERRAL_JS = new RegExp(DEFERRAL_ERE);
     DEFERRAL_PASS = {

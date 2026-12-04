@@ -83,6 +83,30 @@ describe('runDeferralCheck on each target', () => {
     expect(findingRows(r)).toEqual(['deferral-added src/a.ts:3']);
     expect(r?.toolRun.reason).toMatch(/: 2 added — 1 naming no issue or task reported, 1 naming one$/);
   });
+
+  it('DEF-7a a doc tag the only marker of a tracked file (@todo, its Doxygen backslash form, any case): git -G lists the file, reported on every target', async () => {
+    // No word in capitals, none before `:` or `(`: only the tag's own tokens list these files.
+    const BS = String.fromCharCode(92);
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/a.php', '<?php\n/**\n * Loads it.\n */\nfunction load() {}\n');
+      row.put('src/b.cpp', 'int b();\n');
+      row.put('src/c.ts', 'export const c = 1;\n');
+      row.branch();
+      row.put('src/a.php', '<?php\n/**\n * Loads it.\n * @todo wire the cache\n */\nfunction load() {}\n');
+      row.put('src/b.cpp', `int b();\n/// ${BS}todo later\n`);
+      row.put('src/c.ts', 'export const c = 1;\n// @Todo, then\n');
+      return onEachTarget(row, (opts) => runDeferralCheck(row.dir, opts));
+    });
+    for (const [target, r] of Object.entries(got)) {
+      expect(findingRows(r), target).toEqual(['deferral-added src/a.php:4', 'deferral-added src/b.cpp:2', 'deferral-added src/c.ts:2']);
+      expect(r?.findings.map((f) => f.title), target).toEqual([
+        'src/a.php:4 adds a @todo comment that names no issue or task',
+        `src/b.cpp:2 adds a ${BS}todo comment that names no issue or task`,
+        'src/c.ts:2 adds a @todo comment that names no issue or task',
+      ]);
+      expect(r?.toolRun.reason, target).toMatch(/^read 3 changed file\(s\) with a deferral marker /);
+    }
+  });
 });
 
 describe('generated and vendored files: the base decides (DEF-2)', () => {

@@ -13,6 +13,7 @@ import type { SuppressionFile } from '../../../src/testintegrity/suppressions.js
 import { expectLinear } from '../../helpers/timing.js';
 
 const BT = String.fromCharCode(96);
+const BS = String.fromCharCode(92);
 
 /** A file whose every line is added. */
 function added(path: string, text: string): SuppressionFile {
@@ -182,8 +183,9 @@ describe('detectDeferrals: the rule', () => {
       expect(c.added, text).toBe(1);
       expect(text.split('\n').some(mayHoldDeferral), text).toBe(true);
     }
-    // POSIX ERE as V8 reads it: literals, bracket classes and `|` only — the one listing git makes.
-    expect(DEFERRAL_ERE).toMatch(/^[A-Za-z[\](:|]+$/);
+    // POSIX ERE as V8 reads it: literals, bracket classes and `|` only — the one listing git makes (3.22.0: `@` and an
+    // escaped backslash for the doc tags).
+    expect(DEFERRAL_ERE).toMatch(/^[A-Za-z[\](:|@]*(?:\\\\[A-Za-z[\](:|@]*)*$/);
   });
 
   it('D11 linear on a long comment through the gutter, marker and reference readings', () => {
@@ -226,5 +228,55 @@ describe('detectDeferrals: the rule', () => {
   it('a file whose added lines were not read (its text not read) is counted unread, never judged', () => {
     const f: SuppressionFile = { path: 'a.ts', added: [{ line: 1, text: '// TODO: x' }], removed: [], after: null };
     expect(detectDeferrals([f])).toMatchObject({ findings: [], counts: { files: 1, unread: 1, added: 0 } });
+  });
+
+  // 3.22.0 (DEF-7a): the doc tags PHPDoc, JSDoc and Doxygen spell the word with — `@todo`, `\todo` — at a comment's
+  // start, in any case: the tag as found, lower-cased, in the title and the way out; its carry key is the word's.
+  describe('D15 the @todo / \\todo doc tags', () => {
+    const titles = (path: string, text: string): string[] => detectDeferrals([added(path, text)]).findings.map((f) => f.title);
+    const TITLE = (at: string, tag: string): string => `${at} adds a ${tag} comment that names no issue or task`;
+
+    it('a tag at a comment start is reported, the tag in the title (PHPDoc, a line comment, Doxygen, capitals)', () => {
+      expect(titles('a.php', '<?php\n/**\n * @todo Find a better way to match the first inner block.\n */')).toEqual([TITLE('a.php:3', '@todo')]);
+      expect(titles('a.js', '// @todo Remove after removing support for Node 21')).toEqual([TITLE('a.js:1', '@todo')]);
+      expect(titles('a.cpp', `/** ${BS}todo Track whether the cache is warm */`)).toEqual([TITLE('a.cpp:1', `${BS}todo`)]);
+      expect(titles('a.ts', '/**\n * @TODO fix\n */')).toEqual([TITLE('a.ts:2', '@todo')]);
+      const [f] = detectDeferrals([added('a.js', '// @todo x')]).findings;
+      expect(f?.message).toContain('(@todo). Do it now');
+      expect(f?.message).toContain('right after the word: @todo(#<issue>), @todo(<KEY>-<n>) or @todo(T-<n>)');
+    });
+
+    it('a tag naming what tracks it is counted, not reported', () => {
+      for (const t of ['/**\n * @todo (#123) Support the class name\n */', '// @todo(T-4) the empty input', `/** ${BS}todo [PROJ-7] x */`]) {
+        expect(titles('a.php', t), t).toEqual([]);
+        expect(counts([added('a.php', t)]), t).toMatchObject({ added: 1, referenced: 1, reported: 0 });
+      }
+    });
+
+    it('not a marker: a longer word, a tag inside a line, a string', () => {
+      for (const [p, t] of [
+        ['a.php', '/**\n * @todos are listed below\n */'],
+        ['a.js', '// see dev@todo.example'],
+        ['a.php', "$s = '@todo x';"],
+        ['a.js', '// {@todo x}'],
+        ['a.cpp', `// ${BS}todolist`],
+      ] as const) {
+        expect(titles(p, t), t).toEqual([]);
+      }
+    });
+
+    it('a removed tag of the same text carries one added tag, and a word rewritten as its tag carries', () => {
+      // The added line in a docblock (line 2), the removed one read alone: a star-led line is read whole as a comment.
+      const moved = (removed: string, addedLine: string): ReturnType<typeof detectDeferrals>['counts'] =>
+        detectDeferrals([{ path: 'a.php', added: [{ line: 2, text: addedLine }], removed: [{ line: 1, text: removed }], after: `/**\n${addedLine}\n */` }]).counts;
+      expect(moved(' * @todo X', '   * @todo X')).toMatchObject({ added: 0, carried: 1, reported: 0 });
+      expect(moved('// TODO X', ' * @todo X')).toMatchObject({ added: 0, carried: 1, reported: 0 });
+      expect(moved(' * @todo X', ' * @todo Y')).toMatchObject({ carried: 0, reported: 1 });
+    });
+
+    it('the pickaxe holds a token for each tag (DEFERRAL_ERE, as V8 reads it)', () => {
+      for (const t of ['@todo Find', `${BS}todo Find`, '@TODO fix', `${BS}ToDo x`]) expect(mayHoldDeferral(t), t).toBe(true);
+      expect(mayHoldDeferral('dev at todo dot example')).toBe(false);
+    });
   });
 });
