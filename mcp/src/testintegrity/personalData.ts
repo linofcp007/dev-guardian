@@ -82,20 +82,26 @@ export function identEmail(ident: string): string | null {
   return /(?:^|\.)noreply\./i.test(email.slice(email.lastIndexOf('@') + 1)) ? null : email;
 }
 
+/** The note for a line of the private list shorter than {@link TERM_FLOOR} characters: its line number, never the term. */
+export function shortNote(line: number): string {
+  return `line ${String(line)} of your private list is shorter than ${String(TERM_FLOOR)} characters: not looked for`;
+}
+
 /**
- * The private list's terms (one a line, trimmed; blank and `#` lines skipped) and a note for each line shorter than
- * {@link TERM_FLOOR} characters — its line number, never the term.
+ * The private list's terms (one a line, trimmed; blank and `#` lines skipped) and the lines shorter than
+ * {@link TERM_FLOOR} characters, with a note for each ({@link shortNote}). `first`: the list's line `text` starts on — a tail
+ * another tool appended starts after the file's own lines (3.22.0).
  */
-export function privateTerms(text: string): { terms: Array<{ term: string; line: number }>; notes: string[] } {
+export function privateTerms(text: string, first = 1): { terms: Array<{ term: string; line: number }>; notes: string[]; short: number[] } {
   const terms: Array<{ term: string; line: number }> = [];
-  const notes: string[] = [];
+  const short: number[] = [];
   text.split(/\r?\n/).forEach((raw, i) => {
     const term = raw.trim();
     if (term === '' || term.startsWith('#')) return;
-    if ([...term].length < TERM_FLOOR) notes.push(`line ${String(i + 1)} of your private list is shorter than ${String(TERM_FLOOR)} characters: not looked for`);
-    else terms.push({ term, line: i + 1 });
+    if ([...term].length < TERM_FLOOR) short.push(first + i);
+    else terms.push({ term, line: first + i });
   });
-  return { terms, notes };
+  return { terms, notes: short.map(shortNote), short };
 }
 
 /** Every value, as written. */

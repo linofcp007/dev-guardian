@@ -4587,11 +4587,48 @@ function decodeText(bytes) {
 function decodeMarked(bytes) {
   return byMark(bytes) ?? Buffer.from(bytes).toString("utf8");
 }
-var SAMPLE;
+function appendedTail(bytes) {
+  const le = bytes[0] === 255 && bytes[1] === 254;
+  const be = bytes[0] === 254 && bytes[1] === 255;
+  if (!le && !be) return null;
+  let cut = 2;
+  let line = 1;
+  for (let i = 2; i + 1 < bytes.length; i += 2) {
+    if (le ? bytes[i] === LF && bytes[i + 1] === 0 : bytes[i] === 0 && bytes[i + 1] === LF) {
+      cut = i + 2;
+      line += 1;
+    }
+  }
+  const tail2 = bytes.subarray(cut);
+  if (tail2.length === 0) return null;
+  if (!tail2.includes(0) && tail2[tail2.length - 1] === LF) {
+    const strict = new TextDecoder("utf-8", { fatal: true });
+    const pieces = [];
+    let from = 0;
+    for (let i = 0; i < tail2.length; i += 1) {
+      if (tail2[i] !== LF) continue;
+      try {
+        pieces.push(strict.decode(tail2.subarray(from, i)));
+      } catch {
+        pieces.push("");
+      }
+      from = i + 1;
+    }
+    return { text: pieces.join("\n"), line };
+  }
+  for (let i = 0; i + 1 < tail2.length; i += 2) {
+    if (le ? tail2[i] === 0 && tail2[i + 1] === LF : tail2[i] === LF && tail2[i + 1] === 0) {
+      return { text: decodeUtf16(tail2, le ? "be" : "le"), line };
+    }
+  }
+  return null;
+}
+var SAMPLE, LF;
 var init_textEncoding = __esm({
   "src/hooks/textEncoding.ts"() {
     "use strict";
     SAMPLE = 4096;
+    LF = 10;
   }
 });
 
@@ -24078,7 +24115,7 @@ function inPieces(files) {
     if (!(f.after !== null && PIECE_BREAK.test(f.after)) && !f.removed.some(holds) && !(f.removedOwn ?? []).some(holds)) return f;
     const removed = { removed: split(f.removed), ...f.removedOwn !== void 0 ? { removedOwn: split(f.removedOwn) } : {} };
     if (f.after === null) return { path: f.path, added: f.added, ...removed, after: null };
-    const gitLines = f.after.split(LF);
+    const gitLines = f.after.split(LF2);
     const startOf = [];
     const gitOf = [];
     for (let i = 0; i < gitLines.length; i += 1) {
@@ -24092,7 +24129,7 @@ function inPieces(files) {
     const added = f.added.flatMap(
       (a) => agreesWith(raw, a) ? addedTextOf(a).split(PIECE_BREAK).map((text3, j) => ({ line: pieceLineOf(a.line) + j, text: text3 })) : [{ line: pieceLineOf(a.line), text: a.text }]
     );
-    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
+    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF2) };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
     const lang = suppressionLanguageOf(f.path);
     const mine = lang === null ? /* @__PURE__ */ new Map() : splitBorn(f.removed, removed.removed, lang);
@@ -24102,7 +24139,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, SEMGREP_PREVIOUS_LINE, LF, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, SEMGREP_PREVIOUS_LINE, LF2, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24650,7 +24687,7 @@ var init_suppressions = __esm({
     DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
     directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
     SEMGREP_PREVIOUS_LINE = new RegExp(`^[^a-zA-Z0-9]*${SEMGREP_SHORT}`, "i");
-    LF = "\n";
+    LF2 = "\n";
     PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => c === "\r" ? "\\r(?!\\n)" : c).join("|"));
   }
 });
@@ -24816,16 +24853,19 @@ function identEmail(ident) {
   if (email3 === void 0) return null;
   return /(?:^|\.)noreply\./i.test(email3.slice(email3.lastIndexOf("@") + 1)) ? null : email3;
 }
-function privateTerms(text3) {
+function shortNote(line) {
+  return `line ${String(line)} of your private list is shorter than ${String(TERM_FLOOR)} characters: not looked for`;
+}
+function privateTerms(text3, first = 1) {
   const terms = [];
-  const notes = [];
+  const short2 = [];
   text3.split(/\r?\n/).forEach((raw, i) => {
     const term = raw.trim();
     if (term === "" || term.startsWith("#")) return;
-    if ([...term].length < TERM_FLOOR) notes.push(`line ${String(i + 1)} of your private list is shorter than ${String(TERM_FLOOR)} characters: not looked for`);
-    else terms.push({ term, line: i + 1 });
+    if ([...term].length < TERM_FLOOR) short2.push(first + i);
+    else terms.push({ term, line: first + i });
   });
-  return { terms, notes };
+  return { terms, notes: short2.map(shortNote), short: short2 };
 }
 function everyValue(v) {
   return [...v.accounts, ...v.emails, ...v.terms.map((t) => t.term)];
@@ -60397,8 +60437,12 @@ async function machineValues(cwd, run2, seams) {
     if (garbled !== void 0) {
       notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
     } else {
-      terms = read3.terms;
-      notes.push(...read3.notes);
+      const tail2 = appendedTail(list2.bytes);
+      const added = tail2 === null ? [] : privateTerms(tail2.text, tail2.line).terms.filter((t) => !NOT_DECODED.test(t.term));
+      const lookedOn = new Set(added.map((t) => t.line));
+      terms = [...read3.terms];
+      for (const t of added) if (!terms.some((u) => u.term === t.term)) terms.push(t);
+      notes.push(...read3.short.filter((line) => !lookedOn.has(line)).map(shortNote));
     }
   } else if (list2.status === "refused") {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list2.reason === "too-large" ? "over 64 KiB" : "not a regular file, or unreadable"}): none of its terms was looked for`);
@@ -117005,7 +117049,7 @@ function createParser(config2) {
         const firstCharCode = chunk.charCodeAt(searchIndex);
         if (isDataPrefix(chunk, searchIndex, firstCharCode)) {
           const valueStart = chunk.charCodeAt(searchIndex + 5) === SPACE ? searchIndex + 6 : searchIndex + 5, value = chunk.slice(valueStart, lfIndex);
-          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF2) {
+          if (dataLines === 0 && chunk.charCodeAt(lfIndex + 1) === LF3) {
             onEvent({ id, event: eventType, data: value }), id = void 0, data = "", eventType = void 0, searchIndex = lfIndex + 2, lfIndex = chunk.indexOf(`
 `, searchIndex);
             continue;
@@ -117027,7 +117071,7 @@ ${value}`, dataLines++;
       let lineEnd = -1;
       if (crIndex !== -1 && lfIndex !== -1 ? lineEnd = crIndex < lfIndex ? crIndex : lfIndex : crIndex !== -1 ? crIndex === chunk.length - 1 ? lineEnd = -1 : lineEnd = crIndex : lfIndex !== -1 && (lineEnd = lfIndex), lineEnd === -1)
         break;
-      parseLine2(chunk, searchIndex, lineEnd), searchIndex = lineEnd + 1, chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF2 && searchIndex++;
+      parseLine2(chunk, searchIndex, lineEnd), searchIndex = lineEnd + 1, chunk.charCodeAt(searchIndex - 1) === CR && chunk.charCodeAt(searchIndex) === LF3 && searchIndex++;
     }
     return chunk.slice(searchIndex);
   }
@@ -117120,7 +117164,7 @@ function isDataPrefix(chunk, i, firstCharCode) {
 function isEventPrefix(chunk, i, firstCharCode) {
   return firstCharCode === 101 && chunk.charCodeAt(i + 1) === 118 && chunk.charCodeAt(i + 2) === 101 && chunk.charCodeAt(i + 3) === 110 && chunk.charCodeAt(i + 4) === 116 && chunk.charCodeAt(i + 5) === 58;
 }
-var ParseError, LF2, CR, SPACE;
+var ParseError, LF3, CR, SPACE;
 var init_dist = __esm({
   "node_modules/eventsource-parser/dist/index.js"() {
     ParseError = class extends Error {
@@ -117128,7 +117172,7 @@ var init_dist = __esm({
         super(message3), this.name = "ParseError", this.type = options.type, this.field = options.field, this.value = options.value, this.line = options.line;
       }
     };
-    LF2 = 10;
+    LF3 = 10;
     CR = 13;
     SPACE = 32;
   }

@@ -51,7 +51,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readAtRef } from '../ci/refConfig.js';
 import { readBoundedBytes, textOf } from '../hooks/configFile.js';
-import { decodeMarked, decodeUtf16 } from '../hooks/textEncoding.js';
+import { appendedTail, decodeMarked, decodeUtf16 } from '../hooks/textEncoding.js';
 import { userDataDir } from '../hooks/userDataDir.js';
 import { storedAs } from '../platform/gitBlob.js';
 import { compileIgnore, GUARDIAN_IGNORE_FILE, MAX_GUARDIAN_IGNORE_BYTES } from '../platform/guardianIgnore.js';
@@ -82,6 +82,7 @@ import {
   personalPickaxe,
   personalRules,
   privateTerms,
+  shortNote,
   withoutValues,
   type PersonalCounts,
   type PersonalValues,
@@ -1632,7 +1633,9 @@ const NOT_DECODED = /[\u0000-\u0008\u000a-\u001f\ufffd]/u;
  * PowerShell 5.1 `>>` extended in UTF-16 as one garbage term). A list that still holds a NUL is not text, and not read:
  * a NUL in git's argv makes Node refuse the call with the argument quoted; nor is one whose term holds another control
  * character or U+FFFD — a term its encoding did not give (an ANSI list's `ü`, a list another encoding extended), never
- * looked for as garbage. A tab is text. Its notes: the list's short lines, or why it was not read.
+ * looked for as garbage. A tab is text. A list read adds the terms of what another tool appended to it in UTF-16
+ * (`appendedTail`, 3.22.0: UTF-8 from Git Bash or PowerShell 7, the other byte order from Windows PowerShell 5.1),
+ * never a note. Its notes: the list's short lines, or why it was not read.
  */
 async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): Promise<{ values: PersonalValues; notes: string[] }> {
   let home = seams.home;
@@ -1669,8 +1672,16 @@ async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): 
     if (garbled !== undefined) {
       notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
     } else {
-      terms = read.terms;
-      notes.push(...read.notes);
+      // A list in UTF-16 another tool extended (3.22.0): what it appended after the file's last line break, read the way
+      // that tool wrote it, adds its terms to the shipped reading's — terms only, never a note (a legit last line can
+      // read as such a tail) —, a term the list already holds not again. A short line's note goes where the tail
+      // looks for a term on that line: it was the shipped reading of the tail's bytes.
+      const tail = appendedTail(list.bytes);
+      const added = tail === null ? [] : privateTerms(tail.text, tail.line).terms.filter((t) => !NOT_DECODED.test(t.term));
+      const lookedOn = new Set(added.map((t) => t.line));
+      terms = [...read.terms];
+      for (const t of added) if (!terms.some((u) => u.term === t.term)) terms.push(t);
+      notes.push(...read.short.filter((line) => !lookedOn.has(line)).map(shortNote));
     }
   } else if (list.status === 'refused') {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list.reason === 'too-large' ? 'over 64 KiB' : 'not a regular file, or unreadable'}): none of its terms was looked for`);

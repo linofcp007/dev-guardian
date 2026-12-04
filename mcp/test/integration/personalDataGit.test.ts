@@ -542,3 +542,79 @@ it('Q24 renamed binaries with long paths and a long pattern: every call within t
   const longest = Math.max(...listings.map((a) => a.reduce((sum, s) => sum + s.length + 3, 0)));
   expect(longest).toBeLessThanOrEqual(31_000);
 });
+
+// 3.22.0 (PUB-L1): a list in UTF-16 another tool extended — Git Bash's `echo … >>`, PowerShell 7's `>>`, cmd's `echo`,
+// a script's append (UTF-8), Windows PowerShell 5.1's `>>` onto a big-endian list (the other order) — is read the way
+// that tool wrote it after its last line break, as well as the way its mark says: the appended terms are looked for, at
+// their line; the tail adds terms, never notes. Every list below is the bytes those tools write (SP/dgpub-probes).
+describe('runPersonalDataCheck: a UTF-16 list another tool extended', () => {
+  const LE = (s: string): Buffer => Buffer.concat([BOM16, u16(s)]);
+  const BE = (s: string): Buffer => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(u16(s)).swap16()]);
+  const TWO = 'acme-intranet\r\nClientCorp\r\n';
+  const titles = (r: Awaited<ReturnType<typeof termsOnly>>): string[] => (r?.findings ?? []).map((f) => f.title).sort();
+  const AT = (readme: number, line: number): string => `README.md:${String(readme)} adds the term on line ${String(line)} of your private list`;
+  const SHORT = (line: number): string => `line ${String(line)} of your private list is shorter than 4 characters: not looked for`;
+
+  it('L1-1..5: a UTF-8 append (one line, CRLF of odd length, a short-looking odd one, two lines) and an other-order one: found at their line', async () => {
+    const cases: Array<[string, Buffer, string, string[]]> = [
+      ['L2 Git Bash echo >>', Buffer.concat([LE(TWO), u8('NewClientCo\n')]), 'for NewClientCo\n', [AT(2, 3)]],
+      ['L3 pwsh 7 >> (13 bytes)', Buffer.concat([LE('acme-intranet\r\n'), u8('NewClientCo\r\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      ['L9 echo Acme >> (5 bytes)', Buffer.concat([LE('acme-intranet\r\n'), u8('Acme\n')]), 'for Acme\n', [AT(2, 2)]],
+      ['L8 PS 5.1 >> onto a big-endian list', Buffer.concat([BE('acme-intranet\r\n'), u16('NewClientCo\r\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      ['X4 two UTF-8 lines', Buffer.concat([LE('acme-intranet\r\n'), u8('NewClientCo\nOtherClient\n')]), 'for NewClientCo\nand OtherClient\n', [AT(2, 2), AT(3, 3)]],
+      ['C10 a UTF-8 append onto a big-endian list', Buffer.concat([BE('acme-intranet\r\n'), u8('NewClientCo\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      ['C1 a UTF-8 chunk with its own mark (copy /b)', Buffer.concat([LE('acme-intranet\r\n'), BOM8, u8('NewClientCo\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      // Its last byte is a LF and it holds NULs: the other order, never the UTF-8 reading.
+      ['C9 a big-endian chunk onto a little-endian list', Buffer.concat([LE('acme-intranet\r\n'), Buffer.from(u16('NewClientCo\r\n')).swap16()]), 'for NewClientCo\n', [AT(2, 2)]],
+    ];
+    for (const [name, list, lines, expected] of cases) {
+      const r = await termsOnly(list, lines);
+      expect(titles(r), name).toEqual(expected);
+      // L9: the shipped reading's "line 2 is shorter" note is false — the tail looks for a term on that line.
+      expect(r?.notes, name).toEqual([]);
+    }
+  });
+
+  it('L1-6 a legit last line in Gurmukhi with no final break (ends with byte 0x0A, no NUL): still found, and no note at all', async () => {
+    // Its UTF-8 reading is four one-byte pieces: no term, and none of them a short-line note.
+    const r = await termsOnly(LE('acme-intranet\r\nਸਿੰਘ'), 'by ਸਿੰਘ\n');
+    expect(titles(r)).toEqual([AT(2, 2)]);
+    expect(r?.notes).toEqual([]);
+  });
+
+  it('L1-7 a legit CJK last line whose bytes read as ASCII, no final break: the ASCII reading is not looked for', async () => {
+    const r = await termsOnly(LE('acme-intranet\r\n伊整瑳整'), 'for Otestte\n');
+    expect(findingRows(r) ?? []).toEqual([]);
+    // A Gurmukhi character inside it (its high byte is 0x0A), a CJK one last: the bytes before it are no UTF-8 line.
+    const inner = await termsOnly(LE('acme-intranet\r\n整整ਸ整'), 'at tete8\n');
+    expect(findingRows(inner) ?? []).toEqual([]);
+  });
+
+  it('L1-9 a short UTF-8 append: the shipped note for its line stays', async () => {
+    const r = await termsOnly(Buffer.concat([LE(TWO), u8('Abc\n')]), 'for ClientCorp\n');
+    expect(titles(r)).toEqual([AT(2, 2)]);
+    expect(r?.notes).toEqual([SHORT(3)]);
+  });
+
+  it('L1-10 a term the tail repeats is looked for once: the count is the shipped reading’s', async () => {
+    const r = await termsOnly(Buffer.concat([LE(TWO), u8('ClientCorp\n')]), 'for ClientCorp\n');
+    // acme-intranet, ClientCorp and the shipped reading of the tail's bytes (the union's price): 3, the repeat not again.
+    expect(r?.toolRun.reason).toContain('(looked for: your home path, 3 term(s) of your private list)');
+    expect(titles(r)).toEqual([AT(2, 2)]);
+  });
+
+  it('L1-11 a tail term holding a control character is not looked for, and nothing throws', async () => {
+    const r = await termsOnly(Buffer.concat([LE('acme-intranet\r\n'), u8(`Acme${String.fromCharCode(27)}Corp\n`)]), 'at acme-intranet\n');
+    expect(r?.toolRun.status).toBe('ok');
+    expect(titles(r)).toEqual([AT(2, 1)]);
+    // acme-intranet and the shipped reading of the tail: the control-character term is not among them.
+    expect(r?.toolRun.reason).toContain('(looked for: your home path, 2 term(s) of your private list)');
+  });
+
+  it('a list its own reading refuses (a control character on line 1) and a UTF-8 tail: refused, nothing looked for', async () => {
+    const r = await termsOnly(Buffer.concat([LE(`acme${String.fromCharCode(1)}intranet\r\n`), u8('NewClientCo\n')]), 'for NewClientCo\n');
+    expect(r?.findings).toEqual([]);
+    expect(r?.notes).toEqual([notReadAt(1)]);
+    expect(r?.toolRun.reason).toMatch(/\(looked for: your home path\): none added; /);
+  });
+});

@@ -15,6 +15,7 @@ import {
   personalPickaxe,
   personalRules,
   privateTerms,
+  shortNote,
   VALUE_LEFT_OUT,
   withoutValues,
   type PersonalValues,
@@ -73,7 +74,11 @@ describe('personalValues: the home, the temporary folder, the addresses, the lis
     expect(privateTerms('# my list\n\n  acme.corp  \nabc\r\nFixture Person\n')).toEqual({
       terms: [{ term: 'acme.corp', line: 3 }, { term: 'Fixture Person', line: 5 }],
       notes: ['line 4 of your private list is shorter than 4 characters: not looked for'],
+      short: [4],
     });
+    expect(shortNote(4)).toBe('line 4 of your private list is shorter than 4 characters: not looked for');
+    // 3.22.0: a tail another tool appended, numbered from the file's line it starts on.
+    expect(privateTerms('NewClientCo\nab\n', 3)).toEqual({ terms: [{ term: 'NewClientCo', line: 3 }], notes: [shortNote(4)], short: [4] });
   });
 });
 
