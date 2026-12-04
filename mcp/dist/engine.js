@@ -4758,6 +4758,28 @@ var init_version = __esm({
   }
 });
 
+// src/fixpr/policy.ts
+function offValue(name, env) {
+  const raw = env[name]?.trim();
+  if (raw === void 0) return null;
+  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
+}
+function pullRequestsOff(env = process.env) {
+  return offValue(PULL_REQUESTS_ENV, env);
+}
+function ciPipelinesOff(env = process.env) {
+  return offValue(CI_PIPELINES_ENV, env);
+}
+var PULL_REQUESTS_ENV, CI_PIPELINES_ENV, OFF_VALUES;
+var init_policy = __esm({
+  "src/fixpr/policy.ts"() {
+    "use strict";
+    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
+    CI_PIPELINES_ENV = "GUARDIAN_CI_PIPELINES";
+    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
+  }
+});
+
 // src/metrics/decimal.ts
 function pow10(n) {
   const hit = pow10Cache.get(n);
@@ -78598,21 +78620,6 @@ var init_refresh = __esm({
   }
 });
 
-// src/fixpr/policy.ts
-function pullRequestsOff(env = process.env) {
-  const raw = env[PULL_REQUESTS_ENV]?.trim();
-  if (raw === void 0) return null;
-  return OFF_VALUES.has(raw.toLowerCase()) ? raw : null;
-}
-var PULL_REQUESTS_ENV, OFF_VALUES;
-var init_policy = __esm({
-  "src/fixpr/policy.ts"() {
-    "use strict";
-    PULL_REQUESTS_ENV = "GUARDIAN_PULL_REQUESTS";
-    OFF_VALUES = /* @__PURE__ */ new Set(["off", "0", "false", "no"]);
-  }
-});
-
 // src/platform/pathTranslate.ts
 function toWsl(input2) {
   if (input2.startsWith("\\\\") || input2.startsWith("//")) return input2;
@@ -133777,6 +133784,7 @@ function assessReadings(readings, cut, now, deadline, where, source) {
 init_textEncoding();
 init_untrustedText();
 init_version();
+init_policy();
 init_projectFs();
 
 // src/metrics/compare.ts
@@ -134285,10 +134293,12 @@ async function startServer() {
 }
 export {
   ALL_HOSTS,
+  CI_PIPELINES_ENV,
   InvalidProjectPathError,
   PROJECT_LOCKFILE_MAX_BYTES,
   assessBashCommand,
   canonicalPath,
+  ciPipelinesOff,
   compareMetricOutputs,
   decodeText,
   describeReadRefusal,
