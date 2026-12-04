@@ -128085,7 +128085,7 @@ function createWorkspace(tmpRoot = tmpdir19()) {
   const rules2 = join120(dir, "rules");
   const state = join120(dir, "state");
   for (const d of [project, reports, rules2, state]) mkdirSync18(d, { recursive: true, mode: 448 });
-  return { dir, project, reports, rules: rules2, state, ino: lstatSync21(dir).ino };
+  return { dir, project, reports, rules: rules2, state, ino: lstatSync21(dir, { bigint: true }).ino };
 }
 function filesBelow(dir, base2 = dir) {
   const out = [];
@@ -128128,12 +128128,12 @@ function canaryPresent(ws, rel2) {
 function removeWorkspace(ws) {
   let st;
   try {
-    st = lstatSync21(ws.dir);
+    st = lstatSync21(ws.dir, { bigint: true });
   } catch (error62) {
     if (error62.code === "ENOENT") return;
     throw error62;
   }
-  if (st.isSymbolicLink() || !st.isDirectory() || ws.ino !== 0 && st.ino !== 0 && st.ino !== ws.ino) {
+  if (st.isSymbolicLink() || !st.isDirectory() || ws.ino !== 0n && st.ino !== 0n && st.ino !== ws.ino) {
     throw new Error(`${ws.dir} is no longer the directory this selftest created: not removed`);
   }
   rmSync24(ws.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
