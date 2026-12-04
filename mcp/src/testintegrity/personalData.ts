@@ -27,7 +27,8 @@
  * fixtures, snapshots, notebooks, lockfiles and generated bundles included: a
  * bundle holding the build machine's home path is the leak this pass is for —,
  * unless `.guardianignore` lists them: a path that list leaves out is not read
- * here, as by every step but the deferral-marker one (stated, 3.22.0).
+ * here, as by every step but the deferral-marker one (stated, 3.22.0; the
+ * `personal-data` command reads it).
  * A removed line of the same text holding the same kind of value carries one
  * added one (a moved line, a file moved without `git mv`). Pure: the change's
  * files and the values in, findings and counts out (`gitChanges.ts` reads

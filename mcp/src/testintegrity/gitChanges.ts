@@ -1373,9 +1373,14 @@ function suppressionSummary(c: SuppressionCounts, from: string, where: string): 
 }
 
 /** What the three token passes take ({@link runSuppressionCheck}, {@link runDeferralCheck}, {@link runPersonalDataCheck}). */
-interface TokenPassOptions {
+export interface TokenPassOptions {
   base: string;
   head?: string;
+  /**
+   * Where the change starts, instead of the merge base of `base` and `head` (3.22.0, PUB-6a): a tree or a commit —
+   * the empty tree reads every tracked line of the target as added (`oneShotOptions`).
+   */
+  from?: string;
   target: ChangeTarget;
   /** The paths a pass reads: what the caller's `.guardianignore` keeps, within its scope. Absent: every path. */
   member?: (path: string) => boolean;
@@ -1465,6 +1470,7 @@ export async function runSuppressionCheck(cwd: string, opts: TokenPassOptions): 
  * `${label} names no commit` / `no merge base …`, `: the change was not read${forPass}`.
  */
 async function tokenPassFrom(cwd: string, opts: TokenPassOptions, run: GitRunner, tool: string, forPass: string): Promise<string | SuppressionResult> {
+  if (opts.from !== undefined) return opts.from;
   const head = opts.head ?? 'HEAD';
   const from = await mergeBase(cwd, opts.base, head, run);
   if (from !== null) return from;
@@ -1703,6 +1709,7 @@ export const PERSONAL_DATA_FAILED =
  * The personal-data pass over the change from `base` (its merge base with `head`) to `target` — see `personalData.ts`.
  * Null when this machine has no value to look for (no home under `Users` / `home`, no configured address, no private
  * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply
+ * (with `from` set — the one-shot command — that is an `ok` result with no finding: null is "no value" alone)
  * — unless the private list has a note (not read, a short line, terms past the pattern's bound): said on every run.
  * Every path is read — fixtures, generated and vendored files included —, `member` aside. Its reason and notes never
  * hold a value ({@link withoutValues}); its listing holds them, folded, on git's command line for the run. It never
@@ -1716,6 +1723,16 @@ export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions &
   } catch {
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
   }
+}
+
+/**
+ * The one-shot `personal-data` command's options (3.22.0, PUB-6a): every tracked line of the commit `sha`, read as
+ * added from `emptyTree` (the repository's empty tree: `git hash-object -t tree --stdin`). No file-count bound — the
+ * files read are the ones git lists as holding a value; a file over 2 MiB is still a note — and no `.guardianignore`
+ * member: a path the list leaves out is published with the repository all the same.
+ */
+export function oneShotOptions(sha: string, emptyTree: string): TokenPassOptions {
+  return { base: sha, head: sha, from: emptyTree, label: 'HEAD', target: { kind: 'commit', sha }, maxFiles: Infinity };
 }
 
 /** {@link runPersonalDataCheck}'s body, which may throw. */
@@ -1741,7 +1758,9 @@ async function personalDataCheck(cwd: string, opts: TokenPassOptions & { machine
     const notes = [clean(`the change could not be listed${forPass} (${read.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: notes.join('; ') }, findings: [], notes };
   }
-  if (read.empty && listNotes.length === 0) return null;
+  // From a given start (the one-shot command), nothing listed is a result of its own: no file holds a value. Null
+  // stays "nothing to look for" there.
+  if (read.empty && listNotes.length === 0 && opts.from === undefined) return null;
   const detected = detectPersonalData(read.files, rules);
   const unread = read.unread > 0 ? [`${read.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
   // The reader's notes may quote git or a path: cleaned. The pass's own sentences hold counts and line numbers only,

@@ -59609,6 +59609,20 @@ var init_changedSince = __esm({
 });
 
 // src/testintegrity/gitChanges.ts
+var gitChanges_exports = {};
+__export(gitChanges_exports, {
+  MAX_PAIR_COMPARISONS: () => MAX_PAIR_COMPARISONS,
+  PERSONAL_DATA_FAILED: () => PERSONAL_DATA_FAILED,
+  oneShotOptions: () => oneShotOptions,
+  pairMoves: () => pairMoves,
+  parseNumstat: () => parseNumstat,
+  parseUnifiedZero: () => parseUnifiedZero,
+  readChangeSet: () => readChangeSet,
+  runDeferralCheck: () => runDeferralCheck,
+  runPersonalDataCheck: () => runPersonalDataCheck,
+  runSuppressionCheck: () => runSuppressionCheck,
+  runTestIntegrityCheck: () => runTestIntegrityCheck
+});
 import { createHash as createHash10 } from "node:crypto";
 import { homedir as homedir7, tmpdir as tmpdir8 } from "node:os";
 import { join as join41 } from "node:path";
@@ -60340,6 +60354,7 @@ async function runSuppressionCheck(cwd, opts) {
   };
 }
 async function tokenPassFrom(cwd, opts, run2, tool54, forPass) {
+  if (opts.from !== void 0) return opts.from;
   const head = opts.head ?? "HEAD";
   const from = await mergeBase(cwd, opts.base, head, run2);
   if (from !== null) return from;
@@ -60495,6 +60510,9 @@ async function runPersonalDataCheck(cwd, opts) {
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
   }
 }
+function oneShotOptions(sha, emptyTree) {
+  return { base: sha, head: sha, from: emptyTree, label: "HEAD", target: { kind: "commit", sha }, maxFiles: Infinity };
+}
 async function personalDataCheck(cwd, opts) {
   const pg = passGit(opts);
   const forPass = " for personal data";
@@ -60515,7 +60533,7 @@ async function personalDataCheck(cwd, opts) {
     const notes2 = [clean(`the change could not be listed${forPass} (${read3.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: notes2.join("; ") }, findings: [], notes: notes2 };
   }
-  if (read3.empty && listNotes.length === 0) return null;
+  if (read3.empty && listNotes.length === 0 && opts.from === void 0) return null;
   const detected = detectPersonalData(read3.files, rules2);
   const unread = read3.unread > 0 ? [`${read3.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
   const notes = [...read3.notes.map(clean), ...unread, ...listNotes];
@@ -134432,6 +134450,10 @@ async function loadDbModules() {
   requireNodeSqlite(db);
   return { inspectProjectDatabase: db.inspectProjectDatabase, registerProjectDatabase: db.registerProjectDatabase };
 }
+async function loadPersonalDataModules() {
+  const changes = await Promise.resolve().then(() => (init_gitChanges(), gitChanges_exports));
+  return { runPersonalDataCheck: changes.runPersonalDataCheck, oneShotOptions: changes.oneShotOptions };
+}
 
 // src/engine.ts
 async function startServer() {
@@ -134458,6 +134480,7 @@ export {
   loadDashboardModules,
   loadDbModules,
   loadImportSarifModules,
+  loadPersonalDataModules,
   loadSelftestModules,
   metricsExitCode,
   metricsHuman,

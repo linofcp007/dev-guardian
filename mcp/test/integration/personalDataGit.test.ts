@@ -10,10 +10,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { PERSONAL_DATA_FAILED, runPersonalDataCheck } from '../../src/testintegrity/gitChanges.js';
+import { oneShotOptions, PERSONAL_DATA_FAILED, runPersonalDataCheck } from '../../src/testintegrity/gitChanges.js';
 import { folded, VALUE_LEFT_OUT } from '../../src/testintegrity/personalData.js';
 import { findingRows, inIsolatedRepo, type GitRow } from '../helpers/attributeRepos.js';
-import { cleanupTempDirs } from '../helpers/tempDir.js';
+import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
 vi.setConfig({ testTimeout: 300_000 });
 afterAll(cleanupTempDirs);
@@ -618,5 +618,73 @@ describe('runPersonalDataCheck: a UTF-16 list another tool extended', () => {
     expect(r?.findings).toEqual([]);
     expect(r?.notes).toEqual([notReadAt(1)]);
     expect(r?.toolRun.reason).toMatch(/\(looked for: your home path\): none added; /);
+  });
+});
+
+// 3.22.0 (PUB-6a): the one-shot `personal-data` command's read — every tracked line of HEAD, as added from the empty
+// tree (`oneShotOptions`). A file `.guardianignore` lists is read there too: the CLI's row (cliPersonalData.test.ts).
+describe('runPersonalDataCheck from a given start: the one-shot personal-data command', () => {
+  /** The row's empty tree: hashed, never written. */
+  const emptyTree = (row: GitRow): string => row.sh('hash-object', '-t', 'tree', '--stdin');
+
+  it('from the empty tree, a committed line holding the home path is reported at its line; the same commit without `from` adds nothing', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('README.md', 'x\nsee /Users/fixture-person/notes\n');
+      row.put('src/a.ts', 'export const a = 1;\n');
+      row.branch();
+      const sha = row.sh('rev-parse', 'HEAD');
+      const tree = emptyTree(row);
+      return {
+        sha,
+        tree,
+        oneShot: await runPersonalDataCheck(row.dir, { ...oneShotOptions(sha, tree), machine: seams(row, null) }),
+        sinceHead: await runPersonalDataCheck(row.dir, { base: sha, head: sha, target: { kind: 'commit', sha }, machine: seams(row, null) }),
+      };
+    });
+    expect(findingRows(got.oneShot)).toEqual(['home-path-added README.md:2']);
+    expect(got.oneShot?.notes).toEqual([]);
+    expect(got.oneShot?.toolRun.reason).toBe(
+      `read 1 changed file(s) that may hold your personal data from ${got.tree.slice(0, 12)} to ${got.sha.slice(0, 12)} (looked for: your home path): 1 added value(s) reported`,
+    );
+    expect(got.sinceHead).toBeNull();
+  });
+
+  it('from the empty tree, a repository where no line holds a value: an ok result with no finding, never null ("nothing to look for")', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('README.md', 'x\n');
+      row.branch();
+      return runPersonalDataCheck(row.dir, { ...oneShotOptions(row.sh('rev-parse', 'HEAD'), emptyTree(row)), machine: seams(row, null) });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(r?.toolRun.reason).toMatch(/^read 0 changed file\(s\) that may hold your personal data .*: none added$/);
+    expect(r?.findings).toEqual([]);
+    expect(r?.notes).toEqual([]);
+  });
+
+  it('oneShotOptions: the commit, from the tree given, every path (no member), no file-count bound — 501 files through the git seam, each read', async () => {
+    const sha = 'c'.repeat(40);
+    const tree = 'e'.repeat(40);
+    const opts = oneShotOptions(sha, tree);
+    expect(opts).toEqual({ base: sha, head: sha, from: tree, label: 'HEAD', target: { kind: 'commit', sha }, maxFiles: Infinity });
+    const paths = Array.from({ length: 501 }, (_, i) => `logs/run-${String(i)}.txt`);
+    const line = 'built in /Users/fixture-person/build';
+    const unexpected: string[] = [];
+    const fake = async (_cwd: string, args: readonly string[]): Promise<GitResult> => {
+      const ok = (stdout: string): GitResult => ({ exitCode: 0, stdout, stderr: '' });
+      if (args.includes('var')) return { exitCode: 128, stdout: '', stderr: '' };
+      if (args.includes('--numstat')) return ok('');
+      if (args.includes('--name-status')) return ok(paths.map((p) => `A\0${p}\0`).join(''));
+      if (args[0] === 'diff' && args.includes('-U0')) {
+        const p = args[args.length - 1] ?? '';
+        return ok(`diff --git a/${p} b/${p}\nnew file mode 100644\n--- /dev/null\n+++ b/${p}\n@@ -0,0 +1 @@\n+${line}\n`);
+      }
+      if (args[0] === 'show') return ok(`${line}\n`);
+      unexpected.push(args.join(' '));
+      return { exitCode: 1, stdout: '', stderr: 'not in the fixture' };
+    };
+    const r = await runPersonalDataCheck(makeTempDir('dg-322-oneshot-'), { ...opts, git: fake, machine: { home: HOME, tmp: TMP, termsFile: null } });
+    expect(unexpected).toEqual([]);
+    expect(r?.findings).toHaveLength(501);
+    expect(r?.notes).toEqual([]);
   });
 });
