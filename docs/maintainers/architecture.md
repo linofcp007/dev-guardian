@@ -169,16 +169,23 @@ A diff cannot gate itself (3.21.0; user-facing: docs/ci.md "A diff cannot gate i
 read against that same merge base, each reading only ever adding findings. The baseline (`scan --diff-base` without
 `--baseline-ref`): `ci/refConfig.ts#readBaselineAtMergeBase`, then `ci/baseline.ts#newAgainstBoth` (new when either
 copy says so, per group of identical lines) and `baseline_source.merge_base` (`ci/gate.ts`); `semgrep.accept_timeouts`
-is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks directive the
-change adds and the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
-the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem` and
+is judged against it in the CLI. With no merge base in a clone git does not call shallow (`runners/git.ts#shallowBoundary`
+null), `ci/runScans.ts#noMergeBaseStep` refuses the step `git` with `no_merge_base: …` (3.22.0, -08): a gating gap of
+that kind (`ci/gate.ts#kindOfRefusal`); a shallow clone keeps the baseline's note alone. The directives: the suppressions pass hands on every Semgrep / gitleaks / Bandit (3.22.0) directive the
+change adds (3.22.0: one a removed directive carries too, `carried` with its file's `newCode` — it covers only there) and
+the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
+the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem`, `runners/banditRestore.ts#restoreBandit` the
+normal Bandit run (`PluginContext.banditRuns`: its `--ini` and `-x`; a Bandit finding's `span_start`, never stored, is
+its statement's first line) with `--ignore-nosec`, and
 `runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
 run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
 reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of
 the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
 suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
 per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
-run, never a list of files).
+run, never a list of files). The files a merge-base `.semgrepignore` includes come from `semgrepIgnoresAt`, and
+`--reset-exclusions-from` reads the ref's `.semgrepignore` files the same way: `treePathsMatching`, a `git diff-tree`
+from the empty tree limited by a glob pathspec (3.22.0, HD-4; `ls-tree -r` before, whose output grew with the tree).
 
 The suppressions pass lists only the paths `.guardianignore` does not ignore: its three callers hand it
 `(p) => !exclusions.ignores(p)` as `member`, applied before its bounds, so a left-out tree never fills them — one the
@@ -209,16 +216,22 @@ A suppressions-pass finding is keyed like a credential
 group's count, never the line: a bare gitleaks allow line holds the secret).
 
 The suppressions table (`ROWS`) is closed: each row is read the way its tool reads it (Semgrep anywhere on the line,
-strings included; Bandit and gosec in comments only), and a line inside a multi-line literal is not read — the
+strings included, and on the line above a finding with no blank — its two regexes, case-folded by Unicode as
+Semgrep folds them, flags `iu`, 3.22.0; Bandit and gosec in comments only), and a line inside a multi-line literal is not read — the
 lexer (`readLines`) carries a block comment, a string that runs on, a heredoc from line to line. Every row's match
-holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?` — POSIX ERE and
-V8 alike) is the one `git diff -G` listing, so a file whose diff holds no token is never diffed. A new row needs a
+holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?`, a group of literal
+alternatives — POSIX ERE and V8 alike; Semgrep's is `[Nn][Oo]([Ss]|<U+017F>)[Ee][Mm]`, its `s` as Unicode folds it,
+U+017F built: git's ERE reads bytes, so a bracket class holding it lists nothing; a row of `suppressions.test.ts`
+derives the fold over the BMP, never a hand list) is the one `git diff -G` listing, so a file whose diff holds no
+token is never diffed. A new row needs a
 case in `test/fixtures/suppressions/examples.json` (bare and reasoned), a token its match always holds, and a
 timing row (`suppressionsTiming.test.ts` loops over every row): a row's arguments grammar is the likeliest place
 for a superlinear regex. The cases live under `test/fixtures/` because the pass never reads it: a test source that
 held a bare `nosemgrep` in a string would be a real Semgrep suppression on dev-guardian's own branches. For the same
-reason the table builds the two directives read on a whole line (gitleaks' allow, Semgrep's blank-led one) instead
-of spelling them, and `suppressions.test.ts` holds every file of `mcp/src` to no token of those rows and no finding.
+reason the table builds the directives read on a whole line (gitleaks' allow, both of Semgrep's readings from
+`SEMGREP_SHORT`: the inline one and the line above's) instead of spelling them, and `suppressions.test.ts` holds
+every file of `mcp/src` to no hit of those readings (3.22.0: by hits, not tokens — prose holds the word after a
+letter) and no finding.
 A tracked file git judges binary — `binary` / `-diff` from any attributes file, a diff driver's `binary = true`, a NUL
 byte; the bundles in `mcp/dist/` (`.gitattributes`) too — is read (3.19.0). `git diff -G` never searches it, so one
 `--numstat` listing of the range (no `-G`, no `--text`, no pathspec) picks the entries git reports `-\t-` in a read

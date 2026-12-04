@@ -44,6 +44,18 @@ describe('banditParser', () => {
     const { findings } = banditParser.parse(json);
     expect(findings[0]?.line_start).toBe(10);
     expect(findings[0]?.line_end).toBe(12);
+    expect(findings[0]?.span_start).toBeUndefined();
+  });
+
+  it("3.22.0: a statement starting above the reported line keeps its first line as span_start, beside the finding's lines", () => {
+    const result = { test_id: 'B602', test_name: 'subprocess_popen_with_shell_equals_true', issue_severity: 'HIGH', issue_text: 'shell=True', filename: 'app/b08.py' };
+    const spanned = banditParser.parse(JSON.stringify({ results: [{ ...result, line_number: 5, line_range: [4, 5] }] })).findings[0];
+    const single = banditParser.parse(JSON.stringify({ results: [{ ...result, line_number: 5, line_range: [5] }] })).findings[0];
+    expect([spanned?.line_start, spanned?.line_end, spanned?.span_start]).toEqual([5, 5, 4]);
+    expect(single?.span_start).toBeUndefined();
+    // Beside the lines: the identity is the one the single-line report has.
+    expect(single?.fingerprint).toMatch(/\w/);
+    expect(spanned?.fingerprint).toBe(single?.fingerprint);
   });
 
   it('redacts the plaintext-password snippet of B105 (hardcoded_password_string)', () => {

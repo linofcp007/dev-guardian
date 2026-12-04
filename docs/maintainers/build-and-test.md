@@ -155,7 +155,8 @@ skip, and `GUARDIAN_REQUIRE_SEMGREP=1` turns absence into a hard failure — set
 when you need to know the rule pack was actually exercised. Only absence skips:
 a Semgrep on `PATH` that fails `--version` fails the rule-pack tests. The same
 switch requires Trivy in the tests that need a real one,
-`GUARDIAN_REQUIRE_GITLEAKS=1` gitleaks, and `GUARDIAN_REQUIRE_K6=1` k6
+`GUARDIAN_REQUIRE_GITLEAKS=1` gitleaks, `GUARDIAN_REQUIRE_BANDIT=1` Bandit (`test/e2e/banditRestore.test.ts`,
+`test/e2e/ciDiffBaseHiddenBandit.test.ts`), and `GUARDIAN_REQUIRE_K6=1` k6
 (`test/e2e/k6PerfCheck.test.ts`: perf_check against the real k6 and a local
 server — the summary's thresholds, the series and the modules it keys, the
 `__ENV.CI` limit, no usage report through a refusing proxy, with a control run),

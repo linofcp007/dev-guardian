@@ -83,6 +83,48 @@ describe('hiddenFindings', () => {
     expect(hiddenFindings(handOff([directive({ coversNext: true })]), 'semgrep', [], [finding({ line_start: 1 }), finding({ line_start: 4 })]).restored).toEqual([]);
   });
 
+  it('3.22.0: a Semgrep directive read on its line as the line above alone (nextOnly) covers the next line, never its own', () => {
+    const d = directive({ coversNext: true, nextOnly: true });
+    expect(hiddenFindings(handOff([d]), 'semgrep', [], [finding()]).restored).toEqual([]);
+    expect(hiddenFindings(handOff([d]), 'semgrep', [], [finding({ line_start: 3, line_end: 3 })]).restored).toHaveLength(1);
+    // A file not judged takes the finding whatever the directive.
+    expect(hiddenFindings(handOff([d], ['src/a.js']), 'semgrep', [], [finding()]).restored).toHaveLength(1);
+  });
+
+  it('3.22.0 (-03): a carried directive covers a finding only where the change writes new code over its lines, at the tier of its form', () => {
+    const carried = (over: Partial<AddedScannerDirective> = {}): AddedScannerDirective => directive({ carried: true, newCode: [], ...over });
+    // The finding's line a removed line held (a pure move, a re-indent): nothing.
+    expect(hiddenFindings(handOff([carried()]), 'semgrep', [], [finding()])).toEqual({ restored: [], reasoned: [] });
+    expect(hiddenFindings(handOff([carried({ newCode: [1, 3] })]), 'semgrep', [], [finding()])).toEqual({ restored: [], reasoned: [] });
+    // A new line under it: bare, the scanner's own finding at its severity; reasoned, the medium.
+    const bare = hiddenFindings(handOff([carried({ newCode: [2] })]), 'semgrep', [], [finding()]);
+    expect(bare.restored.map((f) => [f.severity, f.hidden_by_added_directive?.line])).toEqual([['high', 2]]);
+    const reasoned = hiddenFindings(handOff([carried({ newCode: [2], reasoned: true })]), 'semgrep', [], [finding()]);
+    expect(reasoned.restored).toEqual([]);
+    expect(reasoned.reasoned.map((f) => [f.rule_id, f.severity])).toEqual([['suppressed-finding-added', 'medium']]);
+    // A multi-line finding: ANY of its lines new is new code — its first line moved, an argument line changed.
+    const spanning = finding({ line_start: 2, line_end: 4 });
+    expect(hiddenFindings(handOff([carried({ newCode: [3] })]), 'semgrep', [], [spanning]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([carried({ newCode: [1, 5] })]), 'semgrep', [], [spanning]).restored).toEqual([]);
+    // An added directive keeps today's rule: what it hides counts, over unchanged code too.
+    expect(hiddenFindings(handOff([directive({ newCode: [] })]), 'semgrep', [], [finding()]).restored).toHaveLength(1);
+    // A carried one over moved code and an added reasoned one over the same finding: the added one decides.
+    const both = hiddenFindings(handOff([carried(), directive({ reasoned: true })]), 'semgrep', [], [finding()]);
+    expect([both.restored.length, both.reasoned.length]).toEqual([0, 1]);
+  });
+
+  it("3.22.0: Bandit's directive covers its finding on any line of the statement — from span_start — and never the line above", () => {
+    const nosec = (line: number, over: Partial<AddedScannerDirective> = {}): AddedScannerDirective =>
+      directive({ file: 'app/b.py', kind: 'bandit', label: '# nosec', line, ...over });
+    const b602 = finding({ tool: 'bandit', rule_id: 'B602', file_path: 'app/b.py', line_start: 5, line_end: 5, span_start: 4 });
+    expect(hiddenFindings(handOff([nosec(4)]), 'bandit', [], [b602]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([nosec(5)]), 'bandit', [], [b602]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([nosec(3), nosec(6)]), 'bandit', [], [b602]).restored).toEqual([]);
+    // span_start is read for Bandit only: a Semgrep finding carrying one (none does) keeps its first line.
+    const semgrepAt5 = finding({ line_start: 5, line_end: 5, span_start: 4 });
+    expect(hiddenFindings(handOff([directive({ line: 4 })]), 'semgrep', [], [semgrepAt5]).restored).toEqual([]);
+  });
+
   it("Semgrep's directive covers a multi-line finding on its FIRST line only (Semgrep reads the match's first line)", () => {
     const spanning = finding({ line_start: 2, line_end: 4 });
     expect(hiddenFindings(handOff([directive({ line: 2 })]), 'semgrep', [], [spanning]).restored).toHaveLength(1);

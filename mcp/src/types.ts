@@ -307,6 +307,12 @@ export interface Finding {
    * verdict and the diff tools' responses; not stored (the finding's message says it).
    */
   hidden_by_added_directive?: { file: string; line: number; kind: string };
+  /**
+   * Bandit's (3.22.0): the first line of the statement it reports, when it starts above `line_start` (Bandit's
+   * `line_range` against its `line_number`) — Bandit honours a `# nosec` on any line of it
+   * (`testintegrity/hiddenByDirective.ts`). No part of the fingerprint, the identity or the keys; not stored.
+   */
+  span_start?: number;
 }
 
 export interface ScanRecord {

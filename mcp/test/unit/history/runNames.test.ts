@@ -229,7 +229,10 @@ const NAME_EXPRESSIONS: Readonly<Record<string, string>> = {
   'tools/auditAgentConfig.ts:unreadName':
     '`agent-audit:<source label>` — a failed pass of the agent-audit base (a config that exists and was not read), which runNameEntry falls back to',
   'ci/runScans.ts:SEMGREP_TOOL_NAME': "the SEMGREP_TOOL_NAME constant: the suppressions step's second Semgrep run that could not be made (3.21.0)",
-  'ci/runScans.ts:name': "restoreStep's gaps: its own runs' names — semgrepOnFiles' 'semgrep', GITLEAKS_WORKING_TREE (3.21.0)",
+  'ci/runScans.ts:BANDIT_TOOL_NAME':
+    "the BANDIT_TOOL_NAME constant ('bandit', runners/scannerParsers/bandit.ts): the suppressions step's Bandit run with no report to repeat (3.22.0)",
+  'ci/runScans.ts:name':
+    "restoreStep's gaps: its own runs' names — semgrepOnFiles' 'semgrep', GITLEAKS_WORKING_TREE (3.21.0), banditOnFiles' 'bandit' (3.22.0)",
   'tools/reviewPr.ts:SUPPRESSIONS_TOOL': "the SUPPRESSIONS_TOOL constant: the configuration pass's note (3.21.0)",
   'tools/scanSast.ts:SUPPRESSIONS_TOOL': "the SUPPRESSIONS_TOOL constant: the configuration pass's note (3.21.0)",
   'tools/auditMcpTools.ts:runName':

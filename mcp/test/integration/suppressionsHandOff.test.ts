@@ -68,6 +68,22 @@ describe('the suppressions pass hands on what it did not judge', () => {
     expect(r?.findings).toEqual([]);
   });
 
+  // 3.22.0 (M1): Semgrep honours a directive alone on the line above with no blank, case-folded by Unicode. Before, git's
+  // -G token needed the blank: neither file was even listed, and nothing was handed on.
+  it('a directive above with no blank, or spelled with U+017F, is listed and handed on with its line', async () => {
+    const LONG_S = String.fromCharCode(0x17f);
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('src/a.js', 'a();\n');
+      row.branch();
+      row.put('src/a.js', `export function f(i) {\n  //${SEM}\n  return eval(i);\n}\n`);
+      row.put('src/b.js', `export function g(i) {\n  //no${LONG_S}emgrep\n  return eval(i);\n}\n`);
+      row.sh('add', '-A');
+      return runSuppressionCheck(row.dir, { base: 'main', target: { kind: 'worktree', untracked: true } });
+    });
+    expect(r?.handOff?.directives.map((d) => `${d.file}:${String(d.line)} ${String(d.coversNext)}`)).toEqual(['src/a.js:2 true', 'src/b.js:2 true']);
+    expect(r?.handOff?.notJudged).toEqual([]);
+  });
+
   it('the other token passes hand nothing on', async () => {
     const r = await inIsolatedRepo(async (row) => {
       row.branch();

@@ -3,13 +3,14 @@
  *
  * The suppressions pass (`suppressions.ts`) reads every directive a change adds; for a bare one it reports the
  * directive (a medium) and, with a reason, only counts it — but the finding the directive hides never reached a gate.
- * Semgrep and gitleaks each have an off switch for their own directive (`--disable-nosem`,
- * `--ignore-gitleaks-allow`): the files the pass hands on ({@link DirectiveHandOff}) are scanned once more with it,
- * and a finding that second run reports which the normal run did not — counted on the same scanner's output, by rule,
- * file and lines, the two runs being one scanner over the same files with the same configuration — is what an added
- * directive hides where its scanner honours it ({@link covers}): Semgrep's on the finding's first line, or on the line
- * above it read as Semgrep reads that line; gitleaks' on any line of the finding's match. In a file the pass did not
- * judge (`notJudged`: no known line, no known reason), every such finding is taken, at most medium.
+ * Semgrep, gitleaks and Bandit each have an off switch for their own directive (`--disable-nosem`,
+ * `--ignore-gitleaks-allow`, `--ignore-nosec`): the files the pass hands on ({@link DirectiveHandOff}) are scanned once
+ * more with it, and a finding that second run reports which the normal run did not — counted on the same scanner's
+ * output, by rule, file and lines, the two runs being one scanner over the same files with the same configuration — is
+ * what an added directive hides where its scanner honours it ({@link covers}): Semgrep's on the finding's first line,
+ * or on the line above it read as Semgrep reads that line; gitleaks' on any line of the finding's match; Bandit's
+ * (3.22.0) on any line of the statement it reports, from {@link Finding.span_start}. In a file the pass did not judge
+ * (`notJudged`: no known line, no known reason), every such finding is taken, at most medium.
  *
  *   - no reason → the scanner's own finding, at its own severity, marked {@link Finding.hidden_by_added_directive}:
  *     judged against the baseline like any other, so a high one blocks;
@@ -21,6 +22,10 @@
  *   - in a file not judged → the scanner's own finding, marked, at its severity capped at medium: whether a directive
  *     there gives a reason is not known, so a fixture's or a mock's reasoned one does not fail the gate, and its finding
  *     still reaches the finish batch.
+ *
+ * A directive a removed one carries (3.22.0: a moved block, an edited line that kept its directive) is handed on too,
+ * and covers a finding only where the change writes new code under it — a line of the finding's range among its
+ * {@link AddedScannerDirective.newCode} — at the tier its form gives: code moved with it keeps the accept it had.
  *
  * Several added directives over one finding: a bare one decides (louder). The directive's own medium stays beside the
  * restored finding: dropping it would be quieter at `--fail-on medium`. Pure: the callers run the scanners.
@@ -61,23 +66,35 @@ function beyondNormal(normal: readonly Finding[], rerun: readonly Finding[]): Fi
 
 /**
  * Whether directive `d` hides a finding over lines `first`–`last`, as its scanner honours it (measured: Semgrep 1.182,
- * gitleaks 8.30.1). Semgrep reads a match's first line and the line above it (`d.coversNext`: as Semgrep reads that
- * line); gitleaks reads every line of its match. The line above a gitleaks finding stays covered when the directive is
- * alone on its line (the first reading of 3.21.0: a union, never fewer lines).
+ * gitleaks 8.30.1, Bandit 1.9.4). Semgrep reads a match's first line and the line above it (`d.coversNext`: as Semgrep
+ * reads that line); gitleaks reads every line of its match, and Bandit every line of its statement (`first` its
+ * {@link Finding.span_start}; never the line above: its `coversNext` is false). The line above a gitleaks finding
+ * stays covered when the directive is alone on its line (the first reading of 3.21.0: a union, never fewer lines). A
+ * Semgrep directive read on its line as the line above alone (`d.nextOnly`, 3.22.0) covers the next line only.
  */
 function covers(d: AddedScannerDirective, first: number, last: number): boolean {
   if (d.coversNext && d.line + 1 === first) return true;
-  if (d.kind === 'semgrep') return d.line === first;
+  if (d.kind === 'semgrep') return d.line === first && d.nextOnly !== true;
   return d.line >= first && d.line <= last;
 }
 
-/** The directive of `kind` the change adds over `f` — a bare one when any covers it — or undefined. */
+/** Whether the change writes new code over lines `first`–`last` under a carried directive: any line of them is its new code. */
+function writesNewCode(d: AddedScannerDirective, first: number, last: number): boolean {
+  return (d.newCode ?? []).some((n) => n >= first && n <= last);
+}
+
+/**
+ * The directive of `kind` the change adds over `f` — a bare one when any covers it — or undefined. A carried one covers
+ * it only where the change writes new code over its lines (3.22.0).
+ */
 function directiveOver(directives: readonly AddedScannerDirective[], kind: ScannerDirectiveKind, f: Finding): AddedScannerDirective | undefined {
   const file = (f.file_path ?? '').replace(/\\/g, '/');
-  const first = f.line_start;
-  if (first === undefined) return undefined;
-  const last = Math.max(first, f.line_end ?? first);
-  const over = directives.filter((d) => d.kind === kind && d.file === file && covers(d, first, last));
+  const start = f.line_start;
+  if (start === undefined) return undefined;
+  const last = Math.max(start, f.line_end ?? start);
+  // Bandit's statement, from its first line (3.22.0); every other scanner's match from the line it reports.
+  const first = kind === 'bandit' ? Math.min(start, f.span_start ?? start) : start;
+  const over = directives.filter((d) => d.kind === kind && d.file === file && covers(d, first, last) && (d.carried !== true || writesNewCode(d, first, last)));
   return over.find((d) => !d.reasoned) ?? over[0];
 }
 

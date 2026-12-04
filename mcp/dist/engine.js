@@ -15498,6 +15498,7 @@ var init_types = __esm({
       "path_too_long",
       "scanner_failed",
       "skipped",
+      "no_merge_base",
       "other"
     ];
   }
@@ -20911,7 +20912,7 @@ var init_scanCoverage = __esm({
 import { isAbsolute as isAbsolute10, relative as relativePath, resolve as resolvePath } from "node:path";
 function checkSemgrepReport(args) {
   const { raw, exitCode, outcome, targets, projectPath } = args;
-  const relative43 = (list2) => list2.map((p) => ({ ...p, file: toRelativeIfPossible(p.file, projectPath) }));
+  const relative44 = (list2) => list2.map((p) => ({ ...p, file: toRelativeIfPossible(p.file, projectPath) }));
   if (outcome === "cancelled" || outcome === "timed_out" || outcome === "output_too_large") {
     return { ok: false, verdict: "failed", scanned: 0, errors: 0, reason: `semgrep did not finish (${outcome})` };
   }
@@ -20928,8 +20929,8 @@ function checkSemgrepReport(args) {
   const exitClean = exitCode === 0 || exitCode === 1;
   const all = fixpointTimeoutsOf(root, args.pluginPackCheckIds ?? /* @__PURE__ */ new Set(), args.nonPackTaintRules ?? true);
   const fixpoint = all.scan;
-  const fixpointFiles = relative43(fixpoint.files);
-  const packGap = all.pack.functions > 0 ? { files: relative43(all.pack.files), functions: all.pack.functions } : null;
+  const fixpointFiles = relative44(fixpoint.files);
+  const packGap = all.pack.functions > 0 ? { files: relative44(all.pack.files), functions: all.pack.functions } : null;
   const withPackGap = (check2) => packGap === null ? check2 : { ...check2, plugin_pack_fixpoint: packGap };
   const problems = [];
   if (!exitClean) problems.push(`exit ${String(exitCode)}`);
@@ -20952,7 +20953,7 @@ function checkSemgrepReport(args) {
         scanned,
         errors: errors.length,
         reason,
-        partial: [...relative43(partial3), ...fixpointFiles]
+        partial: [...relative44(partial3), ...fixpointFiles]
       });
     }
   }
@@ -20963,7 +20964,7 @@ function checkSemgrepReport(args) {
     const ruleGap = rulesNotLoaded(errorEntries, args.ruleIdOf ?? ((id) => id), projectPath);
     if (ruleGap !== null) {
       const { rule_config_error: _whole, ...someRan } = failed;
-      const files = [...relative43(ruleGap.files), ...fixpointFiles];
+      const files = [...relative44(ruleGap.files), ...fixpointFiles];
       return withPackGap({
         ...someRan,
         rules_not_loaded: ruleGap.rules,
@@ -23831,12 +23832,17 @@ function inComment(c, part, text3) {
   }
   return null;
 }
-function hitsOn(line, read3, lang) {
+function aboveHit(row, line) {
+  const m = row.above?.exec(line) ?? null;
+  if (m === null) return null;
+  return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
+}
+function hitsOn(line, read3, lang, wholeLine = true) {
   const hits = [];
   const rows2 = COMPILED.get(lang) ?? [];
   for (const c of rows2) {
     if (c.row.at === "line") {
-      const h = searchIn(c, line, 0, null);
+      const h = searchIn(c, line, 0, null) ?? (wholeLine ? aboveHit(c.row, line) : null);
       if (h !== null) hits.push(h);
     } else if (c.row.at === "code" && !read3.literal) {
       c.search.lastIndex = 0;
@@ -23894,7 +23900,7 @@ function sameLineReason(line, read3, hits, h, lang) {
   if (LETTERS.test(line.slice(h.end, Math.min(h.part.end, next)))) return true;
   return h.row.at === "inside" && LETTERS.test(line.slice(Math.max(prev, h.part.start), h.start));
 }
-function aboveReason(lines, raw, idx, lang, doubt) {
+function aboveReason(lines, raw, idx, lang, doubt, wholeAbove) {
   const r = lines[idx - 1];
   const text3 = raw[idx - 1];
   if (r === void 0 || text3 === void 0) return false;
@@ -23902,7 +23908,7 @@ function aboveReason(lines, raw, idx, lang, doubt) {
   if (r.substance || r.comments.length === 0) return false;
   if (idx === 1 && text3.startsWith("#!")) return false;
   if (idx <= 2 && MAGIC_COMMENTS.some((m) => m.test(text3))) return false;
-  if (hitsOn(text3, r, lang).length > 0) return false;
+  if (hitsOn(text3, r, lang, wholeAbove).length > 0) return false;
   return r.comments.some((p) => LETTERS.test(text3.slice(p.start, p.end)));
 }
 function readHit(h, line, where, testFile) {
@@ -23993,7 +23999,7 @@ function countRemoved(removed, lang, into) {
     const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
     const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
     const lexed = readLine(text3, LEXERS[lang], CODE).read;
-    for (const h of hitsOn(text3, lexed, lang)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
+    for (const h of hitsOn(text3, lexed, lang, r.piece !== true)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
   }
 }
 function louderOutcome(was, now) {
@@ -24007,7 +24013,11 @@ function agreesWith(raw, a) {
   return raw[a.line - 1] === addedTextOf(a);
 }
 function coversNextLine(kind, line, read3) {
-  return !read3.substance || kind === "semgrep" && SEMGREP_PREVIOUS_LINE.test(line);
+  if (kind === "bandit") return false;
+  return !read3.substance || kind === "semgrep" && SEMGREP_ABOVE.test(line);
+}
+function collapsedText(text3) {
+  return text3.replace(/\s+/g, " ").trim();
 }
 function mergedDirectives(readings) {
   const byKey = /* @__PURE__ */ new Map();
@@ -24015,7 +24025,21 @@ function mergedDirectives(readings) {
     for (const d of r) {
       const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
       const was = byKey.get(key);
-      byKey.set(key, was === void 0 ? d : { ...was, reasoned: was.reasoned && d.reasoned, coversNext: was.coversNext || d.coversNext });
+      if (was === void 0) {
+        byKey.set(key, d);
+        continue;
+      }
+      const carried = was.carried === true && d.carried === true;
+      byKey.set(key, {
+        file: was.file,
+        line: was.line,
+        kind: was.kind,
+        label: was.label,
+        coversNext: was.coversNext || d.coversNext,
+        ...was.nextOnly === true && d.nextOnly === true ? { nextOnly: true } : {},
+        reasoned: was.reasoned && d.reasoned,
+        ...carried ? { carried: true, newCode: [.../* @__PURE__ */ new Set([...was.newCode ?? [], ...d.newCode ?? []])].sort((a, b) => a - b) } : {}
+      });
     }
   }
   return [...byKey.values()];
@@ -24034,12 +24058,12 @@ function directivesOf(f, after2, lang, lineOf) {
     const lineText = addedTextOf(a);
     const agree = lexed !== void 0 && agreesWith(raw, a);
     const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-    const hits = hitsOn(lineText, lineLexed, lang);
+    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true);
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
       const onLine2 = () => sameLineReason(lineText, lineLexed, hits, h, lang);
-      const above = (doubt) => agree && aboveReason(lines, raw, idx, lang, doubt);
+      const above = (doubt) => agree && aboveReason(lines, raw, idx, lang, doubt, f.pieces?.has(idx) !== true);
       const restorable = RESTORABLE[h.row.id];
       out.push({
         h,
@@ -24048,7 +24072,8 @@ function directivesOf(f, after2, lang, lineOf) {
         gitLine,
         reasoned: () => onLine2() || above(true),
         reasonedInComments: () => onLine2() || above(false),
-        coversNext: restorable !== void 0 && coversNextLine(restorable, lineText, lineLexed)
+        coversNext: restorable !== void 0 && coversNextLine(restorable, lineText, lineLexed),
+        nextOnly: h.above === true
       });
     }
   }
@@ -24067,6 +24092,21 @@ function detectSuppressions(files, opts = {}) {
   const outcomes = /* @__PURE__ */ new Map();
   const scannerDirectives = [];
   const read3 = files.filter((f) => !NOT_TESTS.test(f.path));
+  let removedTexts = null;
+  const newCodeOf = /* @__PURE__ */ new Map();
+  const newCode = (f) => {
+    const known = newCodeOf.get(f);
+    if (known !== void 0) return known;
+    const gone = removedTexts ??= new Set(read3.flatMap((r) => r.removed.map((l) => collapsedText(l.text))));
+    const lines = /* @__PURE__ */ new Set();
+    for (const a of f.added) {
+      const text3 = collapsedText(addedTextOf(a));
+      if (text3 !== "" && !gone.has(text3)) lines.add(lineOf(f, a.line));
+    }
+    const sorted = [...lines].sort((x, y) => x - y);
+    newCodeOf.set(f, sorted);
+    return sorted;
+  };
   const carried = /* @__PURE__ */ new Map();
   for (const f of read3) {
     const lang = suppressionLanguageOf(f.path);
@@ -24102,17 +24142,29 @@ function detectSuppressions(files, opts = {}) {
     for (const d of judged.get(f) ?? directivesOf(f, withoutBom(f.after), lang, lineOf)) {
       const { h, what } = d;
       const directive = directiveKey(kindOf(h.row), f.path, d.gitLine);
+      const restorable = RESTORABLE[h.row.id];
+      const handOn = (more) => {
+        if (restorable === void 0) return;
+        const label2 = typeof h.row.label === "string" ? h.row.label : h.row.label(h.groups);
+        scannerDirectives.push({
+          file: f.path,
+          line: d.gitLine,
+          kind: restorable,
+          label: label2,
+          coversNext: d.coversNext,
+          ...d.nextOnly ? { nextOnly: true } : {},
+          reasoned: d.reasonedInComments(),
+          ...more
+        });
+      };
       if (take(own2, d.key) || take(mine, d.key) || take(carried, d.key)) {
         counts.carried += 1;
         outcomes.set(directive, louderOutcome(outcomes.get(directive), "carried"));
+        handOn({ carried: true, newCode: newCode(f) });
         continue;
       }
       const reasoned = d.reasoned();
-      const restorable = RESTORABLE[h.row.id];
-      if (restorable !== void 0) {
-        const label2 = typeof h.row.label === "string" ? h.row.label : h.row.label(h.groups);
-        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label: label2, coversNext: d.coversNext, reasoned: d.reasonedInComments() });
-      }
+      handOn({});
       const outcome = what.doubt && !reasoned ? "named" : outcomeOf(h.row.cls, what.names, what.file, reasoned);
       counts.added += 1;
       if (outcome === "named") counts.named += 1;
@@ -24128,7 +24180,11 @@ function detectSuppressions(files, opts = {}) {
 }
 function inPieces(files) {
   const holds = (l) => PIECE_BREAK.test(l.text);
-  const split = (ls) => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text3) => ({ line: l.line, text: text3 })));
+  const piecesOf = (text3, lineOfPiece) => {
+    const parts = text3.split(PIECE_BREAK);
+    return parts.map((t, j) => parts.length > 1 ? { line: lineOfPiece(j), text: t, piece: true } : { line: lineOfPiece(j), text: t });
+  };
+  const split = (ls) => ls.flatMap((l) => piecesOf(l.text, () => l.line));
   const maps = /* @__PURE__ */ new Map();
   const born = /* @__PURE__ */ new Map();
   const splitBorn = (whole, pieces, lang) => {
@@ -24145,18 +24201,22 @@ function inPieces(files) {
     const gitLines = f.after.split(LF2);
     const startOf = [];
     const gitOf = [];
+    const pieces = /* @__PURE__ */ new Set();
     for (let i = 0; i < gitLines.length; i += 1) {
       const g = gitLines[i] ?? "";
       const breaks = g.split(PIECE_BREAK).length - 1 - (i < gitLines.length - 1 && g.endsWith("\r") ? 1 : 0);
       startOf.push(gitOf.length + 1);
-      for (let k = 0; k <= breaks; k += 1) gitOf.push(i + 1);
+      for (let k = 0; k <= breaks; k += 1) {
+        gitOf.push(i + 1);
+        if (breaks > 0) pieces.add(gitOf.length);
+      }
     }
     const pieceLineOf = (line) => startOf[line - 1] ?? gitOf.length + line - gitLines.length;
     const raw = splitLines2(withoutBom(f.after));
     const added = f.added.flatMap(
-      (a) => agreesWith(raw, a) ? addedTextOf(a).split(PIECE_BREAK).map((text3, j) => ({ line: pieceLineOf(a.line) + j, text: text3 })) : [{ line: pieceLineOf(a.line), text: a.text }]
+      (a) => agreesWith(raw, a) ? piecesOf(addedTextOf(a), (j) => pieceLineOf(a.line) + j) : [{ line: pieceLineOf(a.line), text: a.text }]
     );
-    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF2) };
+    const p = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF2), pieces };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
     const lang = suppressionLanguageOf(f.path);
     const mine = lang === null ? /* @__PURE__ */ new Map() : splitBorn(f.removed, removed.removed, lang);
@@ -24166,7 +24226,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, SEMGREP_PREVIOUS_LINE, LF2, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF2, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24214,7 +24274,13 @@ var init_suppressions = __esm({
     CODES = String.raw`[a-z]+\d+(?:[\s,]+[a-z]+\d+)*`;
     SEMGREP_SHORT = ["no", "sem"].join("");
     GITLEAKS_ALLOW = ["gitleaks", "allow"].join(":");
-    RESTORABLE = { ["nosemgrep"]: "semgrep", ["gitleaks-allow"]: "gitleaks" };
+    LONG_S = String.fromCharCode(383);
+    SEMGREP_WORD = `${SEMGREP_SHORT}(?:grep)?`;
+    SEMGREP_FLAGS = "iu";
+    SEMGREP_NAMES = String.raw`(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`;
+    SEMGREP_ABOVE = new RegExp(`^(?<lead>[^a-zA-Z0-9]*)${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS);
+    SEMGREP_TOKEN = `[Nn][Oo]([Ss]|${LONG_S})[Ee][Mm]`;
+    RESTORABLE = { ["nosemgrep"]: "semgrep", ["gitleaks-allow"]: "gitleaks", ["bandit-nosec"]: "bandit" };
     ROWS = [
       // ---- the scanners dev-guardian runs: hidden from its own scans and gate
       {
@@ -24223,14 +24289,16 @@ var init_suppressions = __esm({
         cls: "scanner",
         langs: ALL_LANGS,
         at: "line",
-        // Semgrep's own reading: a blank, then `nosem` or `nosemgrep` in any case; `:` or `=` and ids name the rules (read
+        // Semgrep's own two readings: inline, a blank, then `nosem` or `nosemgrep` in any case; on the line above a finding,
+        // the word after anything but a letter or a digit ({@link SEMGREP_ABOVE}). `:` or `=` and ids name the rules (read
         // here up to a `--`, so the reason after the documented `nosemgrep: <id> -- <reason>` stays one).
-        re: new RegExp(String.raw` ${SEMGREP_SHORT}(?:grep)?(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`, "i"),
+        re: new RegExp(` ${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS),
+        above: SEMGREP_ABOVE,
         scope: "line",
         label: "nosemgrep",
         form: "`nosemgrep: <rule-id> -- <reason>`",
         hides: "Semgrep's findings on this line (and on the next one when no letter or digit comes before it on its line)",
-        tokens: [" [Nn][Oo][Ss][Ee][Mm]"]
+        tokens: [SEMGREP_TOKEN]
       },
       {
         id: "bandit-nosec",
@@ -24713,7 +24781,6 @@ var init_suppressions = __esm({
     BOM2 = String.fromCharCode(65279);
     DIRECTIVE_OUTCOMES = ["carried", "reasoned", "named", "reported"];
     directiveKey = (kind, path3, line) => `${kind}\0${path3}\0${String(line)}`;
-    SEMGREP_PREVIOUS_LINE = new RegExp(`^[^a-zA-Z0-9]*${SEMGREP_SHORT}`, "i");
     LF2 = "\n";
     PIECE_BREAK = new RegExp([...LINE_ENDS_BESIDES_LF].map((c) => c === "\r" ? "\\r(?!\\n)" : c).join("|"));
   }
@@ -25642,6 +25709,7 @@ function kindOfRefusal(reason) {
   if (reason === void 0) return "other";
   if (/^missing_scanner\b/.test(reason)) return "missing_tool";
   if (/^scanner_failed\b/.test(reason)) return "scanner_failed";
+  if (/^no_merge_base:/.test(reason)) return "no_merge_base";
   return "other";
 }
 function remedyFor(kind, tool54, detail, cause) {
@@ -25665,6 +25733,10 @@ function remedyFor(kind, tool54, detail, cause) {
       }
       const hint = INSTALL_HINT[scanner2];
       return hint !== void 0 ? `Install ${scanner2} (\`${hint}\`) and put it on PATH, then rerun the scan.` : `Install ${scanner2} and put it on PATH (the install_toolchain MCP tool can), then rerun the scan.`;
+    }
+    case "no_merge_base": {
+      const ref = /no merge base of (\S+) and HEAD, and this clone is not shallow/.exec(detail)?.[1] ?? "the --diff-base ref";
+      return `Base the change on ${ref} \u2014 rebase it onto ${ref}, or merge ${ref} into it \u2014 or name the commit it was made from in --diff-base, and rerun.`;
     }
     case "no_lockfile":
       return "Commit the lockfile Trivy reads for that ecosystem (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, packages.lock.json, \u2026) and rerun.";
@@ -28477,15 +28549,19 @@ function beyondNormal(normal, rerun) {
 }
 function covers(d, first, last) {
   if (d.coversNext && d.line + 1 === first) return true;
-  if (d.kind === "semgrep") return d.line === first;
+  if (d.kind === "semgrep") return d.line === first && d.nextOnly !== true;
   return d.line >= first && d.line <= last;
+}
+function writesNewCode(d, first, last) {
+  return (d.newCode ?? []).some((n) => n >= first && n <= last);
 }
 function directiveOver(directives, kind, f) {
   const file2 = (f.file_path ?? "").replace(/\\/g, "/");
-  const first = f.line_start;
-  if (first === void 0) return void 0;
-  const last = Math.max(first, f.line_end ?? first);
-  const over = directives.filter((d) => d.kind === kind && d.file === file2 && covers(d, first, last));
+  const start = f.line_start;
+  if (start === void 0) return void 0;
+  const last = Math.max(start, f.line_end ?? start);
+  const first = kind === "bandit" ? Math.min(start, f.span_start ?? start) : start;
+  const over = directives.filter((d) => d.kind === kind && d.file === file2 && covers(d, first, last) && (d.carried !== true || writesNewCode(d, first, last)));
   return over.find((d) => !d.reasoned) ?? over[0];
 }
 function cappedAtMedium(s) {
@@ -28774,7 +28850,13 @@ function banditOnFiles(args) {
   return scanFileBatches({
     name: "bandit",
     command: "bandit",
-    args: ["-f", "json", "-q", ...args.ini !== void 0 ? ["--ini", args.ini] : ["-x", NO_BANDIT_EXCLUSION]],
+    args: [
+      "-f",
+      "json",
+      "-q",
+      ...args.ini !== void 0 ? ["--ini", args.ini, ...args.exclude ?? []] : ["-x", NO_BANDIT_EXCLUSION],
+      ...args.ignoreNosec === true ? ["--ignore-nosec"] : []
+    ],
     reportArgs: (f) => ["-o", f],
     files: long.files,
     ...long.mapReport !== void 0 ? { mapReport: long.mapReport } : {},
@@ -28841,8 +28923,123 @@ var init_fileBatchScan = __esm({
   }
 });
 
-// src/runners/semgrepRestore.ts
+// src/runners/scannerParsers/bandit.ts
+function mapResult2(raw, ctx) {
+  const testId = getString(raw, "test_id");
+  const file2 = getString(raw, "filename");
+  if (!testId || !file2) return null;
+  const testName = getString(raw, "test_name");
+  const issueText = getString(raw, "issue_text");
+  const confidence = getString(raw, "issue_confidence");
+  const line = getNumber(raw, "line_number");
+  const lineRange = asArray(getProp(raw, "line_range"));
+  const code = getString(raw, "code");
+  const severity = normalizeSeverity(getString(raw, "issue_severity"));
+  const lineStart = line ?? (typeof lineRange[0] === "number" ? lineRange[0] : void 0);
+  const lastRange = lineRange.at(-1);
+  const lineEnd = typeof lastRange === "number" ? lastRange : lineStart;
+  const message3 = confidence && issueText ? `${issueText} (confidence: ${confidence.toLowerCase()})` : issueText;
+  const input2 = {
+    tool: BANDIT_TOOL_NAME,
+    rule_id: testId,
+    severity,
+    category: "security",
+    subcategory: testName,
+    title: issueText ?? `Bandit ${testId}: ${testName ?? "issue"}`,
+    file_path: toRelativeIfPossible(file2, ctx.project_path),
+    fix_available: false,
+    // `issue_cwe` is `{id, link}`, or `{}` when Bandit assigns none.
+    taxonomy: { cwe: getProp(getProp(raw, "issue_cwe"), "id") }
+  };
+  if (message3 !== void 0) input2.message = message3;
+  if (lineStart !== void 0) input2.line_start = lineStart;
+  if (lineEnd !== void 0) input2.line_end = lineEnd;
+  if (code !== void 0) input2.snippet = code;
+  const finding8 = redactCredentialSnippet(makeFinding(input2));
+  const first = lineRange[0];
+  if (typeof first === "number" && lineStart !== void 0 && first < lineStart) finding8.span_start = first;
+  return finding8;
+}
+var BANDIT_TOOL_NAME, banditParser;
+var init_bandit = __esm({
+  "src/runners/scannerParsers/bandit.ts"() {
+    "use strict";
+    init_secretFindingRedaction();
+    init_scannerParsers();
+    BANDIT_TOOL_NAME = "bandit";
+    banditParser = {
+      name: BANDIT_TOOL_NAME,
+      parse(input2, ctx = {}) {
+        const root = parseInputAsJson(input2);
+        const results = asArray(getProp(root, "results"));
+        const findings = [];
+        for (const raw of results) {
+          const finding8 = mapResult2(raw, ctx);
+          if (finding8) findings.push(finding8);
+        }
+        return { findings, cves: [] };
+      }
+    };
+  }
+});
+
+// src/runners/banditRestore.ts
 import { isAbsolute as isAbsolute11, relative as relative10 } from "node:path";
+function projectRelative(p, cwd) {
+  const rel2 = isAbsolute11(p) ? relative10(cwd, p) : p;
+  return rel2.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+}
+function analysedByReports(reports, cwd) {
+  const out = /* @__PURE__ */ new Set();
+  for (const raw of reports) {
+    const metrics = getProp(parseInputAsJson(raw), "metrics");
+    if (metrics === null || typeof metrics !== "object" || Array.isArray(metrics)) continue;
+    for (const k of Object.keys(metrics)) if (k !== "_totals") out.add(projectRelative(k, cwd));
+  }
+  return out;
+}
+async function restoreBandit(trace, handOff, io) {
+  const analysed = analysedByReports(trace.reports, trace.cwd);
+  const files = filesToRerun(handOff, "bandit", (p) => analysed.has(p));
+  if (files.length === 0) return { toolRun: null, gap: false, restored: [], reasoned: [], cancelled: false };
+  const run2 = await banditOnFiles({
+    files,
+    ...trace.ini !== void 0 ? { ini: trace.ini } : {},
+    ...trace.exclude !== void 0 && trace.exclude.length > 0 ? { exclude: trace.exclude } : {},
+    ignoreNosec: true,
+    cwd: trace.cwd,
+    reportDir: io.reportDir,
+    env: io.env,
+    signal: io.signal,
+    ...io.onLog !== void 0 ? { onLog: io.onLog } : {},
+    reportPrefix: "bandit-restore"
+  });
+  const kept = new Set(files);
+  const parse12 = (raw) => banditParser.parse(raw, { project_path: trace.cwd }).findings.map((f) => ({ ...f, file_path: projectRelative(f.file_path ?? "", trace.cwd) })).filter((f) => kept.has(f.file_path));
+  const normal = trace.reports.flatMap(parse12);
+  const again = run2.reports.flatMap(parse12);
+  const { restored, reasoned } = hiddenFindings(handOff, "bandit", normal, again);
+  const gap = run2.toolRun.status !== "ok" || run2.partial.length > 0 || run2.cancelled;
+  const toolRun = {
+    ...run2.toolRun,
+    reason: `again with ${BANDIT_IGNORE_NOSEC}, over the file(s) holding a directive this change adds: ${run2.toolRun.reason ?? run2.toolRun.status}`
+  };
+  return { toolRun, gap, restored, reasoned, cancelled: run2.cancelled };
+}
+var BANDIT_IGNORE_NOSEC;
+var init_banditRestore = __esm({
+  "src/runners/banditRestore.ts"() {
+    "use strict";
+    init_hiddenByDirective();
+    init_fileBatchScan();
+    init_bandit();
+    init_scannerParsers();
+    BANDIT_IGNORE_NOSEC = "--ignore-nosec";
+  }
+});
+
+// src/runners/semgrepRestore.ts
+import { isAbsolute as isAbsolute12, relative as relative11 } from "node:path";
 function scannedByReports(reports, cwd) {
   const out = /* @__PURE__ */ new Set();
   for (const raw of reports) {
@@ -28850,7 +29047,7 @@ function scannedByReports(reports, cwd) {
     if (!Array.isArray(listed2)) continue;
     for (const p of listed2) {
       if (typeof p !== "string") continue;
-      const rel2 = isAbsolute11(p) ? relative10(cwd, p) : p;
+      const rel2 = isAbsolute12(p) ? relative11(cwd, p) : p;
       out.add(rel2.replace(/\\/g, "/").replace(/^(\.\/)+/, ""));
     }
   }
@@ -59031,7 +59228,8 @@ __export(refConfig_exports, {
   readBaselineAtMergeBase: () => readBaselineAtMergeBase,
   readBaselineAtRef: () => readBaselineAtRef,
   resetExclusionsFromRef: () => resetExclusionsFromRef,
-  resolveCiRef: () => resolveCiRef
+  resolveCiRef: () => resolveCiRef,
+  semgrepIgnoresAt: () => semgrepIgnoresAt
 });
 import { lstatSync as lstatSync12, mkdirSync as mkdirSync8, unlinkSync as unlinkSync2, writeFileSync as writeFileSync9 } from "node:fs";
 import { dirname as dirname15, join as join39, posix as posix4 } from "node:path";
@@ -59159,6 +59357,17 @@ async function copyConfigFromRef(projectPath, at, into) {
 function literal2(rel2) {
   return `:(literal)${rel2}`;
 }
+async function treePathsMatching(cwd, commit, pathspecs, relative44, label2) {
+  const empty = await git(cwd, ["hash-object", "-t", "tree", "--stdin"]);
+  const emptyTree = empty.stdout.trim();
+  if (empty.exitCode !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(emptyTree)) {
+    throw new CiRefError(`git hash-object -t tree failed: ${firstLine5(empty.stderr) || emptyTree}`);
+  }
+  const args = ["diff-tree", "-r", "-z", "--name-only", "--no-renames", ...relative44 ? ["--relative"] : [], emptyTree, commit, "--", ...pathspecs];
+  const listed2 = await git(cwd, args);
+  if (listed2.exitCode !== 0) throw new CiRefError(`git diff-tree ${label2} failed: ${firstLine5(listed2.stderr)}`);
+  return splitNul(listed2.stdout);
+}
 function pathspecsOf(file2, nested) {
   return nested ? [`:(glob,icase)**/${file2}`] : [`:(literal,icase)${file2}`];
 }
@@ -59166,12 +59375,13 @@ function isConfigPath(path3, file2, nested) {
   const name = nested ? path3.split("/").pop() ?? path3 : path3;
   return name.toLowerCase() === file2.toLowerCase();
 }
+async function semgrepIgnoresAt(projectPath, at) {
+  const listed2 = await treePathsMatching(projectPath, at.commit, pathspecsOf(SEMGREP_IGNORE, true), true, at.ref);
+  return listed2.filter((path3) => isConfigPath(path3, SEMGREP_IGNORE, true));
+}
 async function semgrepIncludes(projectPath, at) {
-  const listed2 = await git(projectPath, ["ls-tree", "-r", "-z", "--name-only", at.commit]);
-  if (listed2.exitCode !== 0) throw new CiRefError(`git ls-tree ${at.ref} failed: ${firstLine5(listed2.stderr)}`);
   const out = /* @__PURE__ */ new Set();
-  for (const path3 of splitNul(listed2.stdout)) {
-    if (!isConfigPath(path3, SEMGREP_IGNORE, true)) continue;
+  for (const path3 of await semgrepIgnoresAt(projectPath, at)) {
     const bytes = await readAtRef(projectPath, at, path3, CONFIG_MAX_BYTES).catch(() => null);
     if (bytes === null) continue;
     const dir = posix4.dirname(path3);
@@ -59320,11 +59530,11 @@ async function resetExclusionsFromRef(projectPath, at, env = process.env) {
   };
   const candidates2 = new Set(RESET_ROOT_FILES.map((f) => `${prefix}${f}`));
   const listed2 = await git(repoRoot, ["ls-files", "-z", "--cached", "--", `:(glob)**/${RESET_NESTED_FILE}`]);
-  const atRef = await git(repoRoot, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", at.commit]);
-  if (listed2.exitCode !== 0 || atRef.exitCode !== 0) {
-    throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${firstLine5(listed2.stderr || atRef.stderr)}`);
-  }
-  for (const rel2 of [...splitNul(listed2.stdout), ...splitNul(atRef.stdout)]) {
+  if (listed2.exitCode !== 0) throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${firstLine5(listed2.stderr)}`);
+  const atRef = await treePathsMatching(repoRoot, at.commit, [`:(glob)**/${RESET_NESTED_FILE}`], false, at.ref).catch((e) => {
+    throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${e instanceof Error ? e.message : String(e)}`);
+  });
+  for (const rel2 of [...splitNul(listed2.stdout), ...atRef]) {
     if (posix4.basename(rel2) === RESET_NESTED_FILE && inScope(rel2)) candidates2.add(rel2);
   }
   const loose = await git(repoRoot, [
@@ -60604,7 +60814,7 @@ var init_gitChanges = __esm({
 
 // src/platform/customRules.ts
 import { statSync as statSync8 } from "node:fs";
-import { isAbsolute as isAbsolute12, join as join42, relative as relative11, sep as sep8 } from "node:path";
+import { isAbsolute as isAbsolute13, join as join42, relative as relative12, sep as sep8 } from "node:path";
 function customRulesMetaKey(projectPath) {
   return `${CUSTOM_RULES_META_KEY}:${projectPath}`;
 }
@@ -60733,8 +60943,8 @@ function readList(ctx, key) {
 }
 function isInside(root, path3) {
   const norm = (p) => process.platform === "win32" ? p.toLowerCase() : p;
-  const rel2 = relative11(norm(root), norm(path3));
-  return rel2 === "" || rel2 !== ".." && !rel2.startsWith(`..${sep8}`) && !isAbsolute12(rel2);
+  const rel2 = relative12(norm(root), norm(path3));
+  return rel2 === "" || rel2 !== ".." && !rel2.startsWith(`..${sep8}`) && !isAbsolute13(rel2);
 }
 function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61061,7 +61271,7 @@ var init_detect2 = __esm({
 // src/platform/scope.ts
 import { createHash as createHash12 } from "node:crypto";
 import { lstatSync as lstatSync13, realpathSync as realpathSync5 } from "node:fs";
-import { dirname as dirname16, isAbsolute as isAbsolute13, join as join44, relative as relative12, resolve as resolve16 } from "node:path";
+import { dirname as dirname16, isAbsolute as isAbsolute14, join as join44, relative as relative13, resolve as resolve16 } from "node:path";
 function suggestScopeForFile(filePath) {
   const file2 = resolve16(filePath);
   let root = dirname16(file2);
@@ -61072,7 +61282,7 @@ function suggestScopeForFile(filePath) {
     }
     if (dirname16(dir) === dir) break;
   }
-  return { project_path: root, scope: { paths: [normaliseRelPath(relative12(root, file2))] } };
+  return { project_path: root, scope: { paths: [normaliseRelPath(relative13(root, file2))] } };
 }
 function normaliseRelPath(p) {
   return p.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "");
@@ -61225,11 +61435,11 @@ function matchesSelfOrAncestor(glob, path3) {
   return false;
 }
 function escapes(rel2) {
-  return isAbsolute13(rel2) || rel2.split(/[\\/]/)[0] === "..";
+  return isAbsolute14(rel2) || rel2.split(/[\\/]/)[0] === "..";
 }
 function toProjectRelative(projectPath, entry) {
-  const abs = isAbsolute13(entry) ? resolve16(entry) : resolve16(projectPath, entry.replace(/\\/g, "/"));
-  const rel2 = relative12(resolve16(projectPath), abs);
+  const abs = isAbsolute14(entry) ? resolve16(entry) : resolve16(projectPath, entry.replace(/\\/g, "/"));
+  const rel2 = relative13(resolve16(projectPath), abs);
   if (escapes(rel2)) return null;
   return normaliseRelPath(rel2);
 }
@@ -61242,7 +61452,7 @@ function realOrSelf(p) {
 }
 function staysInside(abs, root) {
   if (entryKindAnywhere(abs) === "remote") return false;
-  return !escapes(relative12(root, realOrSelf(abs)));
+  return !escapes(relative13(root, realOrSelf(abs)));
 }
 function entryKind(abs, root) {
   let st;
@@ -61861,7 +62071,7 @@ var init_filter = __esm({
 // src/treeHash/cacheKey.ts
 import { createHash as createHash13 } from "node:crypto";
 import { readdirSync as readdirSync12, statSync as statSync9 } from "node:fs";
-import { join as join46, relative as relative13, sep as sep9 } from "node:path";
+import { join as join46, relative as relative14, sep as sep9 } from "node:path";
 function sha2563(text3) {
   return createHash13("sha256").update(text3).digest("hex");
 }
@@ -61891,7 +62101,7 @@ function listFilesRecursive(dir) {
     for (const entry of entries3) {
       const abs = join46(current, entry.name);
       if (entry.isDirectory()) walk6(abs);
-      else if (entry.isFile()) out.push(relative13(dir, abs).split(sep9).join("/"));
+      else if (entry.isFile()) out.push(relative14(dir, abs).split(sep9).join("/"));
     }
   };
   walk6(dir);
@@ -62661,7 +62871,7 @@ var init_scanToolFactory = __esm({
 // src/deps/npmPlanningCopy.ts
 import { mkdtempSync as mkdtempSync6, rmSync as rmSync11, writeFileSync as writeFileSync10 } from "node:fs";
 import { tmpdir as tmpdir9 } from "node:os";
-import { dirname as dirname17, join as join47, relative as relative14, sep as sep10 } from "node:path";
+import { dirname as dirname17, join as join47, relative as relative15, sep as sep10 } from "node:path";
 function gitRootAbove(start) {
   for (let dir = start; ; ) {
     if (projectEntryKind(join47(dir, ".git")) !== "absent") return dir;
@@ -62675,7 +62885,7 @@ function npmConfigNotRead(projectPath) {
   const out = [];
   for (let dir = projectPath; ; dir = dirname17(dir)) {
     for (const name of NPM_PROJECT_CONFIG) {
-      if (presentInProject(dir, join47(dir, name))) out.push(relative14(projectPath, join47(dir, name)).split(sep10).join("/"));
+      if (presentInProject(dir, join47(dir, name))) out.push(relative15(projectPath, join47(dir, name)).split(sep10).join("/"));
     }
     if (dir === top || dirname17(dir) === dir) return out;
   }
@@ -62714,7 +62924,7 @@ var init_npmPlanningCopy = __esm({
 });
 
 // src/deps/pipRequirements.ts
-import { dirname as dirname18, join as join48, relative as relative15, resolve as resolve17, sep as sep11 } from "node:path";
+import { dirname as dirname18, join as join48, relative as relative16, resolve as resolve17, sep as sep11 } from "node:path";
 function describePipRefusal(r) {
   const where = r.line > 0 ? `${r.file}:${r.line}` : r.file;
   const extra = [r.detail, r.host].filter((x) => x !== void 0 && x !== "");
@@ -62932,7 +63142,7 @@ function judgeInclude(target, cut) {
 function checkRequirements(projectDir, starts, checkoutRoot = projectDir, opts = {}) {
   const refusals = [];
   const read3 = [];
-  const shown = (abs) => relative15(projectDir, abs).split(sep11).join("/");
+  const shown = (abs) => relative16(projectDir, abs).split(sep11).join("/");
   const queue = [...new Set(starts)].map((f) => ({ abs: resolve17(projectDir, f) }));
   const seen = /* @__PURE__ */ new Set();
   const refuse = (r) => {
@@ -63107,7 +63317,7 @@ var init_pipRequirements = __esm({
 // src/deps/nugetCredentials.ts
 import { readdirSync as readdirSync13 } from "node:fs";
 import { homedir as homedir8 } from "node:os";
-import { dirname as dirname19, join as join49, relative as relative16, resolve as resolve18, sep as sep12 } from "node:path";
+import { dirname as dirname19, join as join49, relative as relative17, resolve as resolve18, sep as sep12 } from "node:path";
 function envValue4(env, name) {
   const exact = env[name];
   if (exact !== void 0 && exact !== "") return exact;
@@ -63247,7 +63457,7 @@ function userChain(nuget, repoRoot) {
   return out;
 }
 function repositoryConfigsIn(repoRoot, dir) {
-  const rel2 = (p) => relative16(repoRoot, p).split(sep12).join("/") || ".";
+  const rel2 = (p) => relative17(repoRoot, p).split(sep12).join("/") || ".";
   if (projectEntryKindIn(repoRoot, dir) === "absent") return [];
   const entries3 = listProjectDirOrNull(repoRoot, dir);
   if (entries3 === null) return { unread: `the directory ${rel2(dir)} could not be listed` };
@@ -63265,7 +63475,7 @@ function repositoryChain(repoRoot, start, cache2) {
   const dirs = [];
   for (let dir = resolve18(start); isWithinDir(repoRoot, dir); dir = dirname19(dir)) {
     dirs.unshift(dir);
-    if (relative16(resolve18(repoRoot), dir) === "" || dirname19(dir) === dir) break;
+    if (relative17(resolve18(repoRoot), dir) === "" || dirname19(dir) === dir) break;
   }
   const out = [];
   for (const dir of dirs) {
@@ -63322,7 +63532,7 @@ function heldCredentials(user, env) {
 }
 function nugetRestoreRefusal(repoRoot, starts, nuget = {}) {
   const env = nuget.env ?? process.env;
-  const rel2 = (p) => relative16(repoRoot, p).split(sep12).join("/") || p;
+  const rel2 = (p) => relative17(repoRoot, p).split(sep12).join("/") || p;
   const user = userChain(nuget, repoRoot);
   if ("unread" in user) {
     return {
@@ -63390,7 +63600,7 @@ var init_nugetCredentials = __esm({
 
 // src/deps/dotnetRestore.ts
 import { unlinkSync as unlinkSync3 } from "node:fs";
-import { basename as basename7, dirname as dirname20, extname as extname2, isAbsolute as isAbsolute14, join as join50, relative as relative17, resolve as resolve19 } from "node:path";
+import { basename as basename7, dirname as dirname20, extname as extname2, isAbsolute as isAbsolute15, join as join50, relative as relative18, resolve as resolve19 } from "node:path";
 function findDotnetTargets(projectPath) {
   const rootEntries = listProjectDir(projectPath, projectPath).filter((e) => e.kind === "file").map((e) => e.name).sort();
   const sln = rootEntries.find((n) => n.toLowerCase().endsWith(".sln")) ?? rootEntries.find((n) => n.toLowerCase().endsWith(".slnx"));
@@ -63414,7 +63624,7 @@ function findProjectFiles(projectPath) {
 }
 function resolveFromFile(file2, written) {
   const normalised2 = written.trim().replace(/\\/g, "/");
-  return isAbsolute14(normalised2) ? resolve19(normalised2) : resolve19(dirname20(file2), normalised2);
+  return isAbsolute15(normalised2) ? resolve19(normalised2) : resolve19(dirname20(file2), normalised2);
 }
 function readText4(path3) {
   if (entryKindAnywhere(path3) === "remote") return "";
@@ -63475,7 +63685,7 @@ function directoryBuildFiles(project, root, name) {
   const stop = resolve19(root);
   for (let dir = dirname20(resolve19(project)); ; dir = dirname20(dir)) {
     out.push(join50(dir, name));
-    if (dir === stop || dirname20(dir) === dir || relative17(stop, dir).startsWith("..")) return out;
+    if (dir === stop || dirname20(dir) === dir || relative18(stop, dir).startsWith("..")) return out;
   }
 }
 function configChooser(projects, root, orSets) {
@@ -63511,7 +63721,7 @@ function nugetConfigRefusal(root, starts, projects, orSets, nuget) {
     const how = chooser.kept ? "keeps" : "sets";
     return {
       code: "nuget_config_redirected",
-      reason: `not restored: ${relative17(root, chooser.file) || chooser.file} ${how} ${chooser.property}${chooser.kept ? " from the command line (TreatAsLocalProperty)" : ", which this command cannot override"}, so the project chooses its own NuGet configuration \u2014 and where a credential you hold for a feed it names is sent`
+      reason: `not restored: ${relative18(root, chooser.file) || chooser.file} ${how} ${chooser.property}${chooser.kept ? " from the command line (TreatAsLocalProperty)" : ", which this command cannot override"}, so the project chooses its own NuGet configuration \u2014 and where a credential you hold for a feed it names is sent`
     };
   }
   return nugetRestoreRefusal(gitRootAbove(root) ?? root, [root, ...starts, ...projects.map((p) => dirname20(p))], nuget);
@@ -63543,7 +63753,7 @@ function planDotnetRestore(root, target, nuget = {}) {
     plan.blocked = {
       code: "network_path_reference",
       // The rule decides on the absolute path: with an `@` in it the host is not said; without, as before.
-      reason: `not restored: ${remote.map((p) => p.includes("@") ? urlSaid(p, { form: "whole" }) : relative17(root, p) || p).join(", ")} is on a network path, which dotnet restore would open`
+      reason: `not restored: ${remote.map((p) => p.includes("@") ? urlSaid(p, { form: "whole" }) : relative18(root, p) || p).join(", ")} is on a network path, which dotnet restore would open`
     };
     return plan;
   }
@@ -63558,7 +63768,7 @@ function planDotnetRestore(root, target, nuget = {}) {
   }
   const wouldCreate = withoutLock.filter((p) => optsIntoLockFile(p, root));
   if (wouldCreate.length > 0) {
-    const names = wouldCreate.map((p) => relative17(root, p) || p).join(", ");
+    const names = wouldCreate.map((p) => relative18(root, p) || p).join(", ");
     plan.blocked = {
       code: "lock_file_would_be_created",
       reason: `not restored: ${names} set RestorePackagesWithLockFile=true but has no committed packages.lock.json, and another project in the same restore does \u2014 restoring would create a new lock file in the working tree`
@@ -64689,7 +64899,7 @@ function spotbugsParserFor(projectFiles) {
         const rules2 = ruleInfo(run2);
         const bases = baseUris(run2);
         for (const result of asArray(getProp(run2, "results"))) {
-          const finding8 = mapResult2(result, rules2, bases, projectFiles, ctx);
+          const finding8 = mapResult3(result, rules2, bases, projectFiles, ctx);
           if (finding8) findings.push(finding8);
         }
       }
@@ -64743,7 +64953,7 @@ function bySuffix(uri, files) {
   const named3 = files.filter((f) => f === name || f.endsWith(`/${name}`));
   return named3.length === 1 ? named3[0] ?? uri : uri;
 }
-function mapResult2(raw, rules2, bases, files, ctx) {
+function mapResult3(raw, rules2, bases, files, ctx) {
   const ruleId = getString(raw, "ruleId");
   const location = getProp(asArray(getProp(raw, "locations"))[0], "physicalLocation");
   const artifact = getProp(location, "artifactLocation");
@@ -64787,7 +64997,7 @@ var init_spotbugs = __esm({
 
 // src/runners/detektRun.ts
 import { readFileSync as readFileSync8, writeFileSync as writeFileSync13 } from "node:fs";
-import { isAbsolute as isAbsolute15, join as join54, relative as relative18 } from "node:path";
+import { isAbsolute as isAbsolute16, join as join54, relative as relative19 } from "node:path";
 import { fileURLToPath as fileURLToPath7 } from "node:url";
 function javaUtf8Env(env, platform = process.platform, base2 = process.env) {
   if (platform !== "linux") return env;
@@ -64855,8 +65065,8 @@ function keepListed(report, projectPath, listed2, platform = process.platform) {
   return { report: JSON.stringify(root), left };
 }
 function fromProject(projectPath, abs) {
-  const rel2 = relative18(projectPath, abs);
-  return rel2 === "" || rel2.startsWith("..") || isAbsolute15(rel2) ? abs : rel2.split("\\").join("/");
+  const rel2 = relative19(projectPath, abs);
+  return rel2 === "" || rel2.startsWith("..") || isAbsolute16(rel2) ? abs : rel2.split("\\").join("/");
 }
 async function detektFiles(args) {
   const sources = kotlinSources(args.files);
@@ -65237,7 +65447,7 @@ var init_spotbugsRun = __esm({
 
 // src/runners/stackDetect.ts
 import { existsSync as existsSync12 } from "node:fs";
-import { join as join56, relative as relative19, sep as sep13 } from "node:path";
+import { join as join56, relative as relative20, sep as sep13 } from "node:path";
 function detectStack(projectPath) {
   const io = {
     root: projectPath,
@@ -65303,7 +65513,7 @@ function detectStack(projectPath) {
   return snapshot;
 }
 function relOf(io, abs) {
-  return relative19(io.root, abs).split(sep13).join("/");
+  return relative20(io.root, abs).split(sep13).join("/");
 }
 function noteUnread(io, abs, why) {
   const rel2 = relOf(io, abs);
@@ -65585,63 +65795,6 @@ var init_stackDetect = __esm({
       [/flask/i, "flask"],
       [/fastapi/i, "fastapi"]
     ];
-  }
-});
-
-// src/runners/scannerParsers/bandit.ts
-function mapResult3(raw, ctx) {
-  const testId = getString(raw, "test_id");
-  const file2 = getString(raw, "filename");
-  if (!testId || !file2) return null;
-  const testName = getString(raw, "test_name");
-  const issueText = getString(raw, "issue_text");
-  const confidence = getString(raw, "issue_confidence");
-  const line = getNumber(raw, "line_number");
-  const lineRange = asArray(getProp(raw, "line_range"));
-  const code = getString(raw, "code");
-  const severity = normalizeSeverity(getString(raw, "issue_severity"));
-  const lineStart = line ?? (typeof lineRange[0] === "number" ? lineRange[0] : void 0);
-  const lastRange = lineRange.at(-1);
-  const lineEnd = typeof lastRange === "number" ? lastRange : lineStart;
-  const message3 = confidence && issueText ? `${issueText} (confidence: ${confidence.toLowerCase()})` : issueText;
-  const input2 = {
-    tool: BANDIT_TOOL_NAME,
-    rule_id: testId,
-    severity,
-    category: "security",
-    subcategory: testName,
-    title: issueText ?? `Bandit ${testId}: ${testName ?? "issue"}`,
-    file_path: toRelativeIfPossible(file2, ctx.project_path),
-    fix_available: false,
-    // `issue_cwe` is `{id, link}`, or `{}` when Bandit assigns none.
-    taxonomy: { cwe: getProp(getProp(raw, "issue_cwe"), "id") }
-  };
-  if (message3 !== void 0) input2.message = message3;
-  if (lineStart !== void 0) input2.line_start = lineStart;
-  if (lineEnd !== void 0) input2.line_end = lineEnd;
-  if (code !== void 0) input2.snippet = code;
-  return redactCredentialSnippet(makeFinding(input2));
-}
-var BANDIT_TOOL_NAME, banditParser;
-var init_bandit = __esm({
-  "src/runners/scannerParsers/bandit.ts"() {
-    "use strict";
-    init_secretFindingRedaction();
-    init_scannerParsers();
-    BANDIT_TOOL_NAME = "bandit";
-    banditParser = {
-      name: BANDIT_TOOL_NAME,
-      parse(input2, ctx = {}) {
-        const root = parseInputAsJson(input2);
-        const results = asArray(getProp(root, "results"));
-        const findings = [];
-        for (const raw of results) {
-          const finding8 = mapResult3(raw, ctx);
-          if (finding8) findings.push(finding8);
-        }
-        return { findings, cves: [] };
-      }
-    };
   }
 });
 
@@ -66556,7 +66709,7 @@ var init_clientTrustPass = __esm({
 // src/tools/scanSast.ts
 import { lstatSync as lstatSync14, mkdirSync as mkdirSync11, mkdtempSync as mkdtempSync8, readdirSync as readdirSync15, readFileSync as readFileSync10, rmSync as rmSync13, writeFileSync as writeFileSync15 } from "node:fs";
 import { tmpdir as tmpdir11 } from "node:os";
-import { basename as basename8, dirname as dirname21, join as join57, relative as relative20, resolve as resolve20, sep as sep14 } from "node:path";
+import { basename as basename8, dirname as dirname21, join as join57, relative as relative21, resolve as resolve20, sep as sep14 } from "node:path";
 async function runSemgrep2(args) {
   const { ctx, reportDir, autoFix, localOnly, tools_run, missing_tools, parser_inputs } = args;
   const outFile = join57(reportDir, "sast.json");
@@ -66704,14 +66857,19 @@ function semgrepRulesOf(plan, ctx) {
   };
 }
 async function runRestore(args) {
-  const { ctx, trace, handOff, tools_run, missing_tools, parser_inputs } = args;
-  if (trace === null || handOff === null) return;
-  const r = await restoreSemgrep(trace, handOff, { reportDir: args.reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...ctx.onLog ? { onLog: ctx.onLog } : {} });
-  if (r.toolRun === null) return;
-  tools_run.push(r.toolRun);
-  if (r.gap) markMissing(missing_tools, r.toolRun.name);
-  const found2 = [...r.restored, ...r.reasoned];
-  parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: found2, cves: [] }) }, input: null });
+  const { ctx, trace, banditTrace, handOff, tools_run, missing_tools, parser_inputs } = args;
+  if (handOff === null) return;
+  const io = { reportDir: args.reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...ctx.onLog ? { onLog: ctx.onLog } : {} };
+  const runs = [];
+  if (trace !== null) runs.push(await restoreSemgrep(trace, handOff, io));
+  if (banditTrace !== null) runs.push(await restoreBandit(banditTrace, handOff, io));
+  for (const r of runs) {
+    if (r.toolRun === null) continue;
+    tools_run.push(r.toolRun);
+    if (r.gap) markMissing(missing_tools, r.toolRun.name);
+    const found2 = [...r.restored, ...r.reasoned];
+    parser_inputs.push({ parser: { name: SUPPRESSIONS_TOOL, parse: () => ({ findings: found2, cves: [] }) }, input: null });
+  }
 }
 function recordSemgrepRun(args) {
   judgeSemgrepRun(args);
@@ -66862,6 +67020,7 @@ async function runBandit(args) {
     return;
   }
   const outFile = join57(reportDir, "bandit.json");
+  const exclude = banditExcludeArgs(ctx.exclusions, ctx.projectPath);
   const result = await runProcess({
     command: "bandit",
     args: [
@@ -66869,7 +67028,7 @@ async function runBandit(args) {
       ctx.projectPath,
       "--ini",
       ini.path,
-      ...banditExcludeArgs(ctx.exclusions, ctx.projectPath),
+      ...exclude,
       "-f",
       "json",
       "-o",
@@ -66887,6 +67046,9 @@ async function runBandit(args) {
   const parsed2 = (check2.partial ?? []).map((p) => ({ ...p, file: toRelativeIfPossible(p.file, ctx.projectPath) }));
   const long = check2.ok ? await banditLongFiles({ ctx, raw, named: parsed2, ini: ini.path, reportDir }) : NO_LONG_FILES;
   for (const report of long.reports) parser_inputs.push({ parser: banditParser, input: report });
+  if (ctx.plugin.banditRuns !== void 0 && raw !== null) {
+    ctx.plugin.banditRuns.push({ ini: ini.path, exclude, cwd: ctx.projectPath, reports: [raw, ...long.reports] });
+  }
   const unparsed = [...parsed2, ...long.partial];
   const partial3 = [...unparsed, ...long.tooLong];
   const reason = [
@@ -67032,6 +67194,7 @@ async function runBanditOnScope(args) {
     ...ctx.onLog ? { onLog: ctx.onLog } : {}
   });
   for (const raw of run2.reports) parser_inputs.push({ parser: banditParser, input: raw });
+  args.trace?.({ ini: ini.path, cwd: ctx.projectPath, reports: run2.reports });
   tools_run.push(ini.honoured ? await nameRepoConfig(run2.toolRun, ctx.configRoot, "bandit") : run2.toolRun);
 }
 async function runCppcheck(args) {
@@ -67200,7 +67363,7 @@ async function runDotnetAnalyzers(args) {
   const env = dotnetBuildEnv();
   try {
     for (const target of findDotnetTargets(ctx.projectPath)) {
-      const rel2 = relative20(ctx.projectPath, target) || basename8(target);
+      const rel2 = relative21(ctx.projectPath, target) || basename8(target);
       const plan = planDotnetRestore(ctx.projectPath, target);
       if (plan.blocked) {
         failures.push(`${rel2}: ${plan.blocked.reason}`);
@@ -67218,7 +67381,7 @@ async function runDotnetAnalyzers(args) {
       const created = removeCreatedLockFiles(plan);
       if (created.length > 0) {
         failures.push(
-          `${rel2}: restore created ${created.map((c) => relative20(ctx.projectPath, c) || c).join(", ")} (a RestorePackagesWithLockFile opt-in this scan could not see) \u2014 deleted again, not built`
+          `${rel2}: restore created ${created.map((c) => relative21(ctx.projectPath, c) || c).join(", ")} (a RestorePackagesWithLockFile opt-in this scan could not see) \u2014 deleted again, not built`
         );
         continue;
       }
@@ -67291,7 +67454,7 @@ function customAfterTargetsSetters(projectPath) {
   const out = /* @__PURE__ */ new Set();
   const check2 = (file2) => {
     const text3 = readSmallTextFile(file2, MAX_DOTNET_PROJECT_FILE_BYTES);
-    if (text3 !== void 0 && sets.test(text3)) out.add(relative20(projectPath, file2).split(sep14).join("/"));
+    if (text3 !== void 0 && sets.test(text3)) out.add(relative21(projectPath, file2).split(sep14).join("/"));
   };
   const root = resolve20(projectPath);
   for (const target of findDotnetTargets(projectPath)) {
@@ -67300,7 +67463,7 @@ function customAfterTargetsSetters(projectPath) {
       for (let dir = dirname21(resolve20(project)); ; dir = dirname21(dir)) {
         check2(join57(dir, "Directory.Build.props"));
         check2(join57(dir, "Directory.Build.targets"));
-        if (dir === root || dirname21(dir) === dir || relative20(root, dir).startsWith("..")) break;
+        if (dir === root || dirname21(dir) === dir || relative21(root, dir).startsWith("..")) break;
       }
     }
   }
@@ -67372,6 +67535,7 @@ var init_scanSast = __esm({
     init_repoConfig();
     init_semgrepRun();
     init_semgrepRestore();
+    init_banditRestore();
     init_configChanged();
     init_semgrepRuleIds();
     init_dockerScanner();
@@ -67448,6 +67612,7 @@ var init_scanSast = __esm({
           if (ctx.scope !== null) {
             const files = ctx.scope.files;
             let trace = null;
+            let banditTrace = null;
             let handOff = null;
             passes2 = [
               {
@@ -67464,7 +67629,19 @@ var init_scanSast = __esm({
                   }
                 })
               },
-              { name: "bandit", after: afterSemgrep, run: (c) => runBanditOnScope({ ctx, reportDir, files: files.filter(isPython), ...c }) },
+              {
+                name: "bandit",
+                after: afterSemgrep,
+                run: (c) => runBanditOnScope({
+                  ctx,
+                  reportDir,
+                  files: files.filter(isPython),
+                  ...c,
+                  trace: (t) => {
+                    banditTrace = t;
+                  }
+                })
+              },
               { name: "gosec", after: afterSemgrep, run: (c) => runGosec({ ctx, reportDir, files: files.filter(isGoSource), ...c }) },
               { name: "cppcheck", after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), scoped: true, ...c }) },
               // Psalm reads the whole project's PHP for a scope's (a taint flow crosses files); the factory keeps the scope's findings.
@@ -67496,8 +67673,8 @@ var init_scanSast = __esm({
                   }
                 })
               },
-              // What a directive the change adds hides (3.21.0): after both, never side by side with them.
-              { name: RESTORE_PASS, after: ["semgrep", SUPPRESSIONS_TOOL], run: (c) => runRestore({ ctx, reportDir, trace, handOff, ...c }) },
+              // What a directive the change adds hides (3.21.0; Bandit's, 3.22.0): after them, never side by side with them.
+              { name: RESTORE_PASS, after: ["semgrep", "bandit", SUPPRESSIONS_TOOL], run: (c) => runRestore({ ctx, reportDir, trace, banditTrace, handOff, ...c }) },
               { name: DEFERRALS_TOOL, run: (c) => runDeferrals({ ctx, ...c }) },
               { name: PERSONAL_DATA_TOOL, run: (c) => runPersonalData({ ctx, ...c }) }
             ];
@@ -68827,7 +69004,7 @@ var init_trivyConfig = __esm({
 
 // src/tools/scanIac.ts
 import { writeFileSync as writeFileSync16 } from "node:fs";
-import { join as join60, relative as relative21 } from "node:path";
+import { join as join60, relative as relative22 } from "node:path";
 function listWorkflowFiles(projectPath, exclusions) {
   const dir = join60(projectPath, WORKFLOWS_DIR);
   const abs = [];
@@ -68840,7 +69017,7 @@ function listWorkflowFiles(projectPath, exclusions) {
       abs.push(candidate);
     }
   }
-  const relPaths = abs.map((a) => toPosixPath(relative21(projectPath, a))).sort();
+  const relPaths = abs.map((a) => toPosixPath(relative22(projectPath, a))).sort();
   if (exclusions === null) return relPaths;
   return relPaths.filter((p) => !exclusions.ignores(p));
 }
@@ -69478,7 +69655,7 @@ function goField(obj, name) {
   return value;
 }
 function goFold(key) {
-  return key.split(LONG_S).join("s").split(KELVIN).join("k").toLowerCase();
+  return key.split(LONG_S2).join("s").split(KELVIN).join("k").toLowerCase();
 }
 function layersOf(body) {
   const manifest = body === null ? void 0 : firstJsonObject(body);
@@ -70116,7 +70293,7 @@ function describePolicy(policy) {
   const issuer = policy.issuer !== void 0 ? `issuer ${policy.issuer}` : `issuer matching ${policy.issuerRegexp ?? "?"}`;
   return `${identity}, ${issuer}`;
 }
-var SIGNATURE_NOT_VERIFIED_CWE, AUTHENTICITY_NOT_VERIFIABLE_CWE, COSIGN_VERIFY_TOOL_NAME, COSIGN_REFERRERS_TOOL_NAME, COSIGN_TIMEOUT_MS, DEFAULT_IMAGE_BUDGET_MS, COSIGN_MIN_VERSION, UNSAFE_CHAR_CLASS, UNSAFE_CHARS, DIGEST_REF, REGISTRY_ONLY_NOTE, SIGN_PREDICATE, VERIFIED_SIGNATURE_TYPES, BUNDLE_MEDIA_TYPE, PREDICATE_ANNOTATION, PROVENANCE_PREDICATE_TYPES, TRACE_RECORD, TRACE_REQUEST, TRACE_STATUS, TRACE_TRANSPORT_ERROR, TRACE_DUMP_FAILED, REGISTRY_PATH, FALLBACK_TAG, FALLS_BACK, TRUNCATED, LONG_S, KELVIN, IDENTITY_MISMATCH, NO_KEY_MATERIAL, BAD_REGEXP, NETWORK, REGISTRY, SIGSTORE_SERVICE, SERVICE_STATUS, NETWORKISH, UNVERIFIED_NOTE, TRACED_CAP_BYTES, UNREADABLE_BUNDLE;
+var SIGNATURE_NOT_VERIFIED_CWE, AUTHENTICITY_NOT_VERIFIABLE_CWE, COSIGN_VERIFY_TOOL_NAME, COSIGN_REFERRERS_TOOL_NAME, COSIGN_TIMEOUT_MS, DEFAULT_IMAGE_BUDGET_MS, COSIGN_MIN_VERSION, UNSAFE_CHAR_CLASS, UNSAFE_CHARS, DIGEST_REF, REGISTRY_ONLY_NOTE, SIGN_PREDICATE, VERIFIED_SIGNATURE_TYPES, BUNDLE_MEDIA_TYPE, PREDICATE_ANNOTATION, PROVENANCE_PREDICATE_TYPES, TRACE_RECORD, TRACE_REQUEST, TRACE_STATUS, TRACE_TRANSPORT_ERROR, TRACE_DUMP_FAILED, REGISTRY_PATH, FALLBACK_TAG, FALLS_BACK, TRUNCATED, LONG_S2, KELVIN, IDENTITY_MISMATCH, NO_KEY_MATERIAL, BAD_REGEXP, NETWORK, REGISTRY, SIGSTORE_SERVICE, SERVICE_STATUS, NETWORKISH, UNVERIFIED_NOTE, TRACED_CAP_BYTES, UNREADABLE_BUNDLE;
 var init_cosignCheck = __esm({
   "src/runners/cosignCheck.ts"() {
     "use strict";
@@ -70149,7 +70326,7 @@ var init_cosignCheck = __esm({
     FALLBACK_TAG = /^([a-z0-9]+)-([0-9a-f]{32,})$/;
     FALLS_BACK = /* @__PURE__ */ new Set([404, 400, 406]);
     TRUNCATED = "\u2026(truncated)\n";
-    LONG_S = String.fromCharCode(383);
+    LONG_S2 = String.fromCharCode(383);
     KELVIN = String.fromCharCode(8490);
     IDENTITY_MISMATCH = /none of the expected identities matched|no matching CertificateIdentity found|expected (?:SAN|issuer) value/;
     NO_KEY_MATERIAL = /no certificate found on signature|empty key/;
@@ -70243,7 +70420,7 @@ var init_hadolint = __esm({
 });
 
 // src/tools/scanContainers.ts
-import { isAbsolute as isAbsolute16, join as join61, relative as relative22, resolve as resolve21, sep as sep15 } from "node:path";
+import { isAbsolute as isAbsolute17, join as join61, relative as relative23, resolve as resolve21, sep as sep15 } from "node:path";
 function findComposeFile(projectPath) {
   for (const name of COMPOSE_FILE_NAMES) {
     if (presentInProject(projectPath, name)) return join61(projectPath, name);
@@ -70299,8 +70476,8 @@ function invalidSigner(inp) {
 }
 function isInside2(root, candidate) {
   const within2 = (base2, target) => {
-    const rel2 = relative22(base2, target);
-    return rel2 !== "" && rel2 !== ".." && !rel2.startsWith(`..${sep15}`) && !isAbsolute16(rel2);
+    const rel2 = relative23(base2, target);
+    return rel2 !== "" && rel2 !== ".." && !rel2.startsWith(`..${sep15}`) && !isAbsolute17(rel2);
   };
   const abs = resolve21(root, candidate);
   if (!within2(root, abs)) return false;
@@ -70403,7 +70580,7 @@ var init_scanContainers = __esm({
                 name: "trivy-dockerfile",
                 run: result,
                 raw,
-                iacFiles: [relative22(ctx.projectPath, dockerfile).split(sep15).join("/")],
+                iacFiles: [relative23(ctx.projectPath, dockerfile).split(sep15).join("/")],
                 singleFile: true
               });
               tools_run.push(judged.toolRun);
@@ -70524,7 +70701,7 @@ var init_scanContainers = __esm({
           } else if (parsed2 !== null) {
             parser_inputs.push({
               parser: composeParser,
-              input: { value: parsed2.value, filePath: relative22(ctx.projectPath, composeFile) }
+              input: { value: parsed2.value, filePath: relative23(ctx.projectPath, composeFile) }
             });
             tools_run.push({ name: "docker-compose", status: "ok" });
           } else {
@@ -72036,7 +72213,7 @@ var init_shellcheckRun = __esm({
 
 // src/tools/qualityCheck.ts
 import { existsSync as existsSync13 } from "node:fs";
-import { dirname as dirname22, join as join65, relative as relative23 } from "node:path";
+import { dirname as dirname22, join as join65, relative as relative24 } from "node:path";
 async function nameQualityConfig(projectPath, out) {
   const named3 = [];
   for (const run2 of out.tools_run) {
@@ -72057,7 +72234,7 @@ function runBudgets(projectPath, reportDir, out) {
   if (!budgets) return;
   const measured = measureQuality(reportDir);
   const violations = evaluateQualityBudgets(measured, budgets);
-  const findings = budgetViolationFindings(violations, relative23(projectPath, loaded.path));
+  const findings = budgetViolationFindings(violations, relative24(projectPath, loaded.path));
   if (findings.length > 0) out.parser_inputs.push({ parser: budgetsPassthroughParser, input: findings });
   out.tools_run.push({
     name: "budgets",
@@ -72847,11 +73024,11 @@ async function runSemgrep3(ctx, input2, out, args) {
   return { configArgs, cwd: args.scanRoot, rules: rules2, reports: run2.reports };
 }
 async function runBandit2(ctx, out, args) {
-  if (args.files.length === 0) return;
+  if (args.files.length === 0) return null;
   if (!await scannerAvailable("bandit")) {
     out.tools_run.push({ name: "bandit", status: "skipped", reason: "not_installed" });
     out.missing_tools.push("bandit");
-    return;
+    return null;
   }
   const run2 = await banditOnFiles({
     files: args.files,
@@ -72864,6 +73041,7 @@ async function runBandit2(ctx, out, args) {
   for (const raw of run2.reports) out.parser_inputs.push({ parser: banditParser, input: raw });
   out.tools_run.push(run2.toolRun);
   out.cancelled ||= run2.cancelled;
+  return { cwd: args.scanRoot, reports: run2.reports };
 }
 async function runGosec2(ctx, out, args) {
   if (args.files.length === 0) return;
@@ -73049,6 +73227,7 @@ var init_reviewPr = __esm({
     init_semgrepRun();
     init_gitleaksScan();
     init_semgrepRestore();
+    init_banditRestore();
     init_trivyRun();
     init_cppcheckRun();
     init_gosecRun();
@@ -73109,6 +73288,7 @@ var init_reviewPr = __esm({
         let readSource;
         let inProject2;
         let semgrepTrace = null;
+        let banditTrace = null;
         let handOff = null;
         if (!headIsCheckedOut) {
           const top = await headTopLevel(ctx.projectPath, head);
@@ -73139,7 +73319,7 @@ var init_reviewPr = __esm({
             if (tree !== null) readSource = snapshotSources(scanRoot, present5);
             const submodules = await gitlinksAmong(ctx.projectPath, head, changed);
             semgrepTrace = await runSemgrep3(ctx, input2, out, { scanRoot, reportDir, changed, present: present5, where, submodules });
-            if (!out.cancelled) await runBandit2(ctx, out, { scanRoot, reportDir, files: present5.filter(isPython2) });
+            if (!out.cancelled) banditTrace = await runBandit2(ctx, out, { scanRoot, reportDir, files: present5.filter(isPython2) });
             if (!out.cancelled) await runGosec2(ctx, out, { scanRoot, reportDir, files: present5.filter(isGoSource) });
             if (!out.cancelled) await runCppcheck2(ctx, out, { scanRoot, reportDir, files: cppSources(present5) });
             if (!out.cancelled && touched.some(isManifest)) await runTrivy2(ctx, out, { scanRoot, reportDir, touched });
@@ -73166,6 +73346,11 @@ var init_reviewPr = __esm({
             }
             if (handOff !== null && semgrepTrace !== null) {
               const r = await restoreSemgrep(semgrepTrace, handOff, { reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...ctx.onLog ? { onLog: ctx.onLog } : {} });
+              if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
+              out.cancelled ||= r.cancelled;
+            }
+            if (handOff !== null && banditTrace !== null && !out.cancelled) {
+              const r = await restoreBandit(banditTrace, handOff, { reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...ctx.onLog ? { onLog: ctx.onLog } : {} });
               if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
               out.cancelled ||= r.cancelled;
             }
@@ -73564,7 +73749,7 @@ var init_pythonProject = __esm({
 
 // src/fixpr/repoPackageConfig.ts
 import { mkdtempSync as mkdtempSync10, renameSync as renameSync4, rmSync as rmSync15 } from "node:fs";
-import { dirname as dirname23, join as join68, relative as relative24, resolve as resolve22, sep as sep16 } from "node:path";
+import { dirname as dirname23, join as join68, relative as relative25, resolve as resolve22, sep as sep16 } from "node:path";
 function dirsUpToRoot(root, projectDir) {
   const out = [];
   const top = resolve22(root);
@@ -73608,7 +73793,7 @@ function setAsidePackageConfig(root, projectDir) {
   }
   let restored = false;
   return {
-    moved: moves.map((m) => relative24(resolve22(root), m.from).split(sep16).join("/")),
+    moved: moves.map((m) => relative25(resolve22(root), m.from).split(sep16).join("/")),
     restore: () => {
       if (restored) return;
       restored = true;
@@ -74382,7 +74567,7 @@ var init_pipAudit = __esm({
 
 // src/tools/depsAudit.ts
 import { writeFileSync as writeFileSync19 } from "node:fs";
-import { join as join70, relative as relative25 } from "node:path";
+import { join as join70, relative as relative26 } from "node:path";
 function packageFromSnippet(snippet) {
   if (!snippet) return null;
   const at = snippet.lastIndexOf("@");
@@ -74549,7 +74734,7 @@ async function runPipAudit(opts) {
     tools_run.push(withOutsideRequirements({ name: "pip-audit", status: "skipped" }, outside));
     return;
   }
-  const targets = requirementsFiles.length > 0 ? requirementsFiles.map((f) => ({ arg: f, sourceFile: relative25(ctx.projectPath, f) || f })) : [{ arg: ctx.projectPath, sourceFile: "pyproject.toml" }];
+  const targets = requirementsFiles.length > 0 ? requirementsFiles.map((f) => ({ arg: f, sourceFile: relative26(ctx.projectPath, f) || f })) : [{ arg: ctx.projectPath, sourceFile: "pyproject.toml" }];
   let anyOk = false;
   let anyFailed = false;
   for (const [i, target] of targets.entries()) {
@@ -74602,7 +74787,7 @@ async function runPipAudit(opts) {
   }
 }
 function pipSourcesNamed(projectPath, requirementsFiles, buildsProject) {
-  const handed = requirementsFiles.map((f) => relative25(projectPath, f) || f);
+  const handed = requirementsFiles.map((f) => relative26(projectPath, f) || f);
   const refusals = [
     ...checkRequirements(projectPath, handed, projectPath).refusals,
     ...buildsProject ? [...checkPyproject(projectPath, projectPath, true), ...checkSetupCfg(projectPath, projectPath)] : []
@@ -74650,7 +74835,7 @@ async function runDotnetSca(opts) {
   let anyOk = false;
   const failures = [];
   for (const [i, target] of targets.entries()) {
-    const rel2 = relative25(ctx.projectPath, target) || target;
+    const rel2 = relative26(ctx.projectPath, target) || target;
     const plan = planDotnetRestore(ctx.projectPath, target);
     if (plan.blocked) {
       failures.push({ target: rel2, code: plan.blocked.code, reason: plan.blocked.reason });
@@ -74669,7 +74854,7 @@ async function runDotnetSca(opts) {
       failures.push({
         target: rel2,
         code: "lock_file_would_be_created",
-        reason: `restore created ${created.map((c) => relative25(ctx.projectPath, c) || c).join(", ")} (a RestorePackagesWithLockFile opt-in this scan could not see) \u2014 deleted again; results not used`
+        reason: `restore created ${created.map((c) => relative26(ctx.projectPath, c) || c).join(", ")} (a RestorePackagesWithLockFile opt-in this scan could not see) \u2014 deleted again; results not used`
       });
       continue;
     }
@@ -76661,7 +76846,7 @@ var init_projectArg = __esm({
 });
 
 // src/tools/depsUpdatePlan.ts
-import { dirname as dirname24, join as join71, relative as relative26, sep as sep17 } from "node:path";
+import { dirname as dirname24, join as join71, relative as relative27, sep as sep17 } from "node:path";
 async function handler(inp, ctx, callMeta) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -76839,7 +77024,7 @@ function readDependencyEvidence(projectPath) {
     if (m[1]) declare(m[1], "rubygems", "Gemfile");
   }
   const projects = findDotnetTargets(projectPath).flatMap((t) => projectsForTarget(t));
-  for (const [name, file2] of readPackageReferences(projects)) declare(name, "dotnet", relative26(projectPath, file2) || file2);
+  for (const [name, file2] of readPackageReferences(projects)) declare(name, "dotnet", relative27(projectPath, file2) || file2);
   const composerLock = readJson2("composer.lock");
   for (const section of ["packages", "packages-dev"]) {
     const list2 = composerLock?.[section];
@@ -76881,7 +77066,7 @@ function readDependencyEvidence(projectPath) {
         if (!deps || typeof deps !== "object") continue;
         for (const [name, info] of Object.entries(deps)) {
           const resolved = info && typeof info === "object" ? info["resolved"] : void 0;
-          resolve39(name, "dotnet", relative26(projectPath, lock) || lock, typeof resolved === "string" ? resolved : void 0);
+          resolve39(name, "dotnet", relative27(projectPath, lock) || lock, typeof resolved === "string" ? resolved : void 0);
         }
       }
     }
@@ -77095,7 +77280,7 @@ function toPosix(p) {
 function detectNpmPackageManager(projectPath) {
   const has = (dir, file2) => presentInProject(dir, file2);
   const at = (dir, file2) => {
-    const rel2 = toPosix(relative26(projectPath, join71(dir, file2)));
+    const rel2 = toPosix(relative27(projectPath, join71(dir, file2)));
     return dir === projectPath ? file2 : `${rel2}, the workspace root`;
   };
   const inRepository = gitRootAbove(projectPath) !== null;
@@ -77130,7 +77315,7 @@ function detectNpmPackageManager(projectPath) {
   return { name: "npm", evidence: "default", root: projectPath };
 }
 function workspaceIncludes(root, projectPath) {
-  const rel2 = toPosix(relative26(root, projectPath));
+  const rel2 = toPosix(relative27(root, projectPath));
   if (rel2 === "" || rel2.startsWith("..")) return false;
   const patterns = [];
   try {
@@ -77154,7 +77339,7 @@ async function planForNonNpmManager(projectPath, cves, manager) {
   const pnpm = manager.name === "pnpm" ? await pnpmVersionOf(manager.root) : null;
   const directDeps = readNpmDirectDependencies(projectPath);
   const resolved = readNpmResolvedPackages(projectPath, manager.name, manager.root);
-  const rootManifest = manager.root === projectPath ? "package.json" : `the workspace root package.json (${toPosix(relative26(projectPath, join71(manager.root, "package.json")))})`;
+  const rootManifest = manager.root === projectPath ? "package.json" : `the workspace root package.json (${toPosix(relative27(projectPath, join71(manager.root, "package.json")))})`;
   const runAt = manager.root === projectPath ? "" : " at the workspace root";
   const unplanned = [];
   for (const [pkgLower, cve] of cves) {
@@ -77219,7 +77404,7 @@ async function pnpmVersionOf(root) {
   return { version: null, evidence: "unknown" };
 }
 function rootWorkspaceYaml(projectPath, root) {
-  return root === projectPath ? "pnpm-workspace.yaml" : `the workspace root pnpm-workspace.yaml (${toPosix(relative26(projectPath, join71(root, "pnpm-workspace.yaml")))})`;
+  return root === projectPath ? "pnpm-workspace.yaml" : `the workspace root pnpm-workspace.yaml (${toPosix(relative27(projectPath, join71(root, "pnpm-workspace.yaml")))})`;
 }
 function pnpmOverrideAdvice(pnpm, name, target, where) {
   const yaml = `add \`overrides: { "${name}": "${target}" }\` to ${where.workspaceYaml}`;
@@ -77575,7 +77760,7 @@ async function runComposerOutdated(projectPath, cves) {
 }
 function cargoConfigRefusal(projectPath) {
   const top = gitRootAbove(projectPath) ?? projectPath;
-  const named3 = (dir, name) => toPosix(relative26(projectPath, join71(dir, name))) || name;
+  const named3 = (dir, name) => toPosix(relative27(projectPath, join71(dir, name))) || name;
   for (let dir = projectPath; ; dir = dirname24(dir)) {
     for (const name of [".cargo/config.toml", ".cargo/config"]) {
       if (presentInProject(dir, join71(dir, ...name.split("/")))) {
@@ -77677,7 +77862,7 @@ async function runDotnetOutdated(projectPath, cves) {
   const steps = [];
   const failures = [];
   for (const target of findDotnetTargets(projectPath)) {
-    const rel2 = relative26(projectPath, target) || target;
+    const rel2 = relative27(projectPath, target) || target;
     const plan = planDotnetRestore(projectPath, target);
     if (plan.blocked) {
       failures.push({ ecosystem: "dotnet", target: rel2, code: plan.blocked.code, reason: plan.blocked.reason });
@@ -77690,7 +77875,7 @@ async function runDotnetOutdated(projectPath, cves) {
         ecosystem: "dotnet",
         target: rel2,
         code: "lock_file_would_be_created",
-        reason: `restore created ${created.map((c) => relative26(projectPath, c) || c).join(", ")} (a RestorePackagesWithLockFile opt-in this plan could not see) \u2014 deleted again; target not planned`
+        reason: `restore created ${created.map((c) => relative27(projectPath, c) || c).join(", ")} (a RestorePackagesWithLockFile opt-in this plan could not see) \u2014 deleted again; target not planned`
       });
       continue;
     }
@@ -79990,7 +80175,7 @@ var init_maintenance = __esm({
 
 // src/tools/perfCheck.ts
 import { existsSync as existsSync17, readFileSync as readFileSync12, writeFileSync as writeFileSync21 } from "node:fs";
-import { join as join78, relative as relative27, resolve as resolve23, sep as sep18 } from "node:path";
+import { join as join78, relative as relative28, resolve as resolve23, sep as sep18 } from "node:path";
 import { randomUUID as randomUUID5 } from "node:crypto";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 async function handler6(inp, ctx) {
@@ -80177,7 +80362,7 @@ function evaluateLighthouseBudgets(projectPath, cwv) {
       ]
     };
   }
-  const relPath = relative27(projectPath, loaded.path);
+  const relPath = relative28(projectPath, loaded.path);
   if (!loaded.budgets.perf) {
     return { findings: [], budgets: { status: "ok", path: relPath, violations: 0 }, warnings: [] };
   }
@@ -80253,7 +80438,7 @@ async function runK6(opts) {
   }
   const summaryFile = join78(opts.reportDir, "k6-summary.json");
   const env = allowlistedEnv((name) => K6_ENV.test(name));
-  const scriptRel = relative27(opts.projectPath, script).split(sep18).join("/");
+  const scriptRel = relative28(opts.projectPath, script).split(sep18).join("/");
   const contentSha256 = await hashProjectFile(opts.projectPath, script);
   const inputs = k6LocalInputs(scriptRel, k6ModuleReader(opts.projectPath));
   const result = await runProcess({
@@ -80319,7 +80504,7 @@ function k6ModuleReader(projectPath) {
       } catch {
         return null;
       }
-      return isWithinDir(projectPath, abs) ? relative27(projectPath, abs).split(sep18).join("/") : null;
+      return isWithinDir(projectPath, abs) ? relative28(projectPath, abs).split(sep18).join("/") : null;
     }
   };
 }
@@ -86589,7 +86774,7 @@ var init_triageFindings = __esm({
 
 // src/platform/hookInstallTarget.ts
 import { lstatSync as lstatSync16 } from "node:fs";
-import { dirname as dirname25, isAbsolute as isAbsolute17, join as join82, resolve as resolve24 } from "node:path";
+import { dirname as dirname25, isAbsolute as isAbsolute18, join as join82, resolve as resolve24 } from "node:path";
 function lstatOrNull3(p) {
   try {
     return lstatSync16(p);
@@ -86623,7 +86808,7 @@ function gitDirFromFile(projectPath) {
   }
   return {
     ok: false,
-    reason: `.git is a file naming ${isAbsolute17(named3) ? named3 : gitDir}, which is neither a worktree of that repository (its gitdir file does not point back here) nor a submodule of one enclosing this project \u2014 pre-commit would install hooks into another repository`
+    reason: `.git is a file naming ${isAbsolute18(named3) ? named3 : gitDir}, which is neither a worktree of that repository (its gitdir file does not point back here) nor a submodule of one enclosing this project \u2014 pre-commit would install hooks into another repository`
   };
 }
 function hookInstallTarget(projectPath) {
@@ -86827,7 +87012,7 @@ var init_semgrepValidate = __esm({
 
 // src/tools/registerCustomRules.ts
 import { statSync as statSync12 } from "node:fs";
-import { isAbsolute as isAbsolute18, join as join83, resolve as resolve25 } from "node:path";
+import { isAbsolute as isAbsolute19, join as join83, resolve as resolve25 } from "node:path";
 async function handler20(inp, ctx) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -86941,7 +87126,7 @@ function collectExplicit(projectPath, paths) {
   const rejected = [];
   for (const raw of paths) {
     if (hasGlobMagic(raw)) {
-      if (isAbsolute18(raw)) {
+      if (isAbsolute19(raw)) {
         rejected.push({ path: raw, reason: "a glob must be relative to the project" });
         continue;
       }
@@ -92109,50 +92294,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base2, relative43, options, skipNormalization) {
+    function resolveComponent(base2, relative44, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base2 = parse12(serialize(base2, options), options);
-        relative43 = parse12(serialize(relative43, options), options);
+        relative44 = parse12(serialize(relative44, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative43.scheme) {
-        target.scheme = relative43.scheme;
-        target.userinfo = relative43.userinfo;
-        target.host = relative43.host;
-        target.port = relative43.port;
-        target.path = removeDotSegments(relative43.path || "");
-        target.query = relative43.query;
+      if (!options.tolerant && relative44.scheme) {
+        target.scheme = relative44.scheme;
+        target.userinfo = relative44.userinfo;
+        target.host = relative44.host;
+        target.port = relative44.port;
+        target.path = removeDotSegments(relative44.path || "");
+        target.query = relative44.query;
       } else {
-        if (relative43.userinfo !== void 0 || relative43.host !== void 0 || relative43.port !== void 0) {
-          target.userinfo = relative43.userinfo;
-          target.host = relative43.host;
-          target.port = relative43.port;
-          target.path = removeDotSegments(relative43.path || "");
-          target.query = relative43.query;
+        if (relative44.userinfo !== void 0 || relative44.host !== void 0 || relative44.port !== void 0) {
+          target.userinfo = relative44.userinfo;
+          target.host = relative44.host;
+          target.port = relative44.port;
+          target.path = removeDotSegments(relative44.path || "");
+          target.query = relative44.query;
         } else {
-          if (!relative43.path) {
+          if (!relative44.path) {
             target.path = base2.path;
-            if (relative43.query !== void 0) {
-              target.query = relative43.query;
+            if (relative44.query !== void 0) {
+              target.query = relative44.query;
             } else {
               target.query = base2.query;
             }
           } else {
-            if (relative43.path[0] === "/") {
-              target.path = removeDotSegments(relative43.path);
+            if (relative44.path[0] === "/") {
+              target.path = removeDotSegments(relative44.path);
             } else {
               const baseHasAuthority = base2.userinfo !== void 0 || base2.host !== void 0 || base2.port !== void 0;
               if (baseHasAuthority && !base2.path) {
-                target.path = "/" + relative43.path;
+                target.path = "/" + relative44.path;
               } else if (!base2.path) {
-                target.path = relative43.path;
+                target.path = relative44.path;
               } else {
-                target.path = base2.path.slice(0, base2.path.lastIndexOf("/") + 1) + relative43.path;
+                target.path = base2.path.slice(0, base2.path.lastIndexOf("/") + 1) + relative44.path;
               }
               target.path = base2.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative43.query;
+            target.query = relative44.query;
           }
           target.userinfo = base2.userinfo;
           target.host = base2.host;
@@ -92160,7 +92345,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base2.scheme;
       }
-      target.fragment = relative43.fragment;
+      target.fragment = relative44.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -98445,7 +98630,7 @@ var init_reportExport = __esm({
 
 // src/sarif/importSarif.ts
 import { createHash as createHash18 } from "node:crypto";
-import { isAbsolute as isAbsolute19, relative as relative28, resolve as resolve27 } from "node:path";
+import { isAbsolute as isAbsolute20, relative as relative29, resolve as resolve27 } from "node:path";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
 function importSarif(text3, ctx) {
   const runs = parseLog(text3);
@@ -98728,8 +98913,8 @@ function decode4(s) {
   }
 }
 function insideRoot(p, root) {
-  const rel2 = relative28(root, p);
-  if (rel2 === "" || rel2 === ".." || rel2.startsWith("..\\") || rel2.startsWith("../") || isAbsolute19(rel2)) return void 0;
+  const rel2 = relative29(root, p);
+  if (rel2 === "" || rel2 === ".." || rel2.startsWith("..\\") || rel2.startsWith("../") || isAbsolute20(rel2)) return void 0;
   return rel2.replace(/\\/g, "/");
 }
 function relativeInProject(uri, baseId, rc) {
@@ -98852,7 +99037,7 @@ var init_persistImport = __esm({
 
 // src/tools/importSarif.ts
 var importSarif_exports = {};
-import { basename as basename10, dirname as dirname29, join as join87, relative as relative29, resolve as resolve28, sep as sep19 } from "node:path";
+import { basename as basename10, dirname as dirname29, join as join87, relative as relative30, resolve as resolve28, sep as sep19 } from "node:path";
 function handler23(input2, ctx) {
   return Promise.resolve(run(input2, ctx));
 }
@@ -98883,7 +99068,7 @@ function run(inp, ctx) {
     if (e instanceof SarifImportError) return fail("invalid_sarif", e.message);
     throw e;
   }
-  const sourceFile = inside ? relative29(projectPath, logPath).split(sep19).join("/") : basename10(logPath);
+  const sourceFile = inside ? relative30(projectPath, logPath).split(sep19).join("/") : basename10(logPath);
   const scans = persistSarifImport(ctx.storage, projectPath, imported, { sourceFile });
   const runs = scans.map(({ scan_id }, i) => {
     const counts = imported.runs[i]?.counts;
@@ -100544,7 +100729,7 @@ var init_wpscan = __esm({
 
 // src/wordpress/siteKeys.ts
 import { existsSync as existsSync20 } from "node:fs";
-import { isAbsolute as isAbsolute20, resolve as resolve29 } from "node:path";
+import { isAbsolute as isAbsolute21, resolve as resolve29 } from "node:path";
 function wpSiteKey(url2) {
   return url2.replace(/\/$/, "");
 }
@@ -100562,7 +100747,7 @@ function wpInstallKeys(canonical2, raw) {
   return unique3(keys);
 }
 function namesOneInstall(raw) {
-  return isAbsolute20(raw) || existsSync20(raw);
+  return isAbsolute21(raw) || existsSync20(raw);
 }
 function wpSiteKeys(url2) {
   const key = wpSiteKey(url2);
@@ -101187,9 +101372,9 @@ var init_wpVulnCheck = __esm({
 });
 
 // src/wordpress/sourceInventory.ts
-import { join as join93, relative as relative30, sep as sep20 } from "node:path";
+import { join as join93, relative as relative31, sep as sep20 } from "node:path";
 function relOf2(src, abs) {
-  return relative30(src.root, abs).split(sep20).join("/");
+  return relative31(src.root, abs).split(sep20).join("/");
 }
 function noteUnread2(src, abs, why) {
   const rel2 = relOf2(src, abs);
@@ -102598,7 +102783,7 @@ var init_wpDescribeSetup = __esm({
 
 // src/tools/scanDotnetSecrets.ts
 import { randomUUID as randomUUID14 } from "node:crypto";
-import { join as join94, relative as relative31 } from "node:path";
+import { join as join94, relative as relative32 } from "node:path";
 function connectionString(key, then) {
   return (_line, pieces) => {
     let opened = false;
@@ -102629,7 +102814,7 @@ async function handler34(inp, ctx) {
   const findings = [];
   const notScanned2 = [];
   let scanned = 0;
-  const rel2 = (file2) => relative31(projectPath, file2).replace(/\\/g, "/");
+  const rel2 = (file2) => relative32(projectPath, file2).replace(/\\/g, "/");
   for (const file2 of files) {
     const read3 = readProjectText(projectPath, file2, MAX_FILE_BYTES3);
     if (read3.status === "absent") {
@@ -102845,7 +103030,7 @@ var init_scanDotnetSecrets = __esm({
 
 // src/tools/dotnetTargetFrameworkCheck.ts
 import { randomUUID as randomUUID15 } from "node:crypto";
-import { join as join95, relative as relative32 } from "node:path";
+import { join as join95, relative as relative33 } from "node:path";
 async function handler35(inp, ctx) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -102858,7 +103043,7 @@ async function handler35(inp, ctx) {
     if (tfms.length === 0) continue;
     const statuses = tfms.map((tfm) => SUPPORT[tfm] ?? unknownStatus(tfm));
     rows2.push({
-      file: relative32(projectPath, file2).replace(/\\/g, "/"),
+      file: relative33(projectPath, file2).replace(/\\/g, "/"),
       target_frameworks: tfms,
       statuses
     });
@@ -102973,7 +103158,7 @@ var init_dotnetTargetFrameworkCheck = __esm({
 
 // src/tools/dotnetEfcoreAudit.ts
 import { randomUUID as randomUUID16 } from "node:crypto";
-import { join as join96, relative as relative33 } from "node:path";
+import { join as join96, relative as relative34 } from "node:path";
 async function handler36(inp, ctx) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -103004,7 +103189,7 @@ async function handler36(inp, ctx) {
                 // that classifier tests rule_id against.
                 subcategory: rule.id === "efcore-raw-sql-creds" ? "secret" : "migration-risk",
                 title: rule.description,
-                file_path: relative33(projectPath, abs).replace(/\\/g, "/"),
+                file_path: relative34(projectPath, abs).replace(/\\/g, "/"),
                 line_start: i + 1,
                 line_end: i + 1,
                 snippet: line.length > 200 ? `${line.slice(0, 200)}\u2026` : line,
@@ -106464,7 +106649,7 @@ import {
   writeFileSync as writeFileSync27
 } from "node:fs";
 import { tmpdir as tmpdir15 } from "node:os";
-import { basename as basename11, dirname as dirname31, isAbsolute as isAbsolute21, join as join99, relative as relative34, resolve as resolve30 } from "node:path";
+import { basename as basename11, dirname as dirname31, isAbsolute as isAbsolute22, join as join99, relative as relative35, resolve as resolve30 } from "node:path";
 function extOf(name) {
   const dot = name.lastIndexOf(".");
   return dot === -1 ? "" : name.slice(dot).toLowerCase();
@@ -106794,8 +106979,8 @@ async function tryExtract(zipPath, destDir, limits) {
   return "Could not extract zip (need `tar` or `unzip` on PATH).";
 }
 function isPathWithinRoot(candidate, root) {
-  const rel2 = relative34(root, candidate);
-  return rel2 === "" || !rel2.startsWith("..") && !isAbsolute21(rel2);
+  const rel2 = relative35(root, candidate);
+  return rel2 === "" || !rel2.startsWith("..") && !isAbsolute22(rel2);
 }
 function collectDir(root, limits = DEFAULT_WALK_LIMITS) {
   const files = [];
@@ -106916,7 +107101,7 @@ function safeRealpath(abs) {
   }
 }
 function rel(root, abs) {
-  const r = relative34(resolve30(root), resolve30(abs)).split("\\").join("/");
+  const r = relative35(resolve30(root), resolve30(abs)).split("\\").join("/");
   return r || basename11(abs);
 }
 function readOne(root, abs, relPath) {
@@ -108243,7 +108428,7 @@ var init_scanSemgrep = __esm({
 
 // src/surface/specDiscover.ts
 import { readdirSync as readdirSync19 } from "node:fs";
-import { join as join104, relative as relative35, resolve as resolve31, sep as sep21 } from "node:path";
+import { join as join104, relative as relative36, resolve as resolve31, sep as sep21 } from "node:path";
 function discoverSpecs(projectPath, explicit) {
   const root = resolve31(projectPath);
   const isExplicit = explicit !== void 0 && explicit.length > 0;
@@ -108306,7 +108491,7 @@ function specCandidateTier(root, dir, name) {
   const ext = name.slice(dot).toLowerCase();
   if (!SPEC_EXTENSIONS.has(ext)) return null;
   if (SPEC_BASENAMES.has(base2.toLowerCase())) return "exact";
-  const relDir = relative35(root, dir);
+  const relDir = relative36(root, dir);
   const segments = relDir === "" ? [] : relDir.split(sep21);
   if (segments.some((segment) => segment.toLowerCase() === "openapi")) return "exact";
   if (WIDENED_BASE.test(base2) || segments.some((segment) => WIDENED_DIR.test(segment))) return "widened";
@@ -108691,7 +108876,7 @@ var init_specImport = __esm({
 });
 
 // src/tools/mapAttackSurface.ts
-import { isAbsolute as isAbsolute22, join as join105, resolve as resolve32 } from "node:path";
+import { isAbsolute as isAbsolute23, join as join105, resolve as resolve32 } from "node:path";
 async function handler40(inp, ctx) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -108859,7 +109044,7 @@ async function handler40(inp, ctx) {
 function readSources(parsed2, projectPath) {
   const sources = /* @__PURE__ */ new Map();
   for (const path3 of collectAllFiles(parsed2)) {
-    const read3 = readProjectBytes(projectPath, isAbsolute22(path3) ? path3 : join105(projectPath, path3));
+    const read3 = readProjectBytes(projectPath, isAbsolute23(path3) ? path3 : join105(projectPath, path3));
     if (read3.status !== "ok") continue;
     const buffer = read3.bytes;
     const text3 = buffer.toString("utf8");
@@ -109019,7 +109204,7 @@ function importSpecs(projectPath, specPaths2) {
   return { specRoutes, specFiles, specsParsed };
 }
 function resolveExplicitSpecPath(projectPath, path3) {
-  return resolve32(isAbsolute22(path3) ? path3 : join105(projectPath, path3));
+  return resolve32(isAbsolute23(path3) ? path3 : join105(projectPath, path3));
 }
 function resultsArrayOf(parsed2) {
   const results = parsed2.results;
@@ -111629,7 +111814,7 @@ var init_validateFinding = __esm({
 
 // src/fixpr/apply.ts
 import { rmSync as rmSync20 } from "node:fs";
-import { isAbsolute as isAbsolute23, join as join109, relative as relative36, resolve as resolve33, sep as sep22 } from "node:path";
+import { isAbsolute as isAbsolute24, join as join109, relative as relative37, resolve as resolve33, sep as sep22 } from "node:path";
 async function applyGroup(opts) {
   const run2 = opts.run ?? runProcess;
   if (opts.group.source === "semgrep") {
@@ -111780,8 +111965,8 @@ function editPipPin(worktreePath, step2) {
   const label2 = `edit ${file2 || "(no file)"}: ${step2.package_name}==${step2.installed_version} -> ${step2.package_name}==${step2.latest_version}`;
   if (file2.length === 0) return { ok: false, label: label2, reason: "the pip step names no file to edit" };
   const target = resolve33(worktreePath, file2);
-  const rel2 = relative36(worktreePath, target);
-  if (isAbsolute23(file2) || rel2 === "" || rel2 === ".." || rel2.startsWith(`..${sep22}`) || isAbsolute23(rel2)) {
+  const rel2 = relative37(worktreePath, target);
+  if (isAbsolute24(file2) || rel2 === "" || rel2 === ".." || rel2.startsWith(`..${sep22}`) || isAbsolute24(rel2)) {
     return { ok: false, label: label2, reason: `'${file2}' is not a file inside the project` };
   }
   const read3 = readProjectBytes(worktreePath, file2, PROJECT_FILE_MAX_BYTES);
@@ -113299,7 +113484,7 @@ var init_worktree = __esm({
 
 // src/tools/createFixPr.ts
 import { rmSync as rmSync23 } from "node:fs";
-import { isAbsolute as isAbsolute24, join as join112, relative as relative37 } from "node:path";
+import { isAbsolute as isAbsolute25, join as join112, relative as relative38 } from "node:path";
 async function handler43(inp, ctx, callMeta) {
   const projectPath = toolProjectPath(inp.project_path);
   if (typeof projectPath !== "string") return projectPath;
@@ -113341,7 +113526,7 @@ async function handler43(inp, ctx, callMeta) {
   }
   const tree = await projectTreeState(projectPath);
   if (!tree.ok) return failDomain16("not_a_git_repo", tree.reason);
-  const uncommitted = (f) => f.file_path !== void 0 && f.file_path.length > 0 && tree.dirty.has(tree.prefix + projectRelative(projectPath, f.file_path));
+  const uncommitted = (f) => f.file_path !== void 0 && f.file_path.length > 0 && tree.dirty.has(tree.prefix + projectRelative2(projectPath, f.file_path));
   const verifiable = (f) => origins.has(f.fingerprint) && !uncommitted(f);
   const needsPlan = sources.includes("deps") && allFindings.some(
     (f) => DEP_SCANNER_TOOLS.includes(f.tool) && f.fix_available && passes(f.severity, severityMin) && verifiable(f)
@@ -113532,8 +113717,8 @@ function isRunnerFailure(v) {
 function inWorktree(root, prefix) {
   return join112(root, ...prefix.split("/").filter((segment) => segment.length > 0));
 }
-function projectRelative(projectPath, filePath) {
-  const rel2 = isAbsolute24(filePath) ? relative37(projectPath, filePath) : filePath;
+function projectRelative2(projectPath, filePath) {
+  const rel2 = isAbsolute25(filePath) ? relative38(projectPath, filePath) : filePath;
   return rel2.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
 }
 async function processGroup(opts) {
@@ -114166,7 +114351,7 @@ var init_jsonc = __esm({
 
 // src/agentaudit/configSources.ts
 import { homedir as homedir12 } from "node:os";
-import { dirname as dirname34, isAbsolute as isAbsolute25, join as join113, relative as relative38 } from "node:path";
+import { dirname as dirname34, isAbsolute as isAbsolute26, join as join113, relative as relative39 } from "node:path";
 function hostPathEnv() {
   return { os: detectOs(), home: homedir12(), appData: process.env["APPDATA"], projectPath: "" };
 }
@@ -114219,8 +114404,8 @@ function refusalMessage(reason, cap) {
   }
 }
 function isWithin(root, path3) {
-  const rel2 = relative38(root, path3);
-  return rel2 !== "" && !rel2.startsWith("..") && !isAbsolute25(rel2);
+  const rel2 = relative39(root, path3);
+  return rel2 !== "" && !rel2.startsWith("..") && !isAbsolute26(rel2);
 }
 function walkRoot(kind, projectPath, path3) {
   if (kind === "project") return projectPath;
@@ -119330,7 +119515,7 @@ var init_streamableHttp = __esm({
 // src/mcpaudit/launch.ts
 import { spawn as spawn3 } from "node:child_process";
 import { stat as stat3 } from "node:fs/promises";
-import { delimiter as delimiter4, extname as extname3, isAbsolute as isAbsolute26, resolve as resolve36 } from "node:path";
+import { delimiter as delimiter4, extname as extname3, isAbsolute as isAbsolute27, resolve as resolve36 } from "node:path";
 function urlAt(text3, start) {
   const rest = text3.slice(start);
   const end = rest.search(URL_END);
@@ -119512,7 +119697,7 @@ async function resolveCommand2(command, env, cwd, deadline) {
   const withExts = (base2) => extname3(base2) !== "" ? [base2, ...exts.map((e) => base2 + e)] : exts.map((e) => base2 + e);
   let candidates2;
   const skipped2 = [];
-  if (/[\\/]/.test(command) || isAbsolute26(command)) {
+  if (/[\\/]/.test(command) || isAbsolute27(command)) {
     candidates2 = withExts(resolve36(cwd, command));
   } else {
     const dirs = (envValue5(env, "PATH") ?? "").split(delimiter4).filter((d) => d !== "");
@@ -122302,7 +122487,7 @@ var init_popular = __esm({
 // src/pkgvet/privateRegistry.ts
 import { lstatSync as lstatSync19, readdirSync as readdirSync20 } from "node:fs";
 import { homedir as homedir13 } from "node:os";
-import { basename as basename15, dirname as dirname35, isAbsolute as isAbsolute27, join as join115, parse as parse11, relative as relative39, resolve as resolve37 } from "node:path";
+import { basename as basename15, dirname as dirname35, isAbsolute as isAbsolute28, join as join115, parse as parse11, relative as relative40, resolve as resolve37 } from "node:path";
 function registryCache() {
   return { reads: /* @__PURE__ */ new Map(), workspaces: /* @__PURE__ */ new Map() };
 }
@@ -122320,8 +122505,8 @@ function isPublicRegistryUrl(ecosystem, url2) {
   return isPublic(ecosystem, url2);
 }
 function isInside4(dir, path3) {
-  const rel2 = relative39(dir, path3);
-  return rel2 !== "" && !climbsOut(rel2) && !isAbsolute27(rel2);
+  const rel2 = relative40(dir, path3);
+  return rel2 !== "" && !climbsOut(rel2) && !isAbsolute28(rel2);
 }
 function walkRoot2(path3, ctx, under) {
   const abs = resolve37(path3);
@@ -122692,7 +122877,7 @@ function bunEnvPlan(ctx) {
     if (first < 0) return { dirs: [base2], explains: true };
     let unsure;
     for (const dir of near.slice(first + 1)) {
-      const listed2 = workspacesList(read2(join115(dir, "package.json"), ctx, void 0, "workspace manifest"), relative39(dir, base2).split(/[\\/]/).join("/"));
+      const listed2 = workspacesList(read2(join115(dir, "package.json"), ctx, void 0, "workspace manifest"), relative40(dir, base2).split(/[\\/]/).join("/"));
       if (listed2 === "yes") return { dirs: [dir], explains: true };
       if (listed2 === "unknown" && unsure === void 0) unsure = dir;
     }
@@ -124387,11 +124572,11 @@ var init_types8 = __esm({
 });
 
 // src/llmscan/plan.ts
-import { isAbsolute as isAbsolute28, relative as relative40 } from "node:path";
+import { isAbsolute as isAbsolute29, relative as relative41 } from "node:path";
 function relativize(file2, projectPath) {
-  const rel2 = isAbsolute28(file2) ? relative40(projectPath, file2) : file2;
+  const rel2 = isAbsolute29(file2) ? relative41(projectPath, file2) : file2;
   const posix8 = rel2.replace(/\\/g, "/");
-  if (posix8 === "" || posix8 === ".." || posix8.startsWith("../") || isAbsolute28(posix8) || /^[A-Za-z]:/.test(posix8)) return null;
+  if (posix8 === "" || posix8 === ".." || posix8.startsWith("../") || isAbsolute29(posix8) || /^[A-Za-z]:/.test(posix8)) return null;
   return posix8.replace(/^\.\//, "");
 }
 function entryPointId(route, projectPath) {
@@ -124919,13 +125104,13 @@ var init_planRecord = __esm({
 
 // src/llmscan/service.ts
 import { createHash as createHash24, randomUUID as randomUUID22 } from "node:crypto";
-import { posix as posix7, relative as relative41, isAbsolute as isAbsolute29 } from "node:path";
+import { posix as posix7, relative as relative42, isAbsolute as isAbsolute30 } from "node:path";
 function listed(items) {
   return { items: items.slice(0, MAX_LISTED2), total: items.length };
 }
 function relPosix(project, file2) {
-  const rel2 = (isAbsolute29(file2) ? relative41(project, file2) : file2).replace(/\\/g, "/");
-  return rel2 === "" || rel2.startsWith("../") || rel2 === ".." || isAbsolute29(rel2) ? null : rel2.replace(/^\.\//, "");
+  const rel2 = (isAbsolute30(file2) ? relative42(project, file2) : file2).replace(/\\/g, "/");
+  return rel2 === "" || rel2.startsWith("../") || rel2 === ".." || isAbsolute30(rel2) ? null : rel2.replace(/^\.\//, "");
 }
 function fileHash(project, rel2) {
   const read3 = readProjectBytes(project, rel2);
@@ -126537,8 +126722,8 @@ async function runScans(opts) {
         } },
         ...opts.buildRefused !== void 0 ? { buildRefused: opts.buildRefused } : {},
         // 3.21.0: scan_sast's whole-project run, as made — what the second run over the files holding a directive the
-        // change adds repeats (runners/semgrepRestore.ts).
-        ...opts.diffBase !== void 0 ? { semgrepRuns: [] } : {}
+        // change adds repeats (runners/semgrepRestore.ts; Bandit's, 3.22.0, runners/banditRestore.ts).
+        ...opts.diffBase !== void 0 ? { semgrepRuns: [], banditRuns: [] } : {}
       };
       let rulesSource = { from: "tree" };
       let refCopy;
@@ -126567,6 +126752,8 @@ async function runScans(opts) {
       const jobsNote = jobsAboveDefaultNote(scanSettings.settings);
       const semgrepStep = jobsNote !== null ? steps.find((s) => s.ran && s.tools_run.some((r) => r.name === SEMGREP_TOOL_NAME)) : void 0;
       if (jobsNote !== null && semgrepStep !== void 0) semgrepStep.notes = [...semgrepStep.notes ?? [], `semgrep: ${jobsNote}`];
+      const unrelated = opts.diffBase !== void 0 ? await noMergeBaseStep(opts.projectPath, opts.diffBase) : null;
+      if (unrelated !== null) steps.push(unrelated);
       const integrity = opts.diffBase !== void 0 ? await testIntegrityStep(opts.projectPath, opts.diffBase) : null;
       if (integrity !== null) steps.push(integrity.step);
       const declared = opts.diffBase !== void 0 ? await declaredPaths(opts.projectPath, ctx) : null;
@@ -126613,6 +126800,14 @@ async function runScans(opts) {
     } catch {
     }
   }
+}
+async function noMergeBaseStep(projectPath, ref) {
+  if (await changeMergeBase(projectPath, ref) !== null) return null;
+  if (await shallowBoundary(projectPath) !== null) return null;
+  return refusedStep(
+    NO_MERGE_BASE_STEP,
+    `no_merge_base: no merge base of ${ref.ref} and HEAD, and this clone is not shallow: the change shares no commit with its base (an orphan branch, or a base from another history) \u2014 nothing was judged against the base`
+  );
 }
 async function testIntegrityStep(projectPath, ref) {
   const result = await runTestIntegrityCheck(projectPath, {
@@ -126698,6 +126893,23 @@ async function restoreStep(projectPath, ctx, handOff, reportDir, collected, step
       reason: "this scan ran Semgrep with no run of its own to repeat (through Docker): what a directive this change adds hides was not looked for"
     });
     gaps.push(SEMGREP_TOOL_NAME);
+  }
+  const banditTrace = ctx.banditRuns?.at(-1);
+  if (banditTrace !== void 0) {
+    const r = await restoreBandit(banditTrace, handOff, io);
+    if (r.toolRun !== null) {
+      runs.push(r.toolRun);
+      if (r.gap) gaps.push(r.toolRun.name);
+      restored.push(...r.restored);
+      reasoned.push(...r.reasoned);
+    }
+  } else if (handOff.directives.some((d) => d.kind === "bandit") && ran(BANDIT_TOOL_NAME)) {
+    runs.push({
+      name: BANDIT_TOOL_NAME,
+      status: "skipped",
+      reason: "this scan ran Bandit with no report of its own to repeat: what a # nosec this change adds hides was not looked for"
+    });
+    gaps.push(BANDIT_TOOL_NAME);
   }
   const leaks = ran(GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE) ? filesToRerun(handOff, "gitleaks", () => true) : [];
   if (leaks.length > 0) {
@@ -126861,7 +127073,7 @@ function scannedProject(projectPath) {
     return canonicalPath(projectPath);
   }
 }
-var SCAN_SEQUENCE, TEMP_DIR_PREFIX, TEST_INTEGRITY_STEP, SUPPRESSIONS_STEP, DEFERRALS_STEP, PERSONAL_DATA_STEP, FULL_CONTENT_STEP, FULL_CONTENT_BATCH, DAST_PARTIAL_SURFACE;
+var SCAN_SEQUENCE, TEMP_DIR_PREFIX, TEST_INTEGRITY_STEP, SUPPRESSIONS_STEP, DEFERRALS_STEP, PERSONAL_DATA_STEP, FULL_CONTENT_STEP, FULL_CONTENT_BATCH, NO_MERGE_BASE_STEP, DAST_PARTIAL_SURFACE;
 var init_runScans = __esm({
   "src/ci/runScans.ts"() {
     "use strict";
@@ -126873,10 +127085,12 @@ var init_runScans = __esm({
     init_findingMerge();
     init_gitleaksScan();
     init_gitleaks();
+    init_banditRestore();
     init_semgrepRestore();
     init_semgrepReport();
     init_shellProbe();
     init_scanSettings();
+    init_bandit();
     init_semgrep();
     init_db();
     init_runner();
@@ -126884,6 +127098,7 @@ var init_runScans = __esm({
     init_tools();
     init_configChanged();
     init_refConfig();
+    init_git();
     init_changedSince();
     init_gitleaksIgnore();
     init_historyHunks();
@@ -126910,6 +127125,7 @@ var init_runScans = __esm({
     PERSONAL_DATA_STEP = PERSONAL_DATA_TOOL;
     FULL_CONTENT_STEP = "scan_secrets";
     FULL_CONTENT_BATCH = 1e3;
+    NO_MERGE_BASE_STEP = "git";
     DAST_PARTIAL_SURFACE = "guardian-dast:partial-surface";
   }
 });
@@ -128245,7 +128461,7 @@ var init_renderHtml = __esm({
 // src/selftest/canaries.ts
 import { cpSync, existsSync as existsSync25, lstatSync as lstatSync21, mkdirSync as mkdirSync18, mkdtempSync as mkdtempSync16, readdirSync as readdirSync21, readFileSync as readFileSync17, realpathSync as realpathSync10, rmSync as rmSync24, writeFileSync as writeFileSync32 } from "node:fs";
 import { tmpdir as tmpdir19 } from "node:os";
-import { basename as basename17, dirname as dirname36, join as join120, relative as relative42, sep as sep23 } from "node:path";
+import { basename as basename17, dirname as dirname36, join as join120, relative as relative43, sep as sep23 } from "node:path";
 function canaryToken() {
   return CANARY_HALVES.join("");
 }
@@ -128263,7 +128479,7 @@ function filesBelow(dir, base2 = dir) {
   for (const entry of readdirSync21(dir, { withFileTypes: true })) {
     const path3 = join120(dir, entry.name);
     if (entry.isDirectory()) out.push(...filesBelow(path3, base2));
-    else out.push(relative42(base2, path3).split(sep23).join("/"));
+    else out.push(relative43(base2, path3).split(sep23).join("/"));
   }
   return out.sort();
 }
@@ -129846,8 +130062,8 @@ Declare independence honestly: a \`same_context\` verdict never demotes or confi
 \`node ${CLI_PATH_PLACEHOLDER} scan\` runs the same pipeline headless, gated against a committed \`.guardian/baseline.json\`
 (exit \`0\` pass, \`1\` blocked, \`2\` incomplete \u2014 never a pass, \`3\` usage error); only
 \`node ${CLI_PATH_PLACEHOLDER} baseline update\` writes that file, and it accepts EVERY current finding \u2014 never run it to accept
-one finding: leave it to the user. Accept one reviewed finding inline, with a reason
-(\`nosemgrep: <rule> -- <reason>\`, \`# nosec <id>  # <reason>\`). Pipelines and pull requests: the plugin's \`docs/ci.md\`.
+one finding: leave it to the user. Accept one reviewed finding inline, with a
+reason (\`nosemgrep: <rule> -- <reason>\`, \`# nosec <id>  # <reason>\`). Pipelines and pull requests: the plugin's \`docs/ci.md\`.
 \`.gitignore\` keeps \`.guardian/\` out of git but its shared files: \`**/.guardian/*\`, \`!**/.guardian/baseline.json\`,
 \`!**/.guardian/budgets.yml\`, \`!**/.guardian/hooks.config.json\`, \`!**/.guardian/hooks-allowlist.json\`,
 \`!**/.guardian/scan.yml\` (never a bare \`.guardian/\`). dev-spec-driven 1.29+ runs this gate when it closes a feature; from
