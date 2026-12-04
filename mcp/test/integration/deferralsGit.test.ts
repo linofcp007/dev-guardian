@@ -321,8 +321,10 @@ describe('DG-IGN: a path the tree’s .guardianignore lists is read unless the m
       return realGit(cwd, args);
     };
     const prefixCalls = (): number => calls.filter((a) => a[0] === 'rev-parse' && a.includes('--show-prefix')).length;
-    const run = async (tree: string) =>
+    const listings = (): number => calls.filter((a) => a[0] === 'diff' && a.includes('--name-status')).length;
+    const run = async (tree: string, baseList: string | null = null) =>
       inIsolatedRepo(async (row) => {
+        if (baseList !== null) row.put('.guardianignore', baseList);
         for (const p of ['src/a.ts', 'src/x.ts']) row.put(p, 'export {};\n');
         row.branch();
         row.put('.guardianignore', tree);
@@ -331,14 +333,45 @@ describe('DG-IGN: a path the tree’s .guardianignore lists is read unless the m
       });
     const nothingLeft = await run('docs/\n');
     expect(findingRows(nothingLeft)).toEqual(['deferral-added src/a.ts:2', 'deferral-added src/x.ts:2']);
-    expect(prefixCalls()).toBe(0);
-    const listed = calls.length;
+    expect([prefixCalls(), listings()]).toEqual([0, 1]);
     calls.length = 0;
+    // The base keeps the file the change lists: the change listed again with the union.
     const one = await run('docs/\nsrc/x.ts\n');
     expect(findingRows(one)).toEqual(['deferral-added src/a.ts:2', 'deferral-added src/x.ts:2']);
-    expect(prefixCalls()).toBe(1);
-    // The union read again: the listing calls twice, plus the prefix.
-    expect(calls.length).toBeGreaterThan(listed);
+    expect([prefixCalls(), listings()]).toEqual([1, 2]);
+    calls.length = 0;
+    // The base lists it too: its list read once, the change listed once.
+    const both = await run('docs/\nsrc/x.ts\n', 'src/x.ts\n');
+    expect(findingRows(both)).toEqual(['deferral-added src/a.ts:2']);
+    expect([prefixCalls(), listings()]).toEqual([1, 1]);
+    calls.length = 0;
+    // A scope that leaves a path out for itself (a diff-scoped scan_sast with paths): no list left it out, nothing read.
+    const scoped = await inIsolatedRepo(async (row) => {
+      for (const p of ['src/a.ts', 'lib/y.ts']) row.put(p, 'export {};\n');
+      row.branch();
+      row.put('.guardianignore', 'docs/\n');
+      for (const p of ['src/a.ts', 'lib/y.ts']) row.put(p, `export {};\n${TODO}`);
+      const list = compileIgnore('docs/\n');
+      const inScope = (p: string): boolean => p.startsWith('src/');
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), member: (p) => inScope(p) && !list.ignores(p), ignored: (p) => inScope(p) && list.ignores(p), git: counting });
+    });
+    expect(findingRows(scoped)).toEqual(['deferral-added src/a.ts:2']);
+    expect([prefixCalls(), listings()]).toEqual([0, 1]);
+  });
+
+  it("git failing the project's prefix: the base's list is not read, every file kept, no note", async () => {
+    const failingPrefix = async (cwd: string, args: readonly string[]): Promise<GitResult> =>
+      args[0] === 'rev-parse' && args.includes('--show-prefix') ? { exitCode: 128, stdout: '', stderr: 'fatal: a fixture' } : realGit(cwd, args);
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('.guardianignore', 'src/x.ts\n');
+      row.put('src/x.ts', 'export const x = 1;\n');
+      row.branch();
+      row.put('src/x.ts', `export const x = 1;\n${TODO}`);
+      return runDeferralCheck(row.dir, { ...row.at('worktree'), ...byList('src/x.ts\n'), git: failingPrefix });
+    });
+    // The base lists the file: read anyway (louder), as for any base list that is no matcher.
+    expect(findingRows(r)).toEqual(['deferral-added src/x.ts:2']);
+    expect(r?.notes).toEqual([]);
   });
 
   it('a base list that is no matcher keeps every file — over 1 MiB, past the compiler’s caps, a path past its step budget — with no note', async () => {

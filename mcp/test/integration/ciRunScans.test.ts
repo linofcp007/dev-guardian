@@ -1010,7 +1010,8 @@ describe('runScans', () => {
         row.branch();
         const commit = row.sh('rev-parse', 'HEAD');
         row.put('.guardianignore', 'src/x.py\n');
-        row.put('src/x.py', `x = 1\n# TODO: later\nROOT = "${home}"\n`);
+        // A suppression and a home path beside the marker: those two steps keep the tree's list (K11).
+        row.put('src/x.py', `x = 1\n# TODO: later\nROOT = "${home}"\ny = 2  # nosec\n`);
         return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
       }),
     );
