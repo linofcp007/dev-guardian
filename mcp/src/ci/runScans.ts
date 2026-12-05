@@ -92,7 +92,7 @@ import { runMigrations } from '../storage/migrations/runner.js';
 import { Storage } from '../storage/index.js';
 import { TOOLS } from '../tools/index.js';
 import type { Finding, ToolRun } from '../types.js';
-import { scannerConfigChanges } from './configChanged.js';
+import { namesTheIgnoreList, scannerConfigChanges } from './configChanged.js';
 import { changeMergeBase, configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
 import { shallowBoundary } from '../runners/git.js';
 import { filesChangedFrom } from './changedSince.js';
@@ -294,7 +294,8 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const all = dedupeFindings([
         ...collected.map((f) => restore?.rekeyed.get(f) ?? f),
         ...(restore?.findings ?? []).filter(notIgnored),
-        ...configs.filter(notIgnored),
+        // The list's own edit stays, whatever it lists (review 1 of 3.22.0): a .guardianignore never hides itself.
+        ...configs.filter((f) => namesTheIgnoreList(f) || notIgnored(f)),
         ...wholeFiles,
         ...(integrity?.findings ?? []),
         ...(suppressions?.findings ?? []).filter(notIgnored),
@@ -437,7 +438,8 @@ async function tokenStep(
  * The scanner configuration files the change edits (3.21.0, HD-4 — `ci/configChanged.ts`), against the merge base of
  * the change's base with HEAD (the diff passes' one resolver), each read by a reader that ran in one of `steps`: under
  * `--rules-ref` the files the gate still read from the tree, without one every file. Their findings join the scan's;
- * the suppressions step — or a step of that name, made for them — carries a note when the files could not be compared.
+ * the suppressions step — or a step of that name, made for them when that pass did not apply — stands for the check
+ * when it names a file, and carries a note when the files could not be compared.
  */
 async function configChangesStep(
   opts: RunScansOptions,
@@ -452,10 +454,11 @@ async function configChangesStep(
     { base: base.commit, against: 'worktree', refApplied: opts.rulesRef !== undefined, ...(refCopy !== undefined ? { fromRef: refCopy } : {}) },
     steps.flatMap((s) => s.tools_run),
   );
-  if (r.note !== null) {
-    // A step made for the note when the suppressions pass did not apply is that pass's: it reads the change (W4).
+  if (r.findings.length > 0 || r.note !== null) {
+    // A step made for the findings or the note when the suppressions pass did not apply is that pass's: it reads the
+    // change (W4), and the verdict's `diff_passes` names every pass a change finding comes from (review 1 of 3.22.0).
     const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
-    step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
+    if (r.note !== null) step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step);
   }
   return r.findings;

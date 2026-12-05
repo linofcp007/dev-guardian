@@ -59662,6 +59662,9 @@ var init_refConfig = __esm({
 });
 
 // src/ci/configChanged.ts
+function namesTheIgnoreList(f) {
+  return f.tool === SUPPRESSIONS_TOOL && f.rule_id === SCANNER_CONFIG_CHANGED && (f.file_path ?? "").toLowerCase() === GUARDIAN_IGNORE_FILE;
+}
 function readerRan(toolsRun, runner) {
   if (ALWAYS_RUNS.has(runner)) return true;
   return toolsRun.some((t) => t.status !== "skipped" && (t.name === runner || t.name.startsWith(`${runner}:`)));
@@ -59704,6 +59707,7 @@ var SCANNER_CONFIG_CHANGED;
 var init_configChanged = __esm({
   "src/ci/configChanged.ts"() {
     "use strict";
+    init_guardianIgnore();
     init_scannerParsers();
     init_git();
     init_suppressions();
@@ -62583,7 +62587,7 @@ async function runScanBody(args) {
     return before - findings.length;
   };
   const byList = exclusions === null ? null : keptByExclusions(exclusions, projectPath, invocation.inProject);
-  const findingsExcluded = byList === null ? 0 : keepIf((p, f) => f.tool === DEFERRALS_TOOL || byList(p));
+  const findingsExcluded = byList === null ? 0 : keepIf((p, f) => f.tool === DEFERRALS_TOOL || namesTheIgnoreList(f) || byList(p));
   const outsideScope = scope === null ? 0 : keepIf((p) => scope.member(p));
   if (dropped.length > 0 && cves.length > 0) {
     const still = cvesStillFound(cves, findings, dropped);
@@ -62842,6 +62846,7 @@ var init_scanToolFactory = __esm({
     init_projectFs();
     init_scanSettings();
     init_deferrals();
+    init_configChanged();
     init_budgets();
     init_progressEmitter();
     init_concurrencyLimiter();
@@ -126773,7 +126778,8 @@ async function runScans(opts) {
       const all = dedupeFindings([
         ...collected.map((f) => restore?.rekeyed.get(f) ?? f),
         ...(restore?.findings ?? []).filter(notIgnored),
-        ...configs.filter(notIgnored),
+        // The list's own edit stays, whatever it lists (review 1 of 3.22.0): a .guardianignore never hides itself.
+        ...configs.filter((f) => namesTheIgnoreList(f) || notIgnored(f)),
         ...wholeFiles,
         ...integrity?.findings ?? [],
         ...(suppressions?.findings ?? []).filter(notIgnored),
@@ -126862,9 +126868,9 @@ async function configChangesStep(opts, refCopy, steps, suppressions) {
     { base: base2.commit, against: "worktree", refApplied: opts.rulesRef !== void 0, ...refCopy !== void 0 ? { fromRef: refCopy } : {} },
     steps.flatMap((s) => s.tools_run)
   );
-  if (r.note !== null) {
+  if (r.findings.length > 0 || r.note !== null) {
     const step2 = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
-    step2.notes = [...step2.notes ?? [], `${SUPPRESSIONS_STEP}: ${r.note}`];
+    if (r.note !== null) step2.notes = [...step2.notes ?? [], `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step2);
   }
   return r.findings;

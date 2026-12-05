@@ -1729,7 +1729,8 @@ export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions &
  * The one-shot `personal-data` command's options (3.22.0, PUB-6a): every tracked line of the commit `sha`, read as
  * added from `emptyTree` (the repository's empty tree: `git hash-object -t tree --stdin`). No file-count bound — the
  * files read are the ones git lists as holding a value; a file over 2 MiB is still a note — and no `.guardianignore`
- * member: a path the list leaves out is published with the repository all the same.
+ * member: a path the list leaves out is published with the repository all the same. The listing is relative to the
+ * folder the pass runs in, so the command runs it at the repository's top level (review 1 of 3.22.0).
  */
 export function oneShotOptions(sha: string, emptyTree: string): TokenPassOptions {
   return { base: sha, head: sha, from: emptyTree, label: 'HEAD', target: { kind: 'commit', sha }, maxFiles: Infinity };

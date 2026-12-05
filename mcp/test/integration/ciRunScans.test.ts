@@ -1026,6 +1026,26 @@ describe('runScans', () => {
     expect(atMedium.blocking.map((f) => f.rule_id).sort()).toEqual(['deferral-added', 'scanner-config-changed']);
   });
 
+  // Review 1 of 3.22.0 (R1-DGDEF-04, older): a .guardianignore that lists itself dropped its own scanner-config-changed
+  // finding — the configuration check's findings went through the tree's list —, so dev-spec-driven's W did not name the
+  // edit (the marker under it was reported: DG-IGN). The list's own edit stays named; every other file the check names
+  // stays under the list, as before: a listed vendored folder's .gitattributes.
+  it('with diffBase: a .guardianignore that lists itself — its own edit named, a listed folder’s .gitattributes still left out', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/x.py', 'x = 1\n');
+      row.put('vendor/lib/.gitattributes', '*.js text\n');
+      row.branch();
+      const commit = row.sh('rev-parse', 'HEAD');
+      row.put('.guardianignore', '.guardianignore\nsrc/x.py\nvendor/\n');
+      row.put('src/x.py', 'x = 1\n# TODO: later\n');
+      row.put('vendor/lib/.gitattributes', '*.js -diff\n');
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+    });
+    const of = (tool: string): string[] => got.findings.filter((f) => f.tool === tool).map(rowOf).sort();
+    expect(of('guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore:- medium']);
+    expect(of('guardian-deferrals')).toEqual(['deferral-added src/x.py:2 medium']);
+  });
+
   // 3.22.0 (DG-IGN, K8): under --rules-ref the ref's copy plays the tree's part, and the merge base's list still decides
   // with it — a ref that lists the changed file does not hide the marker the change adds there.
   it("with diffBase and rulesRef: the ref's list leaves the file out, the merge base's keeps it — the marker reported", async () => {

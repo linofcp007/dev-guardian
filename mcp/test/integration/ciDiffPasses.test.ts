@@ -115,6 +115,40 @@ describe('W-P: the passes that read the change, by property', () => {
     for (const s of flagged) expect(s.notes?.length ?? 0, s.tool).toBeGreaterThan(0);
   }, 180_000);
 
+  // Review 1 of 3.22.0 (R1-DGDEF-02): the configuration check named the change's own .guardianignore edit (tool
+  // guardian-suppressions) while diff_passes named the deferral pass alone — the step was made for the check's note only.
+  // A property of the verdict: every finding of a pass shaped `guardian-<name>` has that pass in diff_passes, once. Two
+  // shapes: DG-IGN's gi (the suppressions pass does not apply: no directive), then a bare directive added beside it (the
+  // pass applies: its own step stands for the check, never a second one).
+  it('every finding of a diff pass has its pass in diff_passes, once: the gi shape, then the suppressions pass applying too', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async () => {
+        for (const p of ['src/x.py', 'src/y.py']) row.put(p, 'x = 1\n');
+        row.branch();
+        const diffBase = { ref: 'BASE', commit: row.sh('rev-parse', 'HEAD'), prefix: '' };
+        row.put('.guardianignore', 'src/x.py\n');
+        row.put('src/x.py', 'x = 1\n# TODO: later\n');
+        const gi = await runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase });
+        row.put('src/y.py', `x = 1\n${suppressionCase('Semgrep: a comment').lines[0] ?? ''}\n`);
+        const both = await runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase });
+        return { gi, both };
+      }),
+    );
+    for (const r of [got.gi, got.both]) {
+      holdsTheContract(r.steps);
+      const passes = diffPassesOf(r.steps) as string[];
+      expect(new Set(passes).size, passes.join(',')).toBe(passes.length);
+      for (const tool of new Set(r.findings.map((f) => f.tool).filter((t) => PASS_NAME.test(t)))) expect(passes, tool).toContain(tool);
+    }
+    // Not vacuous: in the gi shape the suppressions finding is the check's alone, and the step made for it has no note.
+    const of = (r: typeof got.gi, tool: string): string[] => r.findings.filter((f) => f.tool === tool).map((f) => `${f.rule_id ?? ''} ${f.file_path ?? ''}`).sort();
+    expect(of(got.gi, 'guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore']);
+    expect(diffPassesOf(got.gi.steps)).toEqual(['guardian-deferrals', 'guardian-suppressions']);
+    expect(got.gi.steps.find((s) => s.tool === 'guardian-suppressions')?.notes).toBeUndefined();
+    expect(of(got.both, 'guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore', 'scanner-suppression-added src/y.py']);
+    expect(diffPassesOf(got.both.steps)).toEqual(['guardian-suppressions', 'guardian-deferrals']);
+  }, 180_000);
+
   it('W4: the suppressions step made for a configuration note when that pass did not apply is flagged, its note prefixed', async () => {
     const got = await inIsolatedRepo(async (row) =>
       withPersonalMachine(row, null, async () => {
