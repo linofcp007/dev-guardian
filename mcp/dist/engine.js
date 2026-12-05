@@ -23845,6 +23845,11 @@ function aboveHit(row, line) {
   if (m === null) return null;
   return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
 }
+function wideHit(row, line) {
+  const m = row.wide?.exec(line) ?? null;
+  if (m === null) return null;
+  return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, wide: true };
+}
 function hitsOn(line, read3, lang, wholeLine = true) {
   const hits = [];
   const rows2 = COMPILED.get(lang) ?? [];
@@ -23859,9 +23864,8 @@ function hitsOn(line, read3, lang, wholeLine = true) {
       if (h !== null) hits.push(h);
     }
   }
-  if (read3.literal) return hits.sort((a, b) => a.start - b.start);
   const found2 = /* @__PURE__ */ new Set();
-  for (const part of read3.comments) {
+  for (const part of read3.literal ? [] : read3.comments) {
     const text3 = line.slice(part.start, part.end);
     for (const c of rows2) {
       const row = c.row;
@@ -23874,6 +23878,11 @@ function hitsOn(line, read3, lang, wholeLine = true) {
       hits.push(h);
       found2.add(c);
     }
+  }
+  for (const c of rows2) {
+    if (c.row.wide === void 0 || found2.has(c)) continue;
+    const h = wideHit(c.row, line);
+    if (h !== null) hits.push(h);
   }
   return hits.sort((a, b) => a.start - b.start);
 }
@@ -24007,7 +24016,7 @@ function countRemoved(removed, lang, into) {
     const crlf = r.text.endsWith("\r") ? r.text.slice(0, -1) : r.text;
     const text3 = r.line === 1 ? withoutBom(crlf) : crlf;
     const lexed = readLine(text3, LEXERS[lang], CODE).read;
-    for (const h of hitsOn(text3, lexed, lang, r.piece !== true)) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
+    for (const h of hitsOn(text3, lexed, lang, r.piece !== true)) if (h.wide !== true) into.set(keyOf(h, text3), (into.get(keyOf(h, text3)) ?? 0) + 1);
   }
 }
 function louderOutcome(was, now) {
@@ -24234,7 +24243,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF2, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, BANDIT_NOSEC, PY_BLANK, BANDIT_WIDE, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF2, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24288,6 +24297,9 @@ var init_suppressions = __esm({
     SEMGREP_NAMES = String.raw`(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`;
     SEMGREP_ABOVE = new RegExp(`^(?<lead>[^a-zA-Z0-9]*)${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS);
     SEMGREP_TOKEN = `[Nn][Oo]([Ss]|${LONG_S})[Ee][Mm]`;
+    BANDIT_NOSEC = /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/;
+    PY_BLANK = /[\s\x1c-\x1f\x85]/.source;
+    BANDIT_WIDE = new RegExp(`(?<lead>#${PY_BLANK}*)${BANDIT_NOSEC.source}`);
     RESTORABLE = { ["nosemgrep"]: "semgrep", ["gitleaks-allow"]: "gitleaks", ["bandit-nosec"]: "bandit" };
     ROWS = [
       // ---- the scanners dev-guardian runs: hidden from its own scans and gate
@@ -24314,8 +24326,10 @@ var init_suppressions = __esm({
         cls: "scanner",
         langs: ["py"],
         at: "segment",
-        // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`.
-        re: /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/,
+        // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`; where
+        // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE}).
+        re: BANDIT_NOSEC,
+        wide: BANDIT_WIDE,
         scope: "line",
         label: "# nosec",
         form: "`# nosec B602  # <reason>`",
@@ -28555,10 +28569,10 @@ function beyondNormal(normal, rerun) {
   }
   return out;
 }
-function covers(d, first, last) {
+function covers(d, first, last, fileCheck) {
   if (d.coversNext && d.line + 1 === first) return true;
   if (d.kind === "semgrep") return d.line === first && d.nextOnly !== true;
-  return d.line >= first && d.line <= last;
+  return d.line >= first && d.line <= last || fileCheck && d.kind === "bandit" && d.line === 1;
 }
 function writesNewCode(d, first, last) {
   return (d.newCode ?? []).some((n) => n >= first && n <= last);
@@ -28569,7 +28583,9 @@ function directiveOver(directives, kind, f) {
   if (start === void 0) return void 0;
   const last = Math.max(start, f.line_end ?? start);
   const first = kind === "bandit" ? Math.min(start, f.span_start ?? start) : start;
-  const over = directives.filter((d) => d.kind === kind && d.file === file2 && covers(d, first, last) && (d.carried !== true || writesNewCode(d, first, last)));
+  const over = directives.filter(
+    (d) => d.kind === kind && d.file === file2 && covers(d, first, last, f.file_check === true) && (d.carried !== true || writesNewCode(d, first, last))
+  );
   return over.find((d) => !d.reasoned) ?? over[0];
 }
 function cappedAtMedium(s) {
@@ -28966,6 +28982,7 @@ function mapResult2(raw, ctx) {
   const finding8 = redactCredentialSnippet(makeFinding(input2));
   const first = lineRange[0];
   if (typeof first === "number" && lineStart !== void 0 && first < lineStart) finding8.span_start = first;
+  if (getNumber(raw, "end_col_offset") === 0) finding8.file_check = true;
   return finding8;
 }
 var BANDIT_TOOL_NAME, banditParser;

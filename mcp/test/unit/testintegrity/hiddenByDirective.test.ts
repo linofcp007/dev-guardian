@@ -125,6 +125,32 @@ describe('hiddenFindings', () => {
     expect(hiddenFindings(handOff([directive({ line: 4 })]), 'semgrep', [], [semgrepAt5]).restored).toEqual([]);
   });
 
+  it("3.22.0 review 1 (DGHD-03): a check of the whole file (file_check, B613) is hidden by a line-1 # nosec too; a statement's finding is not", () => {
+    const nosec = (line: number, over: Partial<AddedScannerDirective> = {}): AddedScannerDirective =>
+      directive({ file: 'app/t.py', kind: 'bandit', label: '# nosec', line, ...over });
+    const b613 = finding({ tool: 'bandit', rule_id: 'B613', file_path: 'app/t.py', line_start: 4, line_end: 4, file_check: true });
+    // Line 1: Bandit honours it for the file check (its context's lines are [0, 1]) — bare, the scanner's own finding.
+    const bare = hiddenFindings(handOff([nosec(1)]), 'bandit', [], [b613]);
+    expect(bare.restored.map((f) => [f.rule_id, f.severity, f.hidden_by_added_directive?.line])).toEqual([['B613', 'high', 1]]);
+    // Reasoned: the medium.
+    const reasoned = hiddenFindings(handOff([nosec(1, { reasoned: true })]), 'bandit', [], [b613]);
+    expect([reasoned.restored.length, reasoned.reasoned.map((f) => f.severity)]).toEqual([0, ['medium']]);
+    // On its own line too, as any Bandit finding; on another line of the file: nothing.
+    expect(hiddenFindings(handOff([nosec(4)]), 'bandit', [], [b613]).restored).toHaveLength(1);
+    expect(hiddenFindings(handOff([nosec(2), nosec(3), nosec(5)]), 'bandit', [], [b613]).restored).toEqual([]);
+    // A statement's finding (no file_check) is never hidden by line 1 — an older # nosec there is not this one.
+    const b602 = finding({ tool: 'bandit', rule_id: 'B602', file_path: 'app/t.py', line_start: 4, line_end: 4 });
+    expect(hiddenFindings(handOff([nosec(1)]), 'bandit', [], [b602]).restored).toEqual([]);
+    // Line 1 is Bandit's reading only: a Semgrep or gitleaks finding marked so (none is) keeps its own lines.
+    const semgrep = finding({ file_path: 'app/t.py', line_start: 4, line_end: 4, file_check: true });
+    expect(hiddenFindings(handOff([directive({ file: 'app/t.py', line: 1 })]), 'semgrep', [], [semgrep]).restored).toEqual([]);
+    const leak = finding({ tool: 'gitleaks', rule_id: 'private-key', file_path: 'app/t.py', line_start: 4, line_end: 4, file_check: true });
+    expect(hiddenFindings(handOff([directive({ file: 'app/t.py', kind: 'gitleaks', label: ALLOW, line: 1 })]), 'gitleaks', [], [leak]).restored).toEqual([]);
+    // A carried line-1 # nosec over a file check: covered only where the change writes new code over the finding's lines.
+    expect(hiddenFindings(handOff([nosec(1, { carried: true, newCode: [] })]), 'bandit', [], [b613]).restored).toEqual([]);
+    expect(hiddenFindings(handOff([nosec(1, { carried: true, newCode: [4] })]), 'bandit', [], [b613]).restored).toHaveLength(1);
+  });
+
   it("Semgrep's directive covers a multi-line finding on its FIRST line only (Semgrep reads the match's first line)", () => {
     const spanning = finding({ line_start: 2, line_end: 4 });
     expect(hiddenFindings(handOff([directive({ line: 2 })]), 'semgrep', [], [spanning]).restored).toHaveLength(1);
