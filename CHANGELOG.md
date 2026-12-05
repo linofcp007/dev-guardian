@@ -8,6 +8,214 @@ version bump.
 
 ## [Unreleased]
 
+## [3.22.0] - 2026-12-05
+
+The round shared with dev-spec-driven 1.46.0. The diff gate now reads a Semgrep directive every way Semgrep honours one,
+judges a directive the change keeps over new code, and runs Bandit again where the change adds a `# nosec`, as it did
+Semgrep and gitleaks; git's pathspec switches inherited from the job's environment no longer change what it reads; a
+change that shares no commit with its base is a gap; and a `.guardianignore` the change edits no longer hides the
+deferral markers it adds, nor its own edit. Also new: the `personal-data` command — this machine's personal data in
+every tracked line of HEAD, before a repository goes public —, `GUARDIAN_CI_PIPELINES=off` for a user who runs no CI,
+and the verdict's `diff_passes`. The CLI gains one command; no MCP tool, resource, skill or slash command is added: 50
+tools, 18 resources, 13 skills, 10 commands.
+
+### Security
+
+- **A Semgrep directive is read every way Semgrep itself reads one.** The suppressions pass — and the gate's second
+  Semgrep run, which undoes what an added directive hides — now reads both of Semgrep's own readings (`semgrep-core`
+  1.182): inline after a blank, and alone on the line above a finding as Semgrep reads that line, each in any letter
+  case as Semgrep folds it, by Unicode. Such a directive the change adds is reported, and what it hides comes back: bare
+  over a high, the high itself, marked `hidden_by_added_directive`, and it blocks; with a reason, one
+  `suppressed-finding-added` medium. A directive Semgrep reads only as the line above covers the next line, never its
+  own, as in Semgrep. A parity test holds the pass to Semgrep's own verdict (its SARIF `suppressions`) on 54 shapes,
+  both ways (three that name another rule are louder, pinned by name).
+- **A directive the change keeps over a new line of code is judged too.** A Semgrep or gitleaks directive a removed
+  line held and the change carries is run again like an added one, and what it hides counts where the change writes new
+  code under it — a line of the finding the change adds whose text, blanks collapsed, no removed line of the files read
+  holds (any line of a multi-line finding) — at the tier its form gives (bare: the finding, marked, blocking; with a
+  reason: a medium). Code moved with its directive, within a file or across files, or re-indented, gives nothing, as
+  before.
+- **A `# nosec` the change adds no longer hides Bandit's finding.** The gate, `review_pr` and a diff-scoped `scan_sast`
+  run Bandit once more with `--ignore-nosec` over the `.py` files holding one that the normal run analysed, with that
+  run's own `--ini` and `-x` (a test the project's `.bandit` skips stays skipped), and judge what that run adds as for
+  Semgrep: bare over a high, the high itself, marked and blocking; with a reason, one medium. That covers a directive on
+  any line of the statement Bandit reports, as Bandit honours it, and one on line 1 over a check Bandit runs on the
+  whole file. A failed or partial second run is a gap. Cost: one more Bandit run over those files, only when the change
+  adds such a directive.
+- **A `# nosec` is read every way Bandit reads one, in a file whose text reads as UTF-8.** The suppressions pass read
+  only some of the forms of the directive Bandit honours: a directive the change added in another form was not
+  reported. The pass now reads every form Bandit reads in a comment, and a `nosec` after a `#` anywhere on a line where
+  its lexer places no comment, so such a directive is reported and run again (above) — louder, never quieter: a
+  `#nosec` inside a string or a docstring is reported as Bandit's directive too. A parity test holds the pass to Bandit's own verdict (a normal run against one
+  with `--ignore-nosec`) on 24 shapes, all UTF-8 files, both ways (two louder ones, pinned by name).
+- **git's pathspec switches no longer change what dev-guardian reads.** Every process dev-guardian starts — git, and the
+  scanners that run git themselves — now runs with `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+  `GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` at `0`. One of them set in the job's environment made git read
+  dev-guardian's pathspecs another way, with no gap and no note: the diff gate's configuration check, its reset of the
+  base's ignore files and its submodule listing found nothing, the suppressions pass missed a directive in some files,
+  and `--rules-ref` or `--reset-exclusions-from` could stop (exit 3).
+- **A change that shares no commit with its base is a gap.** `scan --diff-base` in a clone that is not shallow, on an
+  orphan branch or against a base from another history, found no merge base: the change's own baseline entries,
+  directives and configuration were read as its tree holds them, with a note. It is now a gating gap — tool `git`, new
+  kind `no_merge_base`, exit 2 — whose remedy is to base the change on the ref (rebase it, or merge the ref into it) or
+  to name the commit it was made from. A shallow clone keeps its note and its own history gap. dev-spec-driven's finish
+  reads the new kind as `other` and relays its remedy.
+- **A `.guardianignore` line the change adds no longer hides the deferral markers under it** (`scan --diff-base`,
+  `review_pr`, a diff-scoped `scan_sast`): the deferral-marker pass leaves a path out only when the merge base's list
+  leaves it out too. Its reason counts such files ("N file(s) the change's own .guardianignore lists read anyway"); a
+  base list that cannot be read or applied keeps every file in, with no note. The other steps keep the tree's list, as
+  before.
+- **A `.guardianignore` that lists itself no longer hides its own edit**: the `scanner-config-changed` finding on the
+  list stays in every diff gate (`scan --diff-base`, `review_pr`, a diff-scoped `scan_sast`), so dev-spec-driven's
+  finish names the edit; since 3.21.0 the list's own filter dropped it. A configuration file in a path the list leaves
+  out (a vendored folder's `.gitattributes`) stays out, as before.
+- **A `@todo` / `\todo` doc tag the change adds is a deferral marker** (PHPDoc, JSDoc, Doxygen): at a comment's start,
+  in any case, followed as a marker word in capitals is (the comment's end, a blank or one of `: ( [ ! , . ;`). The
+  finding names the tag as written, lower-cased; `@todo(#123)` names what tracks it and is counted, not reported; a
+  `TODO x` rewritten as `@todo x` is carried, not new. The pass's texts (its reason, dev-spec-driven's blocker) still
+  name the four words; docs/ci.md says what the pass does not read.
+- **A staged scan reads a file staged by turning a link or a submodule into a regular file** (`/guardian-scan
+  --staged`, `scope: { diff: { staged: true } }`): the staged listing holds type changes, and such a file is scanned
+  like any staged file.
+- **A term appended to a private list in UTF-16 is read in the encoding it was appended in.** What follows the list's
+  last line break is also read the way the tool that extended it wrote it — in UTF-8, or in little-endian UTF-16 onto
+  a big-endian list. Such a term was read as other characters and never looked for, and a short append gave a false
+  "shorter than 4 characters" note. The tail adds terms, never a note; the run's term count includes the list's lines
+  as both readings make them. docs/ci.md now says how to keep the list in UTF-8.
+
+### Added
+
+- **`node cli/dev-guardian.mjs personal-data [--project <path>]`: this machine's personal data in every tracked line of
+  HEAD, before a repository goes public.** The diff gate's personal-data pass (your home path, the address git commits
+  under here, the terms of your private list) over the last commit read as added from the empty tree — every tracked
+  path of the repository, the ones `.guardianignore` lists too (a bundle that list hides is published all the same),
+  from a project in a sub-folder too (its paths printed from the repository's top level). It prints each file, line and
+  rule (and which line of your private list for a term), never the line's text or a value; exit 1 when a line holds
+  one, else 2 when a note says something was not read or not looked for (a list line under 4 characters too), else 0;
+  3 with no commit or no repository. Not read, stated: the history, a file in UTF-16, what a binary format compresses,
+  a submodule's or Git LFS object's files, what is not committed. Seconds on a small repository, about 40 s on a
+  15,000-file one, two git calls more for each file holding a value. It replaces docs/ci.md's `git grep` advice (which
+  missed the 8.3 name, the address and the terms). No `--json` (until a reader asks).
+- **`GUARDIAN_CI_PIPELINES=off`: `ci-init` prints and writes no pipeline (exit 3)** — for a user whose rule is no CI.
+  The print-only preview is refused too; `off`, `0`, `false` or `no` in any case, as `GUARDIAN_PULL_REQUESTS` reads
+  them. A second layer: a deny rule or a hook is the guarantee (docs/env.md) — a command that clears the variable for
+  itself is not refused. `GUARDIAN_PULL_REQUESTS` does not imply it.
+- **The verdict JSON's `diff_passes`**: the passes that read the change itself under `--diff-base`, each that ran, in
+  run order (`guardian-test-integrity`, `guardian-suppressions`, `guardian-deferrals`, `guardian-personal-data` today;
+  `[]` without `--diff-base`) — the pass of every finding such a pass reports (`guardian-suppressions`, last, when only
+  its check of the scanner configuration the change edits names a file or notes one). Each name is shaped
+  `guardian-<name>`, and each `coverage_notes` line of such a pass starts with its name, a colon and a space — the pass
+  did not look at everything. A reader that names these passes (dev-spec-driven's finish) takes them from here, never
+  from a list of its own.
+- **The verdict JSON's other additions, keys only**: the gap kind `no_merge_base` (Security, above); and a Bandit
+  finding in `new_findings` may carry `span_start` — the statement's first line, when it is above the reported line —
+  and `file_check: true` — a check Bandit runs on the whole file, which its report gives at end column 0 on a one-line
+  range (B613 in Bandit 1.9.4). Neither key is in a fingerprint, a baseline or a stored row.
+- (maintainers) `GUARDIAN_REQUIRE_BANDIT=1` turns a missing Bandit in the real-Bandit tests (the restore, the gate and
+  the directive parity) into a failure; `npm run test:docker -- --toolchain` sets it (docs/env.md).
+
+### Changed
+
+- **`create_fix_pr { local_branch: true }`'s commit carries a body** — the rules it covers (by id), the commands run,
+  the scan differential and the test verdict — never a finding's text or the test output. Once merged and pushed it is
+  part of the repository's history: rule ids, relative paths, the commands dev-guardian ran and the test command, never
+  a code line. The pull-request flow's body is unchanged (it keeps the titles); the tool's response carries both.
+- **The files a `.semgrepignore` includes are found by listing the `.semgrepignore` files alone.** The configuration
+  check and `--reset-exclusions-from` list them with `git diff-tree` from the empty tree and a glob pathspec, never the
+  whole tree: 65 bytes for three files in a tree of 10,000, 300,000 or 6 million paths, where the whole-tree listing
+  printed 176 KB, 5.1 MB and 102 MB (measured on synthetic trees, git 2.56; the same set on git 2.39.5). Past git's
+  output bound (100,000,000 bytes, about 1.3 million paths) that listing failed: the diff gate's configuration check
+  named no file and a `--rules-ref` scan stopped (exit 3); such a tree is now read. git still walks the tree: about
+  0.1 to 0.3 s at 300,000 paths, 2 s at 6 million.
+- **The working-tree copy of a secrets scan makes each folder once**, not once per file (about −1.5 s per 10,000
+  copied files on Windows; the copy holds the uncommitted and untracked files only).
+- (maintainers) A test holds every skill, reference and command file and the three READMEs (EN / PT / ES) to offer a
+  pull-request write-up only with a home that needs no pull request (a sentence-level detector, beside the 3.21 phrase
+  pins).
+
+### Fixed
+
+- **An accepted private-term finding no longer accepts another term in the same file**: its identity now holds which
+  term of your list it is (the line number). Reordering the list re-keys those acceptances the same way (louder, never
+  quieter). The SARIF rule of every private-term finding stays named `personal-data`; each result keeps its own
+  subcategory (`personal-data:term-<k>`).
+- **The selftest workspace's removal guard and a `setupHost` test row compare a file ID exactly.** NTFS file IDs are
+  64-bit and past 2^53 two different folders could read the same Number: the IDs are now read and compared as bigints
+  (`statSync(…, { bigint: true })`), as the hooks' guarded-path check already did. The test row failed in about 1 % of
+  runs on the maintainer's machine; the guard could, in the same rare case, take a folder put in the workspace's place
+  for its own.
+
+### Known limits
+
+Each is stated in docs/ci.md, with what it covers.
+
+- A clone git reads as shallow, whatever made it so, keeps the shallow clone's note in place of the `no_merge_base`
+  gap; its history pass (gitleaks' walk of the history) then names the truncation as a gap of its own.
+- Bandit's `# nosec` is read louder than Bandit reads it in three shapes. What a `# nosec` on line 1 hides of a check of
+  the whole file comes back only where Bandit's report gives the finding's end column.
+- The suppressions pass reads a file's text as UTF-8, while Bandit decodes a Python file by its coding declaration
+  (PEP 263): in a file that declares another encoding, a `# nosec` is read as Bandit reads it only where the file's
+  bytes read the same in UTF-8. Where they do not, the directive is not reported, its file is not run again, and what
+  it hides does not come back.
+- One directive with a reason that hides several findings gives one `suppressed-finding-added` (3.21.0's identity:
+  they all take the directive's place): one of them is named, at its severity capped at medium, the others are not —
+  a reasoned Bandit directive on a line 1 Bandit flags can name that line's finding and not a B613 it hides too. It
+  never fails `--fail-on high`; at `--fail-on medium` the finding kept can be a low where another of them was a medium.
+- Where a `.semgrepignore` includes the project's `.gitignore`, Semgrep does not read a tracked file a `.gitignore` line
+  matches — dev-guardian's own `.guardian/` entry included —, and no gap names it.
+- The deferral-marker step honours the merge base's `.guardianignore`: a line already on the base branch is the
+  project's, whoever committed it. It reads that list through a symbolic link to a list elsewhere in the repository (as
+  `--rules-ref` reads one), though a scan of that commit's working tree does not read a link out of the project.
+- The personal-data step does not read a path `.guardianignore` lists, as every step but the deferral-marker one: a
+  generated bundle the list leaves out is not read for your home path. The `personal-data` command reads every tracked
+  path.
+- A term appended to a list in UTF-16 is still not read in a few cases: keep the list in UTF-8.
+- A home path and a git address keep their 3.21 identities, one value each: in a file where one was accepted, a later
+  one of the same rule can take the accepted one's identity.
+
+### Upgrading from 3.21.1
+
+- **A directive the change adds or keeps can now fail the gate where 3.21 passed it**: a Semgrep directive in a form
+  Semgrep honours that 3.21 did not read, a Bandit `# nosec`, or a directive a removed line held over code the change
+  writes. With no reason over a high it fails `--fail-on high`, CI included; with a reason it is a medium. Give it a
+  reason in its comment (`nosemgrep: <rule> -- <reason>`, `# nosec <id>  # <reason>`) or fix the code.
+- **A `.guardianignore` line the change adds no longer hides its deferral markers**: a generated bundle or a fixture
+  folder a change introduces together with its list line has its new markers reported once, in that change; in
+  dev-spec-driven's finish they pass only through a forced execution approval with its reason, which the merge summary
+  lists as a waived gate. A `.guardianignore` that lists itself makes its own edit a `scanner-config-changed` medium.
+- **`@todo` / `\todo` doc tags are deferral markers**: one the change adds naming no task or issue is a
+  `deferral-added` medium — it blocks at `--fail-on medium` or lower, and dev-spec-driven's finish blocks on it. Name
+  what tracks it (`@todo(#<issue>)`, `@todo(T-<n>)`) or do the work.
+- **A branch that shares no commit with its base, in a full clone, exits 2** (`no_merge_base`): base it on the ref or
+  name the commit it was made from.
+- **A private-term finding you accepted shows as new once**, and so does each after you reorder your list: its
+  identity now holds the term's line. Review it as a new finding.
+- **A staged scan reads type changes**: a link or a submodule turned into a file and staged is now scanned, so a
+  finding in it is new.
+- **A job that sets one of git's pathspec switches** no longer changes how dev-guardian's gits, or the scanners it
+  runs, read paths.
+- **`ci-init` under `GUARDIAN_CI_PIPELINES=off`** exits 3 and prints nothing; unset, nothing changes.
+- **The local delivery's commit carries a body** (Changed): once merged and pushed, its rule ids, relative paths and
+  commands are part of the repository's history.
+- **What the new readings cost.** One more Bandit run over the `.py` files holding a `# nosec` the change adds, only
+  then; the deferral pass reads the merge base's `.guardianignore` only when the tree's leaves a changed file out, and
+  the change a second time only when the base's list keeps one of those files (about +0.3 s); the include listing
+  costs less than in 3.21 (Changed).
+- **With dev-spec-driven 1.45** nothing breaks: its finish reads this release as it reads 3.21 and blocks on the new
+  deferral findings (Compatibility).
+
+### Compatibility
+
+- **dev-spec-driven 1.46.0** takes the passes its finish's warning names from the verdict's `diff_passes` (a pass it
+  does not know is named by its own id; with 3.21, its own list alone). It keys its deferral warnings on the verdict's
+  `tool_version`, 3.21.0 or later, as 1.45 did; this release reports 3.22.0. With 1.45 or 1.46, the finish's deferral
+  blocker now sees a marker under a `.guardianignore` line the feature adds and a `@todo` tag (it reads the rule id, and
+  dev-spec-driven reads no ignore file), its warning names a `.guardianignore` that lists itself, and it reads
+  `no_merge_base` as `other`, relaying its remedy.
+- The verdict JSON's keys are only added: `diff_passes`, the gap kind `no_merge_base`, and a Bandit finding's
+  `span_start` and `file_check`. A private-term finding's `subcategory` is now `personal-data:term-<k>` (it was
+  `personal-data`, the SARIF rule's name, which stays). No tool argument is added or removed.
+
 ## [3.21.1] - 2026-12-03
 
 Claude Desktop starts a plugin's MCP server in its own working directory — `C:\Windows\System32` for the Windows app,
