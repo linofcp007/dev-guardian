@@ -151,6 +151,16 @@ describe('hiddenFindings', () => {
     expect(hiddenFindings(handOff([nosec(1, { carried: true, newCode: [4] })]), 'bandit', [], [b613]).restored).toHaveLength(1);
   });
 
+  it('3.22.0 review 2 (R2-M6): line 1 follows the mark (file_check), never the rule name', () => {
+    const nosec1 = directive({ file: 'app/t.py', kind: 'bandit', label: '# nosec', line: 1 });
+    // A file check under another id (a Bandit plugin's `@test.checks("File")`): line 1 hides it, as B613.
+    const plugin = finding({ tool: 'bandit', rule_id: 'P100', file_path: 'app/t.py', line_start: 6, line_end: 6, file_check: true });
+    expect(hiddenFindings(handOff([nosec1]), 'bandit', [], [plugin]).restored.map((f) => [f.rule_id, f.hidden_by_added_directive?.line])).toEqual([['P100', 1]]);
+    // B613 with no mark (a report with no end column): its own lines only — the stated limit, not the name.
+    const unmarked = finding({ tool: 'bandit', rule_id: 'B613', file_path: 'app/t.py', line_start: 6, line_end: 6 });
+    expect(hiddenFindings(handOff([nosec1]), 'bandit', [], [unmarked]).restored).toEqual([]);
+  });
+
   it("Semgrep's directive covers a multi-line finding on its FIRST line only (Semgrep reads the match's first line)", () => {
     const spanning = finding({ line_start: 2, line_end: 4 });
     expect(hiddenFindings(handOff([directive({ line: 2 })]), 'semgrep', [], [spanning]).restored).toHaveLength(1);

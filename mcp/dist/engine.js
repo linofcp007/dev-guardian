@@ -28982,7 +28982,7 @@ function mapResult2(raw, ctx) {
   const finding8 = redactCredentialSnippet(makeFinding(input2));
   const first = lineRange[0];
   if (typeof first === "number" && lineStart !== void 0 && first < lineStart) finding8.span_start = first;
-  if (getNumber(raw, "end_col_offset") === 0) finding8.file_check = true;
+  if (getNumber(raw, "end_col_offset") === 0 && lineRange.length === 1) finding8.file_check = true;
   return finding8;
 }
 var BANDIT_TOOL_NAME, banditParser;
