@@ -28,7 +28,11 @@
  * block comment's, the word at a line's start), case-folded as Semgrep folds
  * it (by Unicode: U+017F reads as `s`; measured on 1.182 — a later Semgrep is
  * checked by the parity row); Bandit and gosec
- * read comments only, gosec one that STARTS with `#nosec`; gitleaks reads
+ * read comments only, gosec one that STARTS with `#nosec` — and where the
+ * lexer reads no Bandit directive on a line, `#`, Python's blanks and `nosec`
+ * anywhere on it count too (3.22.0 review 1: Bandit's own pattern, its `\s`
+ * Python's; a comment the lexer reads as string, a Python 3.12 f-string's
+ * field's, too — louder only, never on a removed line); gitleaks reads
  * its allow directive anywhere on the line; ESLint reads its file-wide form in a
  * block comment only. A comment that ends at a lone CR, U+2028, U+2029 or NEL
  * ends there too: {@link inPieces} reads each piece after one as a line of its
@@ -526,6 +530,13 @@ interface Row {
    * ({@link SuppressionLine.piece}) — so a line still gives one hit per row. Its match holds a token too.
    */
   above?: RegExp;
+  /**
+   * A comment row's second reading (Bandit's, 3.22.0 review 1): the directive after its `lead` group anywhere on the raw
+   * line — strings and a line inside a multi-line literal too — tried where the row's comment reading makes no hit on
+   * the line, so a line still gives one hit per row and every hit that reading makes stays as it is. Louder only: a
+   * removed line is read without it ({@link countRemoved}), so it carries no added directive. Its match holds a token.
+   */
+  wide?: RegExp;
   scope: Scope;
   /** Its grammar always names what it silences (`#[allow(…)]`, `trivy:ignore:<id>`). */
   named?: true;
@@ -598,6 +609,17 @@ const SEMGREP_ABOVE = new RegExp(`^(?<lead>[^a-zA-Z0-9]*)${SEMGREP_WORD}${SEMGRE
  */
 const SEMGREP_TOKEN = `[Nn][Oo]([Ss]|${LONG_S})[Ee][Mm]`;
 
+/** Bandit's directive and its test ids or names (up to the next `#`), as the row reads it after a comment's blanks. */
+const BANDIT_NOSEC = /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/;
+/**
+ * Python's blank, as Bandit's `NOSEC_COMMENT` (`#\s*nosec`, searched in each comment token) reads its `\s`: JavaScript's
+ * `\s` (U+FEFF too, which Python's has not: louder) and U+001C to U+001F and NEL, which Python's has (measured on Bandit
+ * 1.9.4: `#<NBSP>nosec`, `#<FF>nosec`, `#<U+3000>nosec`, `#<U+001C>nosec` hide the finding).
+ */
+const PY_BLANK = /[\s\x1c-\x1f\x85]/.source;
+/** {@link BANDIT_NOSEC} after `#` and Python's blanks, anywhere on a line: the row's {@link Row.wide} reading. */
+const BANDIT_WIDE = new RegExp(`(?<lead>#${PY_BLANK}*)${BANDIT_NOSEC.source}`);
+
 /**
  * The scanners whose directives dev-guardian can undo (3.21.0, `testintegrity/hiddenByDirective.ts`), by their row's
  * id: Semgrep's, gitleaks' and (3.22.0) Bandit's — each scanner has an off switch for its own (`--disable-nosem`,
@@ -631,8 +653,10 @@ const ROWS: readonly Row[] = [
     cls: 'scanner',
     langs: ['py'],
     at: 'segment',
-    // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`.
-    re: /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/,
+    // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`; where
+    // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE}).
+    re: BANDIT_NOSEC,
+    wide: BANDIT_WIDE,
     scope: 'line',
     label: '# nosec',
     form: '`# nosec B602  # <reason>`',
@@ -1137,6 +1161,8 @@ interface Hit {
   part: CommentPart | null;
   /** Found by its row's {@link Row.above} reading alone: its scanner honours it for the next line only (3.22.0). */
   above?: true;
+  /** Found by its row's {@link Row.wide} reading alone (3.22.0 review 1): louder only, never a carry. */
+  wide?: true;
 }
 
 function groupsOf(m: RegExpExecArray): Readonly<Record<string, string | undefined>> {
@@ -1191,9 +1217,17 @@ function aboveHit(row: Row, line: string): Hit | null {
   return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
 }
 
+/** `row`'s line-wide reading ({@link Row.wide}) on `line`: a hit from the directive on (after `lead`), or null. */
+function wideHit(row: Row, line: string): Hit | null {
+  const m = row.wide?.exec(line) ?? null;
+  if (m === null) return null;
+  return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, wide: true };
+}
+
 /**
  * Every directive on one line, in order: one per row at most. `wholeLine`: the line is a git line, not a piece of one
- * ({@link SuppressionLine.piece}) — a row's {@link Row.above} reading is tried there only.
+ * ({@link SuppressionLine.piece}) — a row's {@link Row.above} reading is tried there only. A row's {@link Row.wide}
+ * reading is tried where its own reading found nothing on the line, a line inside a multi-line literal included.
  */
 function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine = true): Hit[] {
   const hits: Hit[] = [];
@@ -1210,9 +1244,8 @@ function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine =
       if (h !== null) hits.push(h);
     }
   }
-  if (read.literal) return hits.sort((a, b) => a.start - b.start);
   const found = new Set<Compiled>();
-  for (const part of read.comments) {
+  for (const part of read.literal ? [] : read.comments) {
     const text = line.slice(part.start, part.end);
     for (const c of rows) {
       const row = c.row;
@@ -1225,6 +1258,11 @@ function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine =
       hits.push(h);
       found.add(c);
     }
+  }
+  for (const c of rows) {
+    if (c.row.wide === undefined || found.has(c)) continue;
+    const h = wideHit(c.row, line);
+    if (h !== null) hits.push(h);
   }
   return hits.sort((a, b) => a.start - b.start);
 }
@@ -1492,14 +1530,17 @@ function packageDocOf(lines: readonly LineRead[], raw: readonly string[], firstC
   return { from, to: firstCode };
 }
 
-/** Each directive `removed` holds, by its text ({@link keyOf}), counted into `into`: each carries one added directive. */
+/**
+ * Each directive `removed` holds, by its text ({@link keyOf}), counted into `into`: each carries one added directive. A
+ * hit of a row's {@link Row.wide} reading carries none (3.22.0 review 1): that reading only ever adds directives.
+ */
 function countRemoved(removed: readonly SuppressionLine[], lang: SuppressionLang, into: Map<string, number>): void {
   for (const r of removed) {
     const crlf = r.text.endsWith('\r') ? r.text.slice(0, -1) : r.text;
     // As on the added side: git's diff keeps a byte-order mark on line 1, and it is no part of the line.
     const text = r.line === 1 ? withoutBom(crlf) : crlf;
     const lexed = readLine(text, LEXERS[lang], CODE).read;
-    for (const h of hitsOn(text, lexed, lang, r.piece !== true)) into.set(keyOf(h, text), (into.get(keyOf(h, text)) ?? 0) + 1);
+    for (const h of hitsOn(text, lexed, lang, r.piece !== true)) if (h.wide !== true) into.set(keyOf(h, text), (into.get(keyOf(h, text)) ?? 0) + 1);
   }
 }
 

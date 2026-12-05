@@ -9,7 +9,8 @@
  * output, by rule, file and lines, the two runs being one scanner over the same files with the same configuration — is
  * what an added directive hides where its scanner honours it ({@link covers}): Semgrep's on the finding's first line,
  * or on the line above it read as Semgrep reads that line; gitleaks' on any line of the finding's match; Bandit's
- * (3.22.0) on any line of the statement it reports, from {@link Finding.span_start}. In a file the pass did not judge
+ * (3.22.0) on any line of the statement it reports, from {@link Finding.span_start}, and on line 1 for a check of the
+ * whole file ({@link Finding.file_check}: B613, 3.22.0 review 1). In a file the pass did not judge
  * (`notJudged`: no known line, no known reason), every such finding is taken, at most medium.
  *
  *   - no reason → the scanner's own finding, at its own severity, marked {@link Finding.hidden_by_added_directive}:
@@ -70,12 +71,14 @@ function beyondNormal(normal: readonly Finding[], rerun: readonly Finding[]): Fi
  * reads that line); gitleaks reads every line of its match, and Bandit every line of its statement (`first` its
  * {@link Finding.span_start}; never the line above: its `coversNext` is false). The line above a gitleaks finding
  * stays covered when the directive is alone on its line (the first reading of 3.21.0: a union, never fewer lines). A
- * Semgrep directive read on its line as the line above alone (`d.nextOnly`, 3.22.0) covers the next line only.
+ * Semgrep directive read on its line as the line above alone (`d.nextOnly`, 3.22.0) covers the next line only. A check
+ * Bandit runs over the whole file (`fileCheck`: {@link Finding.file_check}, 3.22.0 review 1) is hidden by a `# nosec` on
+ * line 1 too — never by one on another line of the file.
  */
-function covers(d: AddedScannerDirective, first: number, last: number): boolean {
+function covers(d: AddedScannerDirective, first: number, last: number, fileCheck: boolean): boolean {
   if (d.coversNext && d.line + 1 === first) return true;
   if (d.kind === 'semgrep') return d.line === first && d.nextOnly !== true;
-  return d.line >= first && d.line <= last;
+  return (d.line >= first && d.line <= last) || (fileCheck && d.kind === 'bandit' && d.line === 1);
 }
 
 /** Whether the change writes new code over lines `first`–`last` under a carried directive: any line of them is its new code. */
@@ -94,7 +97,9 @@ function directiveOver(directives: readonly AddedScannerDirective[], kind: Scann
   const last = Math.max(start, f.line_end ?? start);
   // Bandit's statement, from its first line (3.22.0); every other scanner's match from the line it reports.
   const first = kind === 'bandit' ? Math.min(start, f.span_start ?? start) : start;
-  const over = directives.filter((d) => d.kind === kind && d.file === file && covers(d, first, last) && (d.carried !== true || writesNewCode(d, first, last)));
+  const over = directives.filter(
+    (d) => d.kind === kind && d.file === file && covers(d, first, last, f.file_check === true) && (d.carried !== true || writesNewCode(d, first, last)),
+  );
   return over.find((d) => !d.reasoned) ?? over[0];
 }
 

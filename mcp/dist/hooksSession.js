@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5449592, sha256: "c9aa4182cd9ab64ad3607e2e6bcd69fcb29166e9c7d22337b4ca4618d512a32d" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5450643, sha256: "cb7ec0893396b646f3d4c9d9859bf05904e37c62653a787fc547b38c75f3ab5f" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
@@ -306,7 +306,15 @@ function staticConfig(hooksPath) {
     ["diff.submodule", "short"]
   ];
 }
-var STATIC_VARS = { GIT_PAGER: "cat", GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" };
+var STATIC_VARS = {
+  GIT_PAGER: "cat",
+  GIT_EDITOR: ":",
+  GIT_SEQUENCE_EDITOR: ":",
+  GIT_LITERAL_PATHSPECS: "0",
+  GIT_GLOB_PATHSPECS: "0",
+  GIT_NOGLOB_PATHSPECS: "0",
+  GIT_ICASE_PATHSPECS: "0"
+};
 function withoutHooksPath(safety) {
   return { ...safety, config: safety.config.filter(([key]) => key !== "core.hooksPath") };
 }

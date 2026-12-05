@@ -7,7 +7,7 @@
  * files it did not judge: `test/integration/suppressionsHandOff.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { detectSuppressions, mergedDirectives, type AddedScannerDirective, type SuppressionFile } from '../../../src/testintegrity/suppressions.js';
+import { detectSuppressions, inPieces, mergedDirectives, type AddedScannerDirective, type SuppressionFile } from '../../../src/testintegrity/suppressions.js';
 
 const SEM = ['no', 'semgrep'].join('');
 const ALLOW = ['gitleaks', 'allow'].join(':');
@@ -185,5 +185,40 @@ describe('the restorable directives the change adds', () => {
     expect(mergedDirectives([[{ ...d, nextOnly: true }], [d]])).toEqual([d]);
     expect(mergedDirectives([[d], [{ ...d, nextOnly: true }]])).toEqual([d]);
     expect(mergedDirectives([[{ ...d, nextOnly: true }], [{ ...d, nextOnly: true }]])).toEqual([{ ...d, nextOnly: true }]);
+    // 3.22.0 review 1 (DGHD-06): carried only when every reading carries it (one that reads it as new decides: louder,
+    // it covers over unchanged code too), in either order; carried by every reading, the new code of each.
+    const carried = { ...d, carried: true as const, newCode: [3] };
+    expect(mergedDirectives([[carried], [d]])).toEqual([d]);
+    expect(mergedDirectives([[d], [carried]])).toEqual([d]);
+    expect(mergedDirectives([[carried], [{ ...carried, newCode: [1, 3] }]])).toEqual([{ ...d, carried: true, newCode: [1, 3] }]);
+    expect(mergedDirectives([[{ ...carried, newCode: [5] }], [{ ...carried, newCode: [2] }]])).toEqual([{ ...d, carried: true, newCode: [2, 5] }]);
+  });
+
+  it('3.22.0 review 1 (DGHD-07): the line-above reading is never made on a piece — a removed `x<CR>//directive` carries no added whole-line one', () => {
+    const CR = String.fromCharCode(13);
+    // The removed line's piece after its lone CR reads the directive for its own line only (no line above inside a line):
+    // the added whole-line one, read for the next line, is another directive — added, handed on as such, its medium kept.
+    const r = detectSuppressions([file('src/a.js', [`//${SEM}`, 'eval(x);'], [`x${CR}//${SEM}`, 'eval(x);'])]);
+    expect(r.scannerDirectives).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: true, nextOnly: true, reasoned: false }]);
+    expect(r.findings.map((f) => `${f.rule_id ?? ''} ${String(f.line_start)}`)).toEqual(['scanner-suppression-added 1']);
+    // The control: the same removed line with no lone CR is that directive — carried, no new code.
+    const moved = detectSuppressions([file('src/a.js', [`//${SEM}`, 'eval(x);'], [`//${SEM}`, 'eval(x);'])]);
+    expect(moved.scannerDirectives.map((d) => [d.line, d.carried, d.newCode])).toEqual([[1, true, []]]);
+    // Both readings, merged as the pass merges them: a removed `//directive<CR>` carries the added one in the first reading
+    // (one line) and not in the pieces reading (its piece is read for its own line only) — so it is not carried. The
+    // pieces reading's removed piece read with the line above would carry it there too: quieter (review 1's survivor).
+    const crEdit = [file('src/a.js', [`//${SEM}`, 'eval(x);'], [`//${SEM}${CR}`, 'eval(x);'])];
+    const first = detectSuppressions(crEdit).scannerDirectives;
+    const split = inPieces(crEdit);
+    expect(split).not.toBeNull();
+    const second = split === null ? [] : detectSuppressions(split.files, { lineOf: split.lineOf }).scannerDirectives;
+    expect([first.map((d) => d.carried === true), second.map((d) => d.carried === true)]).toEqual([[true], [false]]);
+    expect(mergedDirectives([first, second]).map((d) => [d.line, d.carried === true])).toEqual([[1, false]]);
+    // In the pieces reading, the piece above a directive is no line above either: `//directive` there is a comment like
+    // any other (its letters a reason), never a directive read for the next piece.
+    const p = inPieces([file('src/a.js', [`a();${CR}//${SEM}${CR}eval(x); // ${SEM}`])]);
+    expect(p).not.toBeNull();
+    const pieces = p === null ? [] : detectSuppressions(p.files, { lineOf: p.lineOf }).scannerDirectives;
+    expect(pieces.map((d) => `${String(d.line)} ${d.coversNext ? 'next' : 'own'} ${d.reasoned ? 'reasoned' : 'bare'}`)).toEqual(['1 own reasoned']);
   });
 });

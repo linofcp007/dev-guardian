@@ -35,6 +35,7 @@ Set them where the process that reads them starts: in the `env` block of the MCP
 | `GUARDIAN_PROC_TREE_ID` | every child process on Windows | a per-run token the runner uses to find and kill the whole process tree, including MSYS descendants `taskkill` cannot see |
 | `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>` | every process dev-guardian starts — git, the scanners, the package managers, the scripts — except the test command `create_fix_pr` runs and the DAST application | git configuration overrides that keep a scanned repository's own git configuration and hooks from running anything ([SECURITY.md](../SECURITY.md#hardening-posture)). Appended after the entries your own environment sets, which are kept. |
 | `GIT_PAGER`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR` | the same processes | `cat`, `:`, `:` — git's own "no pager" and "no editor". |
+| `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS` | the same processes | `0` each (3.22.0): a value your shell sets no longer changes how git reads the paths dev-guardian names. With `GIT_LITERAL_PATHSPECS=1`, git read `:/` and `:(glob)` as file names: the submodule listing found none, and the merge base's nested `.semgrepignore` files were not found. |
 | `GIT_PROXY_COMMAND`, `GIT_NO_LAZY_FETCH` | the same processes, only in a repository that sets `core.gitProxy` or a `remote.<name>.uploadpack` | empty (no proxy command — unless you set one, which is kept) and `1` (no lazy fetch). |
 
 ## Developer tooling

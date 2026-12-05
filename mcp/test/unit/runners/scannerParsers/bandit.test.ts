@@ -58,6 +58,16 @@ describe('banditParser', () => {
     expect(spanned?.fingerprint).toBe(single?.fingerprint);
   });
 
+  it('3.22.0 review 1: a check of the whole file (end_col_offset 0: no node, B613) is marked file_check, beside the lines', () => {
+    const result = { test_id: 'B613', test_name: 'trojansource', issue_severity: 'HIGH', issue_text: 'bidi', filename: 'app/t.py', line_number: 4, line_range: [4] };
+    const file = banditParser.parse(JSON.stringify({ results: [{ ...result, col_offset: 9, end_col_offset: 0 }] })).findings[0];
+    const node = banditParser.parse(JSON.stringify({ results: [{ ...result, col_offset: 0, end_col_offset: 12 }] })).findings[0];
+    const none = banditParser.parse(JSON.stringify({ results: [result] })).findings[0];
+    expect([file?.file_check, node?.file_check, none?.file_check]).toEqual([true, undefined, undefined]);
+    // Beside the lines: the identity is the node report's.
+    expect(file?.fingerprint).toBe(node?.fingerprint);
+  });
+
   it('redacts the plaintext-password snippet of B105 (hardcoded_password_string)', () => {
     const json = JSON.stringify({
       results: [

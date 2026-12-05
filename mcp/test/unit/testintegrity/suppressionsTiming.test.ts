@@ -53,6 +53,27 @@ describe('the suppressions pass is linear in its input, row by row', () => {
   });
 });
 
+// 3.22.0 review 1: the Bandit row's line-wide reading (`#`, Python's blanks, then its directive, anywhere on a line its
+// comment reading finds none on) — over strings and a line inside a multi-line string, where the comment reading never runs.
+describe("the Bandit row's line-wide reading is linear in its input", () => {
+  it('runs of # and blanks, and a near-directive after a long blank run, in strings and inside a multi-line one', () => {
+    const NBSP = String.fromCharCode(0xa0);
+    const NS = ['no', 'se'].join('');
+    const run = (size: number): void => {
+      const lines = [
+        `s = "${`#${NBSP}`.repeat(Math.floor(size / 2))}"`,
+        `s = "#${' '.repeat(size)}${NS}x"`,
+        `s = "#${NBSP.repeat(size)}${NS}c a${'_a'.repeat(Math.floor(size / 2))}"`,
+        `s = """${'# '.repeat(Math.floor(size / 2))}`,
+        `${'#'.repeat(size)}${NS}`,
+        '"""',
+      ];
+      detectSuppressions([{ path: 'src/b.py', added: lines.map((text, i) => ({ line: i + 1, text })), removed: [], after: lines.join('\n') }]);
+    };
+    expectLinear('the Bandit line-wide reading', run, 16 * 1024);
+  });
+});
+
 // 3.20.0: the pieces reading (`inPieces`, then its own detectSuppressions) is linear too — a file of n lines, each with
 // three lone CRs and a directive, so every line is split and every piece numbered and mapped back: a prefix sum or a
 // line map recomputed per line would read quadratic. The cost is CPU, so the shape helper, not a count.

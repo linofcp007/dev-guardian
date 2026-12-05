@@ -510,8 +510,12 @@ their respective projects.
     elsewhere); `protocol.ext.allow=never`; `log.showSignature=false`;
     `gc.auto=0` and `maintenance.auto=false`; `diff.submodule=short` (a
     repository's `diff.submodule=diff` made gitleaks' `git log -p` diff inside
-    a submodule, running its textconv driver — measured); and `GIT_PAGER=cat`,
-    `GIT_EDITOR=:`, `GIT_SEQUENCE_EDITOR=:`;
+    a submodule, running its textconv driver — measured); `GIT_PAGER=cat`,
+    `GIT_EDITOR=:`, `GIT_SEQUENCE_EDITOR=:`; and git's four global pathspec
+    switches at `0` (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+    `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`, 3.22.0: an inherited
+    `GIT_LITERAL_PATHSPECS=1` made the submodule listing find none, so a
+    submodule's own configuration was not neutralised);
   - for the repository at hand, read first with `git config --get-regexp`
     (which runs nothing) from its `local` and `worktree` scopes — every file
     they pull in with `include.path` or `includeIf` included: each filter

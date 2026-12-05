@@ -147,3 +147,60 @@ describe('HD-4: the .semgrepignore files of a tree, listed by a pathspec (3.22.0
     });
   });
 });
+
+/** `fn` with `name=1` in this process's environment (the passes' git inherits it), taken out after. */
+async function withInherited<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  process.env[name] = '1';
+  try {
+    return await fn();
+  } finally {
+    delete process.env[name];
+  }
+}
+
+const PATHSPEC_SWITCHES = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'] as const;
+
+/**
+ * 3.22.0 review 1 (R1-DGHD-01 / -05): git's global pathspec switches come from the CI job's environment; every git
+ * dev-guardian runs gets them at `0` (`platform/gitSafety.ts`). Before, `GIT_LITERAL_PATHSPECS=1` read each `:(glob)`
+ * pathspec as a file of that name — the reset kept an edited or added nested `.semgrepignore`, the configuration check
+ * named no widened one — and `GIT_GLOB_PATHSPECS=1` / `GIT_ICASE_PATHSPECS=1` made the reset's `ls-tree -- <path>` die.
+ */
+describe.each(PATHSPEC_SWITCHES)('with %s=1 inherited (3.22.0 review 1)', (name) => {
+  it('--reset-exclusions-from puts back a nested .semgrepignore the pull request edits, and deletes one it adds', async () => {
+    await inIsolatedRepo(async (row) => {
+      row.put('.semgrepignore', 'vendor/\n');
+      row.put('sub/.semgrepignore', 'fixtures/\n');
+      row.put('sub/ok.js', 'x\n');
+      const base = commit(row, 'base');
+      row.put('sub/.semgrepignore', 'fixtures/\nevil.js\n');
+      row.put('lib/.semgrepignore', 'evil.js\n');
+      commit(row, 'pr: widens one, adds one');
+      const dir = resolveProjectPath(row.dir).path;
+      const reset = await withInherited(name, async () => resetExclusionsFromRef(dir, await resolveCiRef(dir, base, '--reset-exclusions-from'), { CI: 'true' }));
+      expect(reset.restored).toEqual(['sub/.semgrepignore']);
+      expect(reset.removed).toEqual(['lib/.semgrepignore']);
+      expect(readFileSync(join(row.dir, 'sub', '.semgrepignore'), 'utf8')).toBe('fixtures/\n');
+      expect(existsSync(join(row.dir, 'lib', '.semgrepignore'))).toBe(false);
+    });
+  });
+
+  it('the configuration check names a .semgrepignore the change widens and one it adds, and the file a base .semgrepignore includes', async () => {
+    await inIsolatedRepo(async (row) => {
+      row.put('.semgrepignore', ':include extra.ignore\n');
+      row.put('sub/.semgrepignore', 'a/\n');
+      row.put('extra.ignore', 'x\n');
+      row.put('src/app.js', 'x\n');
+      commit(row, 'base');
+      row.sh('checkout', '-q', '-b', 'feature');
+      row.put('sub/.semgrepignore', 'a/\nsrc/\n');
+      row.put('lib/.semgrepignore', 'evil.js\n');
+      row.put('extra.ignore', 'x\nsrc/\n');
+      const dir = resolveProjectPath(row.dir).path;
+      const changes = await withInherited(name, async () =>
+        configChanges(dir, await resolveCiRef(dir, 'main', '--diff-base'), { copied: [], absent: [] }, { refApplied: false, against: 'worktree' }),
+      );
+      expect(changes.map((c) => `${c.path} ${c.change}`).sort()).toEqual(['extra.ignore modified', 'lib/.semgrepignore added', 'sub/.semgrepignore modified']);
+    });
+  });
+});

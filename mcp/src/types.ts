@@ -313,6 +313,12 @@ export interface Finding {
    * (`testintegrity/hiddenByDirective.ts`). No part of the fingerprint, the identity or the keys; not stored.
    */
   span_start?: number;
+  /**
+   * Bandit's (3.22.0 review 1): a check Bandit runs over the whole file (B613 in 1.9.4), read from its own mark — no end
+   * column (`end_col_offset` 0). Bandit honours a `# nosec` on line 1 for it too, beside its own line
+   * (`testintegrity/hiddenByDirective.ts`). No part of the fingerprint, the identity or the keys; not stored.
+   */
+  file_check?: true;
 }
 
 export interface ScanRecord {

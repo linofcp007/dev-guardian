@@ -395,8 +395,8 @@ function literal(rel: string): string {
  * matches, never with the tree. `git ls-tree -r` (3.21.0) listed every path, and past git's output bound (100,000,000
  * bytes, about 1.3 million paths) failed. `relative`: limited to `cwd`'s folder, the paths relative to it, as `ls-tree`
  * without `--full-tree` listed them. A caller still filters by name: a pathspec matches a leading folder too. The
- * pathspecs' magic is read as this module's other listings read theirs (an inherited `GIT_LITERAL_PATHSPECS` turns it
- * off for every one of them).
+ * pathspecs' magic is read as git's default whatever the environment says: every git dev-guardian runs gets git's four
+ * global pathspec switches at `0` (`platform/gitSafety.ts`, 3.22.0 review 1).
  */
 async function treePathsMatching(cwd: string, commit: string, pathspecs: readonly string[], relative: boolean, label: string): Promise<string[]> {
   const empty = await git(cwd, ['hash-object', '-t', 'tree', '--stdin']);
