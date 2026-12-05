@@ -1,7 +1,7 @@
 /**
  * -08 (3.22.0): `dev-guardian scan --diff-base main` — dev-spec-driven's finish gate, as its launcher runs it — on a
  * change that shares no commit with its base, in a clone that is not shallow (`git checkout --orphan`, one command):
- * a gating gap (tool `git`, kind `no_merge_base`, exit 2), never the shallow clone's note alone — the diff passes read no
+ * a gating gap (tool `git`, kind `no_merge_base`, exit 2), in place of the shallow clone's note — the diff passes read no
  * change there and the baseline at the merge base cannot be read, so the branch's own baseline entries, directives and
  * deleted tests would stand unjudged. A shallow clone keeps its note and its own history gap; a branch off the base is
  * unchanged.
@@ -19,7 +19,14 @@ vi.setConfig({ testTimeout: 4 * RUN_TIMEOUT_MS, hookTimeout: 4 * RUN_TIMEOUT_MS 
 afterAll(cleanupTempDirs);
 
 const TEST = "const add = (a, b) => a + b;\n\ndescribe('add', () => {\n  it('adds', () => {\n    expect(add(1, 1)).toBe(2);\n  });\n});\n";
-const REMEDY = 'Base the change on main — rebase it onto main, or merge main into it — or name the commit it was made from in --diff-base, and rerun.';
+// No merge of main into it: git refuses one of unrelated histories (3.22.0 cross-plugin review).
+const REMEDY =
+  'Base the change on main — rebase it onto main (or re-create the branch from main) — or name the commit it was made from in --diff-base, and rerun.';
+// Beside the gap, never the shallow clone's baseline note and its fetch remedy (the gap says the clone is not shallow).
+const noShallowNote = (v: Verdict): void => {
+  expect(v.coverage_notes.filter((n) => n.startsWith('baseline at the merge base'))).toEqual([]);
+  expect(v.coverage_gap_details.filter((d) => /unshallow|shallow fetch/.test(`${d.detail} ${d.remedy}`))).toEqual([]);
+};
 const DETAIL =
   'git: no_merge_base: no merge base of main and HEAD, and this clone is not shallow: the change shares no commit with its ' +
   'base (an orphan branch, or a base from another history) — nothing was judged against the base';
@@ -48,6 +55,7 @@ describe.skipIf(!RUN_REAL)('-08: no merge base in a clone that is not shallow is
     expect(status).toBe(2);
     expect(blockingOf(report)).toEqual([]);
     expect(noMergeBase(report)).toEqual([{ tool: 'git', kind: 'no_merge_base', gating: true, detail: DETAIL, remedy: REMEDY }]);
+    noShallowNote(report);
   });
 
   it('an orphan branch with no baseline that deletes a test: the same gap — the check does not wait for a baseline', () => {
@@ -59,6 +67,7 @@ describe.skipIf(!RUN_REAL)('-08: no merge base in a clone that is not shallow is
     const { status, report } = r.scan('--diff-base', 'main');
     expect(status).toBe(2);
     expect(noMergeBase(report).map((d) => [d.kind, d.gating, d.remedy])).toEqual([['no_merge_base', true, REMEDY]]);
+    noShallowNote(report);
   });
 
   it('control: a branch off main — no such gap, the gate as before (its finding blocks)', () => {

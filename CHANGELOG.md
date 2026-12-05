@@ -56,10 +56,10 @@ tools, 18 resources, 13 skills, 10 commands.
   and `--rules-ref` or `--reset-exclusions-from` could stop (exit 3).
 - **A change that shares no commit with its base is a gap.** `scan --diff-base` in a clone that is not shallow, on an
   orphan branch or against a base from another history, found no merge base: the change's own baseline entries,
-  directives and configuration were read as its tree holds them, with a note. It is now a gating gap — tool `git`, new
-  kind `no_merge_base`, exit 2 — whose remedy is to base the change on the ref (rebase it, or merge the ref into it) or
-  to name the commit it was made from. A shallow clone keeps its note and its own history gap. dev-spec-driven's finish
-  reads the new kind as `other` and relays its remedy.
+  directives and configuration were read as its tree holds them, with a note. It is now a gating gap in place of that
+  note — tool `git`, new kind `no_merge_base`, exit 2 — whose remedy is to base the change on the ref (rebase it onto
+  the ref, or re-create the branch from it) or to name the commit it was made from. A shallow clone keeps its note and
+  its own history gap. dev-spec-driven's finish reads the new kind as `other` and relays its remedy.
 - **A `.guardianignore` line the change adds no longer hides the deferral markers under it** (`scan --diff-base`,
   `review_pr`, a diff-scoped `scan_sast`): the deferral-marker pass leaves a path out only when the merge base's list
   leaves it out too. Its reason counts such files ("N file(s) the change's own .guardianignore lists read anyway"); a
@@ -158,8 +158,7 @@ Each is stated in docs/ci.md, with what it covers.
   bytes read the same in UTF-8. Where they do not, the directive is not reported, its file is not run again, and what
   it hides does not come back.
 - One directive with a reason that hides several findings gives one `suppressed-finding-added` (3.21.0's identity:
-  they all take the directive's place): one of them is named, at its severity capped at medium, the others are not —
-  a reasoned Bandit directive on a line 1 Bandit flags can name that line's finding and not a B613 it hides too. It
+  they all take the directive's place): one of them is named, at its severity capped at medium, the others are not. It
   never fails `--fail-on high`; at `--fail-on medium` the finding kept can be a low where another of them was a medium.
 - Where a `.semgrepignore` includes the project's `.gitignore`, Semgrep does not read a tracked file a `.gitignore` line
   matches — dev-guardian's own `.guardian/` entry included —, and no gap names it.
@@ -180,9 +179,10 @@ Each is stated in docs/ci.md, with what it covers.
   writes. With no reason over a high it fails `--fail-on high`, CI included; with a reason it is a medium. Give it a
   reason in its comment (`nosemgrep: <rule> -- <reason>`, `# nosec <id>  # <reason>`) or fix the code.
 - **A `.guardianignore` line the change adds no longer hides its deferral markers**: a generated bundle or a fixture
-  folder a change introduces together with its list line has its new markers reported once, in that change; in
-  dev-spec-driven's finish they pass only through a forced execution approval with its reason, which the merge summary
-  lists as a waived gate. A `.guardianignore` that lists itself makes its own edit a `scanner-config-changed` medium.
+  folder a change introduces together with its list line has its new markers reported once, in that change, and
+  dev-spec-driven's finish blocks on them: a forced execution approval with its reason passes the execution gate over
+  them and is listed as a waived gate, but finish keeps naming them and is not ready — the merge is then yours. A
+  `.guardianignore` that lists itself makes its own edit a `scanner-config-changed` medium.
 - **`@todo` / `\todo` doc tags are deferral markers**: one the change adds naming no task or issue is a
   `deferral-added` medium — it blocks at `--fail-on medium` or lower, and dev-spec-driven's finish blocks on it. Name
   what tracks it (`@todo(#<issue>)`, `@todo(T-<n>)`) or do the work.

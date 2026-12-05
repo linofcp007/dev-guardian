@@ -205,8 +205,14 @@ export const REPO_CONFIG: Readonly<Record<RepoConfigRunner, readonly RepoConfigF
     { file: 'package.json', decides: 'its "eslintConfig" rules decide what is reported', when: /"eslintConfig"\s*:/ },
     { file: '.eslintignore', decides: 'its entries are not linted' },
   ],
-  // dev-guardian's own: the factory applies it to every scan (scanToolFactory.ts).
-  guardian: [{ file: '.guardianignore', decides: 'its entries are not scanned or reported' }],
+  // dev-guardian's own: the factory applies it to every scan (scanToolFactory.ts), but for the deferral pass's findings
+  // (it reads the merge base's list too) and the list's own edit (configChanged.ts#namesTheIgnoreList).
+  guardian: [
+    {
+      file: '.guardianignore',
+      decides: 'its entries are not scanned or reported, but a line a change adds hides no deferral marker in that change, nor the list its own edit',
+    },
+  ],
 };
 
 /**
