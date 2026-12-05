@@ -204,6 +204,16 @@ describe('the restorable directives the change adds', () => {
     // The control: the same removed line with no lone CR is that directive — carried, no new code.
     const moved = detectSuppressions([file('src/a.js', [`//${SEM}`, 'eval(x);'], [`//${SEM}`, 'eval(x);'])]);
     expect(moved.scannerDirectives.map((d) => [d.line, d.carried, d.newCode])).toEqual([[1, true, []]]);
+    // Both readings, merged as the pass merges them: a removed `//directive<CR>` carries the added one in the first reading
+    // (one line) and not in the pieces reading (its piece is read for its own line only) — so it is not carried. The
+    // pieces reading's removed piece read with the line above would carry it there too: quieter (review 1's survivor).
+    const crEdit = [file('src/a.js', [`//${SEM}`, 'eval(x);'], [`//${SEM}${CR}`, 'eval(x);'])];
+    const first = detectSuppressions(crEdit).scannerDirectives;
+    const split = inPieces(crEdit);
+    expect(split).not.toBeNull();
+    const second = split === null ? [] : detectSuppressions(split.files, { lineOf: split.lineOf }).scannerDirectives;
+    expect([first.map((d) => d.carried === true), second.map((d) => d.carried === true)]).toEqual([[true], [false]]);
+    expect(mergedDirectives([first, second]).map((d) => [d.line, d.carried === true])).toEqual([[1, false]]);
     // In the pieces reading, the piece above a directive is no line above either: `//directive` there is a comment like
     // any other (its letters a reason), never a directive read for the next piece.
     const p = inPieces([file('src/a.js', [`a();${CR}//${SEM}${CR}eval(x); // ${SEM}`])]);
