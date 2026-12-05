@@ -29,7 +29,7 @@ import { cleanupTempDirs, makeTempDir } from '../../helpers/tempDir.js';
 
 afterAll(cleanupTempDirs);
 
-const GUARDIAN_DECIDES =
+const IGNORE_LIST_DECIDES =
   'its entries are not scanned or reported, but a line a change adds hides no deferral marker in that change, nor the list its own edit';
 
 function tree(files: Record<string, string>): string {
@@ -143,7 +143,7 @@ describe('the one wording', () => {
     expect(once).toEqual({
       name: 'semgrep',
       status: 'ok',
-      reason: `x; honoured the project's .guardianignore (${GUARDIAN_DECIDES})`,
+      reason: `x; honoured the project's .guardianignore (${IGNORE_LIST_DECIDES})`,
       honoured_config: ['.guardianignore'],
     });
   });
@@ -151,7 +151,7 @@ describe('the one wording', () => {
   // 3.22.0: the factory's filter keeps the deferral pass's findings (it reads the merge base's list too) and the list's
   // own edit, so "not scanned or reported" alone overstated.
   it(".guardianignore's wording names what the list does not hide", () => {
-    expect(REPO_CONFIG.guardian).toEqual([{ file: '.guardianignore', decides: GUARDIAN_DECIDES }]);
+    expect(REPO_CONFIG.guardian).toEqual([{ file: '.guardianignore', decides: IGNORE_LIST_DECIDES }]);
   });
 });
 
