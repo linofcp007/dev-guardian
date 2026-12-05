@@ -833,6 +833,36 @@ describe('runScans', () => {
     expect(absent?.tools_run.map((r) => r.name)).toEqual(['guardian-suppressions']);
   });
 
+  // 3.22.0 review 1 (DGHD-08): Bandit's twin — a # nosec the change adds over a Bandit the security scan ran with no
+  // report of its own to repeat (no `banditRuns` trace) is the suppressions step's gap, never "nothing hidden"; over a
+  // Bandit it did not run, no run and no gap.
+  it('with diffBase: a # nosec over the Bandit the security scan ran with no report to repeat is a gap; a Bandit it did not run is not run again', async () => {
+    mockTool('map_attack_surface', async () => ok({ tools_run: [], missing_tools: [] }));
+    const NOSEC = ['no', 'sec'].join('');
+    const scan = (bandit: 'ok' | 'skipped'): ReturnType<typeof runScans> =>
+      inIsolatedRepo(async (row) => {
+        row.put('src/app.py', 'print(1)\n');
+        row.branch();
+        const projectPath = resolveProjectPath(row.dir).path;
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('src/app.py', `print(1)\nx = 1  # ${NOSEC}\n`);
+        mockTool('security_scan_full', async () =>
+          ok({
+            tools_run: [{ name: 'bandit', status: bandit, ...(bandit === 'skipped' ? { reason: 'not_installed' } : {}) }],
+            missing_tools: bandit === 'ok' ? [] : ['bandit'],
+          }),
+        );
+        return runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      });
+    const untraced = (await scan('ok')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(untraced?.missing_tools).toEqual(['bandit']);
+    expect(untraced?.tools_run.map((r) => `${r.name} ${r.status}`)).toEqual(['guardian-suppressions ok', 'bandit skipped']);
+    expect(untraced?.tools_run[1]?.reason).toMatch(/ran Bandit with no report of its own to repeat/);
+    const absent = (await scan('skipped')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(absent?.missing_tools).toEqual([]);
+    expect(absent?.tools_run.map((r) => r.name)).toEqual(['guardian-suppressions']);
+  });
+
   // 3.21.0: the deferral-marker step reads the same change, after the suppressions step. A new unreferenced marker is
   // medium: it blocks at --fail-on medium, never at the default high — and a --compact report still lists it (the
   // input of dev-spec-driven's deferral-markers blocker). Git isolated for the row.
