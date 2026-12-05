@@ -41,6 +41,8 @@ export { assessBashCommand } from './hooks/bashGuard.js';
 export { decodeText } from './hooks/textEncoding.js';
 export { untrustedText } from './platform/untrustedText.js';
 export { resolveVersion } from './platform/version.js';
+// `ci-init`'s refusal under the user's no-CI policy: the one reader of the off spelling (fixpr/policy.ts).
+export { ciPipelinesOff, CI_PIPELINES_ENV } from './fixpr/policy.js';
 export {
   describeReadRefusal,
   describeWriteRefusal,
@@ -173,4 +175,13 @@ export async function loadDbModules() {
   const db = await import('./storage/db.js');
   requireNodeSqlite(db);
   return { inspectProjectDatabase: db.inspectProjectDatabase, registerProjectDatabase: db.registerProjectDatabase };
+}
+
+/**
+ * `personal-data` (3.22.0): the diff gate's personal-data pass, over every tracked line of HEAD (`oneShotOptions`). It
+ * opens no database — there is no `node:sqlite` to check for.
+ */
+export async function loadPersonalDataModules() {
+  const changes = await import('./testintegrity/gitChanges.js');
+  return { runPersonalDataCheck: changes.runPersonalDataCheck, oneShotOptions: changes.oneShotOptions };
 }

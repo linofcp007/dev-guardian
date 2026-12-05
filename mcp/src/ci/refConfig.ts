@@ -390,6 +390,27 @@ function literal(rel: string): string {
 }
 
 /**
+ * The paths of `commit`'s tree that `pathspecs` match (3.22.0, HD-4): `git diff-tree` from the empty tree — its id from
+ * `git hash-object -t tree` over an empty stdin, right for SHA-1 and SHA-256 repositories — so the output grows with the
+ * matches, never with the tree. `git ls-tree -r` (3.21.0) listed every path, and past git's output bound (100,000,000
+ * bytes, about 1.3 million paths) failed. `relative`: limited to `cwd`'s folder, the paths relative to it, as `ls-tree`
+ * without `--full-tree` listed them. A caller still filters by name: a pathspec matches a leading folder too. The
+ * pathspecs' magic is read as git's default whatever the environment says: every git dev-guardian runs gets git's four
+ * global pathspec switches at `0` (`platform/gitSafety.ts`, 3.22.0 review 1).
+ */
+async function treePathsMatching(cwd: string, commit: string, pathspecs: readonly string[], relative: boolean, label: string): Promise<string[]> {
+  const empty = await git(cwd, ['hash-object', '-t', 'tree', '--stdin']);
+  const emptyTree = empty.stdout.trim();
+  if (empty.exitCode !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(emptyTree)) {
+    throw new CiRefError(`git hash-object -t tree failed: ${firstLine(empty.stderr) || emptyTree}`);
+  }
+  const args = ['diff-tree', '-r', '-z', '--name-only', '--no-renames', ...(relative ? ['--relative'] : []), emptyTree, commit, '--', ...pathspecs];
+  const listed = await git(cwd, args);
+  if (listed.exitCode !== 0) throw new CiRefError(`git diff-tree ${label} failed: ${firstLine(listed.stderr)}`);
+  return splitNul(listed.stdout);
+}
+
+/**
  * The pathspec(s) of one configuration file: at any depth when it is `nested` — in any case (3.21.0): a scanner opens
  * its file by one spelling, and a file system that folds case (Windows', macOS') serves it a case variant
  * (`.SemgrepIgnore`, measured with Semgrep 1.182; `.GuardianIgnore`, read by dev-guardian itself). On one that does not,
@@ -410,6 +431,16 @@ const SEMGREP_INCLUDE = /^[ \t]*:include[ \t]+(.+?)[ \t]*$/;
 const SEMGREP_IGNORE = '.semgrepignore';
 
 /**
+ * The project-relative `.semgrepignore` files of `at`'s tree, at any depth and in any case (3.22.0, HD-4: listed by
+ * {@link treePathsMatching}, never the whole tree), each one a file of that name — a path the pathspec matched through
+ * a folder of that name is not one.
+ */
+export async function semgrepIgnoresAt(projectPath: string, at: ResolvedRef): Promise<string[]> {
+  const listed = await treePathsMatching(projectPath, at.commit, pathspecsOf(SEMGREP_IGNORE, true), true, at.ref);
+  return listed.filter((path) => isConfigPath(path, SEMGREP_IGNORE, true));
+}
+
+/**
  * The project-relative files the `.semgrepignore` files at `at` include (3.21.0): Semgrep reads their patterns as that
  * `.semgrepignore`'s own, so an edit to one decides what Semgrep scans as an edit to the `.semgrepignore` would —
  * `:include .gitignore` (Semgrep's documented form) makes the change's `.gitignore` drop a TRACKED file from a directory
@@ -419,11 +450,8 @@ const SEMGREP_IGNORE = '.semgrepignore';
  * `.semgrepignore` there that cannot be read (over {@link CONFIG_MAX_BYTES}, a link out) adds nothing: it is the base's.
  */
 async function semgrepIncludes(projectPath: string, at: ResolvedRef): Promise<string[]> {
-  const listed = await git(projectPath, ['ls-tree', '-r', '-z', '--name-only', at.commit]);
-  if (listed.exitCode !== 0) throw new CiRefError(`git ls-tree ${at.ref} failed: ${firstLine(listed.stderr)}`);
   const out = new Set<string>();
-  for (const path of splitNul(listed.stdout)) {
-    if (!isConfigPath(path, SEMGREP_IGNORE, true)) continue;
+  for (const path of await semgrepIgnoresAt(projectPath, at)) {
     const bytes = await readAtRef(projectPath, at, path, CONFIG_MAX_BYTES).catch(() => null);
     if (bytes === null) continue;
     const dir = posix.dirname(path);
@@ -683,11 +711,12 @@ export async function resetExclusionsFromRef(
   };
   const candidates = new Set<string>(RESET_ROOT_FILES.map((f) => `${prefix}${f}`));
   const listed = await git(repoRoot, ['ls-files', '-z', '--cached', '--', `:(glob)**/${RESET_NESTED_FILE}`]);
-  const atRef = await git(repoRoot, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', at.commit]);
-  if (listed.exitCode !== 0 || atRef.exitCode !== 0) {
-    throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${firstLine(listed.stderr || atRef.stderr)}`);
-  }
-  for (const rel of [...splitNul(listed.stdout), ...splitNul(atRef.stdout)]) {
+  if (listed.exitCode !== 0) throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${firstLine(listed.stderr)}`);
+  // The ref's, case-sensitive as the name test below (3.22.0, HD-4: no longer its whole tree).
+  const atRef = await treePathsMatching(repoRoot, at.commit, [`:(glob)**/${RESET_NESTED_FILE}`], false, at.ref).catch((e: unknown) => {
+    throw new CiRefError(`${flag}: git could not list ${RESET_NESTED_FILE} files: ${e instanceof Error ? e.message : String(e)}`);
+  });
+  for (const rel of [...splitNul(listed.stdout), ...atRef]) {
     if (posix.basename(rel) === RESET_NESTED_FILE && inScope(rel)) candidates.add(rel);
   }
   // Present but untracked or ignored: not a fresh checkout — refused, whatever it holds.

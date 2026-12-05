@@ -9,8 +9,8 @@ upgrade to the newest release.
 
 | Version | Supported |
 | ------- | --------- |
-| 3.21.x  | ✅        |
-| < 3.21  | ❌        |
+| 3.22.x  | ✅        |
+| < 3.22  | ❌        |
 
 ## Reporting a vulnerability
 
@@ -318,13 +318,18 @@ their respective projects.
   base of `<ref>` and HEAD, the commit the diff passes compare with: the
   baseline and `semgrep.accept_timeouts` are read there too
   (`mcp/src/ci/refConfig.ts`, `mcp/src/ci/baseline.ts`), a Semgrep or gitleaks
-  directive the change adds is run again with the scanner's own off switch,
+  directive the change adds — and, from 3.22.0, a Bandit `# nosec`
+  (`mcp/src/runners/banditRestore.ts`) and a directive the change keeps over
+  code it writes — is run again with the scanner's own off switch,
   so what it hides comes back — the scanner's finding when the directive
   gives no reason, a medium naming the rule and the place when it gives one,
   never the directive's text (`mcp/src/testintegrity/hiddenByDirective.ts`,
   in `review_pr` and a diff-scoped `scan_sast` too) — and each configuration
   file of a scanner the gate ran that the change adds, edits or deletes is a
-  medium (`mcp/src/ci/configChanged.ts`). What each reading covers:
+  medium (`mcp/src/ci/configChanged.ts`). A `.guardianignore` line the change
+  adds hides none of the deferral markers it adds (3.22.0), and a change that
+  shares no commit with its base, in a clone that is not shallow, is a gap
+  (3.22.0). What each reading covers:
   [docs/ci.md](docs/ci.md#a-diff-cannot-gate-itself).
 - **The secrets history pass reads what `git log -p` leaves out** (3.7.0).
   gitleaks reads history as `git log -p`, and on a push no other pass stands
@@ -510,8 +515,12 @@ their respective projects.
     elsewhere); `protocol.ext.allow=never`; `log.showSignature=false`;
     `gc.auto=0` and `maintenance.auto=false`; `diff.submodule=short` (a
     repository's `diff.submodule=diff` made gitleaks' `git log -p` diff inside
-    a submodule, running its textconv driver — measured); and `GIT_PAGER=cat`,
-    `GIT_EDITOR=:`, `GIT_SEQUENCE_EDITOR=:`;
+    a submodule, running its textconv driver — measured); `GIT_PAGER=cat`,
+    `GIT_EDITOR=:`, `GIT_SEQUENCE_EDITOR=:`; and git's four global pathspec
+    switches at `0` (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+    `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`, 3.22.0: an inherited
+    `GIT_LITERAL_PATHSPECS=1` made the submodule listing find none, so a
+    submodule's own configuration was not neutralised);
   - for the repository at hand, read first with `git config --get-regexp`
     (which runs nothing) from its `local` and `worktree` scopes — every file
     they pull in with `include.path` or `includeIf` included: each filter

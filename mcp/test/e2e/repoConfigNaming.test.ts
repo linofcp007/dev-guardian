@@ -79,7 +79,10 @@ describe('the repository configuration a scanner honours is named on its run (re
     expect(semgrep?.reason).toMatch(
       /honoured the project's \.semgrepignore, sub\/\.semgrepignore \(its patterns decide which files are scanned\)/,
     );
-    expect(semgrep?.reason).toMatch(/honoured the project's \.guardianignore \(its entries are not scanned or reported\)/);
+    expect(semgrep?.reason).toContain(
+      "honoured the project's .guardianignore (its entries are not scanned or reported, but a line a change adds hides no " +
+        'deferral marker in that change, nor the list its own edit)',
+    );
 
     const scoped = await run('scan_sast', dir, { local_only: true, scope: { paths: ['a.py', 'sub/deep/d.py'] } });
     const scopedRun = scoped.tools_run.find((t) => t.name === 'semgrep');

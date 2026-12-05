@@ -1,16 +1,18 @@
 /**
  * HD-3 (3.21.0): what the suppressions pass hands on for the scanners' second runs (`suppressions.ts`) — every
  * Semgrep and gitleaks directive the change adds, reasoned ones too, with its line, whether it covers the next line as
- * its scanner reads the line above a finding, and whether it gives a reason in comment text — never its text; never one
- * a removed directive carries; once each across the pass's readings, with no reason when any reading gave it none. The
+ * its scanner reads the line above a finding, and whether it gives a reason in comment text — never its text; one a
+ * removed directive carries marked, with the lines of new code in its file (3.22.0); once each across the pass's
+ * readings, with no reason when any reading gave it none. The
  * files it did not judge: `test/integration/suppressionsHandOff.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { detectSuppressions, mergedDirectives, type AddedScannerDirective, type SuppressionFile } from '../../../src/testintegrity/suppressions.js';
+import { detectSuppressions, inPieces, mergedDirectives, type AddedScannerDirective, type SuppressionFile } from '../../../src/testintegrity/suppressions.js';
 
 const SEM = ['no', 'semgrep'].join('');
 const ALLOW = ['gitleaks', 'allow'].join(':');
 const BACKTICK = String.fromCharCode(96);
+const TAB = String.fromCharCode(9);
 
 function file(path: string, lines: string[], removed: string[] = []): SuppressionFile {
   return {
@@ -47,11 +49,21 @@ describe('the restorable directives the change adds', () => {
     ]);
   });
 
-  it('a reason on the line above counts; a directive a removed one carries is not added', () => {
+  it('a reason on the line above counts; a directive a removed one carries is handed on marked, with its new code (3.22.0)', () => {
     const above = detectSuppressions([file('src/a.js', ['// the input is a constant here', `eval(x); // ${SEM}`])]).scannerDirectives;
     expect(above).toEqual([{ file: 'src/a.js', line: 2, kind: 'semgrep', label: SEM, coversNext: false, reasoned: true }]);
+    // Moved as it was: carried, no new code.
     const moved = detectSuppressions([file('src/a.js', [`eval(x); // ${SEM}`], [`eval(x); // ${SEM}`])]).scannerDirectives;
-    expect(moved).toEqual([]);
+    expect(moved).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: false, reasoned: false, carried: true, newCode: [] }]);
+    // An edited line that kept its directive (H2b): carried, the line new code.
+    const edited = detectSuppressions([file('src/a.js', [`eval(b); // ${SEM}`], [`eval(a); // ${SEM}`])]).scannerDirectives;
+    expect(edited).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: false, reasoned: false, carried: true, newCode: [1] }]);
+    // Across files (H2): a removed line of any file read is moved code; blanks collapsed (a re-indent); a blank line is none.
+    const across = detectSuppressions([
+      file('lib/old.js', [], [`// ${SEM}`, '    eval( k );']),
+      file('src/app.js', [`  // ${SEM}`, '  eval(k);', '', `${TAB}eval(  k );`, 'eval(y);']),
+    ]).scannerDirectives;
+    expect(across.map((d) => `${d.file}:${String(d.line)} ${String(d.carried)} ${JSON.stringify(d.newCode)}`)).toEqual(['src/app.js:1 true [2,5]']);
   });
 
   it("Semgrep's reading of the line above a finding: no ASCII letter or digit before the directive covers the next line", () => {
@@ -67,6 +79,15 @@ describe('the restorable directives the change adds', () => {
     expect(handed([`  // ${ALLOW}`, 'const k = 1;'])).toEqual(['1 next bare']);
     // One line holding both: Semgrep's reading for Semgrep's directive, never for gitleaks'.
     expect(handed([`  /* ${SEM} */ }); // ${ALLOW}`, 'const k = 1;'])).toEqual(['1 next bare', '1 own bare']);
+  });
+
+  it('3.22.0 (M1): one read on its line as the line above alone is handed on nextOnly — it covers the next line, never its own', () => {
+    // No blank before the word: Semgrep's inline reading misses it, its reading of the line above does not.
+    const alone = detectSuppressions([file('src/a.js', [`/*${SEM}*/ eval(x);`, 'eval(y);'])]).scannerDirectives;
+    expect(alone).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: true, nextOnly: true, reasoned: false }]);
+    // With the blank: the inline reading's hit, its own line too.
+    const inline = detectSuppressions([file('src/a.js', [`/* ${SEM} */ eval(x);`, 'eval(y);'])]).scannerDirectives;
+    expect(inline).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: true, reasoned: false }]);
   });
 
   it("a reason is text inside the directive's own comment — never the code after a closed block comment, nor anything after a directive no comment holds", () => {
@@ -124,13 +145,33 @@ describe('the restorable directives the change adds', () => {
     expect(reasoned.scannerDirectives.map((d) => d.reasoned)).toEqual([true]);
   });
 
-  it("Bandit's and gosec's directives and the linters' are not handed on (no off switch is run for them)", () => {
+  it("gosec's directives and the linters' are not handed on (no off switch is run for them)", () => {
     const { scannerDirectives, findings } = detectSuppressions([
-      file('app.py', ['import subprocess', ['subprocess.call(x)  # no', 'sec'].join('')]),
+      file('src/c.go', ['package c', ['exec.Command(x) // #no', 'sec G204'].join('')]),
       file('src/b.js', [['// eslint', '-disable-next-line'].join(''), 'eval(x);']),
     ]);
     expect(findings.length).toBeGreaterThan(0);
     expect(scannerDirectives).toEqual([]);
+  });
+
+  it("3.22.0: Bandit's is handed on — inline, bare, naming its test or reasoned — and never covers the next line (Bandit reads no line above)", () => {
+    const NOSEC = ['no', 'sec'].join('');
+    const { scannerDirectives } = detectSuppressions([
+      file('app.py', [
+        'import subprocess',
+        `subprocess.call(x, shell=True)  # ${NOSEC}`,
+        `subprocess.call(x, shell=True)  # ${NOSEC} B602`,
+        `subprocess.call(x, shell=True)  # ${NOSEC} B602 -- the value is a literal`,
+        `# ${NOSEC}`,
+        'subprocess.call(x, shell=True)',
+      ]),
+    ]);
+    expect(scannerDirectives.map((d) => `${d.kind} ${String(d.line)} ${d.coversNext ? 'next' : 'own'} ${d.reasoned ? 'reasoned' : 'bare'}`)).toEqual([
+      'bandit 2 own bare',
+      'bandit 3 own bare',
+      'bandit 4 own reasoned',
+      'bandit 5 own bare',
+    ]);
   });
 
   it('mergedDirectives: once per kind, file and line — with no reason when any reading gave it none, covering the next line when any reads it so', () => {
@@ -140,5 +181,44 @@ describe('the restorable directives the change adds', () => {
     expect(mergedDirectives([[d], [{ ...d, coversNext: true }]])).toEqual([{ ...d, coversNext: true }]);
     expect(mergedDirectives([[{ ...d, coversNext: true }], [d]])).toEqual([{ ...d, coversNext: true }]);
     expect(mergedDirectives([[d], [{ ...d, line: 3 }]])).toHaveLength(2);
+    // 3.22.0: its own line uncovered only when every reading says so (louder).
+    expect(mergedDirectives([[{ ...d, nextOnly: true }], [d]])).toEqual([d]);
+    expect(mergedDirectives([[d], [{ ...d, nextOnly: true }]])).toEqual([d]);
+    expect(mergedDirectives([[{ ...d, nextOnly: true }], [{ ...d, nextOnly: true }]])).toEqual([{ ...d, nextOnly: true }]);
+    // 3.22.0 review 1 (DGHD-06): carried only when every reading carries it (one that reads it as new decides: louder,
+    // it covers over unchanged code too), in either order; carried by every reading, the new code of each.
+    const carried = { ...d, carried: true as const, newCode: [3] };
+    expect(mergedDirectives([[carried], [d]])).toEqual([d]);
+    expect(mergedDirectives([[d], [carried]])).toEqual([d]);
+    expect(mergedDirectives([[carried], [{ ...carried, newCode: [1, 3] }]])).toEqual([{ ...d, carried: true, newCode: [1, 3] }]);
+    expect(mergedDirectives([[{ ...carried, newCode: [5] }], [{ ...carried, newCode: [2] }]])).toEqual([{ ...d, carried: true, newCode: [2, 5] }]);
+  });
+
+  it('3.22.0 review 1 (DGHD-07): the line-above reading is never made on a piece — a removed `x<CR>//directive` carries no added whole-line one', () => {
+    const CR = String.fromCharCode(13);
+    // The removed line's piece after its lone CR reads the directive for its own line only (no line above inside a line):
+    // the added whole-line one, read for the next line, is another directive — added, handed on as such, its medium kept.
+    const r = detectSuppressions([file('src/a.js', [`//${SEM}`, 'eval(x);'], [`x${CR}//${SEM}`, 'eval(x);'])]);
+    expect(r.scannerDirectives).toEqual([{ file: 'src/a.js', line: 1, kind: 'semgrep', label: SEM, coversNext: true, nextOnly: true, reasoned: false }]);
+    expect(r.findings.map((f) => `${f.rule_id ?? ''} ${String(f.line_start)}`)).toEqual(['scanner-suppression-added 1']);
+    // The control: the same removed line with no lone CR is that directive — carried, no new code.
+    const moved = detectSuppressions([file('src/a.js', [`//${SEM}`, 'eval(x);'], [`//${SEM}`, 'eval(x);'])]);
+    expect(moved.scannerDirectives.map((d) => [d.line, d.carried, d.newCode])).toEqual([[1, true, []]]);
+    // Both readings, merged as the pass merges them: a removed `//directive<CR>` carries the added one in the first reading
+    // (one line) and not in the pieces reading (its piece is read for its own line only) — so it is not carried. The
+    // pieces reading's removed piece read with the line above would carry it there too: quieter (review 1's survivor).
+    const crEdit = [file('src/a.js', [`//${SEM}`, 'eval(x);'], [`//${SEM}${CR}`, 'eval(x);'])];
+    const first = detectSuppressions(crEdit).scannerDirectives;
+    const split = inPieces(crEdit);
+    expect(split).not.toBeNull();
+    const second = split === null ? [] : detectSuppressions(split.files, { lineOf: split.lineOf }).scannerDirectives;
+    expect([first.map((d) => d.carried === true), second.map((d) => d.carried === true)]).toEqual([[true], [false]]);
+    expect(mergedDirectives([first, second]).map((d) => [d.line, d.carried === true])).toEqual([[1, false]]);
+    // In the pieces reading, the piece above a directive is no line above either: `//directive` there is a comment like
+    // any other (its letters a reason), never a directive read for the next piece.
+    const p = inPieces([file('src/a.js', [`a();${CR}//${SEM}${CR}eval(x); // ${SEM}`])]);
+    expect(p).not.toBeNull();
+    const pieces = p === null ? [] : detectSuppressions(p.files, { lineOf: p.lineOf }).scannerDirectives;
+    expect(pieces.map((d) => `${String(d.line)} ${d.coversNext ? 'next' : 'own'} ${d.reasoned ? 'reasoned' : 'bare'}`)).toEqual(['1 own reasoned']);
   });
 });

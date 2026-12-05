@@ -24,7 +24,7 @@ import {
   type ScannerParser,
 } from './index.js';
 
-const BANDIT_TOOL_NAME = 'bandit';
+export const BANDIT_TOOL_NAME = 'bandit';
 
 export const banditParser: ScannerParser = {
   name: BANDIT_TOOL_NAME,
@@ -84,5 +84,17 @@ function mapResult(raw: unknown, ctx: ParserContext): Finding | null {
   // password straight into `code`, line-number prefix and all — redacted at
   // the source rather than trusted to a later step, the same defence in
   // depth `gitleaks.ts` already applies to its own snippet.
-  return redactCredentialSnippet(makeFinding(input));
+  const finding = redactCredentialSnippet(makeFinding(input));
+  // 3.22.0: the statement's first line, when above the reported one — a `# nosec` there hides it too (measured on
+  // 1.9.4: `subprocess.call(  # nosec` over two lines, reported at its second). Beside the lines, never in them: no
+  // key, fingerprint or baseline changes.
+  const first = lineRange[0];
+  if (typeof first === 'number' && lineStart !== undefined && first < lineStart) finding.span_start = first;
+  // 3.22.0 review 1: a check Bandit runs over the whole file (`@test.checks("File")`: B613 in 1.9.4) runs with no node,
+  // so its finding has no end column — `end_col_offset` 0 — and Bandit honours a `# nosec` on line 1 for it too (its
+  // context's lines are [0, 1]). Beside the lines, as span_start. Review 2: on a one-line `line_range` only (B613's is
+  // [its line]) — a node can end at column 0 too (Python 3.12: an f-string's literal part ending at a line start, B608 /
+  // B108), but then on a later line than it starts, so its range holds two lines or more.
+  if (getNumber(raw, 'end_col_offset') === 0 && lineRange.length === 1) finding.file_check = true;
+  return finding;
 }

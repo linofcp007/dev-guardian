@@ -478,6 +478,24 @@ describe('the attribute class (3.19.0): a file git judges binary is read', () =>
     expect(got).toEqual(onAll(ADDED));
   });
 
+  // 3.22.0 review 1 (R1-DGHD-05): an inherited GIT_LITERAL_PATHSPECS=1 read the `-G --text` listing's `:(literal)<path>`
+  // as a file of that name, so a directive added to a binary-judged file was never read (no finding, nothing handed on).
+  it.each(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'])(
+    'with %s=1 inherited: a directive added to a file a base .gitattributes marks binary is read on every target',
+    async (name) => {
+      const got = await inIsolatedRepo(async (row) => {
+        attributedChange(row, 'base', '*.ts binary\n', [{ path: 'src/b.ts', base: S_BASE, next: caseText(BLANKET) + S_BASE }]);
+        process.env[name] = '1';
+        try {
+          return await onEachTarget(row, async (o) => findingRows(await runSuppressionCheck(row.dir, o)));
+        } finally {
+          delete process.env[name];
+        }
+      });
+      expect(got).toEqual(onAll(ADDED));
+    },
+  );
+
   it('a NUL byte in the file, no attribute: the directive is read on every target', async () => {
     const got = await inIsolatedRepo(async (row) => {
       row.put('src/b.ts', `// ${NUL}\n${S_BASE}`);

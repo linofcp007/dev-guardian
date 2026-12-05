@@ -706,6 +706,28 @@ describe('commitFix (the local delivery)', () => {
     ]);
   });
 
+  // 3.22.0: the local delivery's commit carries a body. Through a file (`argFile.ts`, removed after the call), never
+  // the command line, with `--cleanup=verbatim` so a repository's own commit.cleanup=strip keeps its headings.
+  it('with a body: git commit -F <a file holding the title, a blank line and the body> --cleanup=verbatim, the file removed', async () => {
+    const calls: string[][] = [];
+    let held: string | null = null;
+    const run = async (opts: { command: string; args?: string[] }) => {
+      const args = opts.args ?? [];
+      calls.push([opts.command, ...args]);
+      const f = args.indexOf('-F');
+      if (args[0] === 'commit' && f >= 0) held = readFileSync(args[f + 1] ?? '', 'utf8');
+      const stdout = args[0] === 'status' ? ' M app.js\0' : '';
+      return { outcome: 'completed', exitCode: 0, stdout, stderr: '', truncated: false };
+    };
+    const r = await commitFix({ ...base, body: '## Findings covered\n- `abc` [high] `rule.id`', run: run as never });
+    expect(r).toEqual({ status: 'committed', notApplied: [] });
+    const commit = calls.find((c) => c[1] === 'commit') ?? [];
+    expect(commit.slice(0, 5)).toEqual(['git', 'commit', '--no-verify', '--cleanup=verbatim', '-F']);
+    expect(commit).toHaveLength(6);
+    expect(held).toBe(`${base.title}\n\n## Findings covered\n- \`abc\` [high] \`rule.id\`\n`);
+    expect(existsSync(commit[5] ?? ''), 'the message file is removed after the call').toBe(false);
+  });
+
   it('refuses, naming every path beyond the scope, and stages and commits nothing', async () => {
     const { run, calls } = fakeRunNotApplied({
       'git status': { outcome: 'completed', exitCode: 0, stdout: ' M app.js\0?? coverage/lcov.info\0?? obj/project.assets.json\0' },

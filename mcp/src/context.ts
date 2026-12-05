@@ -12,6 +12,7 @@
 
 import type { ShellChoice } from './platform/shellProbe.js';
 import type { ProgressEmitter, ProgressNotifier } from './progress/progressEmitter.js';
+import type { BanditRunTrace } from './runners/banditRestore.js';
 import type { SemgrepRunTrace } from './runners/semgrepRestore.js';
 import type { Storage } from './storage/index.js';
 
@@ -68,6 +69,8 @@ export interface PluginContext {
    * so the second run over the files holding a directive the change adds repeats its exact arguments.
    */
   semgrepRuns?: SemgrepRunTrace[];
+  /** The same for Bandit (3.22.0): every whole-project Bandit run scan_sast made here, as made (`runners/banditRestore.ts`). */
+  banditRuns?: BanditRunTrace[];
 }
 
 export interface ToolContext {

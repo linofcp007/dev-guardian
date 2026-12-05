@@ -23,8 +23,16 @@
  *
  * The directives are a closed table ({@link ROWS}), each read the way its
  * tool reads it: Semgrep honours a blank-led `nosem` anywhere on the line,
- * a string included, and not `//nosemgrep` with no blank; Bandit and gosec
- * read comments only, gosec one that STARTS with `#nosec`; gitleaks reads
+ * a string included, and — alone on the line above a finding, after
+ * anything but a letter or a digit — `nosem` with no blank (`//nosemgrep`, a
+ * block comment's, the word at a line's start), case-folded as Semgrep folds
+ * it (by Unicode: U+017F reads as `s`; measured on 1.182 — a later Semgrep is
+ * checked by the parity row); Bandit and gosec
+ * read comments only, gosec one that STARTS with `#nosec` — and where the
+ * lexer reads no Bandit directive on a line, `#`, Python's blanks and `nosec`
+ * anywhere on it count too (3.22.0 review 1: Bandit's own pattern, its `\s`
+ * Python's; a comment the lexer reads as string, a Python 3.12 f-string's
+ * field's, too — louder only, never on a removed line); gitleaks reads
  * its allow directive anywhere on the line; ESLint reads its file-wide form in a
  * block comment only. A comment that ends at a lone CR, U+2028, U+2029 or NEL
  * ends there too: {@link inPieces} reads each piece after one as a line of its
@@ -44,15 +52,18 @@
  *
  * A removed directive carries one added one with the same text (a moved
  * block, an edited line that kept its directive, a file moved without
- * `git mv`): that one is not new. Files under `NOT_TESTS` (fixtures,
+ * `git mv`): that one is not new — nothing here reports it, but a Semgrep or
+ * gitleaks one is handed on (3.22.0) with its file's new code: what it hides
+ * counts there (`hiddenByDirective.ts`). Files under `NOT_TESTS` (fixtures,
  * `testdata`, snapshots) are not read; `@ts-expect-error` in a test file
  * asserts a compile error, and is not one.
  *
  * Pure: the change's files in, findings and counts out (`gitChanges.ts`
  * reads them). `PICKAXE_ERE` is the rows' tokens for `git diff -G`, which
  * lists the files whose added or removed lines hold one: every row's match
- * holds one of its tokens, and a token is a literal, a bracket class or an
- * optional `!` — read the same by git's POSIX ERE and V8.
+ * holds one of its tokens, and a token is a literal, a bracket class, an
+ * optional `!` or a group of literal alternatives — read the same by git's
+ * POSIX ERE and V8.
  */
 
 import { makeFinding } from '../runners/scannerParsers/index.js';
@@ -513,6 +524,19 @@ interface Row {
    * every rule), `file` / `line` (the scope it takes over `scope`).
    */
   re: RegExp;
+  /**
+   * A `line` row's second reading, anchored at the line's start with the directive after its `lead` group (Semgrep's
+   * line above a finding): tried on a raw line where `re` makes no hit — a git line, never a piece of one
+   * ({@link SuppressionLine.piece}) — so a line still gives one hit per row. Its match holds a token too.
+   */
+  above?: RegExp;
+  /**
+   * A comment row's second reading (Bandit's, 3.22.0 review 1): the directive after its `lead` group anywhere on the raw
+   * line — strings and a line inside a multi-line literal too — tried where the row's comment reading makes no hit on
+   * the line, so a line still gives one hit per row and every hit that reading makes stays as it is. Louder only: a
+   * removed line is read without it ({@link countRemoved}), so it carries no added directive. Its match holds a token.
+   */
+  wide?: RegExp;
   scope: Scope;
   /** Its grammar always names what it silences (`#[allow(…)]`, `trivy:ignore:<id>`). */
   named?: true;
@@ -554,18 +578,55 @@ const CODES = String.raw`[a-z]+\d+(?:[\s,]+[a-z]+\d+)*`;
 /**
  * The two directives their tools read anywhere on a line — this file's lines
  * too, so written literally they would be real ones on dev-guardian's own
- * branches (Semgrep's needs the blank before it): built.
+ * branches (Semgrep's inline one needs the blank before it, its one on the
+ * line above does not): built.
  */
 const SEMGREP_SHORT = ['no', 'sem'].join('');
 const GITLEAKS_ALLOW = ['gitleaks', 'allow'].join(':');
 
+/** U+017F, LATIN SMALL LETTER LONG S — built, never written: Unicode's case fold reads it as `s`. */
+const LONG_S = String.fromCharCode(0x17f);
+
+/**
+ * Semgrep's word as its own regexes read it (`semgrep-core` 1.182, PCRE2 with UTF and CASELESS; Python's `re.I` on a
+ * `str` before it): `nosem` or `nosemgrep`, case-folded by Unicode — every regex built from it takes
+ * {@link SEMGREP_FLAGS}, so U+017F reads as `s`, and U+017F or the Kelvin sign (U+212A) is a letter `[^a-zA-Z0-9]`
+ * does not let through, as there.
+ */
+const SEMGREP_WORD = `${SEMGREP_SHORT}(?:grep)?`;
+const SEMGREP_FLAGS = 'iu';
+/** The rule ids a Semgrep directive names: `:` or `=`, then ids — read up to a `--`, so the reason after it stays one. */
+const SEMGREP_NAMES = String.raw`(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`;
+/**
+ * Semgrep's reading of the line ABOVE a finding (`semgrep-core` 1.182: `^[^a-zA-Z0-9]* *nosem(?:grep)?` and the ids):
+ * no ASCII letter or digit — nor a character Unicode folds to one — before the word on its line, and no blank needed.
+ * Its match runs from the line's start; the hit starts at the word, after `lead`.
+ */
+const SEMGREP_ABOVE = new RegExp(`^(?<lead>[^a-zA-Z0-9]*)${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS);
+/**
+ * The word's `git diff -G` token: each letter as Unicode folds it ({@link LONG_S} for `s`) — a group of literal
+ * alternatives, as git's ERE reads bytes, and a bracket class holding U+017F matches one of its two (it lists no file).
+ */
+const SEMGREP_TOKEN = `[Nn][Oo]([Ss]|${LONG_S})[Ee][Mm]`;
+
+/** Bandit's directive and its test ids or names (up to the next `#`), as the row reads it after a comment's blanks. */
+const BANDIT_NOSEC = /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/;
+/**
+ * Python's blank, as Bandit's `NOSEC_COMMENT` (`#\s*nosec`, searched in each comment token) reads its `\s`: JavaScript's
+ * `\s` (U+FEFF too, which Python's has not: louder) and U+001C to U+001F and NEL, which Python's has (measured on Bandit
+ * 1.9.4: `#<NBSP>nosec`, `#<FF>nosec`, `#<U+3000>nosec`, `#<U+001C>nosec` hide the finding).
+ */
+const PY_BLANK = /[\s\x1c-\x1f\x85]/.source;
+/** {@link BANDIT_NOSEC} after `#` and Python's blanks, anywhere on a line: the row's {@link Row.wide} reading. */
+const BANDIT_WIDE = new RegExp(`(?<lead>#${PY_BLANK}*)${BANDIT_NOSEC.source}`);
+
 /**
  * The scanners whose directives dev-guardian can undo (3.21.0, `testintegrity/hiddenByDirective.ts`), by their row's
- * id: Semgrep's and gitleaks' — each scanner has an off switch for its own (`--disable-nosem`,
- * `--ignore-gitleaks-allow`). Bandit's and gosec's are not undone (their bare ones stay this pass's medium).
+ * id: Semgrep's, gitleaks' and (3.22.0) Bandit's — each scanner has an off switch for its own (`--disable-nosem`,
+ * `--ignore-gitleaks-allow`, `--ignore-nosec`). gosec's is not undone (its bare one stays this pass's medium).
  */
-export type ScannerDirectiveKind = 'semgrep' | 'gitleaks';
-const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = { ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks' };
+export type ScannerDirectiveKind = 'semgrep' | 'gitleaks' | 'bandit';
+const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = { ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks', ['bandit-nosec']: 'bandit' };
 
 const ROWS: readonly Row[] = [
   // ---- the scanners dev-guardian runs: hidden from its own scans and gate
@@ -575,14 +636,16 @@ const ROWS: readonly Row[] = [
     cls: 'scanner',
     langs: ALL_LANGS,
     at: 'line',
-    // Semgrep's own reading: a blank, then `nosem` or `nosemgrep` in any case; `:` or `=` and ids name the rules (read
+    // Semgrep's own two readings: inline, a blank, then `nosem` or `nosemgrep` in any case; on the line above a finding,
+    // the word after anything but a letter or a digit ({@link SEMGREP_ABOVE}). `:` or `=` and ids name the rules (read
     // here up to a `--`, so the reason after the documented `nosemgrep: <id> -- <reason>` stays one).
-    re: new RegExp(String.raw` ${SEMGREP_SHORT}(?:grep)?(?<names>[:=]\s?[^,\s-][^,\s]*(?:[,\s]+[^,\s-][^,\s]*)*)?`, 'i'),
+    re: new RegExp(` ${SEMGREP_WORD}${SEMGREP_NAMES}`, SEMGREP_FLAGS),
+    above: SEMGREP_ABOVE,
     scope: 'line',
     label: 'nosemgrep',
     form: '`nosemgrep: <rule-id> -- <reason>`',
     hides: "Semgrep's findings on this line (and on the next one when no letter or digit comes before it on its line)",
-    tokens: [' [Nn][Oo][Ss][Ee][Mm]'],
+    tokens: [SEMGREP_TOKEN],
   },
   {
     id: 'bandit-nosec',
@@ -590,8 +653,10 @@ const ROWS: readonly Row[] = [
     cls: 'scanner',
     langs: ['py'],
     at: 'segment',
-    // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`.
-    re: /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/,
+    // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`; where
+    // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE}).
+    re: BANDIT_NOSEC,
+    wide: BANDIT_WIDE,
     scope: 'line',
     label: '# nosec',
     form: '`# nosec B602  # <reason>`',
@@ -1056,7 +1121,7 @@ export function mayHoldSuppression(text: string): boolean {
 /** The tokens of the restorable scanner directives' rows ({@link ScannerDirectiveKind}): every one of their matches holds one. */
 const RESTORABLE_JS = new RegExp(ROWS.filter((r) => RESTORABLE[r.id] !== undefined).flatMap((r) => r.tokens).join('|'));
 
-/** Whether `text` may hold a restorable scanner directive (a Semgrep or gitleaks token) — for a file this pass does not read. */
+/** Whether `text` may hold a restorable scanner directive (a Semgrep, gitleaks or Bandit token) — for a file this pass does not read. */
 export function mayHoldRestorable(text: string): boolean {
   return RESTORABLE_JS.test(text);
 }
@@ -1094,6 +1159,10 @@ interface Hit {
   groups: Readonly<Record<string, string | undefined>>;
   /** The comment it is in; null for a `line` or `code` row. */
   part: CommentPart | null;
+  /** Found by its row's {@link Row.above} reading alone: its scanner honours it for the next line only (3.22.0). */
+  above?: true;
+  /** Found by its row's {@link Row.wide} reading alone (3.22.0 review 1): louder only, never a carry. */
+  wide?: true;
 }
 
 function groupsOf(m: RegExpExecArray): Readonly<Record<string, string | undefined>> {
@@ -1141,13 +1210,31 @@ function inComment(c: Compiled, part: CommentPart, text: string): Hit | null {
   return null;
 }
 
-/** Every directive on one line, in order: one per row at most. */
-function hitsOn(line: string, read: LineRead, lang: SuppressionLang): Hit[] {
+/** `row`'s second reading ({@link Row.above}) on `line`: a hit from the directive on (after `lead`), or null. */
+function aboveHit(row: Row, line: string): Hit | null {
+  const m = row.above?.exec(line) ?? null;
+  if (m === null) return null;
+  return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
+}
+
+/** `row`'s line-wide reading ({@link Row.wide}) on `line`: a hit from the directive on (after `lead`), or null. */
+function wideHit(row: Row, line: string): Hit | null {
+  const m = row.wide?.exec(line) ?? null;
+  if (m === null) return null;
+  return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, wide: true };
+}
+
+/**
+ * Every directive on one line, in order: one per row at most. `wholeLine`: the line is a git line, not a piece of one
+ * ({@link SuppressionLine.piece}) — a row's {@link Row.above} reading is tried there only. A row's {@link Row.wide}
+ * reading is tried where its own reading found nothing on the line, a line inside a multi-line literal included.
+ */
+function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine = true): Hit[] {
   const hits: Hit[] = [];
   const rows = COMPILED.get(lang) ?? [];
   for (const c of rows) {
     if (c.row.at === 'line') {
-      const h = searchIn(c, line, 0, null);
+      const h = searchIn(c, line, 0, null) ?? (wholeLine ? aboveHit(c.row, line) : null);
       if (h !== null) hits.push(h);
     } else if (c.row.at === 'code' && !read.literal) {
       c.search.lastIndex = 0;
@@ -1157,9 +1244,8 @@ function hitsOn(line: string, read: LineRead, lang: SuppressionLang): Hit[] {
       if (h !== null) hits.push(h);
     }
   }
-  if (read.literal) return hits.sort((a, b) => a.start - b.start);
   const found = new Set<Compiled>();
-  for (const part of read.comments) {
+  for (const part of read.literal ? [] : read.comments) {
     const text = line.slice(part.start, part.end);
     for (const c of rows) {
       const row = c.row;
@@ -1172,6 +1258,11 @@ function hitsOn(line: string, read: LineRead, lang: SuppressionLang): Hit[] {
       hits.push(h);
       found.add(c);
     }
+  }
+  for (const c of rows) {
+    if (c.row.wide === undefined || found.has(c)) continue;
+    const h = wideHit(c.row, line);
+    if (h !== null) hits.push(h);
   }
   return hits.sort((a, b) => a.start - b.start);
 }
@@ -1242,8 +1333,9 @@ const MAGIC_COMMENTS: readonly RegExp[] = [
  * comment ({@link MAGIC_COMMENTS}) — or, where `doubt` says so, a doubt: a
  * line inside a string an earlier line opened. The pass's own medium is quiet
  * on a doubt; what a directive hides is judged on comment text alone (3.21.0).
+ * `wholeAbove`: the line above is a git line, not a piece of one ({@link hitsOn}).
  */
-function aboveReason(lines: readonly LineRead[], raw: readonly string[], idx: number, lang: SuppressionLang, doubt: boolean): boolean {
+function aboveReason(lines: readonly LineRead[], raw: readonly string[], idx: number, lang: SuppressionLang, doubt: boolean, wholeAbove: boolean): boolean {
   const r = lines[idx - 1];
   const text = raw[idx - 1];
   if (r === undefined || text === undefined) return false;
@@ -1251,7 +1343,7 @@ function aboveReason(lines: readonly LineRead[], raw: readonly string[], idx: nu
   if (r.substance || r.comments.length === 0) return false;
   if (idx === 1 && text.startsWith('#!')) return false;
   if (idx <= 2 && MAGIC_COMMENTS.some((m) => m.test(text))) return false;
-  if (hitsOn(text, r, lang).length > 0) return false;
+  if (hitsOn(text, r, lang, wholeAbove).length > 0) return false;
   return r.comments.some((p) => LETTERS.test(text.slice(p.start, p.end)));
 }
 
@@ -1300,21 +1392,32 @@ function keyOf(h: Hit, line: string): string {
   return `${h.row.id}:${line.slice(h.start, end).trim().replace(/\s+/g, ' ')}`;
 }
 
+/** A changed line as the pass reads it. */
+interface SuppressionLine extends DiffLine {
+  /**
+   * A piece of a git line that holds a line end git does not split on ({@link inPieces}), not the whole line: Semgrep
+   * reads `\n` lines, so its reading of the line above a finding ({@link Row.above}) is not tried on it.
+   */
+  piece?: true;
+}
+
 /** A changed file as the pass reads it. */
 export interface SuppressionFile {
   /** Project-relative, `/`-separated: the new path (the old one for a deletion). */
   path: string;
-  added: DiffLine[];
-  removed: DiffLine[];
+  added: SuppressionLine[];
+  removed: SuppressionLine[];
   /**
    * Removed lines that carry only this file's own added ones: the lines a reading beyond git's own `-G` listing
    * brought in (a file git judges binary; the bytes of a file git converts on its way in). Change-wide, a directive
    * such a reading finds removed would make one added in ANY file read as moved — quieter than before the reading
    * existed; within its own file it still tells a directive edited in place from a new one.
    */
-  removedOwn?: DiffLine[];
+  removedOwn?: SuppressionLine[];
   /** The file after the change; null when it was not read (its added lines are not judged). */
   after: string | null;
+  /** The lines of `after` (1-based) that are pieces of a git line ({@link SuppressionLine.piece}), the pieces reading's. */
+  pieces?: ReadonlySet<number>;
 }
 
 /** What the pass counted (see the module comment). */
@@ -1427,14 +1530,17 @@ function packageDocOf(lines: readonly LineRead[], raw: readonly string[], firstC
   return { from, to: firstCode };
 }
 
-/** Each directive `removed` holds, by its text ({@link keyOf}), counted into `into`: each carries one added directive. */
-function countRemoved(removed: readonly DiffLine[], lang: SuppressionLang, into: Map<string, number>): void {
+/**
+ * Each directive `removed` holds, by its text ({@link keyOf}), counted into `into`: each carries one added directive. A
+ * hit of a row's {@link Row.wide} reading carries none (3.22.0 review 1): that reading only ever adds directives.
+ */
+function countRemoved(removed: readonly SuppressionLine[], lang: SuppressionLang, into: Map<string, number>): void {
   for (const r of removed) {
     const crlf = r.text.endsWith('\r') ? r.text.slice(0, -1) : r.text;
     // As on the added side: git's diff keeps a byte-order mark on line 1, and it is no part of the line.
     const text = r.line === 1 ? withoutBom(crlf) : crlf;
     const lexed = readLine(text, LEXERS[lang], CODE).read;
-    for (const h of hitsOn(text, lexed, lang)) into.set(keyOf(h, text), (into.get(keyOf(h, text)) ?? 0) + 1);
+    for (const h of hitsOn(text, lexed, lang, r.piece !== true)) if (h.wide !== true) into.set(keyOf(h, text), (into.get(keyOf(h, text)) ?? 0) + 1);
   }
 }
 
@@ -1482,29 +1588,29 @@ interface Judged {
   reasonedInComments: () => boolean;
   /** It covers the next line too ({@link coversNextLine}). */
   coversNext: boolean;
+  /** It covers the next line only ({@link Hit.above}). */
+  nextOnly: boolean;
 }
 
 /**
- * Semgrep's own reading of the line above a finding (measured on 1.182): a directive there covers the next line when no
- * ASCII letter or digit comes before its token on its line — closing punctuation, a block comment before code, an
- * indent — and a letter or digit before it (code, words) leaves the next line reported. Built like the row's token.
- */
-const SEMGREP_PREVIOUS_LINE = new RegExp(`^[^a-zA-Z0-9]*${SEMGREP_SHORT}`, 'i');
-
-/**
- * Whether a restorable directive on `line` covers the next line too, as its scanner reads it: Semgrep's previous-line
- * reading ({@link SEMGREP_PREVIOUS_LINE}), with the shipped one — nothing but comments and blanks on the line — beside it
- * (a union: never fewer lines than 3.21.0's first reading). gitleaks honours its directive on the lines of its match only
- * ({@link AddedScannerDirective.line} against the finding's span, `hiddenByDirective.ts`): the shipped reading alone.
+ * Whether a restorable directive on `line` covers the next line too, as its scanner reads it: Semgrep's reading of the
+ * line above a finding ({@link SEMGREP_ABOVE}, measured on 1.182: a directive there covers the next line when no ASCII
+ * letter or digit — nor a character Unicode folds to one — comes before its word on its line: closing punctuation, a
+ * block comment before code, an indent; a letter or digit before it leaves the next line reported), with the shipped
+ * one — nothing but comments and blanks on the line — beside it (a union: never fewer lines than 3.21.0's first
+ * reading). gitleaks honours its directive on the lines of its match only ({@link AddedScannerDirective.line} against
+ * the finding's span, `hiddenByDirective.ts`): the shipped reading alone. Bandit honours its own on the lines of the
+ * statement only, never on the line above (3.22.0, measured on 1.9.4): never the next line.
  */
 function coversNextLine(kind: ScannerDirectiveKind, line: string, read: LineRead): boolean {
-  return !read.substance || (kind === 'semgrep' && SEMGREP_PREVIOUS_LINE.test(line));
+  if (kind === 'bandit') return false;
+  return !read.substance || (kind === 'semgrep' && SEMGREP_ABOVE.test(line));
 }
 
 /**
- * One restorable scanner directive the change adds — never one a removed directive carries. Never its text, nor any
- * of its line's (gitleaks' allow line, or the comment above one, can hold the secret): a finding built from it names
- * the rule, the file and the line only (3.21.0).
+ * One restorable scanner directive the change adds — one a removed directive carries too, marked (3.22.0). Never its
+ * text, nor any of its line's (gitleaks' allow line, or the comment above one, can hold the secret): a finding built
+ * from it names the rule, the file and the line only (3.21.0).
  */
 export interface AddedScannerDirective {
   /** Project-relative, `/`-separated. */
@@ -1517,8 +1623,29 @@ export interface AddedScannerDirective {
   label: string;
   /** It covers the next line too, as its scanner reads the line above a finding ({@link coversNextLine}). */
   coversNext: boolean;
+  /**
+   * It covers the next line only, never its own (3.22.0): found on its line by Semgrep's reading of the line above a
+   * finding alone — a block comment's directive with code after it, a lone CR between the directive and code; Semgrep's
+   * inline reading needs a blank before its word (measured on 1.182). Absent: its own line too.
+   */
+  nextOnly?: true;
   /** It gives a reason, read in comment text alone: in its own comment after it, or a whole-line comment above. */
   reasoned: boolean;
+  /**
+   * A removed directive of the same text carries it (3.22.0: a moved block, an edited line that kept its directive): what
+   * it hides counts only where the change writes new code ({@link newCode}) — the pass reports nothing of its own for it.
+   */
+  carried?: true;
+  /**
+   * A carried directive's: the git lines of its file the change adds whose text, blanks collapsed, no removed line of the
+   * files the pass read holds ({@link collapsedText}) — sorted. A line whose text a removed line held reads as moved.
+   */
+  newCode?: readonly number[];
+}
+
+/** A line's text as the carry of code compares it: every run of whitespace one blank, none at either end (3.22.0). */
+function collapsedText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -1533,7 +1660,8 @@ export interface DirectiveHandOff {
 
 /**
  * The directives of several readings of one change, once each (kind, file, line) — with no reason when any reading gave
- * it none, covering the next line when any reading says so.
+ * it none, covering the next line when any reading says so, and its own line when any reading says so; carried only
+ * when every reading carries it, its new code then every reading's.
  */
 export function mergedDirectives(readings: ReadonlyArray<readonly AddedScannerDirective[]>): AddedScannerDirective[] {
   const byKey = new Map<string, AddedScannerDirective>();
@@ -1541,7 +1669,21 @@ export function mergedDirectives(readings: ReadonlyArray<readonly AddedScannerDi
     for (const d of r) {
       const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
       const was = byKey.get(key);
-      byKey.set(key, was === undefined ? d : { ...was, reasoned: was.reasoned && d.reasoned, coversNext: was.coversNext || d.coversNext });
+      if (was === undefined) {
+        byKey.set(key, d);
+        continue;
+      }
+      const carried = was.carried === true && d.carried === true;
+      byKey.set(key, {
+        file: was.file,
+        line: was.line,
+        kind: was.kind,
+        label: was.label,
+        coversNext: was.coversNext || d.coversNext,
+        ...(was.nextOnly === true && d.nextOnly === true ? { nextOnly: true as const } : {}),
+        reasoned: was.reasoned && d.reasoned,
+        ...(carried ? { carried: true as const, newCode: [...new Set([...(was.newCode ?? []), ...(d.newCode ?? [])])].sort((a, b) => a - b) } : {}),
+      });
     }
   }
   return [...byKey.values()];
@@ -1566,12 +1708,13 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
     const lineText = addedTextOf(a);
     const agree = lexed !== undefined && agreesWith(raw, a);
     const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-    const hits = hitsOn(lineText, lineLexed, lang);
+    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true);
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
       const onLine = (): boolean => sameLineReason(lineText, lineLexed, hits, h, lang);
-      const above = (doubt: boolean): boolean => agree && aboveReason(lines, raw, idx, lang, doubt);
+      // The line above is `after`'s line idx (1-based).
+      const above = (doubt: boolean): boolean => agree && aboveReason(lines, raw, idx, lang, doubt, f.pieces?.has(idx) !== true);
       const restorable = RESTORABLE[h.row.id];
       out.push({
         h,
@@ -1581,6 +1724,7 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
         reasoned: () => onLine() || above(true),
         reasonedInComments: () => onLine() || above(false),
         coversNext: restorable !== undefined && coversNextLine(restorable, lineText, lineLexed),
+        nextOnly: h.above === true,
       });
     }
   }
@@ -1619,6 +1763,23 @@ export function detectSuppressions(
   const outcomes = new Map<string, DirectiveOutcome>();
   const scannerDirectives: AddedScannerDirective[] = [];
   const read = files.filter((f) => !NOT_TESTS.test(f.path));
+  // A carried directive's file's new code (3.22.0): its added lines whose text, blanks collapsed, no removed line of the
+  // files read holds — built at the first carried directive, once a file.
+  let removedTexts: ReadonlySet<string> | null = null;
+  const newCodeOf = new Map<SuppressionFile, readonly number[]>();
+  const newCode = (f: SuppressionFile): readonly number[] => {
+    const known = newCodeOf.get(f);
+    if (known !== undefined) return known;
+    const gone = (removedTexts ??= new Set(read.flatMap((r) => r.removed.map((l) => collapsedText(l.text)))));
+    const lines = new Set<number>();
+    for (const a of f.added) {
+      const text = collapsedText(addedTextOf(a));
+      if (text !== '' && !gone.has(text)) lines.add(lineOf(f, a.line));
+    }
+    const sorted = [...lines].sort((x, y) => x - y);
+    newCodeOf.set(f, sorted);
+    return sorted;
+  };
   // Every removed directive of the change, by its text: each carries one added directive.
   const carried = new Map<string, number>();
   for (const f of read) {
@@ -1658,17 +1819,30 @@ export function detectSuppressions(
     for (const d of judged.get(f) ?? directivesOf(f, withoutBom(f.after), lang, lineOf)) {
       const { h, what } = d;
       const directive = directiveKey(kindOf(h.row), f.path, d.gitLine);
+      const restorable = RESTORABLE[h.row.id];
+      const handOn = (more: Pick<AddedScannerDirective, 'carried' | 'newCode'>): void => {
+        if (restorable === undefined) return;
+        const label = typeof h.row.label === 'string' ? h.row.label : h.row.label(h.groups);
+        scannerDirectives.push({
+          file: f.path,
+          line: d.gitLine,
+          kind: restorable,
+          label,
+          coversNext: d.coversNext,
+          ...(d.nextOnly ? { nextOnly: true as const } : {}),
+          reasoned: d.reasonedInComments(),
+          ...more,
+        });
+      };
       if (take(own, d.key) || take(mine, d.key) || take(carried, d.key)) {
         counts.carried += 1;
         outcomes.set(directive, louderOutcome(outcomes.get(directive), 'carried'));
+        // Handed on too (3.22.0): what it hides counts where the change writes new code under it.
+        handOn({ carried: true, newCode: newCode(f) });
         continue;
       }
       const reasoned = d.reasoned();
-      const restorable = RESTORABLE[h.row.id];
-      if (restorable !== undefined) {
-        const label = typeof h.row.label === 'string' ? h.row.label : h.row.label(h.groups);
-        scannerDirectives.push({ file: f.path, line: d.gitLine, kind: restorable, label, coversNext: d.coversNext, reasoned: d.reasonedInComments() });
-      }
+      handOn({});
       const outcome = what.doubt && !reasoned ? 'named' : outcomeOf(h.row.cls, what.names, what.file, reasoned);
       counts.added += 1;
       if (outcome === 'named') counts.named += 1;
@@ -1729,7 +1903,12 @@ export function inPieces(files: readonly SuppressionFile[]): {
   ownFirst: (file: SuppressionFile) => ReadonlyMap<string, number> | undefined;
 } | null {
   const holds = (l: DiffLine): boolean => PIECE_BREAK.test(l.text);
-  const split = (ls: readonly DiffLine[]): DiffLine[] => ls.flatMap((l) => l.text.split(PIECE_BREAK).map((text) => ({ line: l.line, text })));
+  /** `text`'s pieces, each numbered by `lineOfPiece`; marked {@link SuppressionLine.piece} when there are two or more. */
+  const piecesOf = (text: string, lineOfPiece: (j: number) => number): SuppressionLine[] => {
+    const parts = text.split(PIECE_BREAK);
+    return parts.map((t, j) => (parts.length > 1 ? { line: lineOfPiece(j), text: t, piece: true } : { line: lineOfPiece(j), text: t }));
+  };
+  const split = (ls: readonly DiffLine[]): SuppressionLine[] => ls.flatMap((l) => piecesOf(l.text, () => l.line));
   const maps = new Map<SuppressionFile, (line: number) => number>();
   const born = new Map<SuppressionFile, Map<string, number>>();
   /** The keys `pieces` holds more often than `whole` does (both read as the change-wide pool reads removed lines). */
@@ -1748,20 +1927,25 @@ export function inPieces(files: readonly SuppressionFile[]): {
     const gitLines = f.after.split(LF);
     const startOf: number[] = [];
     const gitOf: number[] = [];
+    const pieces = new Set<number>();
     for (let i = 0; i < gitLines.length; i += 1) {
       const g = gitLines[i] ?? '';
       // The CR a CRLF line ends with is no break: an LF follows it in the text, not in its git line.
       const breaks = g.split(PIECE_BREAK).length - 1 - (i < gitLines.length - 1 && g.endsWith('\r') ? 1 : 0);
       startOf.push(gitOf.length + 1);
-      for (let k = 0; k <= breaks; k += 1) gitOf.push(i + 1);
+      for (let k = 0; k <= breaks; k += 1) {
+        gitOf.push(i + 1);
+        if (breaks > 0) pieces.add(gitOf.length);
+      }
     }
     // A line past the text's end (it changed between the two reads) keeps its distance from the end.
     const pieceLineOf = (line: number): number => startOf[line - 1] ?? gitOf.length + line - gitLines.length;
     const raw = splitLines(withoutBom(f.after));
-    const added = f.added.flatMap((a): DiffLine[] =>
-      agreesWith(raw, a) ? addedTextOf(a).split(PIECE_BREAK).map((text, j) => ({ line: pieceLineOf(a.line) + j, text })) : [{ line: pieceLineOf(a.line), text: a.text }],
+    // A line the text does not hold is passed whole: git's line, as the line's own reading reads it.
+    const added = f.added.flatMap((a): SuppressionLine[] =>
+      agreesWith(raw, a) ? piecesOf(addedTextOf(a), (j) => pieceLineOf(a.line) + j) : [{ line: pieceLineOf(a.line), text: a.text }],
     );
-    const p: SuppressionFile = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF) };
+    const p: SuppressionFile = { path: f.path, added, ...removed, after: f.after.split(PIECE_BREAK).join(LF), pieces };
     maps.set(p, (line) => gitOf[line - 1] ?? gitLines.length + line - gitOf.length);
     const lang = suppressionLanguageOf(f.path);
     const mine = lang === null ? new Map<string, number>() : splitBorn(f.removed, removed.removed, lang);

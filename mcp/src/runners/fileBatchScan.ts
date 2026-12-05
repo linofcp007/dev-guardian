@@ -458,6 +458,10 @@ export function banditOnFiles(args: {
   ini?: string;
   /** Report file name prefix (default `bandit`): `<prefix>-<n>.json`. */
   reportPrefix?: string;
+  /** Bandit's off switch for its own `# nosec` (3.22.0, `runners/banditRestore.ts`). */
+  ignoreNosec?: boolean;
+  /** A whole-project run's own `-x` arguments, repeated after the `--ini` (3.22.0, `runners/banditRestore.ts`). */
+  exclude?: readonly string[];
 }): Promise<FileBatchScanResult> {
   const long = extendedTargets(args.files, args.cwd, rewriteBanditReportPaths);
   // The report names a file as the caller did (`mapReport`): so is each handed one judged.
@@ -466,7 +470,13 @@ export function banditOnFiles(args: {
   return scanFileBatches({
     name: 'bandit',
     command: 'bandit',
-    args: ['-f', 'json', '-q', ...(args.ini !== undefined ? ['--ini', args.ini] : ['-x', NO_BANDIT_EXCLUSION])],
+    args: [
+      '-f',
+      'json',
+      '-q',
+      ...(args.ini !== undefined ? ['--ini', args.ini, ...(args.exclude ?? [])] : ['-x', NO_BANDIT_EXCLUSION]),
+      ...(args.ignoreNosec === true ? ['--ignore-nosec'] : []),
+    ],
     reportArgs: (f) => ['-o', f],
     files: long.files,
     ...(long.mapReport !== undefined ? { mapReport: long.mapReport } : {}),

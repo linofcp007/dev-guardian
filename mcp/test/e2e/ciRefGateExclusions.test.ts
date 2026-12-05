@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { CLEAN_JS, EVAL_JS, FAST_TIMEOUT_MS, GITLEAKS_INSTALLED, IN_CI, RULES, RUN_REAL, SCAN_TIMEOUT_MS, blockingFiles, commitAll, newRepo, runCli, scanJson, write } from '../helpers/ciRefGate.js';
+import { CLEAN_JS, EVAL_JS, FAST_TIMEOUT_MS, GITLEAKS_INSTALLED, IN_CI, RULES, RUN_REAL, SCAN_TIMEOUT_MS, blockingFiles, commitAll, envWith, newRepo, runCli, scanJson, write, type JsonReport } from '../helpers/ciRefGate.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
 
 vi.setConfig({ testTimeout: 3 * SCAN_TIMEOUT_MS, hookTimeout: 3 * SCAN_TIMEOUT_MS });
@@ -89,5 +89,33 @@ describe.skipIf(!RUN_REAL || !GITLEAKS_INSTALLED)('a pull request that hides its
     );
     expect(r.stdout).toBe('');
     expect(existsSync(join(mine, '.semgrepignore'))).toBe(true);
+  });
+});
+
+/**
+ * 3.22.0 review 1 (R1-DGHD-01): git's global pathspec switches come from the CI job's environment. With
+ * `GIT_LITERAL_PATHSPECS=1` the reset's `:(glob)` listings (the checkout's `ls-files`, the ref's `diff-tree`) read the
+ * pathspec as a file of that name and listed nothing, so a nested `.semgrepignore` the base holds and the pull request
+ * widens over its eval was kept: no high, exit 0. Every git dev-guardian runs now gets the four switches at `0`.
+ */
+describe.skipIf(!RUN_REAL)('the reset with GIT_LITERAL_PATHSPECS=1 in the job (real Semgrep)', () => {
+  it('a nested .semgrepignore the base holds and the pull request widens is put back: the high, exit 1', async () => {
+    const pr = await newRepo('ciref-reset-literal-');
+    write(pr, '.semgrep.yml', RULES);
+    write(pr, 'sub/.semgrepignore', 'fixtures/\n');
+    write(pr, 'sub/ok.js', CLEAN_JS);
+    const at = await commitAll(pr, 'base');
+    write(pr, 'sub/.semgrepignore', 'fixtures/\nevil.js\n');
+    write(pr, 'sub/evil.js', EVAL_JS);
+    await commitAll(pr, 'pr: widens the nested ignore over its eval');
+    const r = runCli(
+      ['scan', '--project', pr, '--local-only', '--format', 'json', '--baseline-ref', at, '--rules-ref', at, '--reset-exclusions-from', at],
+      SCAN_TIMEOUT_MS,
+      envWith({ CI: 'true', GIT_LITERAL_PATHSPECS: '1' }),
+    );
+    const report = JSON.parse(r.stdout) as JsonReport & { exclusions_reset?: { restored: string[]; removed: string[] } };
+    expect(blockingFiles(report)).toEqual(['sub/evil.js']);
+    expect(report.exclusions_reset?.restored).toEqual(['sub/.semgrepignore']);
+    expect(r.status).toBe(1);
   });
 });

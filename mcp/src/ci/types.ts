@@ -125,6 +125,12 @@ export interface ScanStepResult {
    * fail a scan it would not have failed. Absent when there are none.
    */
   notes?: string[];
+  /**
+   * The step reads the change itself, not the tree (3.22.0): a `--diff-base` pass, named `guardian-<name>` — the
+   * verdict's `diff_passes` (`gate.ts`). Each of its `notes` starts with its `tool` and `: ` and means the pass did not
+   * look at everything (a file of the change, or a value it was given). Absent on every other step.
+   */
+  reads_change?: true;
 }
 
 /** One file a step's scanner could read only in part, and Semgrep's error type for it. */
@@ -137,6 +143,8 @@ export interface PartialParseRef {
  * What kind of gap a coverage gap is — part of the CI verdict's JSON
  * (`coverage_gap_details[].kind`), which dev-spec-driven's finish gate reads
  * to choose its own advice: only a `missing_tool` is "install something".
+ * `no_merge_base` (3.22.0) is a kind dev-spec-driven 1.45 does not list: it reads a kind it does not know as `other`
+ * and relays dg's remedy (its `guardian.js`, `GUARDIAN_GAP_KINDS`).
  */
 export type GapKind =
   | 'missing_tool'
@@ -147,6 +155,7 @@ export type GapKind =
   | 'path_too_long'
   | 'scanner_failed'
   | 'skipped'
+  | 'no_merge_base'
   | 'other';
 
 export const GAP_KINDS: readonly GapKind[] = [
@@ -158,6 +167,7 @@ export const GAP_KINDS: readonly GapKind[] = [
   'path_too_long',
   'scanner_failed',
   'skipped',
+  'no_merge_base',
   'other',
 ];
 

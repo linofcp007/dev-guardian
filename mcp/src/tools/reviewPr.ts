@@ -78,6 +78,7 @@ import { applySemgrepCoverageGaps, markMissing, semgrepCoverageGaps } from '../r
 import { semgrepScanFlags } from '../runners/semgrepRun.js';
 import { gitleaksWithoutAllow, runGitleaksScan } from '../runners/gitleaksScan.js';
 import { restoreSemgrep, type SemgrepRunTrace } from '../runners/semgrepRestore.js';
+import { restoreBandit, type BanditRunTrace } from '../runners/banditRestore.js';
 import {
   judgeTrivyFs,
   PROJECT_TRIVYIGNORE,
@@ -193,8 +194,10 @@ const reviewPr = makeScanTool({
     // the checkout: a change that only deletes is never checked out, and the git passes run either way. A
     // listing git does not answer keeps the working tree's answer, the 3.17 rule.
     let inProject: ScannerInvocation['inProject'];
-    // 3.21.0 (HD-3): Semgrep's run as made, and what the suppressions pass hands on — for the second runs.
+    // 3.21.0 (HD-3): Semgrep's run as made (Bandit's too, 3.22.0), and what the suppressions pass hands on — for the
+    // second runs.
     let semgrepTrace: SemgrepRunTrace | null = null;
+    let banditTrace: BanditRunTrace | null = null;
     let handOff: DirectiveHandOff | null = null;
     if (!headIsCheckedOut) {
       const top = await headTopLevel(ctx.projectPath, head);
@@ -241,7 +244,7 @@ const reviewPr = makeScanTool({
         if (tree !== null) readSource = snapshotSources(scanRoot, present);
         const submodules = await gitlinksAmong(ctx.projectPath, head, changed);
         semgrepTrace = await runSemgrep(ctx, input, out, { scanRoot, reportDir, changed, present, where, submodules });
-        if (!out.cancelled) await runBandit(ctx, out, { scanRoot, reportDir, files: present.filter(isPython) });
+        if (!out.cancelled) banditTrace = await runBandit(ctx, out, { scanRoot, reportDir, files: present.filter(isPython) });
         if (!out.cancelled) await runGosec(ctx, out, { scanRoot, reportDir, files: present.filter(isGoSource) });
         if (!out.cancelled) await runCppcheck(ctx, out, { scanRoot, reportDir, files: cppSources(present) });
         if (!out.cancelled && touched.some(isManifest)) await runTrivy(ctx, out, { scanRoot, reportDir, touched });
@@ -279,8 +282,20 @@ const reviewPr = makeScanTool({
           if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
           out.cancelled ||= r.cancelled;
         }
-        // The deferral markers the change adds (3.21.0): the same reader, its own pass and name, the same member.
-        const deferrals = await runDeferralCheck(ctx.projectPath, { base, head, target, ...(member !== null ? { member } : {}) });
+        // And a Bandit one (3.22.0): Bandit again over those files, --ignore-nosec, as its run was made.
+        if (handOff !== null && banditTrace !== null && !out.cancelled) {
+          const r = await restoreBandit(banditTrace, handOff, { reportDir, env: ctx.scriptEnv, signal: ctx.signal, ...(ctx.onLog ? { onLog: ctx.onLog } : {}) });
+          if (r.toolRun !== null) restoredInto(out, r.toolRun, r.gap, [...r.restored, ...r.reasoned]);
+          out.cancelled ||= r.cancelled;
+        }
+        // The deferral markers the change adds (3.21.0): the same reader, its own pass and name, the same member — a path
+        // the list leaves out read when the merge base's list keeps it (3.22.0), the pass's findings filtered by that rule.
+        const deferrals = await runDeferralCheck(ctx.projectPath, {
+          base,
+          head,
+          target,
+          ...(member !== null && exclusions !== null ? { member, ignored: (p: string): boolean => exclusions.ignores(p) } : {}),
+        });
         if (deferrals !== null) {
           out.tools_run.push(deferrals.toolRun);
           const deferred = deferrals.findings;
@@ -536,17 +551,17 @@ async function runSemgrep(
   return { configArgs, cwd: args.scanRoot, rules, reports: run.reports };
 }
 
-/** Bandit over the changed `.py` files present in `scanRoot`. */
+/** Bandit over the changed `.py` files present in `scanRoot`; the run as made (3.22.0), null when none ran. */
 async function runBandit(
   ctx: InvokeContext,
   out: Collected,
   args: { scanRoot: string; reportDir: string; files: readonly string[] },
-): Promise<void> {
-  if (args.files.length === 0) return;
+): Promise<BanditRunTrace | null> {
+  if (args.files.length === 0) return null;
   if (!(await scannerAvailable('bandit'))) {
     out.tools_run.push({ name: 'bandit', status: 'skipped', reason: 'not_installed' });
     out.missing_tools.push('bandit');
-    return;
+    return null;
   }
   const run = await banditOnFiles({
     files: args.files,
@@ -559,6 +574,8 @@ async function runBandit(
   for (const raw of run.reports) out.parser_inputs.push({ parser: banditParser, input: raw });
   out.tools_run.push(run.toolRun);
   out.cancelled ||= run.cancelled;
+  // No --ini: review_pr's Bandit reads no configuration, and its second run reads none either.
+  return { cwd: args.scanRoot, reports: run.reports };
 }
 
 /**

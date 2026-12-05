@@ -61,6 +61,8 @@ const CONTRACT_GAP_KINDS = [
   'skipped',
   'other',
 ];
+/** Kinds dev-guardian adds that the contract does not list (3.22.0): `other` there, their remedy relayed. */
+const BEYOND_CONTRACT_GAP_KINDS = ['no_merge_base'];
 
 function finding(over: Partial<Finding> = {}): Finding {
   return {
@@ -313,8 +315,20 @@ describe('the JSON verdict dev-spec-driven parses (contract)', () => {
     expect(unread).toMatchObject({ commit: null, present: false, not_applied: 0 });
   });
 
-  it('the GapKind set is exactly the contract’s', () => {
-    expect([...GAP_KINDS].sort()).toEqual([...CONTRACT_GAP_KINDS].sort());
+  // 3.22.0 (W-P): the passes that read the change, by their steps' flag — dev-spec-driven takes its set of diff passes
+  // from here (ciDiffPasses.test.ts runs them for real). A key only added: `[]` when no step reads the change.
+  it('diff_passes: the steps flagged reads_change, in step order; [] when none is', () => {
+    expect(json['diff_passes']).toEqual([]);
+    const pass = (tool: string): ScanStepResult => ({ tool, ran: true, reads_change: true, tools_run: [], missing_tools: [] });
+    const steps: ScanStepResult[] = [pass('guardian-suppressions'), { tool: 'security_scan_full', ran: true, tools_run: [], missing_tools: [] }, pass('guardian-new-pass')];
+    const flagged = JSON.parse(renderJson(evaluateGate({ findings: [], baseline: null, failOn: 'high', steps, droppedBaselineEntries: 0 }))) as Record<string, unknown>;
+    expect(flagged['diff_passes']).toEqual(['guardian-suppressions', 'guardian-new-pass']);
+  });
+
+  // 3.22.0 (-08): `no_merge_base` is a kind the contract does not list. dev-spec-driven reads a kind it does not know as
+  // `other` and relays the gap's remedy (its guardian.js), which says what to do — the gap still gates through the exit.
+  it('the GapKind set is the contract’s, plus the kinds dev-spec-driven reads as other', () => {
+    expect([...GAP_KINDS].sort()).toEqual([...CONTRACT_GAP_KINDS, ...BEYOND_CONTRACT_GAP_KINDS].sort());
   });
 
   it('--compact: the same keys, new_findings cut to the blocking ones, with the full count and per-severity counts', () => {

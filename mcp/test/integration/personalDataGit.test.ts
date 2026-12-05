@@ -10,10 +10,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { git as realGit, type GitResult } from '../../src/runners/git.js';
-import { PERSONAL_DATA_FAILED, runPersonalDataCheck } from '../../src/testintegrity/gitChanges.js';
+import { oneShotOptions, PERSONAL_DATA_FAILED, runPersonalDataCheck } from '../../src/testintegrity/gitChanges.js';
 import { folded, VALUE_LEFT_OUT } from '../../src/testintegrity/personalData.js';
 import { findingRows, inIsolatedRepo, type GitRow } from '../helpers/attributeRepos.js';
-import { cleanupTempDirs } from '../helpers/tempDir.js';
+import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
 vi.setConfig({ testTimeout: 300_000 });
 afterAll(cleanupTempDirs);
@@ -541,4 +541,150 @@ it('Q24 renamed binaries with long paths and a long pattern: every call within t
   // Each argument costs its characters, a blank and a quote pair; the executable and `-C <dir>` have well over 1,700 left.
   const longest = Math.max(...listings.map((a) => a.reduce((sum, s) => sum + s.length + 3, 0)));
   expect(longest).toBeLessThanOrEqual(31_000);
+});
+
+// 3.22.0 (PUB-L1): a list in UTF-16 another tool extended — Git Bash's `echo … >>`, PowerShell 7's `>>`, cmd's `echo`,
+// a script's append (UTF-8), Windows PowerShell 5.1's `>>` onto a big-endian list (the other order) — is read the way
+// that tool wrote it after its last line break, as well as the way its mark says: the appended terms are looked for, at
+// their line; the tail adds terms, never notes. Every list below is the bytes those tools write (SP/dgpub-probes).
+describe('runPersonalDataCheck: a UTF-16 list another tool extended', () => {
+  const LE = (s: string): Buffer => Buffer.concat([BOM16, u16(s)]);
+  const BE = (s: string): Buffer => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(u16(s)).swap16()]);
+  const TWO = 'acme-intranet\r\nClientCorp\r\n';
+  const titles = (r: Awaited<ReturnType<typeof termsOnly>>): string[] => (r?.findings ?? []).map((f) => f.title).sort();
+  const AT = (readme: number, line: number): string => `README.md:${String(readme)} adds the term on line ${String(line)} of your private list`;
+  const SHORT = (line: number): string => `line ${String(line)} of your private list is shorter than 4 characters: not looked for`;
+
+  it('L1-1..5: a UTF-8 append (one line, CRLF of odd length, a short-looking odd one, two lines) and an other-order one: found at their line', async () => {
+    const cases: Array<[string, Buffer, string, string[]]> = [
+      ['L2 Git Bash echo >>', Buffer.concat([LE(TWO), u8('NewClientCo\n')]), 'for NewClientCo\n', [AT(2, 3)]],
+      ['L3 pwsh 7 >> (13 bytes)', Buffer.concat([LE('acme-intranet\r\n'), u8('NewClientCo\r\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      ['L9 echo Acme >> (5 bytes)', Buffer.concat([LE('acme-intranet\r\n'), u8('Acme\n')]), 'for Acme\n', [AT(2, 2)]],
+      ['L8 PS 5.1 >> onto a big-endian list', Buffer.concat([BE('acme-intranet\r\n'), u16('NewClientCo\r\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      ['X4 two UTF-8 lines', Buffer.concat([LE('acme-intranet\r\n'), u8('NewClientCo\nOtherClient\n')]), 'for NewClientCo\nand OtherClient\n', [AT(2, 2), AT(3, 3)]],
+      ['C10 a UTF-8 append onto a big-endian list', Buffer.concat([BE('acme-intranet\r\n'), u8('NewClientCo\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      ['C1 a UTF-8 chunk with its own mark (copy /b)', Buffer.concat([LE('acme-intranet\r\n'), BOM8, u8('NewClientCo\n')]), 'for NewClientCo\n', [AT(2, 2)]],
+      // Its last byte is a LF and it holds NULs: the other order, never the UTF-8 reading.
+      ['C9 a big-endian chunk onto a little-endian list', Buffer.concat([LE('acme-intranet\r\n'), Buffer.from(u16('NewClientCo\r\n')).swap16()]), 'for NewClientCo\n', [AT(2, 2)]],
+    ];
+    for (const [name, list, lines, expected] of cases) {
+      const r = await termsOnly(list, lines);
+      expect(titles(r), name).toEqual(expected);
+      // L9: the shipped reading's "line 2 is shorter" note is false — the tail looks for a term on that line.
+      expect(r?.notes, name).toEqual([]);
+    }
+  });
+
+  // Still-pass (3.21.1 passes the rows from here on too): what the tail must leave as the shipped reading has it —
+  // L1-6 a replacing reading or the tail's notes (mutants M5, M11), L1-7 M4, L1-9 M11, L1-10 M9, L1-11 M8, the refused list M12.
+  it('L1-6 a legit last line in Gurmukhi with no final break (ends with byte 0x0A, no NUL): still found, and no note at all', async () => {
+    // Its UTF-8 reading is four one-byte pieces: no term, and none of them a short-line note.
+    const r = await termsOnly(LE('acme-intranet\r\nਸਿੰਘ'), 'by ਸਿੰਘ\n');
+    expect(titles(r)).toEqual([AT(2, 2)]);
+    expect(r?.notes).toEqual([]);
+  });
+
+  it('L1-7 a legit CJK last line whose bytes read as ASCII, no final break: the ASCII reading is not looked for', async () => {
+    const r = await termsOnly(LE('acme-intranet\r\n伊整瑳整'), 'for Otestte\n');
+    expect(findingRows(r) ?? []).toEqual([]);
+    // A Gurmukhi character inside it (its high byte is 0x0A), a CJK one last: the bytes before it are no UTF-8 line.
+    const inner = await termsOnly(LE('acme-intranet\r\n整整ਸ整'), 'at tete8\n');
+    expect(findingRows(inner) ?? []).toEqual([]);
+  });
+
+  it('L1-9 a short UTF-8 append: the shipped note for its line stays', async () => {
+    const r = await termsOnly(Buffer.concat([LE(TWO), u8('Abc\n')]), 'for ClientCorp\n');
+    expect(titles(r)).toEqual([AT(2, 2)]);
+    expect(r?.notes).toEqual([SHORT(3)]);
+  });
+
+  it('L1-10 a term the tail repeats is looked for once: the count is the shipped reading’s', async () => {
+    const r = await termsOnly(Buffer.concat([LE(TWO), u8('ClientCorp\n')]), 'for ClientCorp\n');
+    // acme-intranet, ClientCorp and the shipped reading of the tail's bytes (the union's price): 3, the repeat not again.
+    expect(r?.toolRun.reason).toContain('(looked for: your home path, 3 term(s) of your private list)');
+    expect(titles(r)).toEqual([AT(2, 2)]);
+  });
+
+  it('L1-11 a tail term holding a control character is not looked for, and nothing throws', async () => {
+    const r = await termsOnly(Buffer.concat([LE('acme-intranet\r\n'), u8(`Acme${String.fromCharCode(27)}Corp\n`)]), 'at acme-intranet\n');
+    expect(r?.toolRun.status).toBe('ok');
+    expect(titles(r)).toEqual([AT(2, 1)]);
+    // acme-intranet and the shipped reading of the tail: the control-character term is not among them.
+    expect(r?.toolRun.reason).toContain('(looked for: your home path, 2 term(s) of your private list)');
+  });
+
+  it('a list its own reading refuses (a control character on line 1) and a UTF-8 tail: refused, nothing looked for', async () => {
+    const r = await termsOnly(Buffer.concat([LE(`acme${String.fromCharCode(1)}intranet\r\n`), u8('NewClientCo\n')]), 'for NewClientCo\n');
+    expect(r?.findings).toEqual([]);
+    expect(r?.notes).toEqual([notReadAt(1)]);
+    expect(r?.toolRun.reason).toMatch(/\(looked for: your home path\): none added; /);
+  });
+});
+
+// 3.22.0 (PUB-6a): the one-shot `personal-data` command's read — every tracked line of HEAD, as added from the empty
+// tree (`oneShotOptions`). A file `.guardianignore` lists is read there too: the CLI's row (cliPersonalData.test.ts).
+describe('runPersonalDataCheck from a given start: the one-shot personal-data command', () => {
+  /** The row's empty tree: hashed, never written. */
+  const emptyTree = (row: GitRow): string => row.sh('hash-object', '-t', 'tree', '--stdin');
+
+  it('from the empty tree, a committed line holding the home path is reported at its line; the same commit without `from` adds nothing', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('README.md', 'x\nsee /Users/fixture-person/notes\n');
+      row.put('src/a.ts', 'export const a = 1;\n');
+      row.branch();
+      const sha = row.sh('rev-parse', 'HEAD');
+      const tree = emptyTree(row);
+      return {
+        sha,
+        tree,
+        oneShot: await runPersonalDataCheck(row.dir, { ...oneShotOptions(sha, tree), machine: seams(row, null) }),
+        sinceHead: await runPersonalDataCheck(row.dir, { base: sha, head: sha, target: { kind: 'commit', sha }, machine: seams(row, null) }),
+      };
+    });
+    expect(findingRows(got.oneShot)).toEqual(['home-path-added README.md:2']);
+    expect(got.oneShot?.notes).toEqual([]);
+    expect(got.oneShot?.toolRun.reason).toBe(
+      `read 1 changed file(s) that may hold your personal data from ${got.tree.slice(0, 12)} to ${got.sha.slice(0, 12)} (looked for: your home path): 1 added value(s) reported`,
+    );
+    expect(got.sinceHead).toBeNull();
+  });
+
+  it('from the empty tree, a repository where no line holds a value: an ok result with no finding, never null ("nothing to look for")', async () => {
+    const r = await inIsolatedRepo(async (row) => {
+      row.put('README.md', 'x\n');
+      row.branch();
+      return runPersonalDataCheck(row.dir, { ...oneShotOptions(row.sh('rev-parse', 'HEAD'), emptyTree(row)), machine: seams(row, null) });
+    });
+    expect(r?.toolRun.status).toBe('ok');
+    expect(r?.toolRun.reason).toMatch(/^read 0 changed file\(s\) that may hold your personal data .*: none added$/);
+    expect(r?.findings).toEqual([]);
+    expect(r?.notes).toEqual([]);
+  });
+
+  it('oneShotOptions: the commit, from the tree given, every path (no member), no file-count bound — 501 files through the git seam, each read', async () => {
+    const sha = 'c'.repeat(40);
+    const tree = 'e'.repeat(40);
+    const opts = oneShotOptions(sha, tree);
+    expect(opts).toEqual({ base: sha, head: sha, from: tree, label: 'HEAD', target: { kind: 'commit', sha }, maxFiles: Infinity });
+    const paths = Array.from({ length: 501 }, (_, i) => `logs/run-${String(i)}.txt`);
+    const line = 'built in /Users/fixture-person/build';
+    const unexpected: string[] = [];
+    const fake = async (_cwd: string, args: readonly string[]): Promise<GitResult> => {
+      const ok = (stdout: string): GitResult => ({ exitCode: 0, stdout, stderr: '' });
+      if (args.includes('var')) return { exitCode: 128, stdout: '', stderr: '' };
+      if (args.includes('--numstat')) return ok('');
+      if (args.includes('--name-status')) return ok(paths.map((p) => `A\0${p}\0`).join(''));
+      if (args[0] === 'diff' && args.includes('-U0')) {
+        const p = args[args.length - 1] ?? '';
+        return ok(`diff --git a/${p} b/${p}\nnew file mode 100644\n--- /dev/null\n+++ b/${p}\n@@ -0,0 +1 @@\n+${line}\n`);
+      }
+      if (args[0] === 'show') return ok(`${line}\n`);
+      unexpected.push(args.join(' '));
+      return { exitCode: 1, stdout: '', stderr: 'not in the fixture' };
+    };
+    const r = await runPersonalDataCheck(makeTempDir('dg-322-oneshot-'), { ...opts, git: fake, machine: { home: HOME, tmp: TMP, termsFile: null } });
+    expect(unexpected).toEqual([]);
+    expect(r?.findings).toHaveLength(501);
+    expect(r?.notes).toEqual([]);
+  });
 });

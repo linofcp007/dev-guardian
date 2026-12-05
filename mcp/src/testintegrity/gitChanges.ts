@@ -49,10 +49,12 @@
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readBoundedBytes } from '../hooks/configFile.js';
-import { decodeMarked, decodeUtf16 } from '../hooks/textEncoding.js';
+import { readAtRef } from '../ci/refConfig.js';
+import { readBoundedBytes, textOf } from '../hooks/configFile.js';
+import { appendedTail, decodeMarked, decodeUtf16 } from '../hooks/textEncoding.js';
 import { userDataDir } from '../hooks/userDataDir.js';
 import { storedAs } from '../platform/gitBlob.js';
+import { compileIgnore, GUARDIAN_IGNORE_FILE, MAX_GUARDIAN_IGNORE_BYTES } from '../platform/guardianIgnore.js';
 import { execGitBuffer } from '../platform/gitSafety.js';
 import { readProjectBytes, readProjectText } from '../platform/projectFs.js';
 import {
@@ -80,6 +82,7 @@ import {
   personalPickaxe,
   personalRules,
   privateTerms,
+  shortNote,
   withoutValues,
   type PersonalCounts,
   type PersonalValues,
@@ -1369,6 +1372,31 @@ function suppressionSummary(c: SuppressionCounts, from: string, where: string): 
   return `${head}: ${c.added} suppression(s) added — ${parts.join(', ')}${carried}`;
 }
 
+/** What the three token passes take ({@link runSuppressionCheck}, {@link runDeferralCheck}, {@link runPersonalDataCheck}). */
+export interface TokenPassOptions {
+  base: string;
+  head?: string;
+  /**
+   * Where the change starts, instead of the merge base of `base` and `head` (3.22.0, PUB-6a): a tree or a commit —
+   * the empty tree reads every tracked line of the target as added (`oneShotOptions`).
+   */
+  from?: string;
+  target: ChangeTarget;
+  /** The paths a pass reads: what the caller's `.guardianignore` keeps, within its scope. Absent: every path. */
+  member?: (path: string) => boolean;
+  /**
+   * The deferral pass alone (3.22.0, DG-IGN): the paths `member` leaves out only because the `.guardianignore` it
+   * applies lists them (the tree's, or the `--rules-ref` copy's) — a scope's other limits still hold. Such a path is
+   * read when the merge base's own `.guardianignore` keeps it ({@link baseListKeeps}): a line the change adds hides
+   * none of the markers it adds. The other passes keep `member` alone.
+   */
+  ignored?: (path: string) => boolean;
+  label?: string;
+  git?: GitRunner;
+  gitBytes?: GitBytesRunner;
+  maxFiles?: number;
+}
+
 /**
  * The suppressions pass over the change from `base` (its merge base with
  * `head`) to `target` — see `suppressions.ts`. Null when the change has no
@@ -1378,19 +1406,7 @@ function suppressionSummary(c: SuppressionCounts, from: string, where: string): 
  * unread is a note. `git` / `gitBytes` and `maxFiles`: a test's runners and a
  * smaller bound.
  */
-export async function runSuppressionCheck(
-  cwd: string,
-  opts: {
-    base: string;
-    head?: string;
-    target: ChangeTarget;
-    member?: (path: string) => boolean;
-    label?: string;
-    git?: GitRunner;
-    gitBytes?: GitBytesRunner;
-    maxFiles?: number;
-  },
-): Promise<SuppressionResult | null> {
+export async function runSuppressionCheck(cwd: string, opts: TokenPassOptions): Promise<SuppressionResult | null> {
   const pg = passGit(opts);
   const run = pg.run;
   const label = opts.label ?? opts.base;
@@ -1449,23 +1465,12 @@ export async function runSuppressionCheck(
 // The deferral-marker and personal-data passes (3.21.0): the same reader, their own TokenPass and name.
 // ---------------------------------------------------------------------------
 
-/** What {@link runDeferralCheck} and {@link runPersonalDataCheck} take: the suppressions pass's options. */
-interface TokenPassOptions {
-  base: string;
-  head?: string;
-  target: ChangeTarget;
-  member?: (path: string) => boolean;
-  label?: string;
-  git?: GitRunner;
-  gitBytes?: GitBytesRunner;
-  maxFiles?: number;
-}
-
 /**
  * The merge base a token pass reads its change from, or the result it returns without one: `skipped` (no gap, no note),
  * `${label} names no commit` / `no merge base …`, `: the change was not read${forPass}`.
  */
 async function tokenPassFrom(cwd: string, opts: TokenPassOptions, run: GitRunner, tool: string, forPass: string): Promise<string | SuppressionResult> {
+  if (opts.from !== undefined) return opts.from;
   const head = opts.head ?? 'HEAD';
   const from = await mergeBase(cwd, opts.base, head, run);
   if (from !== null) return from;
@@ -1498,13 +1503,41 @@ async function generatedInBase(cwd: string, from: string, paths: readonly string
   return out;
 }
 
-function deferralSummary(c: DeferralCounts, generated: number, from: string, where: string): string {
+/**
+ * DG-IGN (3.22.0): whether the merge base's own `.guardianignore` keeps a path — the file at `from` read with git
+ * (`ci/refConfig.ts#readAtRef`: the project's prefix, a link followed once inside the repository, at most
+ * {@link MAX_GUARDIAN_IGNORE_BYTES}) and compiled by the one parser (`compileIgnore`). Any outcome but a matcher that
+ * answered every path of `paths` within its budget — no file there, the prefix or the read refused, too big, a link out,
+ * the matcher refused, a path past its step budget — keeps every path (louder), with no note: a note of this pass means
+ * "part of the change was left unread", and nothing is left unread here. Called only when the tree's list left a
+ * changed path out: no git call otherwise.
+ */
+async function baseListKeeps(cwd: string, from: string, label: string, run: GitRunner, paths: readonly string[]): Promise<(path: string) => boolean> {
+  const everything = (): boolean => true;
+  const prefix = await run(cwd, ['rev-parse', '--show-prefix']);
+  if (prefix.exitCode !== 0) return everything;
+  let bytes: Buffer | null;
+  try {
+    bytes = await readAtRef(cwd, { ref: `the merge base of ${label}`, commit: from, prefix: prefix.stdout.trim() }, GUARDIAN_IGNORE_FILE, MAX_GUARDIAN_IGNORE_BYTES);
+  } catch {
+    return everything;
+  }
+  if (bytes === null) return everything;
+  const matcher = compileIgnore(textOf(bytes));
+  if (matcher.refused !== undefined) return everything;
+  for (const p of paths) matcher.ignores(p);
+  if (matcher.overBudget > 0) return everything;
+  return (path) => !matcher.ignores(path);
+}
+
+function deferralSummary(c: DeferralCounts, generated: number, anyway: number, from: string, where: string): string {
   const head = `read ${c.files} changed file(s) with a deferral marker from ${from.slice(0, 12)} to ${where}`;
   const carried = c.carried > 0 ? `; ${c.carried} kept or moved from a removed line (not new)` : '';
   const left = generated > 0 ? `; ${generated} file(s) the base marks generated or vendored (linguist-generated, linguist-vendored) not read` : '';
-  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}`;
+  const listed = anyway > 0 ? `; ${anyway} file(s) the change's own .guardianignore lists read anyway` : '';
+  if (c.added === 0) return `${head}: no deferral marker added${carried}${left}${listed}`;
   const parts = [`${c.reported} naming no issue or task reported`, `${c.referenced} naming one`].filter((p) => !p.startsWith('0 '));
-  return `${head}: ${c.added} added — ${parts.join(', ')}${carried}${left}`;
+  return `${head}: ${c.added} added — ${parts.join(', ')}${carried}${left}${listed}`;
 }
 
 /**
@@ -1515,25 +1548,69 @@ function deferralSummary(c: DeferralCounts, generated: number, from: string, whe
  * `skipped`; a bound that leaves files unread is a note. Its findings are medium: they block at `--fail-on medium`.
  * Every skip is a note too (a shallow clone's missing merge base among them): dev-spec-driven's finish blocks on this
  * pass's findings, and reads a `guardian-deferrals: ` coverage note as the pass's partial coverage.
+ *
+ * A path the caller's `.guardianignore` lists (`opts.ignored`) is read unless the merge base's list leaves it out too
+ * (3.22.0, DG-IGN — the property `generatedInBase` holds for an attribute): a line the change adds hides none of its
+ * markers, whichever caller runs the pass (the CLI's `--diff-base`, `review_pr`, a diff-scoped `scan_sast`). The base's
+ * list is read only when the tree's left a changed path out ({@link baseListKeeps}), and the change is read again with
+ * the union only when the base keeps one of them; the reason counts the files read that way. The pass applies that same
+ * rule to its findings (a file renamed into a folder both lists leave out is not reported), so the callers' result
+ * filters leave its findings alone.
  */
 export async function runDeferralCheck(cwd: string, opts: TokenPassOptions): Promise<SuppressionResult | null> {
   const pg = passGit(opts);
   const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
   if (typeof from !== 'string') return { ...from, notes: [from.toolRun.reason ?? ''] };
-  const read = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, DEFERRAL_PASS);
-  if ('error' in read) {
-    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${read.error}): no file was read for them`;
+  const cap = opts.maxFiles ?? MAX_FILES;
+  const listingFailed = (error: string): SuppressionResult => {
+    const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${error}): no file was read for them`;
     return { toolRun: { name: DEFERRALS_TOOL, status: 'skipped', reason: note }, findings: [], notes: [note] };
+  };
+  const { member, ignored } = opts;
+  // The paths the tree's list left out, as the read met them: the base's list is read for them alone.
+  const left = new Set<string>();
+  const byTree =
+    member === undefined || ignored === undefined
+      ? member
+      : (p: string): boolean => {
+          if (member(p)) return true;
+          if (ignored(p)) left.add(p);
+          return false;
+        };
+  let read = await readTokenChanges(cwd, from, opts.target, byTree, pg, cap, DEFERRAL_PASS);
+  if ('error' in read) return listingFailed(read.error);
+  let baseKeeps: ((path: string) => boolean) | null = null;
+  const loadBase = async (paths: readonly string[]): Promise<(path: string) => boolean> =>
+    (baseKeeps ??= await baseListKeeps(cwd, from, opts.label ?? opts.base, pg.run, paths));
+  let anyway = 0;
+  if (member !== undefined && ignored !== undefined && left.size > 0) {
+    const keeps = await loadBase([...left]);
+    if ([...left].some(keeps)) {
+      const readByTree = new Set(read.files.map((f) => f.path));
+      read = await readTokenChanges(cwd, from, opts.target, (p) => member(p) || (ignored(p) && keeps(p)), pg, cap, DEFERRAL_PASS);
+      if ('error' in read) return listingFailed(read.error);
+      anyway = read.files.filter((f) => !readByTree.has(f.path)).length;
+    }
   }
   if (read.empty) return null;
   const marked = read.files.filter((f) => f.added.length > 0 && f.after !== null).map((f) => f.path);
   const generated = await generatedInBase(cwd, from, marked, pg.run);
   const detected = detectDeferrals(read.files.filter((f) => !generated.has(f.path)));
+  let findings = detected.findings;
+  if (ignored !== undefined) {
+    // A finding where the tree's list leaves its file out stays only when the base's keeps it (a rename read by its
+    // old path into a folder both lists leave out does not).
+    const listedPaths = findings.flatMap((f) => (f.file_path !== undefined && ignored(f.file_path) ? [f.file_path] : []));
+    if (listedPaths.length > 0) {
+      const keeps = await loadBase(listedPaths);
+      findings = findings.filter((f) => f.file_path === undefined || !ignored(f.file_path) || keeps(f.file_path));
+    }
+  }
   const unread = detected.counts.unread + read.unread;
   const notes = [...read.notes, ...(unread > 0 ? [`${unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${DEFERRAL_PASS.forPass}`] : [])];
   return {
-    toolRun: { name: DEFERRALS_TOOL, status: 'ok', reason: [deferralSummary(detected.counts, generated.size, from, targetWhere(opts.target)), ...notes].join('; ') },
-    findings: detected.findings,
+    toolRun: { name: DEFERRALS_TOOL, status: 'ok', reason: [deferralSummary(detected.counts, generated.size, anyway, from, targetWhere(opts.target)), ...notes].join('; ') },
+    findings,
     notes,
   };
 }
@@ -1562,7 +1639,9 @@ const NOT_DECODED = /[\u0000-\u0008\u000a-\u001f\ufffd]/u;
  * PowerShell 5.1 `>>` extended in UTF-16 as one garbage term). A list that still holds a NUL is not text, and not read:
  * a NUL in git's argv makes Node refuse the call with the argument quoted; nor is one whose term holds another control
  * character or U+FFFD — a term its encoding did not give (an ANSI list's `ü`, a list another encoding extended), never
- * looked for as garbage. A tab is text. Its notes: the list's short lines, or why it was not read.
+ * looked for as garbage. A tab is text. A list read adds the terms of what another tool appended to it in UTF-16
+ * (`appendedTail`, 3.22.0: UTF-8 from Git Bash or PowerShell 7, the other byte order from Windows PowerShell 5.1),
+ * never a note. Its notes: the list's short lines, or why it was not read.
  */
 async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): Promise<{ values: PersonalValues; notes: string[] }> {
   let home = seams.home;
@@ -1599,8 +1678,16 @@ async function machineValues(cwd: string, run: GitRunner, seams: MachineSeams): 
     if (garbled !== undefined) {
       notes.push(`your private list (${PRIVATE_LIST}) was not read (line ${String(garbled.line)} holds a control character, or one its encoding could not decode): none of its terms was looked for`);
     } else {
-      terms = read.terms;
-      notes.push(...read.notes);
+      // A list in UTF-16 another tool extended (3.22.0): what it appended after the file's last line break, read the way
+      // that tool wrote it, adds its terms to the shipped reading's — terms only, never a note (a legit last line can
+      // read as such a tail) —, a term the list already holds not again. A short line's note goes where the tail
+      // looks for a term on that line: it was the shipped reading of the tail's bytes.
+      const tail = appendedTail(list.bytes);
+      const added = tail === null ? [] : privateTerms(tail.text, tail.line).terms.filter((t) => !NOT_DECODED.test(t.term));
+      const lookedOn = new Set(added.map((t) => t.line));
+      terms = [...read.terms];
+      for (const t of added) if (!terms.some((u) => u.term === t.term)) terms.push(t);
+      notes.push(...read.short.filter((line) => !lookedOn.has(line)).map(shortNote));
     }
   } else if (list.status === 'refused') {
     notes.push(`your private list (${PRIVATE_LIST}) was not read (${list.reason === 'too-large' ? 'over 64 KiB' : 'not a regular file, or unreadable'}): none of its terms was looked for`);
@@ -1622,6 +1709,7 @@ export const PERSONAL_DATA_FAILED =
  * The personal-data pass over the change from `base` (its merge base with `head`) to `target` — see `personalData.ts`.
  * Null when this machine has no value to look for (no home under `Users` / `home`, no configured address, no private
  * list), or when no changed file holds one on an added or removed line, none untracked either: the pass does not apply
+ * (with `from` set — the one-shot command — that is an `ok` result with no finding: null is "no value" alone)
  * — unless the private list has a note (not read, a short line, terms past the pattern's bound): said on every run.
  * Every path is read — fixtures, generated and vendored files included —, `member` aside. Its reason and notes never
  * hold a value ({@link withoutValues}); its listing holds them, folded, on git's command line for the run. It never
@@ -1635,6 +1723,17 @@ export async function runPersonalDataCheck(cwd: string, opts: TokenPassOptions &
   } catch {
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: PERSONAL_DATA_FAILED }, findings: [], notes: [PERSONAL_DATA_FAILED] };
   }
+}
+
+/**
+ * The one-shot `personal-data` command's options (3.22.0, PUB-6a): every tracked line of the commit `sha`, read as
+ * added from `emptyTree` (the repository's empty tree: `git hash-object -t tree --stdin`). No file-count bound — the
+ * files read are the ones git lists as holding a value; a file over 2 MiB is still a note — and no `.guardianignore`
+ * member: a path the list leaves out is published with the repository all the same. The listing is relative to the
+ * folder the pass runs in, so the command runs it at the repository's top level (review 1 of 3.22.0).
+ */
+export function oneShotOptions(sha: string, emptyTree: string): TokenPassOptions {
+  return { base: sha, head: sha, from: emptyTree, label: 'HEAD', target: { kind: 'commit', sha }, maxFiles: Infinity };
 }
 
 /** {@link runPersonalDataCheck}'s body, which may throw. */
@@ -1660,7 +1759,9 @@ async function personalDataCheck(cwd: string, opts: TokenPassOptions & { machine
     const notes = [clean(`the change could not be listed${forPass} (${read.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: 'skipped', reason: notes.join('; ') }, findings: [], notes };
   }
-  if (read.empty && listNotes.length === 0) return null;
+  // From a given start (the one-shot command), nothing listed is a result of its own: no file holds a value. Null
+  // stays "nothing to look for" there.
+  if (read.empty && listNotes.length === 0 && opts.from === undefined) return null;
   const detected = detectPersonalData(read.files, rules);
   const unread = read.unread > 0 ? [`${read.unread} changed file(s) over ${MAX_TEXT_BYTES / (1024 * 1024)} MiB or unreadable were not read${forPass}`] : [];
   // The reader's notes may quote git or a path: cleaned. The pass's own sentences hold counts and line numbers only,

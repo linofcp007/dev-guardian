@@ -15,6 +15,7 @@ import {
   personalPickaxe,
   personalRules,
   privateTerms,
+  shortNote,
   VALUE_LEFT_OUT,
   withoutValues,
   type PersonalValues,
@@ -73,7 +74,11 @@ describe('personalValues: the home, the temporary folder, the addresses, the lis
     expect(privateTerms('# my list\n\n  acme.corp  \nabc\r\nFixture Person\n')).toEqual({
       terms: [{ term: 'acme.corp', line: 3 }, { term: 'Fixture Person', line: 5 }],
       notes: ['line 4 of your private list is shorter than 4 characters: not looked for'],
+      short: [4],
     });
+    expect(shortNote(4)).toBe('line 4 of your private list is shorter than 4 characters: not looked for');
+    // 3.22.0: a tail another tool appended, numbered from the file's line it starts on.
+    expect(privateTerms('NewClientCo\nab\n', 3)).toEqual({ terms: [{ term: 'NewClientCo', line: 3 }], notes: [shortNote(4)], short: [4] });
   });
 });
 
@@ -126,6 +131,9 @@ describe('detectPersonalData: the rule', () => {
     const found = detectPersonalData([added('a.md', 'by Fixture Person at acme.corp')], personalRules(two)).findings;
     expect(found.map((x) => x.title)).toEqual(['a.md:1 adds the term on line 3 of your private list']);
     expect(found[0]?.severity).toBe('medium');
+    // 3.22.0 (OCC): which term it is, in its subcategory — the identity's key; a home path and an address keep theirs.
+    expect(found[0]?.subcategory).toBe('personal-data:term-3');
+    expect(detectPersonalData([added('a.md', '/home/fixture-person/x')], RULES).findings[0]?.subcategory).toBe('personal-data');
   });
 
   // Review 1 of 3.21.0, R1-DGNEW-03: a term is matched as a token, as withoutValues matches a value — no letter or
@@ -253,6 +261,34 @@ describe('detectPersonalData: the rule', () => {
     // The negative control: a finding of a pass keyed on its line moves with the line's text.
     const semgrep = lone.map((f) => ({ ...f, tool: 'semgrep' }));
     expect(identities(semgrep, 'a\nb\nc\nd\nx\n')).not.toEqual(identities(semgrep, 'a\nb\nc\nd\ny\n'));
+  });
+
+  // 3.22.0 (OCC): a lone term's identity held its rule and file alone, so accepting the term on line 3 of the list at
+  // README.md:12 hid a later change's term on line 5 at README.md:40 (one identity). It holds which term it is now.
+  describe('P8b the occurrence key: which term of the list', () => {
+    const LIST: PersonalValues = { accounts: ['fixture-person'], emails: [], terms: [{ term: 'acme.corp', line: 3 }, { term: 'Fixture Client', line: 5 }] };
+    const source = (line: number, text: string): string => `${Array.from({ length: 50 }, (_, i) => (i + 1 === line ? text : `l${String(i + 1)}`)).join('\n')}\n`;
+    const identity = (line: number, text: string): string[] =>
+      assignIdentities(detectPersonalData([{ path: 'README.md', added: [{ line, text }], removed: [], after: null }], personalRules(LIST)).findings, {
+        readSource: () => source(line, text),
+      }).map((f) => f.identity);
+
+    it('two terms of the list, each alone in a later change of the same file: two identities', () => {
+      const three = identity(12, 'host acme.corp');
+      const five = identity(40, 'by Fixture Client');
+      expect(three).toHaveLength(1);
+      expect(five).toHaveLength(1);
+      expect(five).not.toEqual(three);
+    });
+
+    // Still-pass (3.21.1 passes it too): the identities OCC must not change (mutants OCC-4, OCC-4b).
+    it('the same term moved in the file keeps its identity; so does a home path, as in 3.21 (the literal identity)', () => {
+      expect(identity(40, 'host acme.corp')).toEqual(identity(12, 'host acme.corp'));
+      const home = identity(12, '/home/fixture-person/x');
+      expect(identity(40, '/home/fixture-person/x')).toEqual(home);
+      // 3.21.0's identity of this finding: an acceptance of a home path made then still holds.
+      expect(home).toEqual(['275f66d2676efa60a3fcb106891f193a4dfc9f8f980a77b3359938c45afab96a']);
+    });
   });
 
   it('P9 an account that is a common word: only a path segment after Users / home counts (api, /dev/null, user.email are not)', () => {

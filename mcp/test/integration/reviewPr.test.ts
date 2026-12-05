@@ -974,6 +974,33 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
     expect(reason('guardian-personal-data')).toMatch(/^read 2 changed file\(s\) that may hold your personal data /);
   });
 
+  // 3.22.0 (DG-IGN): a .guardianignore line the change adds hides none of the markers it adds — the pass reads a path
+  // the list leaves out when the merge base's keeps it, and the factory's result filter leaves the pass's findings to
+  // the pass. Head checked out (its list in the working tree) and not (the base's checked out: nothing listed there).
+  it('a .guardianignore line the change adds: the marker it adds in that file is reported, head checked out or not', async () => {
+    const seen = await inIsolatedRepo(async (row) => {
+      row.put('src/x.py', 'x = 1\n');
+      row.branch();
+      row.put('.guardianignore', 'src/x.py\n');
+      row.put('src/x.py', 'x = 1\n# TODO: later\n');
+      row.sh('add', '-A');
+      row.sh('commit', '-qm', 'hide it');
+      const out: Array<{ rows: string[]; reason: string | undefined }> = [];
+      for (const args of [{ base_ref: 'main' }, { base_ref: 'main', head_ref: 'feature' }]) {
+        if ('head_ref' in args) row.sh('checkout', '-q', 'main');
+        const { r, p } = await review(row.dir, args);
+        expect(r.ok).toBe(true);
+        const res = r as unknown as ReviewResult;
+        out.push({ rows: rowsOf(p, res.scan_id, 'guardian-deferrals'), reason: res.tools_run.find((t) => t.name === 'guardian-deferrals')?.reason });
+      }
+      return out;
+    });
+    const [checkedOut, commit] = seen;
+    expect(checkedOut?.rows).toEqual(['deferral-added src/x.py:2 medium']);
+    expect(checkedOut?.reason).toMatch(/: 1 added — 1 naming no issue or task reported; 1 file\(s\) the change's own \.guardianignore lists read anyway; /);
+    expect(commit?.rows).toEqual(['deferral-added src/x.py:2 medium']);
+  });
+
   // Review 1 of 3.17.0, R1-DG-D-1, narrowed by review 2 (R2-DG-D-1): the suppressions pass skips the paths the
   // project's .guardianignore lists — the same change the CLI's scan --diff-base reads in ciRunScans.test.ts,
   // reported the same there; the factory's result filter drops a left-out test (the CLI keeps it, as in 3.16.1).

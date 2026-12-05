@@ -114,7 +114,10 @@ personal data):
   3.21.0 the step also carries what a directive the change adds hides (below, "A diff cannot gate itself"): a
   restored finding at the scanner's own severity, and a second run that fails as the step's gap.
 - `guardian-deferrals` (3.21.0, `deferrals.ts`, `gitChanges.ts#runDeferralCheck`): a comment the change adds that
-  starts with a deferral marker and names no issue or task, medium. The suppressions lexer reads it in the file's
+  starts with a deferral marker and names no issue or task, medium (3.22.0, DEF-7a: the doc tag `@todo` / `\todo` too,
+  tried after the two word readings — its `word` the tag as found, lower-cased, its carry key the word in capitals —
+  and two `DEFERRAL_ERE` tokens for it; glibc's git reads them as V8 does, checked on bookworm's 2.39.5). The
+  suppressions lexer reads it in the file's
   context; its own `reads` (`DEFERRAL_PASS`: the lexed languages, never `NOT_TESTS` — the same expression as the
   suppressions pass's today, two rules, two predicates); `read.files` only (the extra readings exist to keep a
   security read never below 3.18.0, and a new quality pass has no shipped reading to stay above). Its one accept read
@@ -123,7 +126,14 @@ personal data):
   git among them: the Docker images' 2.39.5 refuses `--source`, so the rows that need the skip branch on
   `gitAtLeast(2, 40)`, `test/helpers/gitVersion.ts`) — never the working tree's, where the change could mark its own
   file. dev-spec-driven reads it by its rule id (`deferral-added`), and
-  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report.
+  `ci/report.ts#renderJson` keeps every such finding in a `--compact` report. Its `.guardianignore` is the same property
+  (3.22.0, DG-IGN): a path the caller's list leaves out (`TokenPassOptions.ignored`: what `member` drops for the list
+  alone, a scope's other limits kept) is read unless the merge base's list leaves it out too — the base's file read by
+  `ci/refConfig.ts#readAtRef` at the project's prefix and compiled by `compileIgnore`, only once the tree's list left a
+  changed path out (a first read with `member`, recording them; a second with the union only when the base keeps one),
+  any outcome but a matcher keeping every path with no note (a note of this pass means "part of the change unread").
+  The pass filters its own findings by that rule, so its three callers' result filters leave them alone (the factory's
+  skips `DEFERRALS_TOOL`, the CLI applies none to them); every other pass keeps the caller's list.
 - `guardian-personal-data` (3.21.0, `personalData.ts`, `gitChanges.ts#runPersonalDataCheck`): this machine's values
   (the home's account under `Users` / `home` and the 8.3 name, git's configured addresses, the private list in the data
   directory) on any added line of any path — generated files included: DEF's skip is DEF's alone. Its pickaxe is built
@@ -133,7 +143,19 @@ personal data):
   keyed without their line (`fingerprint/findingIdentity.ts#keyedWithoutLine`). The private list is decoded by its
   byte-order mark alone (`hooks/textEncoding.ts#decodeMarked`, never the hooks' NUL-interleaving guess: a list Windows
   PowerShell 5.1's `>>` extended is two encodings), and its notes (not read, a short line, terms past `ERE_MAX`) are in
-  every run's result — a run the pass would not otherwise apply to returns them alone (review 2 of 3.21.0).
+  every run's result — a run the pass would not otherwise apply to returns them alone (review 2 of 3.21.0). A UTF-16
+  list another tool extended is also read after its last own-order line break the way that tool wrote it
+  (`textEncoding.ts#appendedTail`, 3.22.0, PUB-L1): a union — the shipped reading stays whole, the tail adds terms
+  (deduplicated, never one `NOT_DECODED` refuses), never notes, and drops a short-line note only on a line it looks for
+  a term on; read only after the list's own refusals. A term's finding names its list line in its subcategory
+  (`personal-data:term-<k>`, 3.22.0, OCC): its identity holds which term it is, a home path's and an address's are
+  3.21's, and SARIF's rule name splits at the `:` as for the suppressions pass.
+
+In the CLI each of the four is a step flagged `ScanStepResult.reads_change` (3.22.0, W-P) — `testIntegrityStep`,
+`tokenStep`, and the suppressions step `configChangesStep` makes for its findings or its note when that pass did not apply — and the
+verdict's `diff_passes` lists them (`gate.ts`, in step order): dev-spec-driven takes its set of diff passes from there.
+The two properties a reader relies on are pinned as properties (`ciDiffPasses.test.ts`), never as a name list: a step
+is flagged exactly when it is named `guardian-<name>`, and every note of a flagged step starts with its name, a colon and a space.
 
 The three token passes share ONE change reader, `gitChanges.ts#readTokenChanges(…, pass: TokenPass)` (3.21.0's R-1,
 landed alone with a differential against 3.20's results): a `TokenPass` is its only pass-specific input — the `-G`
@@ -147,16 +169,26 @@ A diff cannot gate itself (3.21.0; user-facing: docs/ci.md "A diff cannot gate i
 read against that same merge base, each reading only ever adding findings. The baseline (`scan --diff-base` without
 `--baseline-ref`): `ci/refConfig.ts#readBaselineAtMergeBase`, then `ci/baseline.ts#newAgainstBoth` (new when either
 copy says so, per group of identical lines) and `baseline_source.merge_base` (`ci/gate.ts`); `semgrep.accept_timeouts`
-is judged against it in the CLI. The directives: the suppressions pass hands on every Semgrep / gitleaks directive the
-change adds and the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
-the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem` and
+is judged against it in the CLI. With no merge base in a clone git does not call shallow (`runners/git.ts#shallowBoundary`
+null), `ci/runScans.ts#noMergeBaseStep` refuses the step `git` with `no_merge_base: …` (3.22.0, -08): a gating gap of
+that kind (`ci/gate.ts#kindOfRefusal`); a shallow clone keeps the baseline's note alone. The directives: the suppressions pass hands on every Semgrep / gitleaks / Bandit (3.22.0) directive the
+change adds (3.22.0: one a removed directive carries too, `carried` with its file's `newCode` — it covers only there) and
+the files it did not judge (`DirectiveHandOff`); `runners/semgrepRestore.ts#restoreSemgrep` repeats
+the normal Semgrep run (`PluginContext.semgrepRuns`) with `--disable-nosem`, `runners/banditRestore.ts#restoreBandit` the
+normal Bandit run (`PluginContext.banditRuns`: its `--ini` and `-x`; a Bandit finding's `span_start`, never stored, is
+its statement's first line) with `--ignore-nosec`, and
 `runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
 run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
 reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of
 the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
 suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
 per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
-run, never a list of files).
+run, never a list of files). The files a merge-base `.semgrepignore` includes come from `semgrepIgnoresAt`, and
+`--reset-exclusions-from` reads the ref's `.semgrepignore` files the same way: `treePathsMatching`, a `git diff-tree`
+from the empty tree limited by a glob pathspec (3.22.0, HD-4; `ls-tree -r` before, whose output grew with the tree).
+Its magic is read as git's default whatever the environment says: `platform/gitSafety.ts` sets git's four global
+pathspec switches (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`) to
+`0` on every git it hardens, the submodule listing's `:/` included (3.22.0 review 1).
 
 The suppressions pass lists only the paths `.guardianignore` does not ignore: its three callers hand it
 `(p) => !exclusions.ignores(p)` as `member`, applied before its bounds, so a left-out tree never fills them — one the
@@ -187,16 +219,24 @@ A suppressions-pass finding is keyed like a credential
 group's count, never the line: a bare gitleaks allow line holds the secret).
 
 The suppressions table (`ROWS`) is closed: each row is read the way its tool reads it (Semgrep anywhere on the line,
-strings included; Bandit and gosec in comments only), and a line inside a multi-line literal is not read — the
+strings included, and on the line above a finding with no blank — its two regexes, case-folded by Unicode as
+Semgrep folds them, flags `iu`, 3.22.0; gosec in comments only; Bandit in comments, and — the row's `wide` second
+reading, 3.22.0 review 1 — `#`, Python's blanks and `nosec` anywhere on a line where its comment reading finds none, never
+on a removed line, so it only adds), and a line inside a multi-line literal is not read — the
 lexer (`readLines`) carries a block comment, a string that runs on, a heredoc from line to line. Every row's match
-holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?` — POSIX ERE and
-V8 alike) is the one `git diff -G` listing, so a file whose diff holds no token is never diffed. A new row needs a
+holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?`, a group of literal
+alternatives — POSIX ERE and V8 alike; Semgrep's is `[Nn][Oo]([Ss]|<U+017F>)[Ee][Mm]`, its `s` as Unicode folds it,
+U+017F built: git's ERE reads bytes, so a bracket class holding it lists nothing; a row of `suppressions.test.ts`
+derives the fold over the BMP, never a hand list) is the one `git diff -G` listing, so a file whose diff holds no
+token is never diffed. A new row needs a
 case in `test/fixtures/suppressions/examples.json` (bare and reasoned), a token its match always holds, and a
 timing row (`suppressionsTiming.test.ts` loops over every row): a row's arguments grammar is the likeliest place
 for a superlinear regex. The cases live under `test/fixtures/` because the pass never reads it: a test source that
 held a bare `nosemgrep` in a string would be a real Semgrep suppression on dev-guardian's own branches. For the same
-reason the table builds the two directives read on a whole line (gitleaks' allow, Semgrep's blank-led one) instead
-of spelling them, and `suppressions.test.ts` holds every file of `mcp/src` to no token of those rows and no finding.
+reason the table builds the directives read on a whole line (gitleaks' allow, both of Semgrep's readings from
+`SEMGREP_SHORT`: the inline one and the line above's) instead of spelling them, and `suppressions.test.ts` holds
+every file of `mcp/src` to no hit of those readings (3.22.0: by hits, not tokens — prose holds the word after a
+letter) and no finding.
 A tracked file git judges binary — `binary` / `-diff` from any attributes file, a diff driver's `binary = true`, a NUL
 byte; the bundles in `mcp/dist/` (`.gitattributes`) too — is read (3.19.0). `git diff -G` never searches it, so one
 `--numstat` listing of the range (no `-G`, no `--text`, no pathspec) picks the entries git reports `-\t-` in a read

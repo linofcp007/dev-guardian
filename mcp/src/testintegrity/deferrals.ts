@@ -9,7 +9,9 @@
  *   | rule           | severity | an added comment that starts with                          |
  *   | -------------- | -------- | ---------------------------------------------------------- |
  *   | deferral-added | medium   | the word in capitals (then its end, a blank or `: ( [ ! , . ;`), |
- *   |                |          | or in any case directly followed by `:` or `(`              |
+ *   |                |          | or in any case directly followed by `:` or `(`,             |
+ *   |                |          | or the doc tag `@todo` / `\todo` in any case (3.22.0: PHPDoc, |
+ *   |                |          | JSDoc, Doxygen), followed as the word in capitals is          |
  *
  * The comment's text is read after its gutter (blanks and `* / ! #`: JSDoc's
  * ` * `, Rust's `///` / `//!`, `##`), so `TODOS`, `XXXL` and a phone mask
@@ -69,6 +71,11 @@ const GUTTER = /[\s*/!#]*/y;
 const UPPER = /(TODO|FIXME|XXX|HACK)(?=$|[\s:([!,.;])/y;
 /** The same words in any case, directly followed by `:` or `(`. */
 const ANY = /(todo|fixme|xxx|hack)(?=[:(])/iy;
+/**
+ * The doc tag PHPDoc, JSDoc and Doxygen spell the first word with (3.22.0): `@todo` or `\todo`, in any case, then the
+ * comment's end, a blank or one of `: ( [ ! , . ;` — as a word in capitals is followed.
+ */
+const TAG = /[@\\](todo)(?=$|[\s:([!,.;])/iy;
 /** What tracks it, right after the word: one optional blank, `(` or `[` around an id that carries a number, `)` or `]`. */
 const REF = /[ \t]?[([][ \t]*(?:#\d+|[A-Za-z][A-Za-z0-9_]*-\d+|[A-Za-z][\w.-]*\/\d+|[\w.-]+\/[\w.-]+#\d+)[ \t]*[)\]]/y;
 
@@ -82,6 +89,9 @@ export const DEFERRAL_ERE: string = [
   '[Ff][Ii][Xx][Mm][Ee][(:]',
   '[Xx][Xx][Xx][(:]',
   '[Hh][Aa][Cc][Kk][(:]',
+  // The doc tags (3.22.0): `@todo`, and `\todo` — a backslash escaped for the ERE, V8 reading it alike.
+  '@[Tt][Oo][Dd][Oo]',
+  '\\\\[Tt][Oo][Dd][Oo]',
 ].join('|');
 const DEFERRAL_JS = new RegExp(DEFERRAL_ERE);
 
@@ -104,7 +114,10 @@ export const DEFERRAL_PASS = {
   tokenName: 'a deferral marker',
 };
 
-/** A marker one comment's text starts with: its word in capitals, its carry key, whether it names what tracks it. */
+/**
+ * A marker one comment's text starts with: its word in capitals (a doc tag as found, lower-cased), its carry key (the
+ * word in capitals: a tag carries the word's text), whether it names what tracks it.
+ */
 interface Marker {
   word: string;
   key: string;
@@ -122,12 +135,20 @@ function markerIn(text: string): Marker | null {
     ANY.lastIndex = at;
     m = ANY.exec(text);
   }
-  const found = m?.[1];
-  if (found === undefined) return null;
-  const word = found.toUpperCase();
+  let tag = false;
+  if (m === null) {
+    TAG.lastIndex = at;
+    m = TAG.exec(text);
+    tag = m !== null;
+  }
+  // The whole match (a tag with its `@` / `\`), and the word in it.
+  const found = m?.[0];
+  const name = m?.[1];
+  if (found === undefined || name === undefined) return null;
+  const upper = name.toUpperCase();
   const after = at + found.length;
   REF.lastIndex = after;
-  return { word, key: `${word}${text.slice(after)}`.replace(/\s+/g, ' ').trim(), referenced: REF.test(text) };
+  return { word: tag ? found.toLowerCase() : upper, key: `${upper}${text.slice(after)}`.replace(/\s+/g, ' ').trim(), referenced: REF.test(text) };
 }
 
 /** The marker a line's first comment part holding one starts with, as `read` lexed it; a literal line holds none. */

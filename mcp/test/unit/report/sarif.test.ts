@@ -196,6 +196,18 @@ describe("toSarif — a rule's name", () => {
     }
   });
 
+  // 3.22.0 (OCC): a private-term finding's subcategory says which term (`personal-data:term-<k>`); its rule is named
+  // `personal-data` whichever term comes first, each result keeping its own.
+  it('a personal-data rule is named `personal-data` whichever term comes first; each result keeps its term', () => {
+    const term = (fingerprint: string, k: number): Finding =>
+      finding({ fingerprint, tool: 'guardian-personal-data', rule_id: 'private-term-added', severity: 'medium', category: 'compliance', subcategory: `personal-data:term-${String(k)}` });
+    for (const ks of [[3, 5], [5, 3]]) {
+      const run = parse(ks.map((k, i) => term(`fp${String(i)}`, k))).runs[0];
+      expect(run?.tool.driver.rules.map((r) => [r.id, r.name])).toEqual([['private-term-added', 'personal-data']]);
+      expect(run?.results.map((r) => r.properties.subcategory)).toEqual(ks.map((k) => `personal-data:term-${String(k)}`));
+    }
+  });
+
   // Still-pass: another tool's subcategory is its rule's name as it is, a `:` in it included.
   it("another tool's subcategory is its rule's name unchanged", () => {
     const doc = parse([finding({ tool: 'codeql', rule_id: 'js/sql-injection', subcategory: 'A03:2021' }), finding({ fingerprint: 'fp2', rule_id: 'B602', tool: 'bandit', subcategory: 'subprocess_popen_with_shell_equals_true' })]);

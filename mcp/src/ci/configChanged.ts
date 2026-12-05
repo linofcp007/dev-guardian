@@ -16,6 +16,7 @@
  * No exemption: a file another mechanism restores is still named.
  */
 
+import { GUARDIAN_IGNORE_FILE } from '../platform/guardianIgnore.js';
 import { makeFinding } from '../runners/scannerParsers/index.js';
 import { mergeBase, showPrefix } from '../runners/git.js';
 import { SUPPRESSIONS_TOOL } from '../testintegrity/suppressions.js';
@@ -23,6 +24,15 @@ import type { Finding, ToolRun } from '../types.js';
 import { ALWAYS_RUNS, configChanges, type ConfigChange, type RefConfigCopy } from './refConfig.js';
 
 const SCANNER_CONFIG_CHANGED = 'scanner-config-changed';
+
+/**
+ * Whether `f` is this check's finding on `.guardianignore` itself — its name in any case, as the check names it
+ * (review 1 of 3.22.0): the gates' `.guardianignore` filters keep it, so a list that lists itself never hides its own
+ * edit. Every other finding of the check stays under the list (a vendored folder's `.gitattributes`).
+ */
+export function namesTheIgnoreList(f: Finding): boolean {
+  return f.tool === SUPPRESSIONS_TOOL && f.rule_id === SCANNER_CONFIG_CHANGED && (f.file_path ?? '').toLowerCase() === GUARDIAN_IGNORE_FILE;
+}
 
 /** Whether a reader of a configuration file ran in this gate: a run by its name (or `<name>:<kind>`) not skipped. */
 function readerRan(toolsRun: readonly ToolRun[], runner: string): boolean {

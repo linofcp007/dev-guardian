@@ -66,8 +66,25 @@ describe('the static layer', () => {
       'maintenance.auto=false',
       'diff.submodule=short',
     ]);
-    expect(s.vars).toEqual({ GIT_PAGER: 'cat', GIT_EDITOR: ':', GIT_SEQUENCE_EDITOR: ':' });
+    expect(s.vars).toEqual({
+      GIT_PAGER: 'cat',
+      GIT_EDITOR: ':',
+      GIT_SEQUENCE_EDITOR: ':',
+      GIT_LITERAL_PATHSPECS: '0',
+      GIT_GLOB_PATHSPECS: '0',
+      GIT_NOGLOB_PATHSPECS: '0',
+      GIT_ICASE_PATHSPECS: '0',
+    });
     expect(s.refused).toBeNull();
+  });
+
+  it("3.22.0 review 1 (R1-DGHD-01 / -05): git's four global pathspec switches at their default, over an inherited 1 — on Windows whatever the name's case", () => {
+    const inherited = { GIT_LITERAL_PATHSPECS: '1', GIT_GLOB_PATHSPECS: '1', GIT_NOGLOB_PATHSPECS: '1', Git_Icase_Pathspecs: '1' };
+    const env = applyGitSafety(staticGitSafety('win32'), { PATH: '/bin', ...inherited }, 'win32');
+    // One variable per name: the inherited one, whatever its case, is replaced (as `git_pager` is, above).
+    expect(Object.keys(env).filter((n) => /PATHSPECS$/i.test(n)).sort()).toEqual(['GIT_GLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'GIT_LITERAL_PATHSPECS', 'GIT_NOGLOB_PATHSPECS']);
+    for (const name of Object.keys(env).filter((n) => /PATHSPECS$/i.test(n))) expect(env[name]).toBe('0');
+    expect(dockerGitEnvArgs(staticGitSafety('linux'))).toEqual(expect.arrayContaining(['GIT_LITERAL_PATHSPECS=0', 'GIT_ICASE_PATHSPECS=0']));
   });
 });
 
@@ -500,6 +517,22 @@ describe('gitSafetyFor against a real git', () => {
     expect(gitSafetyForSync([join(s.root, 'deeper')]).notApplied).toContain('filter.dp.clean (submodule ../sub/deep)');
     expect(s.markersWritten()).toEqual([]);
   });
+
+  it.each(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'])(
+    "3.22.0 review 1 (R1-DGHD-05): with %s=1 inherited, every submodule is still read (the listing's `:/` is git's top magic, never a path)",
+    async (name) => {
+      const s = buildHostileSuperproject();
+      for (const [k, v] of Object.entries(s.env)) vi.stubEnv(k, v);
+      vi.stubEnv(name, '1');
+      forgetGitConfigReads();
+      const want = ['diff.smtv.textconv (submodule sub)', 'filter.dp.clean (submodule sub/deep)', 'filter.ol.clean (submodule old)', 'filter.sm.clean (submodule sub)'];
+      const safety = await gitSafetyFor([s.root]);
+      expect(safety.refused).toBeNull();
+      expect(safety.notApplied).toEqual(want);
+      expect(gitSafetyForSync([s.root]).notApplied).toEqual(want);
+      expect(s.markersWritten()).toEqual([]);
+    },
+  );
 
   it('a submodule whose .git names no repository is nothing to read — every git there fails too', async () => {
     const s = buildHostileSuperproject();

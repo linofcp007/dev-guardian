@@ -10,6 +10,7 @@
  */
 
 import { execa } from 'execa';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,8 +37,19 @@ import { Storage } from '../../src/storage/index.js';
 import { TOOLS } from '../../src/tools/index.js';
 import type { Finding, ToolRun } from '../../src/types.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
+import { isInstalled } from '../helpers/toolchain.js';
 
 afterAll(cleanupTempDirs);
+
+const GITLEAKS = await isInstalled('gitleaks');
+
+/** A 32-character token from a seed, with no provider's prefix: gitleaks' generic-api-key reads it. */
+function token(seed: string): string {
+  const alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const digest = createHash('sha256').update(`dg-scoped-${seed}`).digest();
+  const s = Array.from({ length: 32 }, (_, i) => alphabet[(digest[i] ?? 0) % alphabet.length]).join('');
+  return /[0-9]/.test(s) ? s : `${s.slice(0, 31)}7`;
+}
 beforeAll(async () => {
   await import('../../src/tools/scanSast.js');
   await import('../../src/tools/scanSecrets.js');
@@ -487,6 +499,39 @@ describe('scan_secrets — scope', () => {
     expect(r.coverage).toBe('full');
     expect(r.tools_run.some((t) => t.name === 'staged-content')).toBe(false);
   });
+
+  // 3.22.0: a link turned into a regular file holding a key and staged — a type change (T) — was read by no staged
+  // scan (the scope held no file, the working-tree pass was skipped). The REAL gitleaks for the row (the runner and the
+  // lookup unmocked; missing, it skips — `GUARDIAN_REQUIRE_GITLEAKS=1` makes it a failure). git is isolated, the key a
+  // 32-character token with no provider prefix, the link made in the index (no privilege needed).
+  it.skipIf(!GITLEAKS && process.env['GUARDIAN_REQUIRE_GITLEAKS'] !== '1')(
+    'scope.diff.staged: a link turned into a file holding a key and staged is read — real gitleaks, one finding, no gap',
+    async () => {
+      const home = makeTempDir('scoped-git-home-');
+      writeFileSync(join(home, 'empty.gitconfig'), '');
+      for (const k of Object.keys(process.env)) if (/^GIT_/i.test(k)) vi.stubEnv(k, undefined);
+      for (const [k, v] of Object.entries({ GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config') })) vi.stubEnv(k, v);
+      const runner = await vi.importActual<typeof import('../../src/runners/processRunner.js')>('../../src/runners/processRunner.js');
+      const helpers = await vi.importActual<typeof import('../../src/tools/scanHelpers.js')>('../../src/tools/scanHelpers.js');
+      vi.mocked(runProcess).mockImplementation(runner.runProcess);
+      vi.mocked(scannerAvailable).mockImplementation(helpers.scannerAvailable);
+      try {
+        const dir = await repo({ 'README.md': '# x\n' });
+        const target = (await execa('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'shared/app.env' })).stdout.trim();
+        await git(dir, 'update-index', '--add', '--cacheinfo', `120000,${target},app.env`);
+        await git(dir, 'commit', '-q', '-m', 'a link');
+        await git(dir, 'update-index', '--force-remove', 'app.env');
+        write(dir, 'app.env', `API_TOKEN="${token('staged-type-change')}"\n`);
+        await git(dir, 'add', 'app.env');
+        expect(await git(dir, 'diff', '--cached', '--name-status', '--no-renames', 'HEAD')).toBe('T\tapp.env');
+        const r = await ok('scan_secrets', dir, { scope: { diff: { staged: true } } });
+        expect(r.top_findings.map((f) => [f.rule_id, f.file_path, f.line_start])).toEqual([['generic-api-key', 'app.env', 1]]);
+        expect(r.tools_run.some((t) => t.name === 'staged-content')).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   // Review 1 of 3.20.0, R1-WTA-02: under core.ignoreStat every `git add` flags the staged entry, and a staged file over
   // the 25 MiB read bound was named in the staged-content gap unread — on every staged scan. It is not compared: the

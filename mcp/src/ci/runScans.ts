@@ -80,18 +80,21 @@ import { assignIdentities, makeSourceReader } from '../fingerprint/findingIdenti
 import { dedupeFindings } from '../runners/findingMerge.js';
 import { GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE, gitleaksWithoutAllow } from '../runners/gitleaksScan.js';
 import { gitleaksParser } from '../runners/scannerParsers/gitleaks.js';
+import { restoreBandit } from '../runners/banditRestore.js';
 import { restoreSemgrep } from '../runners/semgrepRestore.js';
 import { FIXPOINT_TIMEOUT_PACK_TYPE } from '../runners/semgrepReport.js';
 import { probeShell } from '../platform/shellProbe.js';
 import { jobsAboveDefaultNote, loadScanSettings, type ScanSettingsLoad } from '../platform/scanSettings.js';
+import { BANDIT_TOOL_NAME } from '../runners/scannerParsers/bandit.js';
 import { SEMGREP_TOOL_NAME } from '../runners/scannerParsers/semgrep.js';
 import { GuardianDatabase } from '../storage/db.js';
 import { runMigrations } from '../storage/migrations/runner.js';
 import { Storage } from '../storage/index.js';
 import { TOOLS } from '../tools/index.js';
 import type { Finding, ToolRun } from '../types.js';
-import { scannerConfigChanges } from './configChanged.js';
-import { configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
+import { namesTheIgnoreList, scannerConfigChanges } from './configChanged.js';
+import { changeMergeBase, configDifferences, copyConfigFromRef, type RefConfigCopy, type ResolvedRef } from './refConfig.js';
+import { shallowBoundary } from '../runners/git.js';
 import { filesChangedFrom } from './changedSince.js';
 import { acceptedByHistoryIgnores } from './gitleaksIgnore.js';
 import { readInHistoryHunks } from './historyHunks.js';
@@ -220,8 +223,8 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
         progressNotifier: { send: () => {} },
         ...(opts.buildRefused !== undefined ? { buildRefused: opts.buildRefused } : {}),
         // 3.21.0: scan_sast's whole-project run, as made — what the second run over the files holding a directive the
-        // change adds repeats (runners/semgrepRestore.ts).
-        ...(opts.diffBase !== undefined ? { semgrepRuns: [] } : {}),
+        // change adds repeats (runners/semgrepRestore.ts; Bandit's, 3.22.0, runners/banditRestore.ts).
+        ...(opts.diffBase !== undefined ? { semgrepRuns: [], banditRuns: [] } : {}),
       };
 
       let rulesSource: RulesSource = { from: 'tree' };
@@ -256,6 +259,9 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const semgrepStep = jobsNote !== null ? steps.find((s) => s.ran && s.tools_run.some((r) => r.name === SEMGREP_TOOL_NAME)) : undefined;
       if (jobsNote !== null && semgrepStep !== undefined) semgrepStep.notes = [...(semgrepStep.notes ?? []), `semgrep: ${jobsNote}`];
 
+      // 3.22.0 (-08): a change that shares no commit with its base, in a clone that is not shallow, is a gap.
+      const unrelated = opts.diffBase !== undefined ? await noMergeBaseStep(opts.projectPath, opts.diffBase) : null;
+      if (unrelated !== null) steps.push(unrelated);
       const integrity = opts.diffBase !== undefined ? await testIntegrityStep(opts.projectPath, opts.diffBase) : null;
       if (integrity !== null) steps.push(integrity.step);
       // No tool handler makes the suppressions step's findings, so .guardianignore is applied here: what it
@@ -263,8 +269,10 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const declared = opts.diffBase !== undefined ? await declaredPaths(opts.projectPath, ctx) : null;
       const suppressions = opts.diffBase !== undefined ? await suppressionsStep(opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
       if (suppressions !== null) steps.push(suppressions.step);
-      // The same change's deferral markers (3.21.0): a step of their own, the same member and result filter.
-      const deferrals = opts.diffBase !== undefined ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
+      // The same change's deferral markers (3.21.0): a step of their own, the same member — and, since 3.22.0 (DG-IGN),
+      // a path the list leaves out read when the merge base's list keeps it, the pass's findings filtered by that rule.
+      const deferrals =
+        opts.diffBase !== undefined ? await tokenStep(DEFERRALS_STEP, runDeferralCheck, opts.projectPath, opts.diffBase, declared?.member ?? null, declared?.ignored) : null;
       if (deferrals !== null) steps.push(deferrals.step);
       // This machine's personal data the change adds (3.21.0): its own step, every path, the same member and filter.
       const personal = opts.diffBase !== undefined ? await tokenStep(PERSONAL_DATA_STEP, runPersonalDataCheck, opts.projectPath, opts.diffBase, declared?.member ?? null) : null;
@@ -286,11 +294,13 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
       const all = dedupeFindings([
         ...collected.map((f) => restore?.rekeyed.get(f) ?? f),
         ...(restore?.findings ?? []).filter(notIgnored),
-        ...configs.filter(notIgnored),
+        // The list's own edit stays, whatever it lists (review 1 of 3.22.0): a .guardianignore never hides itself.
+        ...configs.filter((f) => namesTheIgnoreList(f) || notIgnored(f)),
         ...wholeFiles,
         ...(integrity?.findings ?? []),
         ...(suppressions?.findings ?? []).filter(notIgnored),
-        ...(deferrals?.findings ?? []).filter(notIgnored),
+        // The pass applied its own rule (the tree's list united with the merge base's): never the tree's alone here.
+        ...(deferrals?.findings ?? []),
         ...(personal?.findings ?? []).filter(notIgnored),
       ]);
       // The gate keys secrets by their values, read in memory from where
@@ -321,6 +331,27 @@ export async function runScans(opts: RunScansOptions): Promise<RunScansResult> {
   }
 }
 
+/** The step that says a `--diff-base` change shares no commit with its base: git, which found no merge base. */
+const NO_MERGE_BASE_STEP = 'git';
+
+/**
+ * A gating gap (3.22.0, -08) when `ref` and HEAD have no merge base and this clone is not shallow — an orphan branch,
+ * or a base from another history: the diff passes then read no change and the baseline, the accepted timeouts and the
+ * configuration check read nothing at the base, so the change's own accepts would stand unjudged. Null otherwise. A
+ * shallow clone (or one git cannot tell, `runners/git.ts#shallowBoundary`) keeps the note the baseline reading gives,
+ * whose remedy is to fetch the history. A `.git/shallow` written by hand reads as shallow: stated in docs/ci.md.
+ * Cost: the merge-base call the passes make; `shallowBoundary`'s calls only when there is none.
+ */
+async function noMergeBaseStep(projectPath: string, ref: ResolvedRef): Promise<ScanStepResult | null> {
+  if ((await changeMergeBase(projectPath, ref)) !== null) return null;
+  if ((await shallowBoundary(projectPath)) !== null) return null;
+  return refusedStep(
+    NO_MERGE_BASE_STEP,
+    `no_merge_base: no merge base of ${ref.ref} and HEAD, and this clone is not shallow: the change shares no commit with ` +
+      'its base (an orphan branch, or a base from another history) — nothing was judged against the base',
+  );
+}
+
 /**
  * {@link TEST_INTEGRITY_STEP} over the change since `ref` — null when the
  * change touches no test file (nothing to record, as for a scanner that does
@@ -343,6 +374,7 @@ async function testIntegrityStep(projectPath: string, ref: ResolvedRef): Promise
     step: {
       tool: TEST_INTEGRITY_STEP,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: result.missing,
       ...(notes.length > 0 ? { notes: notes.map((n) => `${TEST_INTEGRITY_STEP}: ${n}`) } : {}),
@@ -369,7 +401,8 @@ async function suppressionsStep(
 /**
  * One of the change's token passes (`testintegrity/gitChanges.ts#readTokenChanges`' callers: the suppressions, the
  * deferral-marker and the personal-data passes) as the step `step`, over the change since `ref` (the working tree,
- * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name.
+ * untracked files included): null when the pass does not apply; never a gap; its notes prefixed with the step's name,
+ * the step flagged `reads_change` (3.22.0, the verdict's `diff_passes`).
  */
 async function tokenStep(
   step: string,
@@ -377,18 +410,21 @@ async function tokenStep(
   projectPath: string,
   ref: ResolvedRef,
   member: ((path: string) => boolean) | null,
+  ignored?: (path: string) => boolean,
 ): Promise<{ step: ScanStepResult; findings: Finding[]; handOff?: DirectiveHandOff } | null> {
   const result = await check(projectPath, {
     base: ref.commit,
     target: { kind: 'worktree', untracked: true },
     label: ref.ref,
     ...(member !== null ? { member } : {}),
+    ...(ignored !== undefined ? { ignored } : {}),
   });
   if (result === null) return null;
   return {
     step: {
       tool: step,
       ran: true,
+      reads_change: true,
       tools_run: [result.toolRun],
       missing_tools: [],
       ...(result.notes.length > 0 ? { notes: result.notes.map((n) => `${step}: ${n}`) } : {}),
@@ -402,7 +438,8 @@ async function tokenStep(
  * The scanner configuration files the change edits (3.21.0, HD-4 — `ci/configChanged.ts`), against the merge base of
  * the change's base with HEAD (the diff passes' one resolver), each read by a reader that ran in one of `steps`: under
  * `--rules-ref` the files the gate still read from the tree, without one every file. Their findings join the scan's;
- * the suppressions step — or a step of that name, made for them — carries a note when the files could not be compared.
+ * the suppressions step — or a step of that name, made for them when that pass did not apply — stands for the check
+ * when it names a file, and carries a note when the files could not be compared.
  */
 async function configChangesStep(
   opts: RunScansOptions,
@@ -417,9 +454,11 @@ async function configChangesStep(
     { base: base.commit, against: 'worktree', refApplied: opts.rulesRef !== undefined, ...(refCopy !== undefined ? { fromRef: refCopy } : {}) },
     steps.flatMap((s) => s.tools_run),
   );
-  if (r.note !== null) {
-    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, tools_run: [], missing_tools: [] };
-    step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
+  if (r.findings.length > 0 || r.note !== null) {
+    // A step made for the findings or the note when the suppressions pass did not apply is that pass's: it reads the
+    // change (W4), and the verdict's `diff_passes` names every pass a change finding comes from (review 1 of 3.22.0).
+    const step = suppressions ?? { tool: SUPPRESSIONS_STEP, ran: true, reads_change: true, tools_run: [], missing_tools: [] };
+    if (r.note !== null) step.notes = [...(step.notes ?? []), `${SUPPRESSIONS_STEP}: ${r.note}`];
     if (suppressions === null) steps.push(step);
   }
   return r.findings;
@@ -428,11 +467,12 @@ async function configChangesStep(
 /**
  * What the directives the change adds hide (3.21.0, `testintegrity/hiddenByDirective.ts`), for the suppressions step
  * `step`: Semgrep again with its whole-project run's own arguments (`PluginContext.semgrepRuns`) and `--disable-nosem`,
- * and gitleaks again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds — each only when the
- * security scan of `steps` ran it (one that did not run hid nothing; its own step says so); `collected`, the scan's
- * findings, is what each normal run reported. Each run joins `step` — one that failed, was cancelled or read its files
- * only in part is the step's gap, never "nothing hidden" — and so is a Semgrep directive when that Semgrep ran but
- * left no run to repeat (through Docker). `findings`: the restored ones, their identities counted with the normal
+ * Bandit again with its own `--ini` and `-x` (`PluginContext.banditRuns`, 3.22.0) and `--ignore-nosec`, and gitleaks
+ * again over a copy with `--ignore-gitleaks-allow`, over the files `handOff` holds — each only when the security scan of
+ * `steps` ran it (one that did not run hid nothing; its own step says so); `collected`, the scan's findings, is what
+ * each normal run reported. Each run joins `step` — one that failed, was cancelled or read its files only in part is the
+ * step's gap, never "nothing hidden" — and so is a Semgrep or Bandit directive when that scanner ran but left no run to
+ * repeat (Semgrep through Docker, Bandit with no report). `findings`: the restored ones, their identities counted with the normal
  * findings of their tool and file (`rekeyed`: those, keyed again — one more of a group of identical lines is one more
  * new), and the reasoned directives' mediums.
  */
@@ -471,6 +511,24 @@ async function restoreStep(
     });
     gaps.push(SEMGREP_TOOL_NAME);
   }
+  // Bandit again (3.22.0), with its whole-project run's own --ini and -x and --ignore-nosec.
+  const banditTrace = ctx.banditRuns?.at(-1);
+  if (banditTrace !== undefined) {
+    const r = await restoreBandit(banditTrace, handOff, io);
+    if (r.toolRun !== null) {
+      runs.push(r.toolRun);
+      if (r.gap) gaps.push(r.toolRun.name);
+      restored.push(...r.restored);
+      reasoned.push(...r.reasoned);
+    }
+  } else if (handOff.directives.some((d) => d.kind === 'bandit') && ran(BANDIT_TOOL_NAME)) {
+    runs.push({
+      name: BANDIT_TOOL_NAME,
+      status: 'skipped',
+      reason: 'this scan ran Bandit with no report of its own to repeat: what a # nosec this change adds hides was not looked for',
+    });
+    gaps.push(BANDIT_TOOL_NAME);
+  }
   const leaks = ran(GITLEAKS_HISTORY, GITLEAKS_WORKING_TREE) ? filesToRerun(handOff, 'gitleaks', () => true) : [];
   if (leaks.length > 0) {
     const g = await gitleaksWithoutAllow({ projectPath: scannedProject(projectPath), ...io }, leaks);
@@ -505,18 +563,20 @@ async function restoreStep(
  * ignore — a git listing holds only project paths, so one of a listed tree the
  * change deletes whole is left out too. `kept`, the step's findings: the
  * scan-tool factory's result filter
- * (`platform/guardianIgnore.ts#keptByExclusions`). Null when there is no such
+ * (`platform/guardianIgnore.ts#keptByExclusions`). `ignored`, the file's own
+ * test, for the deferral-marker step (3.22.0: a path it lists is read there
+ * when the merge base's list keeps it). Null when there is no such
  * file, or it cannot be read — then nothing is left out (the scans' own
  * warning says so).
  */
 async function declaredPaths(
   projectPath: string,
   ctx: PluginContext,
-): Promise<{ member: (path: string) => boolean; kept: (path: string) => boolean } | null> {
+): Promise<{ member: (path: string) => boolean; ignored: (path: string) => boolean; kept: (path: string) => boolean } | null> {
   const project = scannedProject(projectPath);
   const exclusions = await loadProjectExclusions(project, ctx.repoConfigFromRef?.root ?? project);
   if (exclusions === null || 'error' in exclusions) return null;
-  return { member: (p) => !exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
+  return { member: (p) => !exclusions.ignores(p), ignored: (p) => exclusions.ignores(p), kept: keptByExclusions(exclusions, project) };
 }
 
 /** `SCAN_SEQUENCE`, minus `scan_dast` when the caller gave no base url. */

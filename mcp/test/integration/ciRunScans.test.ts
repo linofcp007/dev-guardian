@@ -833,6 +833,36 @@ describe('runScans', () => {
     expect(absent?.tools_run.map((r) => r.name)).toEqual(['guardian-suppressions']);
   });
 
+  // 3.22.0 review 1 (DGHD-08): Bandit's twin — a # nosec the change adds over a Bandit the security scan ran with no
+  // report of its own to repeat (no `banditRuns` trace) is the suppressions step's gap, never "nothing hidden"; over a
+  // Bandit it did not run, no run and no gap.
+  it('with diffBase: a # nosec over the Bandit the security scan ran with no report to repeat is a gap; a Bandit it did not run is not run again', async () => {
+    mockTool('map_attack_surface', async () => ok({ tools_run: [], missing_tools: [] }));
+    const NOSEC = ['no', 'sec'].join('');
+    const scan = (bandit: 'ok' | 'skipped'): ReturnType<typeof runScans> =>
+      inIsolatedRepo(async (row) => {
+        row.put('src/app.py', 'print(1)\n');
+        row.branch();
+        const projectPath = resolveProjectPath(row.dir).path;
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('src/app.py', `print(1)\nx = 1  # ${NOSEC}\n`);
+        mockTool('security_scan_full', async () =>
+          ok({
+            tools_run: [{ name: 'bandit', status: bandit, ...(bandit === 'skipped' ? { reason: 'not_installed' } : {}) }],
+            missing_tools: bandit === 'ok' ? [] : ['bandit'],
+          }),
+        );
+        return runScans({ projectPath, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      });
+    const untraced = (await scan('ok')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(untraced?.missing_tools).toEqual(['bandit']);
+    expect(untraced?.tools_run.map((r) => `${r.name} ${r.status}`)).toEqual(['guardian-suppressions ok', 'bandit skipped']);
+    expect(untraced?.tools_run[1]?.reason).toMatch(/ran Bandit with no report of its own to repeat/);
+    const absent = (await scan('skipped')).steps.find((s) => s.tool === 'guardian-suppressions');
+    expect(absent?.missing_tools).toEqual([]);
+    expect(absent?.tools_run.map((r) => r.name)).toEqual(['guardian-suppressions']);
+  });
+
   // 3.21.0: the deferral-marker step reads the same change, after the suppressions step. A new unreferenced marker is
   // medium: it blocks at --fail-on medium, never at the default high — and a --compact report still lists it (the
   // input of dev-spec-driven's deferral-markers blocker). Git isolated for the row.
@@ -998,6 +1028,71 @@ describe('runScans', () => {
     // Two files read by each: src/b.py and the rename's old path (kept) — never vendor/lib/x.py.
     expect(got.steps.find((s) => s.tool === 'guardian-deferrals')?.tools_run[0]?.reason).toMatch(/^read 2 changed file\(s\) with a deferral marker /);
     expect(got.steps.find((s) => s.tool === 'guardian-personal-data')?.tools_run[0]?.reason).toMatch(/^read 2 changed file\(s\) that may hold your personal data /);
+  });
+
+  // 3.22.0 (DG-IGN): a .guardianignore line the change adds hides none of the markers it adds — the deferral-marker step
+  // reads a path the tree's list leaves out when the merge base's keeps it, and the CLI keeps what the step kept. The
+  // edit itself is still named; the personal-data step keeps the tree's list (stated, NEW-2).
+  it('with diffBase: a .guardianignore line the change adds — its new marker reported, the edit named, the personal-data step on the tree’s list', async () => {
+    const got = await inIsolatedRepo(async (row) =>
+      withPersonalMachine(row, null, async (home) => {
+        for (const p of ['src/x.py', 'src/a.py']) row.put(p, 'x = 1\n');
+        row.branch();
+        const commit = row.sh('rev-parse', 'HEAD');
+        row.put('.guardianignore', 'src/x.py\n');
+        // A suppression and a home path beside the marker: those two steps keep the tree's list (K11).
+        row.put('src/x.py', `x = 1\n# TODO: later\nROOT = "${home}"\ny = 2  # nosec\n`);
+        return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+      }),
+    );
+    const of = (tool: string): string[] => got.findings.filter((f) => f.tool === tool).map(rowOf).sort();
+    expect(of('guardian-deferrals')).toEqual(['deferral-added src/x.py:2 medium']);
+    expect(of('guardian-personal-data')).toEqual([]);
+    expect(of('guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore:- medium']);
+    const step = got.steps.find((s) => s.tool === 'guardian-deferrals');
+    expect(step?.tools_run[0]?.reason).toMatch(/: 1 added — 1 naming no issue or task reported; 1 file\(s\) the change's own \.guardianignore lists read anyway$/);
+    expect(step?.notes).toBeUndefined();
+    const atMedium = evaluateGate({ findings: got.findings, baseline: null, failOn: 'medium', steps: got.steps, droppedBaselineEntries: 0 });
+    expect(atMedium.blocking.map((f) => f.rule_id).sort()).toEqual(['deferral-added', 'scanner-config-changed']);
+  });
+
+  // Review 1 of 3.22.0 (R1-DGDEF-04, older): a .guardianignore that lists itself dropped its own scanner-config-changed
+  // finding — the configuration check's findings went through the tree's list —, so dev-spec-driven's W did not name the
+  // edit (the marker under it was reported: DG-IGN). The list's own edit stays named; every other file the check names
+  // stays under the list, as before: a listed vendored folder's .gitattributes.
+  it('with diffBase: a .guardianignore that lists itself — its own edit named, a listed folder’s .gitattributes still left out', async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/x.py', 'x = 1\n');
+      row.put('vendor/lib/.gitattributes', '*.js text\n');
+      row.branch();
+      const commit = row.sh('rev-parse', 'HEAD');
+      row.put('.guardianignore', '.guardianignore\nsrc/x.py\nvendor/\n');
+      row.put('src/x.py', 'x = 1\n# TODO: later\n');
+      row.put('vendor/lib/.gitattributes', '*.js -diff\n');
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' } });
+    });
+    const of = (tool: string): string[] => got.findings.filter((f) => f.tool === tool).map(rowOf).sort();
+    expect(of('guardian-suppressions')).toEqual(['scanner-config-changed .guardianignore:- medium']);
+    expect(of('guardian-deferrals')).toEqual(['deferral-added src/x.py:2 medium']);
+  });
+
+  // 3.22.0 (DG-IGN, K8): under --rules-ref the ref's copy plays the tree's part, and the merge base's list still decides
+  // with it — a ref that lists the changed file does not hide the marker the change adds there.
+  it("with diffBase and rulesRef: the ref's list leaves the file out, the merge base's keeps it — the marker reported", async () => {
+    const got = await inIsolatedRepo(async (row) => {
+      row.put('src/x.py', 'x = 1\n');
+      row.branch();
+      const commit = row.sh('rev-parse', 'HEAD');
+      row.sh('checkout', '-q', '-b', 'rules', 'main');
+      row.put('.guardianignore', 'src/x.py\n');
+      row.sh('add', '-A');
+      row.sh('commit', '-qm', 'rules');
+      const rules = row.sh('rev-parse', 'HEAD');
+      row.sh('checkout', '-q', 'feature');
+      row.put('src/x.py', 'x = 1\n# TODO: later\n');
+      return runScans({ projectPath: resolveProjectPath(row.dir).path, diffBase: { ref: 'BASE', commit, prefix: '' }, rulesRef: { ref: 'rules', commit: rules, prefix: '' } });
+    });
+    expect(got.findings.filter((f) => f.tool === 'guardian-deferrals').map(rowOf)).toEqual(['deferral-added src/x.py:2 medium']);
   });
 
   // Review 1 of 3.20.0, R1-DGMX-01: past its 500-file bound the weakened-tests step said how many flagged test files it

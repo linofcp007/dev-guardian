@@ -6,7 +6,7 @@
  * commit. The real gates: `test/e2e/ciDiffBaseHidden.test.ts`.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { scannerConfigChanges } from '../../src/ci/configChanged.js';
+import { namesTheIgnoreList, scannerConfigChanges } from '../../src/ci/configChanged.js';
 import type { ToolRun } from '../../src/types.js';
 import { inIsolatedRepo, type GitRow } from '../helpers/attributeRepos.js';
 import { cleanupTempDirs } from '../helpers/tempDir.js';
@@ -157,5 +157,24 @@ describe('scannerConfigChanges — case variants, compared as a file system that
       return named(await scannerConfigChanges(row.dir, { base: 'main', against: 'worktree', refApplied: false }, ran('semgrep', 'gitleaks')));
     });
     expect(rows).toEqual([medium('.GitIgnore'), medium('.GitleaksIgnore'), medium('.GuardianIgnore'), medium('sub/.SemgrepIgnore')]);
+  });
+});
+
+// Review 1 of 3.22.0 (R1-DGDEF-04): the check's finding on `.guardianignore` itself is the one the gates' list filters
+// keep (ciRunScans.test.ts, scanSastTestIntegrity.test.ts) — named as the check names it, in any case; never another
+// file's, another rule's or another tool's.
+describe('namesTheIgnoreList — the check\'s own finding on the list, and nothing else', () => {
+  it('the .guardianignore / .GuardianIgnore findings the check makes; not a sub-folder\'s, another file\'s, rule\'s or tool\'s', async () => {
+    const found = await inIsolatedRepo(async (row) => {
+      change(row, { '.GuardianIgnore': 'src/new.js\n', 'sub/.guardianignore': 'x\n', '.semgrepignore': 'vendor/\n' });
+      return (await scannerConfigChanges(row.dir, { base: 'main', against: 'worktree', refApplied: false }, ran('semgrep'))).findings;
+    });
+    expect(found.map((f) => `${f.file_path ?? ''} ${String(namesTheIgnoreList(f))}`).sort()).toEqual(['.GuardianIgnore true', '.semgrepignore false']);
+    const list = found.find((f) => f.file_path === '.GuardianIgnore');
+    if (list === undefined) throw new Error('fixture error: no finding on the list');
+    expect(namesTheIgnoreList({ ...list, file_path: '.guardianignore' })).toBe(true);
+    expect(namesTheIgnoreList({ ...list, file_path: 'sub/.guardianignore' })).toBe(false);
+    expect(namesTheIgnoreList({ ...list, rule_id: 'scanner-suppression-added' })).toBe(false);
+    expect(namesTheIgnoreList({ ...list, tool: 'gitleaks' })).toBe(false);
   });
 });
