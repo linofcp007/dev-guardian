@@ -622,9 +622,10 @@ export function remedyFor(kind: GapKind, tool: string, detail: string, cause?: G
         : `Install ${scanner} and put it on PATH (the install_toolchain MCP tool can), then rerun the scan.`;
     }
     case 'no_merge_base': {
-      // The ref as the detail names it (no blank in a branch or tag name); one with a blank reads as the flag's.
+      // The ref as the detail names it (no blank in a branch or tag name); one with a blank reads as the flag's. No merge
+      // of the ref: git refuses one of unrelated histories.
       const ref = /no merge base of (\S+) and HEAD, and this clone is not shallow/.exec(detail)?.[1] ?? 'the --diff-base ref';
-      return `Base the change on ${ref} — rebase it onto ${ref}, or merge ${ref} into it — or name the commit it was made from in --diff-base, and rerun.`;
+      return `Base the change on ${ref} — rebase it onto ${ref} (or re-create the branch from ${ref}) — or name the commit it was made from in --diff-base, and rerun.`;
     }
     case 'no_lockfile':
       return 'Commit the lockfile Trivy reads for that ecosystem (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, packages.lock.json, …) and rerun.';
@@ -905,7 +906,11 @@ export function evaluateGate(input: GateInput): GateVerdict {
   let mergeBase: MergeBaseBaselineSource | undefined;
   const mb = input.mergeBaseBaseline;
   if (mb !== undefined && 'error' in mb) {
-    pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} — only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, 'baseline', 'other');
+    // Not beside the `no_merge_base` gap (3.22.0): it says why and what clears it, where this note would guess a shallow
+    // fetch and name `--unshallow` (git refuses that on a complete repository).
+    if (!t.gapDetails.some((d) => d.kind === 'no_merge_base')) {
+      pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} — only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, 'baseline', 'other');
+    }
     mergeBase = { ref: mb.ref, commit: mb.commit, present: false, not_applied: 0, error: mb.error };
   } else if (mb !== undefined) {
     if (mb.dropped > 0) {

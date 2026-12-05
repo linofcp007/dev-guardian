@@ -20455,8 +20455,14 @@ var init_repoConfig = __esm({
         { file: "package.json", decides: 'its "eslintConfig" rules decide what is reported', when: /"eslintConfig"\s*:/ },
         { file: ".eslintignore", decides: "its entries are not linted" }
       ],
-      // dev-guardian's own: the factory applies it to every scan (scanToolFactory.ts).
-      guardian: [{ file: ".guardianignore", decides: "its entries are not scanned or reported" }]
+      // dev-guardian's own: the factory applies it to every scan (scanToolFactory.ts), but for the deferral pass's findings
+      // (it reads the merge base's list too) and the list's own edit (configChanged.ts#namesTheIgnoreList).
+      guardian: [
+        {
+          file: ".guardianignore",
+          decides: "its entries are not scanned or reported, but a line a change adds hides no deferral marker in that change, nor the list its own edit"
+        }
+      ]
     };
     MAX_WALK_DIRS = 2e4;
     MAX_NAMED = 5;
@@ -25758,7 +25764,7 @@ function remedyFor(kind, tool54, detail, cause) {
     }
     case "no_merge_base": {
       const ref = /no merge base of (\S+) and HEAD, and this clone is not shallow/.exec(detail)?.[1] ?? "the --diff-base ref";
-      return `Base the change on ${ref} \u2014 rebase it onto ${ref}, or merge ${ref} into it \u2014 or name the commit it was made from in --diff-base, and rerun.`;
+      return `Base the change on ${ref} \u2014 rebase it onto ${ref} (or re-create the branch from ${ref}) \u2014 or name the commit it was made from in --diff-base, and rerun.`;
     }
     case "no_lockfile":
       return "Commit the lockfile Trivy reads for that ecosystem (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, packages.lock.json, \u2026) and rerun.";
@@ -25934,7 +25940,9 @@ function evaluateGate(input2) {
   let mergeBase2;
   const mb = input2.mergeBaseBaseline;
   if (mb !== void 0 && "error" in mb) {
-    pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} \u2014 only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, "baseline", "other");
+    if (!t.gapDetails.some((d) => d.kind === "no_merge_base")) {
+      pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} \u2014 only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, "baseline", "other");
+    }
     mergeBase2 = { ref: mb.ref, commit: mb.commit, present: false, not_applied: 0, error: mb.error };
   } else if (mb !== void 0) {
     if (mb.dropped > 0) {
