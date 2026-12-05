@@ -3,10 +3,11 @@
  * Bandit's own verdict, as `semgrepDirectiveParity.test.ts` holds Semgrep's.
  *
  * One fixture of every shape review 1 measured (its `bandit-shapes.mjs` b00–b17 and `bandit-gate.mjs`' b12b: Python's
- * blanks after `#` — NBSP, form feed, vertical tab, U+3000, U+2003, U+001C —, a `#…nosec` later in a comment, a second
- * `#`, a `# nosec` on line 1 over a bidi character — B613, a check of the whole file —, a lone CR, a comment inside a
- * Python 3.12 f-string field, a same-quote f-string, a function's and an except block's body, a call's middle line),
- * committed as a change in a real repository (git isolated, `inIsolatedRepo`). The pass's hand-off is the real one
+ * blanks after `#` — NBSP, form feed, vertical tab, U+3000, U+2003, U+001C, and review 2's U+001D to U+001F —, a
+ * `#…nosec` later in a comment, a second `#`, a `# nosec` on line 1 over a bidi character — B613, a check of the whole
+ * file —, a lone CR, a comment inside a Python 3.12 f-string field, a same-quote f-string, a function's and an except
+ * block's body, a call's middle line), all of them UTF-8 files (a file that declares another encoding is not read as
+ * Bandit reads it: stated in docs/ci.md), committed as a change in a real repository (git isolated, `inIsolatedRepo`). The pass's hand-off is the real one
  * (`runSuppressionCheck`), and Bandit runs twice over the files (`banditOnFiles`, as the gate runs it): normally and with
  * `--ignore-nosec`. A finding of the second run the first did not report is one Bandit hid.
  *
@@ -54,6 +55,9 @@ const SHAPES: Record<string, string> = {
   b04_ideographic_space: call(`  #${C(0x3000)}${NS}`),
   b05_em_space: call(`  #${C(0x2003)}${NS}`),
   b06_file_sep_1c: call(`  #${C(0x1c)}${NS}`),
+  b06b_group_sep_1d: call(`  #${C(0x1d)}${NS}`),
+  b06c_record_sep_1e: call(`  #${C(0x1e)}${NS}`),
+  b06d_unit_sep_1f: call(`  #${C(0x1f)}${NS}`),
   b07_text_then_nbsp: call(`  # see #${C(0xa0)}${NS}`),
   b08_tab_control: call(`  #${C(9)}${NS}`),
   b09_second_hash: call(`  # legacy,#${NS}`),
@@ -84,6 +88,9 @@ const BANDIT_HIDES = [
   'b04_ideographic_space',
   'b05_em_space',
   'b06_file_sep_1c',
+  'b06b_group_sep_1d',
+  'b06c_record_sep_1e',
+  'b06d_unit_sep_1f',
   'b07_text_then_nbsp',
   'b08_tab_control',
   'b09_second_hash',

@@ -8,6 +8,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { execa } from 'execa';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { restoreBandit, type BanditRunTrace } from '../../src/runners/banditRestore.js';
 import { banditOnFiles } from '../../src/runners/fileBatchScan.js';
@@ -77,6 +78,48 @@ describe.skipIf(!BANDIT_INSTALLED)('restoreBandit: the second run over the files
     // The control: the same normal run, the second one without the project's configuration — the false high.
     const without = await restoreBandit({ cwd: trace.cwd, reports: trace.reports }, handOff, io());
     expect(without.restored.map((f) => f.rule_id)).toEqual(['B307']);
+  });
+
+  // 3.22.0 review 2 (R2-DG-02): on Python 3.12 (PEP 701) Bandit's string checks on an f-string's literal part that ends
+  // at a line start (B608, B108) report `end_col_offset` 0, as a check of the whole file does — but over two lines or
+  // more. The base hides each with its own `# nosec`; the change adds only a line-1 `# nosec` over the import Bandit
+  // flags (B404). That directive hides B404 and nothing else: B608 / B108 are not the change's to give back.
+  it.each([
+    ['named', `import subprocess  # ${NOSEC} B404`, false],
+    ['reasoned', `import subprocess  # ${NOSEC}  # vetted: the module is only imported for its constants`, true],
+  ])('a line-1 # nosec the change adds (%s) hides its own line, never a node finding ending at column 0 (Python 3.12 f-strings)', async (_n, line1, reasoned) => {
+    const text = [
+      line1,
+      '',
+      '',
+      'def r(t):',
+      '    s = f"""{t} SELECT name FROM users WHERE id = 1',
+      `"""  # ${NOSEC} B608`,
+      '    return s',
+      '',
+      '',
+      'def p(x):',
+      '    return open(f"""{x}/tmp/data',
+      `""")  # ${NOSEC} B108`,
+      '',
+    ].join('\n');
+    const dir = project({ 'src/sql.py': text });
+    const trace = await normalRun(dir, ['src/sql.py']);
+    // The shape is live where Bandit runs on Python 3.12 or later: its --ignore-nosec run reports B608 / B108 ending at
+    // column 0 over two lines or more.
+    const version = await execa('bandit', ['--version'], { reject: false });
+    const py = /python version = (\d+)\.(\d+)/.exec(version.stdout);
+    const py312 = py !== null && (Number(py[1]) > 3 || (Number(py[1]) === 3 && Number(py[2]) >= 12));
+    const all = await banditOnFiles({ files: ['src/sql.py'], cwd: dir, ignoreNosec: true, ...io() });
+    const ends = all.reports.flatMap((raw) => {
+      const results = (JSON.parse(raw) as { results?: { test_id?: string; end_col_offset?: number; line_range?: number[] }[] }).results ?? [];
+      return results.filter((r) => r.end_col_offset === 0).map((r) => `${r.test_id ?? ''} ${String(r.line_range?.length)}`);
+    });
+    expect(ends.sort(), version.stdout).toEqual(py312 ? ['B108 2', 'B608 2'] : []);
+    const r = await restoreBandit(trace, { directives: [nosecAt('src/sql.py', 1, reasoned)], notJudged: [] }, io());
+    expect(r.gap).toBe(false);
+    const hidden = [...r.restored.map((f) => f.rule_id ?? ''), ...r.reasoned.map((f) => /hides (\S+)/.exec(f.title)?.[1] ?? '')];
+    expect(hidden).toEqual(['B404']);
   });
 
   it('a file the normal run did not analyse is not run again: no run, nothing restored', async () => {

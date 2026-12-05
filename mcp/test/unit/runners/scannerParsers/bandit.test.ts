@@ -68,6 +68,28 @@ describe('banditParser', () => {
     expect(file?.fingerprint).toBe(node?.fingerprint);
   });
 
+  it('3.22.0 review 2 (R2-DG-02): a node finding that ends at column 0 (Python 3.12 f-string, B608 / B108) over two lines or more is no file check', () => {
+    // As Bandit 1.9.4 reports them on Python 3.12.10 (review 2's probes): an f-string's literal part ending at a line start.
+    const at = (test_id: string, line_number: number, line_range: number[], col_offset: number): Record<string, unknown> => ({
+      test_id,
+      test_name: 'string_check',
+      issue_severity: 'MEDIUM',
+      issue_text: 'a string check',
+      filename: 'app/sql.py',
+      line_number,
+      line_range,
+      col_offset,
+      end_col_offset: 0,
+    });
+    const parsed = banditParser.parse(JSON.stringify({ results: [at('B608', 15, [15, 16], 15), at('B108', 10, [10, 11], 23), at('B608', 20, [20, 21, 22], 15), at('B613', 22, [22], 36)] })).findings;
+    expect(parsed.map((f) => [f.rule_id, f.line_start, f.line_end, f.file_check])).toEqual([
+      ['B608', 15, 16, undefined],
+      ['B108', 10, 11, undefined],
+      ['B608', 20, 22, undefined],
+      ['B613', 22, 22, true],
+    ]);
+  });
+
   it('redacts the plaintext-password snippet of B105 (hardcoded_password_string)', () => {
     const json = JSON.stringify({
       results: [
