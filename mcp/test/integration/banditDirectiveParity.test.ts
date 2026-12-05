@@ -16,9 +16,9 @@
  * and a `# nosec` naming only another test (the pass reads no test ids of Bandit's directive: its own medium for the
  * directive stays). A later Bandit that reads a shape otherwise fails this row (dg pins no Bandit).
  *
- * Where Bandit runs on a Python before 3.12, the f-string shape is a syntax error to it (no finding either way); the
- * hand-off still names its directive (asserted apart). Real Bandit: skipped where none is installed, a failure under
- * `GUARDIAN_REQUIRE_BANDIT=1`.
+ * Where Bandit runs on a Python before 3.12 (bookworm's 3.11), the two f-string shapes (a comment in a field, the same
+ * quote in a field) are syntax errors to it: no finding either way, measured; the hand-off still names their directives
+ * (asserted apart). Real Bandit: skipped where none is installed, a failure under `GUARDIAN_REQUIRE_BANDIT=1`.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { banditOnFiles } from '../../src/runners/fileBatchScan.js';
@@ -73,7 +73,9 @@ const SHAPES: Record<string, string> = {
 
 /** The shapes whose finding the pass covers and Bandit does not hide: louder, by name. */
 const LOUDER = ['L01_string_only', 'L02_names_another_test'];
-/** The shapes Bandit 1.9.4 hides on any Python (b13 only from 3.12): measured by review 1. */
+/** Python 3.12 syntax (PEP 701): hidden there; a syntax error to Bandit on an older Python (bookworm's 3.11, measured). */
+const PY312_ONLY = ['b13_fstring_comment', 'b14_fstring_samequote'];
+/** The shapes Bandit 1.9.4 hides on any Python: measured by review 1. */
 const BANDIT_HIDES = [
   'b00_control_bare',
   'b01_nbsp',
@@ -88,7 +90,6 @@ const BANDIT_HIDES = [
   'b10_line1_bidi',
   'b11_line1_bare_bidi',
   'b12b_lonecr_nosec_below',
-  'b14_fstring_samequote',
   'b15_def_body_nosec',
   'b16_multiline_mid',
   'b17_except_body',
@@ -140,10 +141,16 @@ describe.skipIf(!BANDIT_INSTALLED)("DGHD-02/-03 (3.22.0 review 1): the pass's re
     expect(rows.filter((r) => r.banditHides && !r.dgCovers).map((r) => `${r.shape} ${r.rule}`), table).toEqual([]);
     // Direction 2: every finding they cover, Bandit hides — but the louder shapes (pinned).
     expect([...new Set(rows.filter((r) => r.dgCovers && !r.banditHides).map((r) => r.shape))].sort(), table).toEqual(LOUDER);
-    // The oracle's own list: the shapes Bandit 1.9.4 hides (b13 too where it runs on Python 3.12 or later).
+    // The oracle's own list: the shapes Bandit 1.9.4 hides on any Python; the 3.12 ones hidden where Bandit parses them,
+    // and where it does not, a syntax error the run names (no finding of theirs either way).
     const hidden = new Set(rows.filter((r) => r.banditHides).map((r) => r.shape));
     expect(BANDIT_HIDES.filter((s) => !hidden.has(s)), table).toEqual([]);
-    expect([...hidden].filter((s) => !BANDIT_HIDES.includes(s) && s !== 'b13_fstring_comment'), table).toEqual([]);
+    expect([...hidden].filter((s) => !BANDIT_HIDES.includes(s) && !PY312_ONLY.includes(s)), table).toEqual([]);
+    const unparsed = new Set(normalRun.partial.map((p) => shapeOf(p.file.replace(/^(\.\/)+/, ''))));
+    for (const s of PY312_ONLY) {
+      const found = rows.some((r) => r.shape === s);
+      expect(found ? `${s} hidden=${String(hidden.has(s))}` : `${s} unparsed=${String(unparsed.has(s))}`, table).toBe(found ? `${s} hidden=true` : `${s} unparsed=true`);
+    }
     // B613, a check of the whole file, is what b10 / b11's line-1 # nosec hides.
     const b613 = rows.filter((r) => r.rule === 'B613').sort((a, b) => a.shape.localeCompare(b.shape));
     expect(b613.map((r) => [r.shape, r.banditHides, r.dgCovers]), table).toEqual([
