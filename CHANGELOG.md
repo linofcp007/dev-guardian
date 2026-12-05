@@ -104,9 +104,9 @@ tools, 18 resources, 13 skills, 10 commands.
   run order (`guardian-test-integrity`, `guardian-suppressions`, `guardian-deferrals`, `guardian-personal-data` today;
   `[]` without `--diff-base`) — the pass of every finding such a pass reports (`guardian-suppressions`, last, when only
   its check of the scanner configuration the change edits names a file or notes one). Each name is shaped
-  `guardian-<name>`, and each `coverage_notes` line of such a pass starts with its name and `: ` — the pass did not look
-  at everything. A reader that names these passes (dev-spec-driven's finish) takes them from here, never from a list of
-  its own.
+  `guardian-<name>`, and each `coverage_notes` line of such a pass starts with its name, a colon and a space — the pass
+  did not look at everything. A reader that names these passes (dev-spec-driven's finish) takes them from here, never
+  from a list of its own.
 - **The verdict JSON's other additions, keys only**: the gap kind `no_merge_base` (Security, above); and a Bandit
   finding in `new_findings` may carry `span_start` — the statement's first line, when it is above the reported line —
   and `file_check: true` — a check Bandit runs on the whole file, which its report gives at end column 0 on a one-line

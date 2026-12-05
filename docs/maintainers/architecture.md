@@ -152,10 +152,10 @@ personal data):
   3.21's, and SARIF's rule name splits at the `:` as for the suppressions pass.
 
 In the CLI each of the four is a step flagged `ScanStepResult.reads_change` (3.22.0, W-P) — `testIntegrityStep`,
-`tokenStep`, and the suppressions step `configChangesStep` makes for its note when that pass did not apply — and the
+`tokenStep`, and the suppressions step `configChangesStep` makes for its findings or its note when that pass did not apply — and the
 verdict's `diff_passes` lists them (`gate.ts`, in step order): dev-spec-driven takes its set of diff passes from there.
 The two properties a reader relies on are pinned as properties (`ciDiffPasses.test.ts`), never as a name list: a step
-is flagged exactly when it is named `guardian-<name>`, and every note of a flagged step starts with its name and `: `.
+is flagged exactly when it is named `guardian-<name>`, and every note of a flagged step starts with its name, a colon and a space.
 
 The three token passes share ONE change reader, `gitChanges.ts#readTokenChanges(…, pass: TokenPass)` (3.21.0's R-1,
 landed alone with a differential against 3.20's results): a `TokenPass` is its only pass-specific input — the `-G`
