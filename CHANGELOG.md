@@ -43,10 +43,10 @@ tools, 18 resources, 13 skills, 10 commands.
   whole file. A failed or partial second run is a gap. Cost: one more Bandit run over those files, only when the change
   adds such a directive.
 - **A `# nosec` is read every way Bandit reads one, in a file whose text reads as UTF-8.** The suppressions pass read
-  only some of the forms of the directive Bandit honours, and the change's directive in another form was neither
-  reported nor run again. The pass now reads every form Bandit reads in a comment, and a `nosec` after a `#` anywhere on
-  a line where its lexer places no comment — louder, never quieter: a `#nosec` inside a string or a docstring is
-  reported as Bandit's directive too. A parity test holds the pass to Bandit's own verdict (a normal run against one
+  only some of the forms of the directive Bandit honours: a directive the change added in another form was not
+  reported. The pass now reads every form Bandit reads in a comment, and a `nosec` after a `#` anywhere on a line where
+  its lexer places no comment, so such a directive is reported and run again (above) — louder, never quieter: a
+  `#nosec` inside a string or a docstring is reported as Bandit's directive too. A parity test holds the pass to Bandit's own verdict (a normal run against one
   with `--ignore-nosec`) on 24 shapes, all UTF-8 files, both ways (two louder ones, pinned by name).
 - **git's pathspec switches no longer change what dev-guardian reads.** Every process dev-guardian starts — git, and the
   scanners that run git themselves — now runs with `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
@@ -163,10 +163,9 @@ Each is stated in docs/ci.md, with what it covers.
   never fails `--fail-on high`; at `--fail-on medium` the finding kept can be a low where another of them was a medium.
 - Where a `.semgrepignore` includes the project's `.gitignore`, Semgrep does not read a tracked file a `.gitignore` line
   matches — dev-guardian's own `.guardian/` entry included —, and no gap names it.
-- A `.guardianignore` line already on the base branch counts, whoever committed it, for what the change adds or moves
-  under it. The deferral-marker step reads a merge base's `.guardianignore` through a symbolic link to a list elsewhere
-  in the repository (as `--rules-ref` reads one), though a scan of that commit's working tree does not read a link out
-  of the project.
+- The deferral-marker step honours the merge base's `.guardianignore`: a line already on the base branch is the
+  project's, whoever committed it. It reads that list through a symbolic link to a list elsewhere in the repository (as
+  `--rules-ref` reads one), though a scan of that commit's working tree does not read a link out of the project.
 - The personal-data step does not read a path `.guardianignore` lists, as every step but the deferral-marker one: a
   generated bundle the list leaves out is not read for your home path. The `personal-data` command reads every tracked
   path.
