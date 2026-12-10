@@ -44,6 +44,16 @@ describe('dedupeFindings: several kinds of suppression at one place (3.24.0)', (
   it('a low first on a line never stands for the medium after it', () => {
     expect(kinds(dedupeFindings(of('src/a.js', `/* ${ESLINT}-line */ /* ${ESLINT} */`)))).toEqual(['suppression:eslint-disable-line low', 'suppression:eslint-disable medium']);
   });
+  it('what two scanners\' reasoned directives on one line hide is two findings; the same two kinds on another line or in another file are findings of their own', () => {
+    const hidden = (file: string, line: number) =>
+      ['bandit-nosec', 'nosemgrep'].map((k) =>
+        makeFinding({ tool: 'guardian-suppressions', rule_id: 'suppressed-finding-added', severity: 'medium', category: 'quality', title: 'suppressed-finding-added', file_path: file, line_start: line, line_end: line, subcategory: `suppression:hidden-${k}` }),
+      );
+    const all = [...hidden('src/a.py', 1), ...hidden('src/a.py', 2), ...hidden('src/b.py', 1)];
+    const kept = dedupeFindings(all);
+    expect(kept.map((x) => [x.file_path, x.line_start, x.subcategory])).toEqual(all.map((x) => [x.file_path, x.line_start, x.subcategory]));
+    expect(new Set(kept.map((x) => x.fingerprint)).size).toBe(6);
+  });
   it('one kind twice, and another tool\'s findings of one fingerprint: the first alone, as before', () => {
     const [one] = of('src/a.py', `x = f()  # ${SEM}`);
     expect(one && dedupeFindings([one, { ...one, title: 'again' }])).toEqual([one]);

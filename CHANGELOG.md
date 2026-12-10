@@ -18,8 +18,8 @@ finding. No tool, resource, skill or command is added: 50 tools, 18 resources, 1
 - **Suppressions of several kinds on one line are a finding each.** Where one added line held directives of two
   scanners, or two kinds of one linter's, the CLI gate and `review_pr`'s history kept the first alone: what the second
   hides went unnamed, and a low could stand for a medium. The first keeps its fingerprint and identity, so an accept
-  recorded with 3.23.0 still matches; the other is asked about once. At `--fail-on medium` such a line can now fail the
-  gate; `--fail-on high` is unchanged.
+  recorded in the history with 3.23.0 still matches; the other is asked about once there. At `--fail-on medium` such a
+  line can now fail the gate; `--fail-on high` is unchanged.
 
 ### Known limits
 
@@ -27,6 +27,7 @@ Each is stated in docs/ci.md, and older than this release.
 
 - A directive or a reason the file's bytes do not spell in ASCII or UTF-8 is still not read.
 - Where a directive with a reason is accepted, what the same directive hides later is accepted with it.
+- One kind of suppression written twice on a line gives one finding, the first one's.
 
 ### Compatibility
 
