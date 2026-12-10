@@ -900,7 +900,7 @@ export async function runTestIntegrityCheck(
       toolRun: {
         name: TEST_INTEGRITY_TOOL,
         status: 'skipped',
-        reason: `no merge base of ${label} and ${opts.head ?? 'HEAD'} in this clone (a shallow fetch?): the change cannot be told from the base's own, so it was not read — fetch the history between them`,
+        reason: `no merge base of ${label} and ${opts.head ?? 'HEAD'} in this clone: the change cannot be told from the base's own, so it was not read — fetch the history between them, or base the change on ${label}`,
       },
       missing: [],
       findings: [],

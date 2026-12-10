@@ -94,7 +94,7 @@ describe.skipIf(!RUN_REAL)('-08: no merge base in a clone that is not shallow is
     expect(gating.length).toBeGreaterThan(0);
     for (const g of gating) expect(g.remedy).toMatch(/^Fetch the whole history/);
     expect(report.coverage_notes).toContain(
-      "baseline at the merge base: no merge base of main and HEAD in this clone (a shallow fetch?) — only the scanned tree's .guardian/baseline.json was applied",
+      "baseline at the merge base: no merge base of main and HEAD in this clone — only the scanned tree's .guardian/baseline.json was applied",
     );
   });
 });

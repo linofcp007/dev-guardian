@@ -15,7 +15,7 @@ const DETAIL =
 const REMEDY =
   'Base the change on main — rebase it onto main (or re-create the branch from main) — or name the commit it was made from in --diff-base, and rerun.';
 // What `ci/refConfig.ts#readBaselineAtMergeBase` reads when there is no merge base, and the note the gate makes of it.
-const MB_ERROR = 'no merge base of main and HEAD in this clone (a shallow fetch?)';
+const MB_ERROR = 'no merge base of main and HEAD in this clone';
 const MB_NOTE = `baseline at the merge base: ${MB_ERROR} — only the scanned tree's .guardian/baseline.json was applied`;
 
 function input(steps: ScanStepResult[], extra: Partial<GateInput> = {}): GateInput {
@@ -53,10 +53,10 @@ describe('-08: no merge base in a clone that is not shallow (3.22.0)', () => {
 
   // The shallow clone's own reading is unchanged: the baseline's note, its remedy to fetch the history.
   it('the shallow note keeps its remedy', () => {
-    expect(remedyFor('other', 'baseline', 'baseline at the merge base: no merge base of main and HEAD in this clone (a shallow fetch?)')).toMatch(/^Fetch the history/);
+    expect(remedyFor('other', 'baseline', 'baseline at the merge base: no merge base of main and HEAD in this clone')).toMatch(/^Fetch the history/);
   });
 
-  // 3.22.0 cross-plugin review: beside the gap, the note's "(a shallow fetch?)" and its `--unshallow` remedy contradicted
+  // 3.22.0 cross-plugin review: beside the gap, the note's `--unshallow` remedy contradicted
   // the gap's "this clone is not shallow".
   it('with the no_merge_base gap, the baseline note at the merge base and its fetch remedy are not given; the reading is still recorded', () => {
     const v = evaluateGate(input([refused(`no_merge_base: ${DETAIL}`)], noBase));
