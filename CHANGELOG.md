@@ -60,7 +60,7 @@ Each is stated in docs/ci.md, and older than this release.
 
 - **dev-spec-driven 1.48.0**: its finish takes the user's forced execution approval, given with a reason, as a waiver of
   the deferral markers and of this gate's failed run it was given for, and lists them as waived — never of a scan that
-  was not complete; a newer run or another marker asks again. With 1.47 or earlier, finish keeps naming them and is not
+  was not complete; a newer failed run or another marker asks again. With 1.47 or earlier, finish keeps naming them and is not
   ready, as before.
 - The verdict JSON's keys, the exit codes and the tools' arguments are unchanged. A `suppressed-finding-added` result
   keeps its fingerprint in SARIF; its level can rise from `note` to `warning`.
