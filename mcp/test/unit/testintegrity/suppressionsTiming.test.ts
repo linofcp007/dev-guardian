@@ -54,13 +54,20 @@ describe('the suppressions pass is linear in its input, row by row', () => {
 });
 
 // 3.22.0 review 1: the Bandit row's line-wide reading (`#`, Python's blanks, then its directive, anywhere on a line its
-// comment reading finds none on) — over strings and a line inside a multi-line string, where the comment reading never runs.
-describe("the Bandit row's line-wide reading is linear in its input", () => {
-  it('runs of # and blanks, and a near-directive after a long blank run, in strings and inside a multi-line one', () => {
+// comment reading finds none on) — over strings and a line inside a multi-line string, where the comment reading never runs;
+// and its last reading (the word anywhere on a line, 3.23.0), in a file whose first two lines are read for an encoding.
+describe("the Bandit row's line-wide readings are linear in their input", () => {
+  it.each([
+    ['a UTF-8 file', (_size: number): string[] => []],
+    ['a file that declares another encoding', (size: number): string[] => ['# coding: latin-1', `${'coding:'.repeat(Math.floor(size / 7))}${' '.repeat(size)};`]],
+  ] as const)('runs of # and blanks, and a near-directive after a long blank run, in strings and inside a multi-line one: %s', (name, head) => {
     const NBSP = String.fromCharCode(0xa0);
     const NS = ['no', 'se'].join('');
     const run = (size: number): void => {
       const lines = [
+        ...head(size),
+        `y = ${NS.repeat(Math.floor(size / 4))}`,
+        `y = ${NS}c${' '.repeat(size)}a${'_a'.repeat(Math.floor(size / 2))}(`,
         `s = "${`#${NBSP}`.repeat(Math.floor(size / 2))}"`,
         `s = "#${' '.repeat(size)}${NS}x"`,
         `s = "#${NBSP.repeat(size)}${NS}c a${'_a'.repeat(Math.floor(size / 2))}"`,
@@ -70,7 +77,7 @@ describe("the Bandit row's line-wide reading is linear in its input", () => {
       ];
       detectSuppressions([{ path: 'src/b.py', added: lines.map((text, i) => ({ line: i + 1, text })), removed: [], after: lines.join('\n') }]);
     };
-    expectLinear('the Bandit line-wide reading', run, 16 * 1024);
+    expectLinear(`the Bandit line-wide readings, ${name}`, run, 16 * 1024);
   });
 });
 

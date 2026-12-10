@@ -174,6 +174,73 @@ describe('the restorable directives the change adds', () => {
     ]);
   });
 
+  // 3.23.0: Bandit decodes a Python file by the encoding its first two lines declare, the pass reads UTF-8 — so in a file
+  // that declares another, the word anywhere on a line its two readings find none on counts as Bandit's directive.
+  describe("a Python file that declares another encoding than UTF-8 (3.23.0)", () => {
+    const NOSEC = ['no', 'sec'].join('');
+    const C = (n: number): string => String.fromCharCode(n);
+    /** Each added line's directive in `app.py`, which starts with `head`: its line, `reasoned` or `bare`. */
+    const under = (head: string[], lines: string[]): string[] =>
+      detectSuppressions([
+        { path: 'app.py', added: lines.map((text, i) => ({ line: head.length + i + 1, text })), removed: [], after: [...head, ...lines, ''].join('\n') },
+      ]).scannerDirectives.map((d) => `${d.kind} ${String(d.line)} ${d.reasoned ? 'reasoned' : 'bare'}`);
+
+    it('the word the two readings miss is a directive there — with a reason after it in its comment, a reasoned one', () => {
+      // A blank of the file's own encoding before it, as UTF-8 reads its bytes.
+      expect(under(['# coding: latin-1'], [`call(x)  #${C(0xfffd)}${NOSEC}`])).toEqual(['bandit 2 bare']);
+      expect(under(['# coding: latin-1'], [`call(x)  #${C(0xfffd)}${NOSEC}  # a reason of words`])).toEqual(['bandit 2 reasoned']);
+      expect(under(['#!/usr/bin/env python3', '# -*- coding: latin-1 -*-'], [`call(x)  #${C(0xfffd)}${NOSEC}`])).toEqual(['bandit 3 bare']);
+      expect(under(['# vim: set fileencoding=latin-1 :'], [`call(x)  #${C(0xfffd)}${NOSEC}`])).toEqual(['bandit 2 bare']);
+      // Bare, the pass's own medium; naming its test, none of its own (its file is run again all the same).
+      const own = (line: string): string[] => detectSuppressions([file('app.py', ['# coding: latin-1', line])]).findings.map((f) => `${f.rule_id ?? ''} ${f.severity}`);
+      expect(own(`call(x)  #${C(0xfffd)}${NOSEC}`)).toEqual(['scanner-suppression-added medium']);
+      expect(own(`call(x)  #${C(0xfffd)}${NOSEC} B602`)).toEqual([]);
+    });
+
+    it('nothing new in a file that declares UTF-8 or nothing, or declares on a later line; nor a word that holds it', () => {
+      const line = `${NOSEC}_flag = 1`;
+      for (const head of [['# coding: utf-8'], ['# coding: UTF-8'], ['# coding: utf_8_sig'], ['# vim: set fileencoding=utf8 :'], ['# plain'], ['# a', '# b', '# coding: latin-1']]) {
+        expect(under(head, [line]), head.join(' / ')).toEqual([]);
+      }
+      // The control: the same line under another encoding. And `nanosecond`, which holds the word after two letters.
+      expect(under(['# coding: latin-1'], [line])).toEqual(['bandit 2 bare']);
+      expect(under(['# coding: latin-1'], ['def nanosecond(x):', '    return Nanoseconds(x.nanoseconds)  # in nanoseconds'])).toEqual([]);
+    });
+
+    it('never quieter: every Bandit directive and finding read under UTF-8 is read there too, the same — its reason included', () => {
+      const TOKENS = [
+        `# ${NOSEC}`,
+        `#${C(0xa0)}${NOSEC}`,
+        `#${C(0xfffd)}${NOSEC}`,
+        NOSEC,
+        `${NOSEC} B602 `,
+        `# see why ${NOSEC} is here `,
+        '# the value is a literal ',
+        '"',
+        '"""',
+        ' -- a reason ',
+        'nanosecond ',
+        'call(x) ',
+      ];
+      const lost: string[] = [];
+      let louder = 0;
+      for (const a of TOKENS) {
+        for (const b of TOKENS) {
+          for (const lines of [[a + b], [a, b], [a, `call(x)  ${b}`]]) {
+            const read = (encoding: string): ReturnType<typeof detectSuppressions> => detectSuppressions([file('app.py', [`# coding: ${encoding}`, ...lines])]);
+            const utf8 = read('utf-8');
+            const other = read('latin-1');
+            const had = new Set([...other.scannerDirectives, ...other.findings].map((x) => JSON.stringify(x)));
+            for (const x of [...utf8.scannerDirectives, ...utf8.findings]) if (!had.has(JSON.stringify(x))) lost.push(`${JSON.stringify(lines)}: ${JSON.stringify(x)}`);
+            if (other.scannerDirectives.length > utf8.scannerDirectives.length) louder += 1;
+          }
+        }
+      }
+      expect(lost).toEqual([]);
+      expect(louder).toBeGreaterThan(0);
+    });
+  });
+
   it('mergedDirectives: once per kind, file and line — with no reason when any reading gave it none, covering the next line when any reads it so', () => {
     const d: AddedScannerDirective = { file: 'src/a.js', line: 2, kind: 'semgrep', label: SEM, coversNext: false, reasoned: true };
     expect(mergedDirectives([[d], [{ ...d, reasoned: false }]])).toEqual([{ ...d, reasoned: false }]);

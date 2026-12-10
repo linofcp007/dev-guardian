@@ -23851,12 +23851,18 @@ function aboveHit(row, line) {
   if (m === null) return null;
   return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
 }
-function wideHit(row, line) {
-  const m = row.wide?.exec(line) ?? null;
+function declaresOtherEncoding(raw) {
+  return raw.slice(0, 2).some((line) => {
+    const name = CODING.exec(line)?.[1];
+    return name !== void 0 && !UTF8_NAME.test(name);
+  });
+}
+function wideHit(row, line, otherEncoding) {
+  const m = row.wide?.exec(line) ?? (otherEncoding ? row.wideDeclared?.exec(line) : null) ?? null;
   if (m === null) return null;
   return { row, start: m.index + (m.groups?.["lead"]?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, wide: true };
 }
-function hitsOn(line, read3, lang, wholeLine = true) {
+function hitsOn(line, read3, lang, wholeLine = true, otherEncoding = false) {
   const hits = [];
   const rows2 = COMPILED.get(lang) ?? [];
   for (const c of rows2) {
@@ -23887,7 +23893,7 @@ function hitsOn(line, read3, lang, wholeLine = true) {
   }
   for (const c of rows2) {
     if (c.row.wide === void 0 || found2.has(c)) continue;
-    const h = wideHit(c.row, line);
+    const h = wideHit(c.row, line, otherEncoding);
     if (h !== null) hits.push(h);
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -24073,6 +24079,7 @@ function directivesOf(f, after2, lang, lineOf) {
   const leadingUntil = firstSubstance(lines, raw);
   const doc = packageDocOf(lines, raw, leadingUntil);
   const testFile = isTestFile(f.path);
+  const otherEncoding = lang === "py" && declaresOtherEncoding(raw);
   const out = [];
   for (const a of f.added) {
     const idx = a.line - 1;
@@ -24081,7 +24088,7 @@ function directivesOf(f, after2, lang, lineOf) {
     const lineText = addedTextOf(a);
     const agree = lexed !== void 0 && agreesWith(raw, a);
     const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true);
+    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true, otherEncoding);
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;
@@ -24249,7 +24256,7 @@ function inPieces(files) {
   if (maps.size === 0) return null;
   return { files: out, lineOf: (file2, line) => maps.get(file2)?.(line) ?? line, ownFirst: (file2) => born.get(file2) };
 }
-var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, BANDIT_NOSEC, PY_BLANK, BANDIT_WIDE, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF2, PIECE_BREAK;
+var SUPPRESSIONS_TOOL, C_BLOCK, BACKTICK, LEXERS, CODE, HEREDOC, RUST_RAW, RUST_CHAR, CPP_RAW, WORD_BEFORE, SPECIAL, NOT_BLANK, TAB, SP, ALL_LANGS, JS, IAC, RULE_LIST, CODES, SEMGREP_SHORT, GITLEAKS_ALLOW, LONG_S, SEMGREP_WORD, SEMGREP_FLAGS, SEMGREP_NAMES, SEMGREP_ABOVE, SEMGREP_TOKEN, BANDIT_NOSEC, PY_BLANK, BANDIT_WIDE, BANDIT_WORD, RESTORABLE, ROWS, SUPPRESSION_ROWS, PICKAXE_ERE, PICKAXE_JS, RESTORABLE_JS, COMPILED, CODING, UTF8_NAME, LETTERS, MAGIC_COMMENTS, BOM2, DIRECTIVE_OUTCOMES, directiveKey, LF2, PIECE_BREAK;
 var init_suppressions = __esm({
   "src/testintegrity/suppressions.ts"() {
     "use strict";
@@ -24306,6 +24313,7 @@ var init_suppressions = __esm({
     BANDIT_NOSEC = /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?:[ \t,]+(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+))*)?/;
     PY_BLANK = /[\s\x1c-\x1f\x85]/.source;
     BANDIT_WIDE = new RegExp(`(?<lead>#${PY_BLANK}*)${BANDIT_NOSEC.source}`);
+    BANDIT_WORD = new RegExp(`(?<![A-Za-z]{2})${BANDIT_NOSEC.source}`);
     RESTORABLE = { ["nosemgrep"]: "semgrep", ["gitleaks-allow"]: "gitleaks", ["bandit-nosec"]: "bandit" };
     ROWS = [
       // ---- the scanners dev-guardian runs: hidden from its own scans and gate
@@ -24333,9 +24341,11 @@ var init_suppressions = __esm({
         langs: ["py"],
         at: "segment",
         // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`; where
-        // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE}).
+        // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE});
+        // and the word anywhere on it in a file that declares another encoding than UTF-8 (3.23.0, {@link BANDIT_WORD}).
         re: BANDIT_NOSEC,
         wide: BANDIT_WIDE,
+        wideDeclared: BANDIT_WORD,
         scope: "line",
         label: "# nosec",
         form: "`# nosec B602  # <reason>`",
@@ -24800,6 +24810,8 @@ var init_suppressions = __esm({
         })
       ])
     );
+    CODING = /coding[:=][ \t]*([-\w.]+)/;
+    UTF8_NAME = /^utf[-_]?8/i;
     LETTERS = new RegExp("\\p{L}{3}", "u");
     MAGIC_COMMENTS = [
       /^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+/,
