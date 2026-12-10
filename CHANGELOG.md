@@ -8,6 +8,63 @@ version bump.
 
 ## [Unreleased]
 
+## [3.23.0] - 2026-12-10
+
+A small release on the diff gate, shared with dev-spec-driven 1.48.0: a `# nosec` the change adds to a Python file that
+names an encoding other than UTF-8 is read, a directive with a reason over several findings is reported at the worst
+one's severity, and a change with no merge base is no longer put down to a shallow fetch. No tool, resource, skill or
+command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Fixed
+
+- **A `# nosec` the change adds to a Python file that names another encoding is read.** Bandit decodes a Python file by
+  its coding declaration (PEP 263), while the suppressions pass reads its text as UTF-8. In a Python file whose first
+  two lines name an encoding other than UTF-8, the word `nosec` on an added line now counts as the directive wherever it
+  stands (not inside a word such as `nanosecond`) and is judged like any other `# nosec` the change adds. That is louder
+  than Bandit, which reads it in a comment only, and never quieter than 3.22.0: a directive 3.22.0 read is read as
+  before, and so is every file whose first two lines name no encoding, or UTF-8.
+- **Where a directive with a reason hides several findings, its `suppressed-finding-added` names them**: the worst
+  first, at most ten, then the number of the rest — at the worst one's severity, capped at medium. The gate kept the
+  first one and dropped the rest, so a low could stand for a high and pass `--fail-on medium`; `review_pr` and a
+  diff-scoped `scan_sast` listed each, and now list the one. It is still one accept, and one recorded with 3.22.0 still
+  matches.
+
+### Changed
+
+- **Where `--diff-base`'s ref and HEAD have no merge base, no text guesses a shallow fetch.** The verdict's
+  `baseline_source.merge_base.error` and the test-weakening step's reason said "(a shallow fetch?)" in a complete clone
+  too, beside the `no_merge_base` gap that says the clone is not shallow. The step's reason now names both ways out:
+  fetch the history between them, or base the change on the ref.
+- (maintainers) The four code spans markdownlint read as holding blanks (MD038) are reworded: two old entries below,
+  docs/ci.md and docs/maintainers/prose.md.
+
+### Known limits
+
+Each is stated in docs/ci.md, and older than this release.
+
+- A directive or a reason the file's bytes do not spell in ASCII or UTF-8 is still not read.
+- Two scanners' directives on one line give one `suppressed-finding-added`, the first scanner's.
+- Where a directive with a reason is accepted, what the same directive hides later is accepted with it.
+
+### Upgrading from 3.22.0
+
+- **At the default `--fail-on high`, a Python file whose first two lines name an encoding other than UTF-8** can now
+  give back what a `# nosec` with no reason the change adds hides, and a high there fails the gate. Give the directive a
+  reason in its comment (`# nosec <id>  # <reason>`) or fix the code. At `--fail-on medium`, the word alone in such a
+  file can fail it, in a string too.
+- **At `--fail-on medium`, a directive with a reason over several findings** is now reported at the worst one's
+  severity: where 3.22.0 kept a low and another was a medium or higher, the change now exits 1. `--fail-on high` is
+  unchanged for these.
+
+### Compatibility
+
+- **dev-spec-driven 1.48.0**: its finish takes the user's forced execution approval, given with a reason, as a waiver of
+  the deferral markers and of this gate's failed run it was given for, and lists them as waived — never of a scan that
+  was not complete; a newer run or another marker asks again. With 1.47 or earlier, finish keeps naming them and is not
+  ready, as before.
+- The verdict JSON's keys, the exit codes and the tools' arguments are unchanged. A `suppressed-finding-added` result
+  keeps its fingerprint in SARIF; its level can rise from `note` to `warning`.
+
 ## [3.22.0] - 2026-12-05
 
 The round shared with dev-spec-driven 1.46.0. The diff gate now reads a Semgrep directive every way Semgrep honours one,
