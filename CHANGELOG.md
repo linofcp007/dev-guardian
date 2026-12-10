@@ -940,7 +940,7 @@ behind newer scans of other types. No tool, resource, skill or command is added:
   default latest scan that `diff_scans`, `report_export`, `set_baseline` and the regression alert read, and
   `guardian://scans/history` leaves it out (its 50 most recent scans are every other type, as before), but it can be
   what `guardian://scans/latest` and `health_status.last_scan` show.
-- **The verdict JSON can carry `coverage_notes` lines that start `guardian-suppressions: `** — the files the pass did
+- **The verdict JSON can carry `coverage_notes` lines that start `guardian-suppressions:`** — the files the pass did
   not read — each also in `coverage_gap_details` with `gating: false` and the remedy "Nothing to do for the gate (not
   gating)…". `review_pr` and a diff-scoped `scan_sast` list the pass in `tools_run` when a changed file holds a
   suppression's token, its `reason` counting what was added and what was not read.
@@ -1257,7 +1257,7 @@ from a file, and `llm_scan` says what the server did.
   in its second element (`"./x"`) it counted the entry as the project's own and asked nothing; with a git URL there
   (`git+https://…`, or an http(s) URL ending in `.git` or of `codeload.github.com`) it did not ask about the pair. A
   registry line must now be exactly `["name@version", "" or an http(s) URL that is not a git one, {…},
-  "<integrity>"],`, with `, ` between the elements. Any other is counted in "N entries of bun.lock were not
+  "<integrity>"],`, with `,` and a space between the elements. Any other is counted in "N entries of bun.lock were not
   recognised — not vetted.", a line a lockfile of label 0 or 1 now gets where it got none, and its pair goes to OSV
   from the origin its second element names: the host is still said for git, and a path or a string that cannot be
   read is another source said without a host. No line the reader took before is refused, and none that

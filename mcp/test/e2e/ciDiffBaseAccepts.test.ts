@@ -84,7 +84,7 @@ describe.skipIf(!RUN_REAL)('HD-1: a baseline entry the change adds is not applie
     const gating = report.coverage_gap_details.filter((d) => d.gating);
     expect(gating.length).toBeGreaterThan(0);
     for (const g of gating) expect(g.remedy).toMatch(/^Fetch the whole history/);
-    const error = 'no merge base of main and HEAD in this clone (a shallow fetch?)';
+    const error = 'no merge base of main and HEAD in this clone';
     expect(report.baseline_source.merge_base).toEqual({ ref: 'main', commit: null, present: false, not_applied: 0, error });
     expect(report.coverage_notes).toContain(`baseline at the merge base: ${error} — only the scanned tree's .guardian/baseline.json was applied`);
   });

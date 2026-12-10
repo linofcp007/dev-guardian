@@ -32,7 +32,10 @@
  * lexer reads no Bandit directive on a line, `#`, Python's blanks and `nosec`
  * anywhere on it count too (3.22.0 review 1: Bandit's own pattern, its `\s`
  * Python's; a comment the lexer reads as string, a Python 3.12 f-string's
- * field's, too — louder only, never on a removed line); gitleaks reads
+ * field's, too — louder only, never on a removed line) — and, where neither
+ * finds one, the word anywhere on a line of a Python file whose first two
+ * lines declare an encoding other than UTF-8 (3.23.0: Bandit decodes the file
+ * by it, this pass reads UTF-8, {@link declaresOtherEncoding}); gitleaks reads
  * its allow directive anywhere on the line; ESLint reads its file-wide form in a
  * block comment only. A comment that ends at a lone CR, U+2028, U+2029 or NEL
  * ends there too: {@link inPieces} reads each piece after one as a line of its
@@ -537,6 +540,12 @@ interface Row {
    * removed line is read without it ({@link countRemoved}), so it carries no added directive. Its match holds a token.
    */
   wide?: RegExp;
+  /**
+   * {@link wide}'s own second reading, in a file that declares an encoding other than UTF-8 (Bandit's, 3.23.0,
+   * {@link declaresOtherEncoding}): tried where `wide` finds none on the line, so every hit of the two readings before
+   * it stays as it is.
+   */
+  wideDeclared?: RegExp;
   scope: Scope;
   /** Its grammar always names what it silences (`#[allow(…)]`, `trivy:ignore:<id>`). */
   named?: true;
@@ -619,6 +628,12 @@ const BANDIT_NOSEC = /nosec:?[ \t]*(?<names>(?:[Bb]\d+|[a-z\d]+(?:_[a-z\d]+)+)(?
 const PY_BLANK = /[\s\x1c-\x1f\x85]/.source;
 /** {@link BANDIT_NOSEC} after `#` and Python's blanks, anywhere on a line: the row's {@link Row.wide} reading. */
 const BANDIT_WIDE = new RegExp(`(?<lead>#${PY_BLANK}*)${BANDIT_NOSEC.source}`);
+/**
+ * {@link BANDIT_NOSEC} anywhere on a line: the row's {@link Row.wideDeclared} reading — no decoder, as a file's text in
+ * another encoding can hold a blank this pass does not read as one, and no table of encodings is Python's. Not after two
+ * letters (`nanosecond`): no Python codec writes a blank that ends in two (measured on each one's).
+ */
+const BANDIT_WORD = new RegExp(`(?<![A-Za-z]{2})${BANDIT_NOSEC.source}`);
 
 /**
  * The scanners whose directives dev-guardian can undo (3.21.0, `testintegrity/hiddenByDirective.ts`), by their row's
@@ -654,9 +669,11 @@ const ROWS: readonly Row[] = [
     langs: ['py'],
     at: 'segment',
     // Bandit's own reading (a real comment, `#` then blanks then nosec): its test ids or names up to the next `#`; where
-    // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE}).
+    // that finds none on the line, `#`, Python's blanks and nosec anywhere on it (3.22.0 review 1, {@link BANDIT_WIDE});
+    // and the word anywhere on it in a file that declares another encoding than UTF-8 (3.23.0, {@link BANDIT_WORD}).
     re: BANDIT_NOSEC,
     wide: BANDIT_WIDE,
+    wideDeclared: BANDIT_WORD,
     scope: 'line',
     label: '# nosec',
     form: '`# nosec B602  # <reason>`',
@@ -1217,9 +1234,28 @@ function aboveHit(row: Row, line: string): Hit | null {
   return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, above: true };
 }
 
-/** `row`'s line-wide reading ({@link Row.wide}) on `line`: a hit from the directive on (after `lead`), or null. */
-function wideHit(row: Row, line: string): Hit | null {
-  const m = row.wide?.exec(line) ?? null;
+/** A coding declaration (PEP 263) anywhere on a line: the encoding it names. */
+const CODING = /coding[:=][ \t]*([-\w.]+)/;
+/** The names Python takes as UTF-8, whatever follows them. */
+const UTF8_NAME = /^utf[-_]?8/i;
+
+/**
+ * Whether a Python file's first two lines (`raw`, its lines) declare an encoding other than UTF-8, the one its text is
+ * read in here. A superset of Python's own reading (anywhere on either line, in a comment or not): louder where they differ.
+ */
+function declaresOtherEncoding(raw: readonly string[]): boolean {
+  return raw.slice(0, 2).some((line) => {
+    const name = CODING.exec(line)?.[1];
+    return name !== undefined && !UTF8_NAME.test(name);
+  });
+}
+
+/**
+ * `row`'s line-wide reading ({@link Row.wide}) on `line` — and, where it finds none in a file that declares another
+ * encoding (`otherEncoding`), its {@link Row.wideDeclared} one: a hit from the directive on (after `lead`), or null.
+ */
+function wideHit(row: Row, line: string, otherEncoding: boolean): Hit | null {
+  const m = row.wide?.exec(line) ?? (otherEncoding ? row.wideDeclared?.exec(line) : null) ?? null;
   if (m === null) return null;
   return { row, start: m.index + (m.groups?.['lead']?.length ?? 0), end: m.index + m[0].length, groups: groupsOf(m), part: null, wide: true };
 }
@@ -1228,8 +1264,9 @@ function wideHit(row: Row, line: string): Hit | null {
  * Every directive on one line, in order: one per row at most. `wholeLine`: the line is a git line, not a piece of one
  * ({@link SuppressionLine.piece}) — a row's {@link Row.above} reading is tried there only. A row's {@link Row.wide}
  * reading is tried where its own reading found nothing on the line, a line inside a multi-line literal included.
+ * `otherEncoding`: the line is one of a file that declares another encoding than UTF-8 ({@link declaresOtherEncoding}).
  */
-function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine = true): Hit[] {
+function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine = true, otherEncoding = false): Hit[] {
   const hits: Hit[] = [];
   const rows = COMPILED.get(lang) ?? [];
   for (const c of rows) {
@@ -1261,7 +1298,7 @@ function hitsOn(line: string, read: LineRead, lang: SuppressionLang, wholeLine =
   }
   for (const c of rows) {
     if (c.row.wide === undefined || found.has(c)) continue;
-    const h = wideHit(c.row, line);
+    const h = wideHit(c.row, line, otherEncoding);
     if (h !== null) hits.push(h);
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -1696,6 +1733,7 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
   const leadingUntil = firstSubstance(lines, raw);
   const doc = packageDocOf(lines, raw, leadingUntil);
   const testFile = isTestFile(f.path);
+  const otherEncoding = lang === 'py' && declaresOtherEncoding(raw);
   const out: Judged[] = [];
   for (const a of f.added) {
     const idx = a.line - 1;
@@ -1708,7 +1746,7 @@ function directivesOf(f: SuppressionFile, after: string, lang: SuppressionLang, 
     const lineText = addedTextOf(a);
     const agree = lexed !== undefined && agreesWith(raw, a);
     const lineLexed = agree ? lexed : readLine(lineText, LEXERS[lang], CODE).read;
-    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true);
+    const hits = hitsOn(lineText, lineLexed, lang, a.piece !== true, otherEncoding);
     for (const h of hits) {
       const what = readHit(h, lineText, { leading: agree && idx < leadingUntil, packageDoc: agree && doc !== null && idx >= doc.from && idx < doc.to }, testFile);
       if (what === null) continue;

@@ -1,11 +1,13 @@
 /**
  * HD-3 (3.21.0), the pure half (`testintegrity/hiddenByDirective.ts`): which files a scanner runs over again, and which
- * of the second run's findings a directive the change adds hid — the scanner's own finding for a bare directive, a
- * medium (at most) for a reasoned one, and at most medium in a file the pass did not judge. A directive covers a finding
+ * of the second run's findings a directive the change adds hid — the scanner's own finding for a bare directive, one
+ * medium (at most) for a reasoned one, naming every finding it hides (3.23.0), and at most medium in a file the pass did
+ * not judge. A directive covers a finding
  * where its scanner honours it: Semgrep's on the finding's first line or the line above (as Semgrep reads that line),
  * gitleaks' on any line of the finding. The scanners themselves: `test/e2e/ciDiffBaseHidden.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
+import { assignIdentities } from '../../../src/fingerprint/findingIdentity.js';
 import { filesToRerun, hiddenFindings } from '../../../src/testintegrity/hiddenByDirective.js';
 import type { AddedScannerDirective, DirectiveHandOff } from '../../../src/testintegrity/suppressions.js';
 import type { Finding } from '../../../src/types.js';
@@ -223,5 +225,65 @@ describe('hiddenFindings', () => {
     );
     // A low it hides stays low.
     expect(hiddenFindings(handOff([directive({ reasoned: true })]), 'semgrep', [], [finding({ severity: 'low' })]).reasoned[0]?.severity).toBe('low');
+  });
+
+  // 3.23.0: one finding per reasoned directive, naming every finding it hides — they all took the directive's place, so
+  // the scan kept the first its scanner reports and dropped the rest (a low kept, a high dropped).
+  describe('a reasoned directive that hides several findings (3.23.0)', () => {
+    const nosec1 = (over: Partial<AddedScannerDirective> = {}): AddedScannerDirective =>
+      directive({ file: 'app/t.py', kind: 'bandit', label: '# nosec', line: 1, reasoned: true, ...over });
+    const b404 = finding({ tool: 'bandit', rule_id: 'B404', severity: 'low', file_path: 'app/t.py', line_start: 1, line_end: 1 });
+    const b613 = finding({ tool: 'bandit', rule_id: 'B613', file_path: 'app/t.py', line_start: 5, line_end: 6, file_check: true });
+
+    it('one finding, at the worst one\'s severity capped at medium, naming the worst first — whatever order the scanner reports them in', () => {
+      for (const found of [[b404, b613], [b613, b404]]) {
+        const { restored, reasoned } = hiddenFindings(handOff([nosec1()]), 'bandit', [], found);
+        expect(restored).toEqual([]);
+        expect(reasoned).toHaveLength(1);
+        expect(reasoned[0]).toMatchObject({ rule_id: 'suppressed-finding-added', severity: 'medium', file_path: 'app/t.py', line_start: 1, line_end: 1 });
+        expect(reasoned[0]?.title).toBe('app/t.py:1 hides B613 (high) and 1 more with a # nosec this change adds');
+        expect(reasoned[0]?.message).toBe(
+          'B613 (high) at app/t.py:5-6, B404 (low) at app/t.py:1 are hidden by a # nosec this change adds at app/t.py:1, with a reason — they stay accepted once it is on the base; confirm it with the change, or fix the code.',
+        );
+      }
+    });
+
+    it('ten are named and the rest counted — the worst among the ten, wherever its scanner reports it', () => {
+      const lows = Array.from({ length: 11 }, (_, i) => finding({ tool: 'bandit', rule_id: `B1${String(i).padStart(2, '0')}`, severity: 'low', file_path: 'app/t.py', line_start: 1, line_end: 1 }));
+      const one = hiddenFindings(handOff([nosec1()]), 'bandit', [], [...lows, b613]).reasoned;
+      expect(one.map((f) => [f.severity, f.title])).toEqual([['medium', 'app/t.py:1 hides B613 (high) and 11 more with a # nosec this change adds']]);
+      const named = ['B613 (high) at app/t.py:5-6', ...lows.slice(0, 9).map((f) => `${f.rule_id ?? ''} (low) at app/t.py:1`)];
+      expect(one[0]?.message).toBe(
+        `${named.join(', ')} and 2 more are hidden by a # nosec this change adds at app/t.py:1, with a reason — they stay accepted once it is on the base; confirm it with the change, or fix the code.`,
+      );
+      // Ten in all: every one named, none counted.
+      const ten = hiddenFindings(handOff([nosec1()]), 'bandit', [], [...lows.slice(0, 9), b613]).reasoned[0]?.message ?? '';
+      expect(ten.startsWith(`${named.join(', ')} are hidden by`)).toBe(true);
+    });
+
+    it('one finding per directive: two of one file give two, each with its own', () => {
+      const b602 = finding({ tool: 'bandit', rule_id: 'B602', file_path: 'app/t.py', line_start: 9, line_end: 9 });
+      const { reasoned } = hiddenFindings(handOff([nosec1(), nosec1({ line: 9 })]), 'bandit', [], [b404, b602]);
+      expect(reasoned.map((f) => [f.severity, f.title])).toEqual([
+        ['low', 'app/t.py:1 hides B404 (low) with a # nosec this change adds'],
+        ['medium', 'app/t.py:9 hides B602 (high) with a # nosec this change adds'],
+      ]);
+    });
+
+    it("its identity is the directive's, whatever it hides: an accept recorded over one finding holds over two", () => {
+      const identityOver = (found: Finding[]): string[] => assignIdentities(hiddenFindings(handOff([nosec1()]), 'bandit', [], found).reasoned).map((f) => f.identity);
+      const [one] = identityOver([b404]);
+      // 3.22.0's own, so what a baseline accepted there still matches.
+      expect(one).toBe('222bf388808192f90477c0aa0c96a420a2ac41ba75c9fd4b72e8021118e28e56');
+      expect(identityOver([b404, b613])).toEqual([one]);
+      expect(identityOver([b613])).toEqual([one]);
+    });
+
+    it("no text of a hidden finding's own: not its message, its snippet, nor its title where it has a rule", () => {
+      const secret = (f: Finding): Finding => ({ ...f, title: 'SENTINEL-TITLE', message: 'SENTINEL-MESSAGE', snippet: 'SENTINEL-SNIPPET' });
+      const { reasoned } = hiddenFindings(handOff([nosec1()]), 'bandit', [], [secret(b404), secret(b613)]);
+      expect(reasoned).toHaveLength(1);
+      expect(JSON.stringify(reasoned)).not.toContain('SENTINEL');
+    });
   });
 });
