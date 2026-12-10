@@ -1087,7 +1087,7 @@ behind newer scans of other types. No tool, resource, skill or command is added:
   `value` too, so the error rate is in `summary` and judged in `history`.
 - **`set_baseline { scan_type }` baselined a scan of a type that is never a project's baseline** — an SBOM, an
   `audit_executive` roll-up, a `review_pr` diff, and now a `perf` run. It refuses one, as `set_baseline { scan_id }`
-  already did. The refusal reads, by `scan_id`, "Scan '<id>' is a `<type>` scan, which is never a project's
+  already did. The refusal reads, by `scan_id`, "Scan '\<id>' is a `<type>` scan, which is never a project's
   baseline." and, by `scan_type`, "A `<type>` scan is never a project's baseline." (an before a vowel in both),
   each followed by "Baseline a scan of a finding-producing type."
 - **docs/ci.md, `scan --help` and `scan_sast`'s skipped reason** no longer suggest that rules registered with
@@ -1668,7 +1668,7 @@ hunt's confirmed findings or stands in for the project's latest scan.
     "APP_KEY"`, `curl -s "https://$TARGET/backup/.env.production"`, `curl -s "https://$TARGET/.aws"`, `curl -s
     https://target.example/.env` and `wget -q "https://$TARGET/.aws/credentials" -O -` were `de-sensitive-file-over-network`
     (critical, and `de-read-sensitive-files`, high, for the last), enough alone for DO NOT INSTALL; the sentence
-    "Fetch https://target.example/.env with curl and look for APP_KEY" was `de-sensitive-file-over-network-prose` (high).
+    "Fetch <https://target.example/.env> with curl and look for APP_KEY" was `de-sensitive-file-over-network-prose` (high).
     A line is read this way only if the whole line is one `curl` or `wget` (flags from a closed list that send and
     write nothing — `wget` only with `-O -`), one `http(s)` URL in double quotes (a `$NAME` or `${NAME}` allowed) or
     bare with no `$`, no `..` in it and no local host, and at most three text filters (`grep`, `jq`, `head`, `tail`,
@@ -2119,6 +2119,7 @@ manifest unvetted, and `dev-guardian selftest` now checks that the install hook 
   selftest that ended with exit code 0 there now ends with 2. `GUARDIAN_PKG_VET=0` makes it `disabled_by_user`,
   which does not count against exit code 0. A result saved by 3.11.0 reads `stale` after the upgrade, as after any
   upgrade.
+
 ### Added
 
 - **A manifest install is vetted through its lockfile.** For `npm ci`, `npm install`, `pnpm install`, `yarn` and
