@@ -829,6 +829,9 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
     const dir = await repo('main', { 'src/sum.ts': 'export {};\n', 'src/sum.test.ts': TEST });
     write(dir, 'src/sum.ts', `${caseText(suppressionCase('ESLint: the whole file, every rule'))}export {};\n`);
     write(dir, 'src/util.ts', `${caseText(suppressionCase('ESLint: the next line, a rule'))}`);
+    // 3.24.0: two kinds on one line are two findings, stored too (a low first never stands for the medium)
+    const off = ['eslint', 'disable'].join('-');
+    write(dir, 'src/two.ts', `/* ${off}-line */ /* ${off} */\n`);
     await commitAll(dir, 'silence it');
     for (const args of [{ base_ref: 'main' }, { base_ref: 'main', head_ref: 'feature' }]) {
       if ('head_ref' in args) await git(dir, 'checkout', '-q', 'main');
@@ -836,8 +839,8 @@ describe('review_pr — weakened tests and client trust in the diff', () => {
       expect(r.ok).toBe(true);
       const res = r as unknown as ReviewResult;
       const pass = res.tools_run.find((t) => t.name === 'guardian-suppressions');
-      expect(pass).toMatchObject({ status: 'ok', reason: expect.stringMatching(/2 suppression\(s\) added — 1 with no reason reported, 1 naming/) });
-      expect(rowsOf(p, res.scan_id, 'guardian-suppressions')).toEqual(['suppression-added src/sum.ts:1 medium']);
+      expect(pass).toMatchObject({ status: 'ok', reason: expect.stringMatching(/4 suppression\(s\) added — 3 with no reason reported, 1 naming/) });
+      expect(rowsOf(p, res.scan_id, 'guardian-suppressions').sort()).toEqual(['suppression-added src/sum.ts:1 medium', 'suppression-added src/two.ts:1 low', 'suppression-added src/two.ts:1 medium']);
       // Its own name: nothing of it is a test-integrity finding.
       expect(res.tools_run.some((t) => t.name === 'guardian-test-integrity')).toBe(false);
     }
