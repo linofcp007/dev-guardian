@@ -8,6 +8,34 @@ version bump.
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-10
+
+A small release, shared with dev-spec-driven 1.49.0: where one line holds suppressions of several kinds, each is a
+finding. No tool, resource, skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Fixed
+
+- **Suppressions of several kinds on one line are a finding each.** Where one added line held directives of two
+  scanners, or two kinds of one linter's, the CLI gate and `review_pr`'s history kept the first alone: what the second
+  hides went unnamed, and a low could stand for a medium. The first keeps its fingerprint and identity, so an accept
+  recorded with 3.23.0 still matches; the other is asked about once. At `--fail-on medium` such a line can now fail the
+  gate; `--fail-on high` is unchanged.
+
+### Known limits
+
+Each is stated in docs/ci.md, and older than this release.
+
+- A directive or a reason the file's bytes do not spell in ASCII or UTF-8 is still not read.
+- Where a directive with a reason is accepted, what the same directive hides later is accepted with it.
+
+### Compatibility
+
+- **dev-spec-driven 1.49.0**: in a project with two dev-guardian checks, its finish names what both found (the first
+  one's alone before), and a failed gate whose scan was incomplete too is said to be both.
+- The verdict JSON's keys, the exit codes and the tools' arguments are unchanged. SARIF gains a result where a line
+  holds several kinds.
+- (maintainers) Three old entries below no longer fail markdownlint; no word of theirs changes.
+
 ## [3.23.0] - 2026-12-10
 
 A small release on the diff gate, shared with dev-spec-driven 1.48.0: a `# nosec` the change adds to a Python file that
