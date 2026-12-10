@@ -9,8 +9,8 @@ upgrade to the newest release.
 
 | Version | Supported |
 | ------- | --------- |
-| 3.22.x  | ✅        |
-| < 3.22  | ❌        |
+| 3.23.x  | ✅        |
+| < 3.23  | ❌        |
 
 ## Reporting a vulnerability
 
@@ -322,7 +322,7 @@ their respective projects.
   (`mcp/src/runners/banditRestore.ts`) and a directive the change keeps over
   code it writes — is run again with the scanner's own off switch,
   so what it hides comes back — the scanner's finding when the directive
-  gives no reason, a medium naming the rule and the place when it gives one,
+  gives no reason, one medium naming what it hides when it gives one,
   never the directive's text (`mcp/src/testintegrity/hiddenByDirective.ts`,
   in `review_pr` and a diff-scoped `scan_sast` too) — and each configuration
   file of a scanner the gate ran that the change adds, edits or deletes is a
