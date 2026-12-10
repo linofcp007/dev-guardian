@@ -179,10 +179,11 @@ normal Bandit run (`PluginContext.banditRuns`: its `--ini` and `-x`; a Bandit fi
 its statement's first line) with `--ignore-nosec`, and
 `runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
 run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
-reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of
-the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
-suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
-per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
+reason: the scanner's finding, marked; a reason: one `suppressed-finding-added` per directive (3.23.0), the worst it
+hides capped at medium, that carries no text of the directive's line; a file not judged: capped at medium), and
+`ci/runScans.ts#restoreStep` joins each run to the suppressions step. The configuration:
+`ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium per file
+`ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
 run, never a list of files). The files a merge-base `.semgrepignore` includes come from `semgrepIgnoresAt`, and
 `--reset-exclusions-from` reads the ref's `.semgrepignore` files the same way: `treePathsMatching`, a `git diff-tree`
 from the empty tree limited by a glob pathspec (3.22.0, HD-4; `ls-tree -r` before, whose output grew with the tree).

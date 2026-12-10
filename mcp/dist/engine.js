@@ -28602,7 +28602,7 @@ function cappedAtMedium(s) {
 function hiddenFindings(handOff, kind, normal, rerun) {
   const notJudged = new Set(handOff.notJudged);
   const restored = [];
-  const reasoned = [];
+  const under = /* @__PURE__ */ new Map();
   for (const f of beyondNormal(normal, rerun)) {
     const file2 = (f.file_path ?? "").replace(/\\/g, "/");
     const d = directiveOver(handOff.directives, kind, f);
@@ -28617,7 +28617,9 @@ function hiddenFindings(handOff, kind, normal, rerun) {
       continue;
     }
     if (d.reasoned) {
-      reasoned.push(reasonedFinding(f, d));
+      const found2 = under.get(d);
+      if (found2 === void 0) under.set(d, [f]);
+      else found2.push(f);
       continue;
     }
     restored.push({
@@ -28626,28 +28628,36 @@ function hiddenFindings(handOff, kind, normal, rerun) {
       hidden_by_added_directive: { file: d.file, line: d.line, kind: d.label }
     });
   }
-  return { restored, reasoned };
+  return { restored, reasoned: [...under].map(([d, found2]) => reasonedFinding(found2, d)) };
 }
-function reasonedFinding(hidden, d) {
-  const rule = hidden.rule_id ?? hidden.title;
-  const first = hidden.line_start ?? 0;
-  const last = hidden.line_end ?? first;
-  const at = `${(hidden.file_path ?? "").replace(/\\/g, "/")}:${String(first)}${last > first ? `-${String(last)}` : ""}`;
+function hiddenRule(f) {
+  return `${f.rule_id ?? f.title} (${f.severity})`;
+}
+function hiddenPlace(f) {
+  const first = f.line_start ?? 0;
+  const last = f.line_end ?? first;
+  return `${hiddenRule(f)} at ${(f.file_path ?? "").replace(/\\/g, "/")}:${String(first)}${last > first ? `-${String(last)}` : ""}`;
+}
+function reasonedFinding(found2, d) {
+  const [worst2] = found2.sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]);
+  const others = found2.length - 1;
+  const named3 = found2.slice(0, NAMED_HIDDEN).map(hiddenPlace).join(", ");
+  const past = found2.length - NAMED_HIDDEN;
   return makeFinding({
     tool: SUPPRESSIONS_TOOL,
     rule_id: SUPPRESSED_FINDING_ADDED,
-    severity: cappedAtMedium(hidden.severity),
+    severity: cappedAtMedium(worst2.severity),
     category: "quality",
     // The pass's kind, keyed like its other findings (`fingerprint/findingIdentity.ts#keyedWithoutLine`).
     subcategory: `suppression:hidden-${d.kind}`,
-    title: `${d.file}:${String(d.line)} hides ${rule} (${hidden.severity}) with a ${d.label} this change adds`,
-    message: `${rule} (${hidden.severity}) at ${at} is hidden by a ${d.label} this change adds at ${d.file}:${String(d.line)}, with a reason \u2014 it stays accepted once it is on the base; confirm it with the change, or fix the code.`,
+    title: `${d.file}:${String(d.line)} hides ${hiddenRule(worst2)}${others > 0 ? ` and ${String(others)} more` : ""} with a ${d.label} this change adds`,
+    message: `${named3}${past > 0 ? ` and ${String(past)} more` : ""} ${others > 0 ? "are" : "is"} hidden by a ${d.label} this change adds at ${d.file}:${String(d.line)}, with a reason \u2014 ${others > 0 ? "they stay" : "it stays"} accepted once it is on the base; confirm it with the change, or fix the code.`,
     file_path: d.file,
     line_start: d.line,
     line_end: d.line
   });
 }
-var SUPPRESSED_FINDING_ADDED;
+var SUPPRESSED_FINDING_ADDED, NAMED_HIDDEN;
 var init_hiddenByDirective = __esm({
   "src/testintegrity/hiddenByDirective.ts"() {
     "use strict";
@@ -28655,6 +28665,7 @@ var init_hiddenByDirective = __esm({
     init_types2();
     init_suppressions();
     SUPPRESSED_FINDING_ADDED = "suppressed-finding-added";
+    NAMED_HIDDEN = 10;
   }
 });
 

@@ -59,6 +59,8 @@ describe.skipIf(!RUN_REAL || !BANDIT_INSTALLED)("HD-3 for Bandit (3.22.0): what 
     r.write('app/b10.py', py(`    return subprocess.call(x, shell=True)  # ${NOSEC} B602 -- the value is a literal`));
     // Alone on the line above: Bandit hides nothing.
     r.write('app/b06.py', py(`    # ${NOSEC}`, '    return subprocess.call(x, shell=True)'));
+    // One with a reason on line 1 over the import there (B404, low) and the whole file's B613 (a bidi character, high).
+    r.write('app/b12.py', `import subprocess  # ${NOSEC} -- the reviewed text below\n\nTEXT = "abc${String.fromCharCode(0x202e)}def"\n`);
     // A test the project's .bandit skips, under a bare directive: nothing to restore.
     r.write('app/cfg.py', `def g(y):\n    return eval(y)  # ${NOSEC}\n`);
     r.commit('feature');
@@ -77,8 +79,12 @@ describe.skipIf(!RUN_REAL || !BANDIT_INSTALLED)("HD-3 for Bandit (3.22.0): what 
     expect(seen(v).find((f) => f.file_path === 'app/b08.py' && f.rule_id === 'B602')?.hidden_by_added_directive).toEqual({ file: 'app/b08.py', line: 4, kind: '# nosec' });
   });
 
-  it('reasoned: one suppressed-finding-added medium; a test the project skips is not restored (the same --ini)', () => {
-    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added'))).toEqual(['suppressed-finding-added medium app/b10.py:4']);
+  it('reasoned: one suppressed-finding-added medium, the worst of what it hides; a test the project skips is not restored (the same --ini)', () => {
+    expect(listed(v, 'guardian-suppressions').filter((l) => l.startsWith('suppressed-finding-added'))).toEqual([
+      'suppressed-finding-added medium app/b10.py:4',
+      // Over a low (the first Bandit reports) and a high: one finding, at the high's severity capped (3.23.0).
+      'suppressed-finding-added medium app/b12.py:1',
+    ]);
     expect(seen(v).filter((f) => f.rule_id === 'B307')).toEqual([]);
   });
 });
