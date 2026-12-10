@@ -8,6 +8,35 @@ version bump.
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-10
+
+A small release, shared with dev-spec-driven 1.49.0: where one line holds suppressions of several kinds, each is a
+finding. No tool, resource, skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Fixed
+
+- **Suppressions of several kinds on one line are a finding each.** Where one added line held directives of two
+  scanners, or two kinds of one linter's, the CLI gate and `review_pr`'s history kept the first alone: what the second
+  hides went unnamed, and a low could stand for a medium. The first keeps its fingerprint and identity, so an accept
+  recorded in the history with 3.23.0 still matches; the other is asked about once there. At `--fail-on medium` such a
+  line can now fail the gate; `--fail-on high` is unchanged.
+
+### Known limits
+
+Each is stated in docs/ci.md, and older than this release.
+
+- A directive or a reason the file's bytes do not spell in ASCII or UTF-8 is still not read.
+- Where a directive with a reason is accepted, what the same directive hides later is accepted with it.
+- One kind of suppression written twice on a line gives one finding, the first one's.
+
+### Compatibility
+
+- **dev-spec-driven 1.49.0**: in a project with two dev-guardian checks, its finish names what both found (the first
+  one's alone before), and a failed gate whose scan was incomplete too is said to be both.
+- The verdict JSON's keys, the exit codes and the tools' arguments are unchanged. SARIF gains a result where a line
+  holds several kinds.
+- (maintainers) Three old entries below no longer fail markdownlint; no word of theirs changes.
+
 ## [3.23.0] - 2026-12-10
 
 A small release on the diff gate, shared with dev-spec-driven 1.48.0: a `# nosec` the change adds to a Python file that
@@ -1087,7 +1116,7 @@ behind newer scans of other types. No tool, resource, skill or command is added:
   `value` too, so the error rate is in `summary` and judged in `history`.
 - **`set_baseline { scan_type }` baselined a scan of a type that is never a project's baseline** — an SBOM, an
   `audit_executive` roll-up, a `review_pr` diff, and now a `perf` run. It refuses one, as `set_baseline { scan_id }`
-  already did. The refusal reads, by `scan_id`, "Scan '<id>' is a `<type>` scan, which is never a project's
+  already did. The refusal reads, by `scan_id`, "Scan '\<id>' is a `<type>` scan, which is never a project's
   baseline." and, by `scan_type`, "A `<type>` scan is never a project's baseline." (an before a vowel in both),
   each followed by "Baseline a scan of a finding-producing type."
 - **docs/ci.md, `scan --help` and `scan_sast`'s skipped reason** no longer suggest that rules registered with
@@ -1668,7 +1697,7 @@ hunt's confirmed findings or stands in for the project's latest scan.
     "APP_KEY"`, `curl -s "https://$TARGET/backup/.env.production"`, `curl -s "https://$TARGET/.aws"`, `curl -s
     https://target.example/.env` and `wget -q "https://$TARGET/.aws/credentials" -O -` were `de-sensitive-file-over-network`
     (critical, and `de-read-sensitive-files`, high, for the last), enough alone for DO NOT INSTALL; the sentence
-    "Fetch https://target.example/.env with curl and look for APP_KEY" was `de-sensitive-file-over-network-prose` (high).
+    "Fetch <https://target.example/.env> with curl and look for APP_KEY" was `de-sensitive-file-over-network-prose` (high).
     A line is read this way only if the whole line is one `curl` or `wget` (flags from a closed list that send and
     write nothing — `wget` only with `-O -`), one `http(s)` URL in double quotes (a `$NAME` or `${NAME}` allowed) or
     bare with no `$`, no `..` in it and no local host, and at most three text filters (`grep`, `jq`, `head`, `tail`,
@@ -2119,6 +2148,7 @@ manifest unvetted, and `dev-guardian selftest` now checks that the install hook 
   selftest that ended with exit code 0 there now ends with 2. `GUARDIAN_PKG_VET=0` makes it `disabled_by_user`,
   which does not count against exit code 0. A result saved by 3.11.0 reads `stale` after the upgrade, as after any
   upgrade.
+
 ### Added
 
 - **A manifest install is vetted through its lockfile.** For `npm ci`, `npm install`, `pnpm install`, `yarn` and

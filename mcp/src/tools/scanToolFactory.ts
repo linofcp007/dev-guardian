@@ -78,6 +78,7 @@ import { buildDriftAdvisory } from '../configdrift/advisory.js';
 import { detectConfigDrift } from '../configdrift/detect.js';
 import type { PluginContext, ToolContext } from '../context.js';
 import { assignIdentities, dependencyCoordinates, makeSourceReader } from '../fingerprint/findingIdentity.js';
+import { kindsApart } from '../runners/findingMerge.js';
 import { redactCredentialSnippets } from '../redaction/secretFindingRedaction.js';
 import { configsDirFromScriptsDir } from '../platform/configsDir.js';
 import {
@@ -933,7 +934,7 @@ async function runScanBody<TInput extends ScanToolBaseInput>(args: {
   // the project on disk (Semgrep without login reports "requires login" in
   // place of the text) and only ever hashed: nothing read here is stored or
   // returned, which is what keeps a secret finding's line out of the database.
-  findings = assignIdentities(findings, {
+  findings = assignIdentities(kindsApart(findings), {
     projectPath,
     readSource: invocation.readSource ?? makeSourceReader(projectPath),
   });

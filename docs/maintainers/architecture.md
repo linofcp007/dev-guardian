@@ -217,7 +217,9 @@ the working tree's answer, the 3.17 rule, which can hide such a deletion; nothin
 A suppressions-pass finding is keyed like a credential
 (`fingerprint/findingIdentity.ts#keyedWithoutLine`: `suppression\n<rule id>\n<subcategory>` — the subcategory is
 `suppression:<row id>`, the directive's kind, so no identity moves from one kind to another — the occurrence and the
-group's count, never the line: a bare gitleaks allow line holds the secret).
+group's count, never the line: a bare gitleaks allow line holds the secret). Its fingerprint does not hold the kind, so findings of several
+kinds at one place share one: `runners/findingMerge.ts#kindsApart` (3.24.0) leaves it to the first kind and gives each other
+kind its own, before identities are assigned — in `dedupeFindings` (the CLI) and in `scanToolFactory` (what is stored).
 
 The suppressions table (`ROWS`) is closed: each row is read the way its tool reads it (Semgrep anywhere on the line,
 strings included, and on the line above a finding with no blank — its two regexes, case-folded by Unicode as

@@ -26533,10 +26533,19 @@ var init_scanRoles = __esm({
 function findingMergeKey(f) {
   return f.fingerprint;
 }
+function kindsApart(findings) {
+  const first = /* @__PURE__ */ new Map();
+  return findings.map((f) => {
+    if (f.tool !== SUPPRESSIONS_TOOL) return f;
+    if (!first.has(f.fingerprint)) first.set(f.fingerprint, f.subcategory);
+    if (first.get(f.fingerprint) === f.subcategory) return f;
+    return { ...f, fingerprint: computeFingerprint({ ...f, snippet: f.subcategory ?? "" }) };
+  });
+}
 function dedupeFindings(findings) {
   const seen = /* @__PURE__ */ new Set();
   const out = [];
-  for (const f of findings) {
+  for (const f of kindsApart(findings)) {
     const key = findingMergeKey(f);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -26547,6 +26556,8 @@ function dedupeFindings(findings) {
 var init_findingMerge = __esm({
   "src/runners/findingMerge.ts"() {
     "use strict";
+    init_findingFingerprint();
+    init_suppressions();
   }
 });
 
@@ -62650,7 +62661,7 @@ async function runScanBody(args) {
     cves.length = 0;
     cves.push(...still);
   }
-  findings = assignIdentities(findings, {
+  findings = assignIdentities(kindsApart(findings), {
     projectPath,
     readSource: invocation.readSource ?? makeSourceReader(projectPath)
   });
@@ -62894,6 +62905,7 @@ var init_scanToolFactory = __esm({
     init_advisory();
     init_detect2();
     init_findingIdentity();
+    init_findingMerge();
     init_secretFindingRedaction();
     init_configsDir();
     init_guardianIgnore();
