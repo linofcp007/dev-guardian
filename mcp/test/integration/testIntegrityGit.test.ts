@@ -165,7 +165,10 @@ describe('runTestIntegrityCheck', () => {
     git(dir, 'commit', '-qm', 'orphan');
     const r = await runTestIntegrityCheck(dir, { base: 'main', target: { kind: 'worktree', untracked: false } });
     expect(r?.toolRun.status).toBe('skipped');
-    expect(r?.toolRun.reason).toMatch(/no merge base of main and HEAD in this clone .*not read/);
+    // No guess at why (3.23.0): this clone is complete, and both ways out are named.
+    expect(r?.toolRun.reason).toBe(
+      "no merge base of main and HEAD in this clone: the change cannot be told from the base's own, so it was not read — fetch the history between them, or base the change on main",
+    );
     expect(r?.findings).toEqual([]);
     expect(r?.missing).toEqual([]);
   });

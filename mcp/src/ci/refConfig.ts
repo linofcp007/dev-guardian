@@ -323,7 +323,7 @@ export type BaselineAtMergeBase =
 
 export async function readBaselineAtMergeBase(projectPath: string, diffBase: ResolvedRef): Promise<BaselineAtMergeBase> {
   const commit = await changeMergeBase(projectPath, diffBase);
-  if (commit === null) return { commit: null, error: `no merge base of ${diffBase.ref} and HEAD in this clone (a shallow fetch?)` };
+  if (commit === null) return { commit: null, error: `no merge base of ${diffBase.ref} and HEAD in this clone` };
   const at: ResolvedRef = { ref: `the merge base with ${diffBase.ref} (${commit.slice(0, 12)})`, commit, prefix: diffBase.prefix };
   let bytes: Buffer | null;
   try {

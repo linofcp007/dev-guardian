@@ -166,7 +166,7 @@ describe('the baseline at the merge base (HD-1)', () => {
 
   it('no merge base in the clone: the tree\'s reading alone, as before, and a note whose remedy fetches the history', () => {
     const f = finding();
-    const error = 'no merge base of main and HEAD in this clone (a shallow fetch?)';
+    const error = 'no merge base of main and HEAD in this clone';
     const v = gate([f], accepting([f]), { ref: 'main', commit: null, error });
     expect(v.exitCode).toBe(CI_EXIT.PASS);
     expect(v.coverageNotes).toEqual([`baseline at the merge base: ${error} — only the scanned tree's .guardian/baseline.json was applied`]);
@@ -234,7 +234,7 @@ describe('what the human report says of it', () => {
   });
 
   it('not read there: says so on the baseline line, the why in the notes', () => {
-    const text = renderHuman(gate([finding()], accepting([finding()]), { ref: 'main', commit: null, error: 'no merge base of main and HEAD in this clone (a shallow fetch?)' }));
+    const text = renderHuman(gate([finding()], accepting([finding()]), { ref: 'main', commit: null, error: 'no merge base of main and HEAD in this clone' }));
     expect(text).toContain("baseline: .guardian/baseline.json in the scanned tree (no --baseline-ref) — not read at the merge base with main, so the tree's alone (see the notes)\n");
     expect(text).toContain('notes (not gating):\n  - baseline at the merge base: no merge base of main and HEAD');
   });

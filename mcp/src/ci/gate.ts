@@ -906,8 +906,8 @@ export function evaluateGate(input: GateInput): GateVerdict {
   let mergeBase: MergeBaseBaselineSource | undefined;
   const mb = input.mergeBaseBaseline;
   if (mb !== undefined && 'error' in mb) {
-    // Not beside the `no_merge_base` gap (3.22.0): it says why and what clears it, where this note would guess a shallow
-    // fetch and name `--unshallow` (git refuses that on a complete repository).
+    // Not beside the `no_merge_base` gap (3.22.0): it says why and what clears it, where this note's remedy names
+    // `--unshallow` (git refuses that on a complete repository).
     if (!t.gapDetails.some((d) => d.kind === 'no_merge_base')) {
       pushNote(t, `${MERGE_BASE_NOTE}: ${mb.error} — only the scanned tree's ${BASELINE_RELATIVE_PATH} was applied`, 'baseline', 'other');
     }

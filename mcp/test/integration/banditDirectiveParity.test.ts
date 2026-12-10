@@ -6,16 +6,16 @@
  * blanks after `#` — NBSP, form feed, vertical tab, U+3000, U+2003, U+001C, and review 2's U+001D to U+001F —, a
  * `#…nosec` later in a comment, a second `#`, a `# nosec` on line 1 over a bidi character — B613, a check of the whole
  * file —, a lone CR, a comment inside a Python 3.12 f-string field, a same-quote f-string, a function's and an except
- * block's body, a call's middle line), all of them UTF-8 files (a file that declares another encoding is not read as
- * Bandit reads it: stated in docs/ci.md), committed as a change in a real repository (git isolated, `inIsolatedRepo`). The pass's hand-off is the real one
- * (`runSuppressionCheck`), and Bandit runs twice over the files (`banditOnFiles`, as the gate runs it): normally and with
+ * block's body, a call's middle line), and files that declare another encoding than UTF-8 (the `e` shapes, 3.23.0: the
+ * word anywhere on a line there), committed as a change in a real repository (git isolated, `inIsolatedRepo`). The
+ * pass's hand-off is the real one (`runSuppressionCheck`), and Bandit runs twice over the files (`banditOnFiles`, as the gate runs it): normally and with
  * `--ignore-nosec`. A finding of the second run the first did not report is one Bandit hid.
  *
  * Per finding, both ways: the hand-off's directives cover it (`hiddenByDirective.ts#hiddenFindings`, the finding the
  * only one beyond a run without it) exactly when Bandit hid it. The louder shapes are pinned by name, not skipped: a
- * `#nosec` in a string (the pass reads it anywhere on a line its comment reading finds none on — uncertain is louder)
- * and a `# nosec` naming only another test (the pass reads no test ids of Bandit's directive: its own medium for the
- * directive stays). A later Bandit that reads a shape otherwise fails this row (dg pins no Bandit).
+ * `#nosec` in a string (the pass reads it anywhere on a line its comment reading finds none on — uncertain is louder),
+ * the word in a string of a file that declares another encoding (3.23.0), and a `# nosec` naming only another test (the
+ * pass reads no test ids of Bandit's directive: its own medium for the directive stays). A later Bandit that reads a shape otherwise fails this row (dg pins no Bandit).
  *
  * Where Bandit runs on a Python before 3.12 (bookworm's 3.11), the two f-string shapes (a comment in a field, the same
  * quote in a field) are syntax errors to it: no finding either way, measured; the hand-off still names their directives
@@ -45,9 +45,12 @@ const NS = ['no', 'sec'].join('');
 const CALL = 'subprocess.call(cmd, shell=True)';
 /** A module whose one B602 is `return <call><tail>` on its line 5 (B404 on line 1). */
 const call = (tail: string, line = `    return ${CALL}`): string => `import subprocess\n\n\ndef f(cmd):\n${line}${tail}\n`;
+/** {@link call}'s module in a file that declares `encoding` (after `first`): the bytes `blank`, a blank of it, between the `#` and the word. */
+const declared = (encoding: string, blank: readonly number[], first = ''): Buffer =>
+  Buffer.concat([Buffer.from(`${first}# -*- coding: ${encoding} -*-\n${call('  #').trimEnd()}`), Buffer.from(blank), Buffer.from(`${NS}\n`)]);
 
-/** Shape name → file text (review 1's `bandit-shapes.mjs` and `bandit-gate.mjs`, verbatim). */
-const SHAPES: Record<string, string> = {
+/** Shape name → file content (review 1's `bandit-shapes.mjs` and `bandit-gate.mjs`, verbatim; 3.23.0's `e` shapes, bytes). */
+const SHAPES: Record<string, string | Buffer> = {
   b00_control_bare: call(`  # ${NS}`),
   b01_nbsp: call(`  #${C(0xa0)}${NS}`),
   b02_formfeed: call(`  #${C(0x0c)}${NS}`),
@@ -70,16 +73,27 @@ const SHAPES: Record<string, string> = {
   b15_def_body_nosec: `def f(password="hunter2"):\n    x = 1\n    y = 2  # ${NS}\n    return x + y\n`,
   b16_multiline_mid: `import subprocess\n\n\ndef f(cmd):\n    return subprocess.call(\n        cmd,  # ${NS}\n        shell=True,\n    )\n`,
   b17_except_body: `def f():\n    try:\n        return 1\n    except Exception:  # ok\n        pass  # ${NS}\n`,
+  // A file that declares another encoding (3.23.0): a blank of it before the word.
+  e01_latin_1: declared('latin-1', [0xa0]),
+  e04_gbk: declared('gbk', [0xa1, 0xa1]),
+  e05_shift_jis: declared('shift_jis', [0x81, 0x40]),
+  e06_cp437: declared('cp437', [0xff]),
+  // Declared on line 2.
+  e07_line2_iso_8859_15: declared('iso-8859-15', [0xa0], '#!/usr/bin/env python3\n'),
+  // Blanks whose bytes are all ASCII: the second one's end in a letter.
+  e08_utf_7: declared('utf-7', [0x2b, 0x41, 0x4b, 0x41, 0x2d]),
+  e09_iso2022_jp: declared('iso2022_jp', [0x1b, 0x24, 0x42, 0x21, 0x21, 0x1b, 0x28, 0x42]),
   // The louder ones, pinned below.
   L01_string_only: call('', `    return subprocess.call(cmd + "#${NS}", shell=True)`),
   L02_names_another_test: call(`  # ${NS} B404`),
+  L03_declared_string: `# -*- coding: latin-1 -*-\n${call('', `    return subprocess.call(cmd + "${NS}", shell=True)`)}`,
 };
 
 /** The shapes whose finding the pass covers and Bandit does not hide: louder, by name. */
-const LOUDER = ['L01_string_only', 'L02_names_another_test'];
+const LOUDER = ['L01_string_only', 'L02_names_another_test', 'L03_declared_string'];
 /** Python 3.12 syntax (PEP 701): hidden there; a syntax error to Bandit on an older Python (bookworm's 3.11, measured). */
 const PY312_ONLY = ['b13_fstring_comment', 'b14_fstring_samequote'];
-/** The shapes Bandit 1.9.4 hides on any Python: measured by review 1. */
+/** The shapes Bandit 1.9.4 hides on any Python: measured by review 1 (the `e` ones in 3.23.0). */
 const BANDIT_HIDES = [
   'b00_control_bare',
   'b01_nbsp',
@@ -100,6 +114,13 @@ const BANDIT_HIDES = [
   'b15_def_body_nosec',
   'b16_multiline_mid',
   'b17_except_body',
+  'e01_latin_1',
+  'e04_gbk',
+  'e05_shift_jis',
+  'e06_cp437',
+  'e07_line2_iso_8859_15',
+  'e08_utf_7',
+  'e09_iso2022_jp',
 ];
 
 const shapeOf = (path: string): string => path.replace(/\\/g, '/').replace(/^src\//, '').replace(/\.py$/, '');

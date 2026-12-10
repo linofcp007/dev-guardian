@@ -117,7 +117,7 @@ describe('readBaselineAtMergeBase — one merge base for every reader', () => {
       commit(row, 'orphan');
       const dir = resolveProjectPath(row.dir).path;
       const read = await readBaselineAtMergeBase(dir, await resolveCiRef(dir, 'main', '--diff-base'));
-      expect(read).toEqual({ commit: null, error: 'no merge base of main and HEAD in this clone (a shallow fetch?)' });
+      expect(read).toEqual({ commit: null, error: 'no merge base of main and HEAD in this clone' });
     });
   });
 

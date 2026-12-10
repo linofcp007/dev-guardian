@@ -179,10 +179,11 @@ normal Bandit run (`PluginContext.banditRuns`: its `--ini` and `-x`; a Bandit fi
 its statement's first line) with `--ignore-nosec`, and
 `runners/gitleaksScan.ts#gitleaksWithoutAllow` runs gitleaks over a copy with `--ignore-gitleaks-allow`; what only that
 run reports, where the scanner honours an added directive, is judged by `testintegrity/hiddenByDirective.ts` (no
-reason: the scanner's finding, marked; a reason: a `suppressed-finding-added` capped at medium that carries no text of
-the directive's line; a file not judged: capped at medium), and `ci/runScans.ts#restoreStep` joins each run to the
-suppressions step. The configuration: `ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium
-per file `ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
+reason: the scanner's finding, marked; a reason: one `suppressed-finding-added` per directive (3.23.0), the worst it
+hides capped at medium, that carries no text of the directive's line; a file not judged: capped at medium), and
+`ci/runScans.ts#restoreStep` joins each run to the suppressions step. The configuration:
+`ci/configChanged.ts#scannerConfigChanges`, one `scanner-config-changed` medium per file
+`ci/refConfig.ts#configChanges` names against the merge base whose reader ran in this gate (a property of the
 run, never a list of files). The files a merge-base `.semgrepignore` includes come from `semgrepIgnoresAt`, and
 `--reset-exclusions-from` reads the ref's `.semgrepignore` files the same way: `treePathsMatching`, a `git diff-tree`
 from the empty tree limited by a glob pathspec (3.22.0, HD-4; `ls-tree -r` before, whose output grew with the tree).
@@ -221,9 +222,11 @@ group's count, never the line: a bare gitleaks allow line holds the secret).
 The suppressions table (`ROWS`) is closed: each row is read the way its tool reads it (Semgrep anywhere on the line,
 strings included, and on the line above a finding with no blank — its two regexes, case-folded by Unicode as
 Semgrep folds them, flags `iu`, 3.22.0; gosec in comments only; Bandit in comments, and — the row's `wide` second
-reading, 3.22.0 review 1 — `#`, Python's blanks and `nosec` anywhere on a line where its comment reading finds none, never
-on a removed line, so it only adds), and a line inside a multi-line literal is not read — the
-lexer (`readLines`) carries a block comment, a string that runs on, a heredoc from line to line. Every row's match
+reading, 3.22.0 review 1 — `#`, Python's blanks and `nosec` anywhere on a line where its comment reading finds none, and
+— its `wideDeclared` one — the word alone, in a file that declares another encoding (`declaresOtherEncoding`, 3.23.0: no
+decoder, as TextDecoder's tables are not Python's), where its comment and line-wide readings find none; neither on a
+removed line, so both only add), and a line inside a multi-line literal is not read — the lexer (`readLines`) carries a
+block comment, a string that runs on, a heredoc from line to line. Every row's match
 holds one of its tokens, and `PICKAXE_ERE` (the tokens, `|`-joined: literals, bracket classes, `!?`, a group of literal
 alternatives — POSIX ERE and V8 alike; Semgrep's is `[Nn][Oo]([Ss]|<U+017F>)[Ee][Mm]`, its `s` as Unicode folds it,
 U+017F built: git's ERE reads bytes, so a bracket class holding it lists nothing; a row of `suppressions.test.ts`
