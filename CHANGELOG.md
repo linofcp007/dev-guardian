@@ -8,6 +8,24 @@ version bump.
 
 ## [Unreleased]
 
+## [3.24.1] - 2026-12-21
+
+A prose-only patch, shared with dev-spec-driven 1.59.0: how to make something faster without a promise. No tool, resource,
+skill or command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Added
+
+- **guardian-performance: an experiment protocol** ("make this 10x faster"). A baseline first, measured at least 3 times
+  with its spread; candidates from the profiler, n → 2n growth or wall time far above CPU time; one worktree per candidate,
+  base and candidate measured in alternation; only a win beyond the spread is kept, with the tests green and their total
+  unchanged; running fewer or weaker tests, or changing behaviour, is refused as an optimisation. The report is a before /
+  after table. With dev-spec-driven, each candidate is a spike and each kept win an improvement spec with its METRIC line.
+
+### Changed
+
+- **guardian-performance honours `GUARDIAN_CI_PIPELINES=off`.** With it, the skill proposes neither the Lighthouse CI
+  example nor `ci-init --metrics-command`: the same measurement and `metrics --head/--base` run locally.
+
 ## [3.24.0] - 2026-12-10
 
 A small release, shared with dev-spec-driven 1.49.0: where one line holds suppressions of several kinds, each is a
