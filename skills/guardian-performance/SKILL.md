@@ -112,7 +112,7 @@ scenarios:
 - **web-vitals** library — recolhe métricas reais de utilizadores
 - **WebPageTest** (público) — runs reais multi-localização
 
-Para Lighthouse na CI do próprio projeto (o `ci-init` não corre o Lighthouse, que precisa da aplicação e de um Chrome — é um exemplo para o utilizador adaptar, com um budget no formato do Lighthouse CI, que é independente de `.guardian/budgets.yml`):
+Com `GUARDIAN_CI_PIPELINES=off` não proponhas nem este exemplo nem nenhum job de CI: mede localmente (Lighthouse CLI ou o `perf_check`, num script ou num hook de git). Sem esse valor, para Lighthouse na CI do próprio projeto (o `ci-init` não corre o Lighthouse, que precisa da aplicação e de um Chrome — é um exemplo para o utilizador adaptar, com um budget no formato do Lighthouse CI, que é independente de `.guardian/budgets.yml`):
 
 ```yaml
 # .github/workflows/lighthouse.yml (escrito pelo utilizador)
@@ -186,13 +186,23 @@ Suspeitos comuns:
 ## Performance regressions
 
 - **O `perf_check` guarda cada corrida medida** (um scan `perf` sem findings, nunca "o último scan" de `diff_scans`) e `history` compara-a com a mediana das últimas 3-5 corridas do mesmo alvo (a página, a versão maior do Lighthouse e as categorias; no k6, o script, o conteúdo, os módulos locais que importa e as variáveis `K6_*` que recebe — mudar um deles começa outra série; um ficheiro que o script abre com `open()` não conta): `regressed` além da tolerância, `confirmed` se a anterior também regrediu. Uma corrida que regrediu nunca entra numa referência seguinte — correr de novo não apaga a regressão; `since` mostra a mediana das 3 mais antigas. Com menos de 3 anteriores: `unjudged` (`too_few_runs`). A retenção guarda as 50 corridas `perf` mais recentes do projeto, de todos os alvos juntos (`GUARDIAN_RETENTION_SCANS`, aplicada ao arrancar o servidor): com muitos alvos em rotação, uma série pode ficar abaixo de 3 corridas e não ser julgada.
-- **Na CI**, o comando de medida imprime `METRIC <nome>=<valor> [<unidade>] better=lower|higher tolerance=<n>[%]` e `node "<plugin root>/cli/dev-guardian.mjs" metrics --head head.txt --base base.txt` julga a mudança pelos termos da linha da base — sem `better=` e `tolerance=` não há juízo, e sai 0 salvo `--strict`. `ci-init github --metrics-command "<cmd>"` gera o job que mede os dois lados ([docs/ci.md](../../docs/ci.md)).
+- **Na CI**, o comando de medida imprime `METRIC <nome>=<valor> [<unidade>] better=lower|higher tolerance=<n>[%]` e `node "<plugin root>/cli/dev-guardian.mjs" metrics --head head.txt --base base.txt` julga a mudança pelos termos da linha da base — sem `better=` e `tolerance=` não há juízo, e sai 0 salvo `--strict`. `ci-init github --metrics-command "<cmd>"` gera o job que mede os dois lados ([docs/ci.md](../../docs/ci.md)); com `GUARDIAN_CI_PIPELINES=off` não o proponhas: o mesmo juízo corre localmente, o comando de medida nos dois lados (duas worktrees) e o `metrics --head/--base` sobre as duas saídas.
 
 Ferramenta open-source: `hyperfine` para benchmark de comandos CLI.
 
 ## Output
 
 Cada `perf_check` escreve o relatório JSON bruto em `.guardian/reports/perf-<id>/` e devolve o caminho absoluto; os números da corrida ficam em `guardian://scans/{scan_id}` (o `history.scan_id`). Se o histórico falhar, a medição não falha: `history.recorded: false` diz porquê.
+
+## Protocolo de experiência ("torna isto 10x mais rápido")
+
+Uma otimização é uma experiência, nunca uma promessa. Nenhum "N× mais rápido" sem a tabela antes / depois.
+
+1. **Base primeiro.** Mede o que o utilizador sente (tempo de parede, CPU, memória, o tempo da suite ou do build, o tamanho do bundle, o número de queries), no mínimo 3 vezes, e anota a dispersão.
+2. **Candidatos com prova.** Cada um vem do profiler, do crescimento n → 2n (um rácio bem acima de 2 é quadrático) ou de tempo de parede muito maior que o de CPU (espera: processos, rede, disco, `sleep`). Ordena-os pelo ganho esperado.
+3. **Um candidato, uma worktree** a partir da mesma base. Mede base e candidato alternados (A, B, A, B…, pelo menos 3 pares) na mesma máquina e com a mesma carga.
+4. **Só fica o que ganha além da dispersão**, com os testes verdes e o mesmo total de testes. Recusa o que compra velocidade ao correr menos testes, enfraquecê-los ou mudar o comportamento: isso é uma decisão do utilizador, nunca uma otimização.
+5. **Relatório**: uma tabela (métrica, base, depois, rácio, corridas) e o que foi recusado e porquê. Com `.specs/` (dev-spec-driven), cada candidato é um spike e cada ganho que fica é uma improvement spec com a sua linha `METRIC` como base.
 
 ## Quando NÃO otimizar
 
