@@ -56,6 +56,7 @@ import { entryKindAnywhere, listProjectDir } from '../platform/projectFs.js';
 import { urlsSaidIn, urlSaid } from '../redaction/urlSaid.js';
 import { gitRootAbove } from './npmPlanningCopy.js';
 import { nugetRestoreRefusal, type NugetEnvironment, type NugetRestoreRefusal } from './nugetCredentials.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The largest `.sln` / project / `.props` file read; a real one is well under this. */
 const MAX_DOTNET_FILE_BYTES = 4 * 1024 * 1024;
@@ -393,7 +394,7 @@ interface DotnetRestoreFailure {
   reason: string;
 }
 
-const KIND_BY_CODE: Record<string, DotnetFailureKind> = {
+const KIND_BY_CODE: Record<string, DotnetFailureKind> = nameTable({
   NU1004: 'lock_out_of_sync',
   NU1005: 'lock_out_of_sync',
   NU1403: 'lock_out_of_sync',
@@ -402,7 +403,7 @@ const KIND_BY_CODE: Record<string, DotnetFailureKind> = {
   NU1103: 'package_not_found',
   NU1301: 'feed_unreachable',
   NU1302: 'feed_unreachable',
-};
+});
 
 /**
  * Why a restore failed. Error lines are preferred over the first line of

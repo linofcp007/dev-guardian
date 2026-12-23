@@ -2,6 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { renderStatus } from '../../../src/dashboard/renderStatus.js';
 import { snap } from './snapshotFixture.js';
 
+const GATE = {
+  v: 1, at: '2026-08-15T10:00:00.000Z', plugin_version: '3.26.0', exit_code: 1, fail_on: 'high', coverage: 'full',
+  new_findings: 3, blocking: 2, baseline_entries: 854,
+} as const;
+
+describe('renderStatus — the last `dev-guardian scan` (3.26.0)', () => {
+  const at = '2026-08-15T12:00:00.000Z';
+
+  it('is a line of its own, on both layouts, and absent when none is recorded', () => {
+    const line = 'LAST GATE           FAILED — 2 new findings at or above high · 2h ago · 3 new findings, 854 accepted in .guardian/baseline.json';
+    expect(renderStatus(snap({ generated_at: at, last_gate: GATE }), { color: false })).toContain(line);
+    expect(renderStatus(snap({ generated_at: at, last_gate: GATE, scan: null }), { color: false })).toContain(line);
+    expect(renderStatus(snap(), { color: false })).not.toContain('LAST GATE');
+  });
+
+  it('does not send a project with no history to `dev-guardian scan`, which would not fill the page', () => {
+    const out = renderStatus(snap({ scan: null }), { color: false });
+    expect(out).toMatch(/No scan yet in this project's history — run `\/guardian-scan`/);
+    expect(out).toMatch(/`dev-guardian scan` is the pass \/ fail gate: it keeps no history/);
+  });
+});
+
 describe('renderStatus', () => {
   it('states what the numbers do NOT contain when coverage is partial', () => {
     // The governing rule. Asserting coverage.level would test the DATA; this

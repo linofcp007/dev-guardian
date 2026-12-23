@@ -16,6 +16,7 @@ import { compareSemver } from '../platform/semverCompare.js';
 import { spotbugsJar, userBinDir } from '../platform/userBin.js';
 import { SEMGREP_NO_VERSION_CHECK_ENV } from './semgrepRun.js';
 import type { VersionProbe } from './toolProbe.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /**
  * `release`: a pinned GitHub release ZIP, checked against its sha256 with
@@ -433,7 +434,7 @@ export const PINNED_RELEASES: Readonly<Record<'syft' | 'trivy' | 'gitleaks' | 'g
   },
 };
 
-export const TOOL_CATALOG: Record<string, ToolMeta> = {
+export const TOOL_CATALOG: Record<string, ToolMeta> = nameTable({
   semgrep: {
     name: 'semgrep',
     version_floor: '1.0.0',
@@ -1071,7 +1072,7 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
     },
     default: false,
   },
-};
+});
 
 // ---------------------------------------------------------------------- spec helpers
 
@@ -1514,13 +1515,13 @@ function gemInstall(pkg: string): InstallSpec {
 }
 
 /** The toolchains install_toolchain never installs, and what each is called in its manual step. */
-export const MANUAL_ONLY_TOOLS: Readonly<Record<string, string>> = {
+export const MANUAL_ONLY_TOOLS: Readonly<Record<string, string>> = nameTable({
   'dotnet-sdk': 'the .NET SDK',
   go: 'the Go toolchain',
   php: 'the PHP runtime',
   java: 'the Java runtime',
   ruby: 'the Ruby runtime',
-};
+});
 
 function manualHint(humanCommand: string): InstallSpec {
   // SENTINEL: this spec is NEVER executed by install_toolchain — the tool

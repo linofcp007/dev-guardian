@@ -28,6 +28,7 @@ import type { CveIntelResult } from '../intel/types.js';
 import { passes } from '../severity/filter.js';
 import { SEVERITY_ORDER, type Finding, type Severity } from '../types.js';
 import type { FixCandidate, FixGroup, FixSource, GroupSelection, UpgradeStep } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** Findings from these tools carry dependency-upgrade fixes. */
 export const DEP_SCANNER_TOOLS: readonly string[] = ['trivy', 'npm-audit', 'pip-audit', 'dotnet-list-package', 'wpscan'];
@@ -225,11 +226,11 @@ function stepsFor(finding: Finding, upgradeSteps: readonly UpgradeStep[]): Upgra
 }
 
 /** Scanners that are ecosystem-specific by construction. */
-const TOOL_ECOSYSTEM: Readonly<Record<string, UpgradeStep['ecosystem']>> = {
+const TOOL_ECOSYSTEM: Readonly<Record<string, UpgradeStep['ecosystem']>> = nameTable({
   'npm-audit': 'npm',
   'pip-audit': 'pip',
   'dotnet-list-package': 'dotnet',
-};
+});
 
 /**
  * The ecosystem a dependency finding belongs to: fixed by the tool for the

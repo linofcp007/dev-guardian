@@ -22,12 +22,13 @@ import {
   type ScopeFact,
   type ScopeRole,
 } from './resolvers/classPrefix.js';
+import { nameTable } from '../platform/nameTable.js';
 
 const METHOD_NAMES = new Set([
   'get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'all', 'any',
 ]);
 
-const EXTENSION_LANGUAGES: Record<string, string> = {
+const EXTENSION_LANGUAGES: Record<string, string> = nameTable({
   ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
   js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
   py: 'python',
@@ -37,7 +38,7 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
   rb: 'ruby',
   java: 'java',
   cs: 'csharp',
-};
+});
 
 /**
  * The file extensions (with the dot) of every language the routes pack has

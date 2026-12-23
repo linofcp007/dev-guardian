@@ -39,6 +39,7 @@ import {
 } from '../../../src/hooks/bashGuard.js';
 import { powershellSubexpressions } from '../../../src/hooks/powershellText.js';
 import { costOf, expectLinear, expectNearReference, PERF_STRICT } from '../../helpers/timing.js';
+import { INHERITED_NAMES } from '../../helpers/inheritedNames.js';
 
 /** The assessment with its time budget out of the way — see the file header. A test passing `now` keeps it. */
 function assessBashCommand(command: string, opts: AssessOptions = {}): BashAssessment {
@@ -1898,6 +1899,35 @@ describe('assessBashCommand — the hook configuration: the shapes M5 left open 
       expect(a.reasons).toContain('part of this command was not assessed (the assessment failed)');
       expect(assessBashCommand('Get-ChildItem', { shell: 'powershell', now: failingClock() }).level).toBe('warn');
     });
+    it('an exception in one command takes only that command with it: what follows still blocks', () => {
+      let calls = 0;
+      const now = (): number => {
+        calls += 1;
+        // 1 the deadline, 2 on entering the text, 3 at the first statement, 4 at its one command.
+        if (calls === 4) throw new RangeError('Maximum call stack size exceeded');
+        return 0;
+      };
+      const a = assessBashCommand('echo hi; echo x > .guardian/hooks.config.json', { now });
+      expect(a.level).toBe('block');
+      expect(a.reasons).toContain('part of this command was not assessed (the assessment failed)');
+    });
+    // 3.26.0: a table lookup by a command's own word answered with what every
+    // object inherits, the assessment threw, and what followed ran unblocked.
+    it.each(INHERITED_NAMES)('a word every object answers to is a word like any other: %s', (name) => {
+      const blocked = 'echo x > .guardian/hooks.config.json';
+      for (const shape of ['N', 'N x', 'sudo N', 'npx N', 'env N', 'xargs N y', 'pnpm dlx N', "bash -c 'N'", 'echo x | N', 'N() { :; }', 'npm N x', 'echo $N', 'timeout 5 N']) {
+        const command = `${shape.replaceAll('N', name)}; ${blocked}`;
+        const a = assessBashCommand(command);
+        expect(a.level, command).toBe('block');
+        expect(a.rules, command).not.toContain('partially-assessed');
+      }
+      for (const shape of ['N', 'N -x y', '& N', 'Start-Process N', '$N = 1']) {
+        const command = `${shape.replaceAll('N', name)}; ${blocked}`;
+        const a = assessBashCommand(command, { shell: 'powershell' });
+        expect(a.level, command).toBe('block');
+        expect(a.rules, command).not.toContain('partially-assessed');
+      }
+    });
     it('a block found before the exception still blocks', () => {
       const a = assessBashCommand(':(){ :|:& };:', { now: failingClock() });
       expect(a.level).toBe('block');
@@ -3714,6 +3744,11 @@ describe('assessBashCommand — review 8: other catastrophic equivalents (item 9
     ['chown -R nobody /', 'bash', 'recursive-perms-root'],
     ['cat /dev/zero | tee /dev/sda', 'bash', 'disk-overwrite'],
     ['cp image.img /dev/sdb', 'bash', 'disk-overwrite'],
+    ["cp image.img '\\\\.\\PhysicalDrive0'", 'bash', 'disk-overwrite'],
+    ['cat image.img | tee \\\\.\\PhysicalDrive1', 'bash', 'disk-overwrite'],
+    ['cp image.img //./PhysicalDrive3', 'bash', 'disk-overwrite'],
+    ['Copy-Item image.img \\\\.\\PhysicalDrive3', 'powershell', 'disk-overwrite'],
+    ["dd if=x.img of='\\\\.\\PhysicalDrive3'", 'bash', 'disk-overwrite'],
     ["[IO.Directory]::Delete('C:\\', $true)", 'powershell', 'rm-rf-root'],
     ['robocopy empty C:\\Users /MIR', 'powershell', 'rm-rf-root'],
     ['wsl rm -rf /mnt/c', 'bash', 'rm-rf-root'],
@@ -3749,6 +3784,11 @@ describe('assessBashCommand — review 8: other catastrophic equivalents (item 9
     ['chown -R me ./build', 'bash'],
     ['chmod -R 755 ~', 'bash'],
     ['cp /dev/sda disk.img', 'bash'],
+    // The word in a script or a name is no device (3.26.0): every one of these was refused as a disk overwrite.
+    ["sed -i 's/PhysicalDrive3/PhysicalDrive0/' notes.txt", 'bash'],
+    ["sed -i 's#\\\\\\\\.\\\\PhysicalDrive3#the disk#' docs/disks.md", 'bash'],
+    ['cp notes.txt docs/PhysicalDrive3-notes.txt', 'bash'],
+    ['echo x | tee ./logs/PhysicalDrive0.log', 'bash'],
     ["[IO.Directory]::Delete('C:\\temp\\x', $true)", 'powershell'],
     ['robocopy src dest /MIR', 'powershell'],
     ['wsl --list --verbose', 'bash'],

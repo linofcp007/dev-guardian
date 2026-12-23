@@ -111,6 +111,7 @@ import { asWindowsOpens, codeLang, type CodeLang, codeLiterals, firstNonFlag, in
 import { CD_COMMANDS, CD_RETURNS, cwdAfter, dirOf, isAbsolutePath, MAX_CWD, normalizedPath, resolveFrom, wildcardMatch } from './shell/paths.js';
 import { MASK, splitShell, type ShellStatement, type ShellWord } from './shell/split.js';
 import { type Steps, workdirs } from './shell/workdir.js';
+import { nameTable } from '../platform/nameTable.js';
 
 // How a command is READ lives in `shell/` — the tokenizer (`split.ts`), the
 // command-word resolution (`command.ts`), cmd.exe's line reader (`cmd.ts`),
@@ -559,7 +560,7 @@ const MAX_PLAIN_TARGET = 4096;
  * PowerShell (`$env:windir`, `${env:ProgramFiles(x86)}`) spell it — each as the
  * path it names on a default installation, which is what is compared.
  */
-const ROOT_VARIABLES: Readonly<Record<string, string>> = {
+const ROOT_VARIABLES: Readonly<Record<string, string>> = nameTable({
   windir: 'C:/Windows',
   systemroot: 'C:/Windows',
   programfiles: 'C:/Program Files',
@@ -569,7 +570,7 @@ const ROOT_VARIABLES: Readonly<Record<string, string>> = {
   allusersprofile: 'C:/ProgramData',
   systemdrive: 'C:/',
   homedrive: 'C:/',
-};
+});
 
 /** The variables that name the home directory, in the same spellings; `$HOMEDRIVE$HOMEPATH` is matched whole. */
 const HOME_VARIABLES = new Set(['home', 'userprofile']);
@@ -1851,8 +1852,14 @@ const RULE_ELSEWHERE: MatchedRule = {
     'the working directory and the home directory — not the one this session reads; confirm the target',
 };
 
-/** A block device: what `tee` or `cp` must not be pointed at (review 8, item 9). */
-const BLOCK_DEVICE = /^\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|md|dm-)|PhysicalDrive\d/i;
+/**
+ * A block device: what `tee` or `cp` must not be pointed at (review 8, item 9).
+ * The Windows name — `\\.\PhysicalDrive0` — only as the whole path, whatever
+ * is left of its `\\.\` by then: bash eats backslashes and a path's `.` is
+ * folded away, so nothing but slashes, dots and `?` in front. Unanchored, it
+ * refused every `sed -i` whose script merely held the word (3.26.0).
+ */
+const BLOCK_DEVICE = /^\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|md|dm-)|^[\\/.?]*(?:GLOBALROOT[\\/](?:\w+[\\/])*)?PhysicalDrive\d+[\\/]?$/i;
 
 const RULE_DISK_WRITE: MatchedRule = {
   id: 'disk-overwrite',
@@ -4726,7 +4733,7 @@ function targetVariables(env: Readonly<Record<string, string | undefined>>): Rec
     }
     return undefined;
   };
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = nameTable();
   for (const [name, from] of [
     ['temp', ['TEMP', 'TMP']],
     ['tmp', ['TMP', 'TEMP']],
@@ -4759,7 +4766,55 @@ function collect(command: string, depth: number, out: MatchedRule[], scope: Scop
     return;
   }
 
-  const { maskedCommand, interpolatedCommand, statements } = splitShell(cmd);
+  const split = splitShell(cmd);
+  const { statements } = split;
+  // What throws takes only its own part with it: the rest is still judged.
+  // One word no rule expected — `constructor`, which every object answers to
+  // in a table lookup — used to end the assessment there, so whatever followed
+  // it ran with a warning in place of its block (3.26.0).
+  const part = (judge: () => void): void => {
+    try {
+      judge();
+    } catch {
+      scope.notes.failed = true;
+    }
+  };
+  part(() => collectWhole(cmd, split, depth, out, scope, source));
+  // Where each command runs, as the `cd`s before it moved it (review of
+  // 3.4.0, finding 9): a relative delete target is read against it.
+  let dirs: ReturnType<typeof workdirs> = [];
+  part(() => {
+    dirs = workdirs(statements);
+  });
+  const startDir = scope.dir;
+  // Worked out once per list of moves: the tracker hands every command up to
+  // the next move the same list, so a line of thousands of commands after
+  // dozens of `cd`s does not fold the same path thousands of times.
+  let memoSteps: Steps | undefined;
+  let memoDir: string | undefined;
+  const dirOf = (steps: Steps): string | undefined => {
+    if (steps !== memoSteps) {
+      // The key only once there is an answer: a throw must not leave another list's directory under it.
+      memoDir = dirAfter(startDir, steps, { homePath: scope.homePath, vars: scope.vars, bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true });
+      memoSteps = steps;
+    }
+    return memoDir;
+  };
+
+  for (const [s, written] of statements.entries()) {
+    // The total time budget: a hook that outlives Claude Code's 15 s timeout
+    // lets the command run unassessed, so what is left is reported instead.
+    if (scope.notes.now() > scope.notes.deadline) {
+      scope.notes.budget = true;
+      return;
+    }
+    part(() => collectStatement(written, dirs[s], dirOf, part, depth, out, scope));
+  }
+}
+
+/** {@link collect}'s rules over the command as a whole: what no one statement of it shows. */
+function collectWhole(cmd: string, split: ReturnType<typeof splitShell>, depth: number, out: MatchedRule[], scope: Scope, source?: string): void {
+  const { maskedCommand, interpolatedCommand, statements } = split;
 
   // The whole-command rules are local signatures, or have a linear `test`
   // (see `BashRule.test`), so they read the whole command uncapped: a long
@@ -4816,22 +4871,6 @@ function collect(command: string, depth: number, out: MatchedRule[], scope: Scop
     }
   }
   if (source !== undefined) collectSubexpressions(source, depth, out, scope);
-  // Where each command runs, as the `cd`s before it moved it (review of
-  // 3.4.0, finding 9): a relative delete target is read against it.
-  const dirs = workdirs(statements);
-  const startDir = scope.dir;
-  // Worked out once per list of moves: the tracker hands every command up to
-  // the next move the same list, so a line of thousands of commands after
-  // dozens of `cd`s does not fold the same path thousands of times.
-  let memoSteps: Steps | undefined;
-  let memoDir: string | undefined;
-  const dirOf = (steps: Steps): string | undefined => {
-    if (steps !== memoSteps) {
-      memoSteps = steps;
-      memoDir = dirAfter(startDir, steps, { homePath: scope.homePath, vars: scope.vars, bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true });
-    }
-    return memoDir;
-  };
   // What a reader is fed from outside one statement's pipeline (review of
   // 3.4.0, finding 6): `tee >(bash)`, `(echo …) | bash`, `{ …; } | bash`,
   // `iex (gc x.ps1 -Raw)`, and a script block made from text.
@@ -4849,146 +4888,156 @@ function collect(command: string, depth: number, out: MatchedRule[], scope: Scop
     out,
     scope,
   );
+}
 
-  for (const [s, written] of statements.entries()) {
-    // The total time budget: a hook that outlives Claude Code's 15 s timeout
-    // lets the command run unassessed, so what is left is reported instead.
+/**
+ * {@link collect}'s rules over one statement. `runsIn` and `dirOf` say where
+ * each of its commands runs; `part` judges one of them by itself.
+ */
+function collectStatement(
+  written: ShellStatement,
+  runsIn: ReturnType<typeof workdirs>[number] | undefined,
+  dirOf: (steps: Steps) => string | undefined,
+  part: (judge: () => void) => void,
+  depth: number,
+  out: MatchedRule[],
+  scope: Scope,
+): void {
+  // Brace expansion first, as bash does it (review 8, item 6): `{rm,-rf,/}`
+  // runs `rm -rf /`. The statement's words are read expanded from here on.
+  const commands = written.commands.map(expandWords);
+  const expanded = commands.some((c, k) => c !== written.commands[k]);
+  const statement: ShellStatement = expanded ? { ...written, commands } : written;
+  // The ReDoS cap applies to each STATEMENT — never to a line before it is
+  // split, which let padding hide every statement after it (fix round 1).
+  const masked = capText(collapseBlanks(statement.masked), scope.notes);
+  // An expanded statement is read as its words, too, a quoted word masked.
+  const expandedText = expanded
+    ? capText(collapseBlanks(commands.map((ws) => ws.map((w) => (w.quoted ? MASK : w.value)).join(' ')).join(' | ')), scope.notes)
+    : undefined;
+  for (const rule of BASH_RULES) {
+    if (rule.scope === 'command') continue;
+    const test = rule.test ?? ((t: string): boolean => rule.pattern.test(t));
+    if (test(masked) || (expandedText !== undefined && test(expandedText))) {
+      out.push({ id: rule.id, level: rule.level, reason: rule.reason });
+    }
+  }
+  const piped = pipesDownloadIntoShell(statement);
+  if (piped !== null) out.push(piped);
+  for (const [c, words] of statement.commands.entries()) {
+    // The budget is checked per command too: one statement can hold a
+    // pipeline of thousands of commands (fix round 3, I-2).
     if (scope.notes.now() > scope.notes.deadline) {
       scope.notes.budget = true;
       return;
     }
-    // Brace expansion first, as bash does it (review 8, item 6): `{rm,-rf,/}`
-    // runs `rm -rf /`. The statement's words are read expanded from here on.
-    const commands = written.commands.map(expandWords);
-    const expanded = commands.some((c, k) => c !== written.commands[k]);
-    const statement: ShellStatement = expanded ? { ...written, commands } : written;
-    // The ReDoS cap applies to each STATEMENT — never to a line before it is
-    // split, which let padding hide every statement after it (fix round 1).
-    const masked = capText(collapseBlanks(statement.masked), scope.notes);
-    // An expanded statement is read as its words, too, a quoted word masked.
-    const expandedText = expanded
-      ? capText(collapseBlanks(commands.map((ws) => ws.map((w) => (w.quoted ? MASK : w.value)).join(' ')).join(' | ')), scope.notes)
+    part(() => collectCommand(statement, c, words, dirOf(runsIn?.[c]?.may ?? null), depth, out, scope));
+  }
+  // Finding 4: text a shell actually reads as its script — `bash <<EOF …
+  // EOF`, `echo '…' | bash`, `printf '…' | sh` — is assessed as a command
+  // in its own right, the same way a `-c` script already is above. Scoped
+  // to the STATEMENT rather than any one command in its pipeline, since
+  // both shapes this covers depend on more than one command (a reader —
+  // `scriptReader` — plus either a heredoc on the same statement or the
+  // members before it). A program an interpreter reads the same way
+  // (`python - <<EOF`) is judged as program text, like `python -c`.
+  const fed = fedScripts(statement, readsScript, scope.powershell === true);
+  if (fed.length > 0) collectFed(fed, depth, out, { ...scope, dir: dirOf(runsIn?.[0]?.may ?? null) });
+  for (const { text, reader, opaque, unread } of fedScripts(statement, isBareInterpreterStdin, scope.powershell === true)) {
+    if (unread === true) continue;
+    if (opaque === true) out.push({ ...RULE_DECODED_SCRIPT });
+    else pushAll(out, judgeCode(text, codeLang(commandName(reader[0]?.value ?? '')), scope));
+  }
+}
+
+/** {@link collect}'s rules over one command of a statement's pipeline, which runs in `here`. */
+function collectCommand(statement: ShellStatement, c: number, words: ShellWord[], here: string | undefined, depth: number, out: MatchedRule[], scope: Scope): void {
+  const resolved = resolveCommand(words);
+  if (resolved.elevated) out.push({ ...SUDO_RULE });
+  const deleting: DeleteContext = {
+    dir: here,
+    vars: scope.vars,
+    bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true,
+    piped: scope.powershell === true && c > 0 ? pipedItems(statement.commands[c - 1] ?? []) : undefined,
+    pipedRecursive: scope.powershell === true && c > 0 ? listsRecursively(statement.commands[c - 1] ?? []) : undefined,
+  };
+  const del = assessRecursiveDelete(words, resolved.index, scope.home, scope.tildeUsers, deleting);
+  if (del !== null) out.push(del);
+  const find = assessFind(words, resolved.index, scope.home, scope.tildeUsers, deleting);
+  if (find !== null) out.push(find);
+  // `find ~ -type f | xargs rm -f`: judged as `find … -exec rm` (finding 10).
+  const findXargs = findPipedIntoDeleter(statement.commands, c, scope.home, scope.tildeUsers !== false, deleting);
+  if (findXargs !== null) out.push(findXargs);
+  // … and judged for Claude Code's settings as that `find … -delete` (a residual of 3.7.0).
+  const fed = findFedToDeleter(statement.commands, c);
+  if (fed !== undefined) pushAll(out, placedRule(RULE_SETTINGS_REMOVE, findTakesSettings(fed.words, fed.at, scope)));
+  if (hereStringFetchIntoShell(words, resolved.index)) out.push(RULE_FETCH_EXEC);
+  // `bash <<< 'rm -rf /'`, `sh <<< "$(echo … | base64 -d)"`: the here-string is the script (review 8, item 8).
+  const hereText = hereStringText(words);
+  const hereReader = hereText === undefined ? undefined : scriptReader(words);
+  if (hereText !== undefined && hereReader !== undefined) {
+    const generated = substitutionOutput(hereText) ?? hereText;
+    collectFed([generated === 'opaque' ? { text: '', reader: words, opaque: true } : { text: generated, reader: words, kind: hereReader }], depth, out, { ...scope, dir: here });
+  }
+  // `python3 -c "$(curl …)"`, `node -e "$(curl …)"`: the program IS a
+  // download, as `sh -c "$(curl …)"` is (round 2, ruling 2).
+  if (inlineCode(words, resolved.index).some(isBareRemoteFetch)) out.push(RULE_FETCH_EXEC);
+  pushAll(out, assessGuardConfig(words, resolved.index, scope));
+  if (adoptsDatabase(words, resolved.index) || adoptsDatabaseThroughLauncher(words, resolved.index)) out.push({ ...RULE_DB_ADOPT });
+  if (updatesBaseline(words, resolved.index) || throughLauncher(words, resolved.index, updatesBaseline)) {
+    out.push({ ...RULE_BASELINE_UPDATE });
+  }
+  const perms = recursivePermsOnRoot(words, resolved.index, scope.tildeUsers);
+  if (perms !== null) out.push(perms);
+  const destructive = destructiveCommand(words, resolved.index);
+  if (destructive !== null) out.push(destructive);
+  const scripts = nestedScripts(words, resolved.index);
+  const split = envSplitScript(words, resolved.index);
+  if (split !== undefined) scripts.push(shellScript(split));
+  // `Start-Process cmd -ArgumentList '/c rd /s /q C:\'`: the command it starts (review 8, item 9).
+  const started = startedCommandLine(words, resolved.index);
+  if (started !== undefined) scripts.push(shellScript(started));
+  const cmdHead = words[resolved.index];
+  const line =
+    cmdHead !== undefined && commandName(cmdHead.value) === 'cmd'
+      ? cmdLineText(withoutRedirections(words.slice(resolved.index + 1)))
       : undefined;
-    for (const rule of BASH_RULES) {
-      if (rule.scope === 'command') continue;
-      const test = rule.test ?? ((t: string): boolean => rule.pattern.test(t));
-      if (test(masked) || (expandedText !== undefined && test(expandedText))) {
-        out.push({ id: rule.id, level: rule.level, reason: rule.reason });
+  // Past the nesting depth, what is nested is not judged — and that is a
+  // warning, never a silent ok (fix round 3, I-4).
+  if (depth >= MAX_NESTING && (scripts.length > 0 || line !== undefined)) scope.notes.depth = true;
+  if (depth < MAX_NESTING) {
+    for (const { text: script, powershell, iex, unread } of scripts) {
+      if (unread === true) {
+        out.push({ ...RULE_UNREAD_SCRIPT });
+        continue;
       }
+      // `sh -c "$(curl …)"` / `bash -c "$(wget -qO- …)"` — the whole -c
+      // script IS a download, executed without ever spelling `| sh`.
+      // Recursing alone would not catch this: the extracted script is
+      // just "curl …" with no pipe to a shell inside it, so nothing in
+      // BASH_RULES fires on it at the next depth. Checked directly, in
+      // addition to (not instead of) recursing.
+      if (isBareRemoteFetch(script)) out.push(RULE_FETCH_EXEC);
+      // `bash -c "$(echo … | base64 -d)"`: what the substitution writes is
+      // the script (review 8, item 8).
+      if (!powershell) collectGenerated([substitutionOutput(script)], depth, out, scope);
+      // `iex "& { $(irm …) }"`: whatever `iex` is handed is code, so a
+      // download anywhere in it — quoted or not — is run (review I1).
+      if (iex === true && PS_DOWNLOAD.test(script)) out.push(RULE_IEX_DOWNLOAD);
+      noteScript(scope, script, powershell);
+      collect(script, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here }, powershell ? script : undefined);
+      const asPowerShell = powershell ? powershellAsPosix(script) : script;
+      if (asPowerShell !== script) collect(asPowerShell, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here });
     }
-    const piped = pipesDownloadIntoShell(statement);
-    if (piped !== null) out.push(piped);
-    for (const [c, words] of statement.commands.entries()) {
-      // The budget is checked per command too: one statement can hold a
-      // pipeline of thousands of commands (fix round 3, I-2).
-      if (scope.notes.now() > scope.notes.deadline) {
-        scope.notes.budget = true;
-        return;
-      }
-      const resolved = resolveCommand(words);
-      if (resolved.elevated) out.push({ ...SUDO_RULE });
-      const here = dirOf(dirs[s]?.[c]?.may ?? null);
-      const deleting: DeleteContext = {
-        dir: here,
-        vars: scope.vars,
-        bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true,
-        piped: scope.powershell === true && c > 0 ? pipedItems(statement.commands[c - 1] ?? []) : undefined,
-        pipedRecursive: scope.powershell === true && c > 0 ? listsRecursively(statement.commands[c - 1] ?? []) : undefined,
-      };
-      const del = assessRecursiveDelete(words, resolved.index, scope.home, scope.tildeUsers, deleting);
-      if (del !== null) out.push(del);
-      const find = assessFind(words, resolved.index, scope.home, scope.tildeUsers, deleting);
-      if (find !== null) out.push(find);
-      // `find ~ -type f | xargs rm -f`: judged as `find … -exec rm` (finding 10).
-      const findXargs = findPipedIntoDeleter(statement.commands, c, scope.home, scope.tildeUsers !== false, deleting);
-      if (findXargs !== null) out.push(findXargs);
-      // … and judged for Claude Code's settings as that `find … -delete` (a residual of 3.7.0).
-      const fed = findFedToDeleter(statement.commands, c);
-      if (fed !== undefined) pushAll(out, placedRule(RULE_SETTINGS_REMOVE, findTakesSettings(fed.words, fed.at, scope)));
-      if (hereStringFetchIntoShell(words, resolved.index)) out.push(RULE_FETCH_EXEC);
-      // `bash <<< 'rm -rf /'`, `sh <<< "$(echo … | base64 -d)"`: the here-string is the script (review 8, item 8).
-      const hereText = hereStringText(words);
-      const hereReader = hereText === undefined ? undefined : scriptReader(words);
-      if (hereText !== undefined && hereReader !== undefined) {
-        const generated = substitutionOutput(hereText) ?? hereText;
-        collectFed([generated === 'opaque' ? { text: '', reader: words, opaque: true } : { text: generated, reader: words, kind: hereReader }], depth, out, { ...scope, dir: here });
-      }
-      // `python3 -c "$(curl …)"`, `node -e "$(curl …)"`: the program IS a
-      // download, as `sh -c "$(curl …)"` is (round 2, ruling 2).
-      if (inlineCode(words, resolved.index).some(isBareRemoteFetch)) out.push(RULE_FETCH_EXEC);
-      pushAll(out, assessGuardConfig(words, resolved.index, scope));
-      if (adoptsDatabase(words, resolved.index) || adoptsDatabaseThroughLauncher(words, resolved.index)) out.push({ ...RULE_DB_ADOPT });
-      if (updatesBaseline(words, resolved.index) || throughLauncher(words, resolved.index, updatesBaseline)) {
-        out.push({ ...RULE_BASELINE_UPDATE });
-      }
-      const perms = recursivePermsOnRoot(words, resolved.index, scope.tildeUsers);
-      if (perms !== null) out.push(perms);
-      const destructive = destructiveCommand(words, resolved.index);
-      if (destructive !== null) out.push(destructive);
-      const scripts = nestedScripts(words, resolved.index);
-      const split = envSplitScript(words, resolved.index);
-      if (split !== undefined) scripts.push(shellScript(split));
-      // `Start-Process cmd -ArgumentList '/c rd /s /q C:\'`: the command it starts (review 8, item 9).
-      const started = startedCommandLine(words, resolved.index);
-      if (started !== undefined) scripts.push(shellScript(started));
-      const cmdHead = words[resolved.index];
-      const line =
-        cmdHead !== undefined && commandName(cmdHead.value) === 'cmd'
-          ? cmdLineText(withoutRedirections(words.slice(resolved.index + 1)))
-          : undefined;
-      // Past the nesting depth, what is nested is not judged — and that is a
-      // warning, never a silent ok (fix round 3, I-4).
-      if (depth >= MAX_NESTING && (scripts.length > 0 || line !== undefined)) scope.notes.depth = true;
-      if (depth < MAX_NESTING) {
-        for (const { text: script, powershell, iex, unread } of scripts) {
-          if (unread === true) {
-            out.push({ ...RULE_UNREAD_SCRIPT });
-            continue;
-          }
-          // `sh -c "$(curl …)"` / `bash -c "$(wget -qO- …)"` — the whole -c
-          // script IS a download, executed without ever spelling `| sh`.
-          // Recursing alone would not catch this: the extracted script is
-          // just "curl …" with no pipe to a shell inside it, so nothing in
-          // BASH_RULES fires on it at the next depth. Checked directly, in
-          // addition to (not instead of) recursing.
-          if (isBareRemoteFetch(script)) out.push(RULE_FETCH_EXEC);
-          // `bash -c "$(echo … | base64 -d)"`: what the substitution writes is
-          // the script (review 8, item 8).
-          if (!powershell) collectGenerated([substitutionOutput(script)], depth, out, scope);
-          // `iex "& { $(irm …) }"`: whatever `iex` is handed is code, so a
-          // download anywhere in it — quoted or not — is run (review I1).
-          if (iex === true && PS_DOWNLOAD.test(script)) out.push(RULE_IEX_DOWNLOAD);
-          noteScript(scope, script, powershell);
-          collect(script, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here }, powershell ? script : undefined);
-          const asPowerShell = powershell ? powershellAsPosix(script) : script;
-          if (asPowerShell !== script) collect(asPowerShell, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here });
-        }
-        // Every command of a `cmd /c` line gets the full assessment, like a
-        // top-level statement: deletes, pattern rules, nested shells (fix
-        // round 2 — `cmd /c rd /s /q C:\` was ok, as it was at 166117a).
-        if (line !== undefined) {
-          noteScript(scope, line, false);
-          collect(line, depth + 1, out, { ...scope, cmdLine: true, powershell: false, dir: here });
-        }
-      }
-      moveCwd(scope, words, resolved.index);
-    }
-    // Finding 4: text a shell actually reads as its script — `bash <<EOF …
-    // EOF`, `echo '…' | bash`, `printf '…' | sh` — is assessed as a command
-    // in its own right, the same way a `-c` script already is above. Scoped
-    // to the STATEMENT rather than any one command in its pipeline, since
-    // both shapes this covers depend on more than one command (a reader —
-    // `scriptReader` — plus either a heredoc on the same statement or the
-    // members before it). A program an interpreter reads the same way
-    // (`python - <<EOF`) is judged as program text, like `python -c`.
-    const fed = fedScripts(statement, readsScript, scope.powershell === true);
-    if (fed.length > 0) collectFed(fed, depth, out, { ...scope, dir: dirOf(dirs[s]?.[0]?.may ?? null) });
-    for (const { text, reader, opaque, unread } of fedScripts(statement, isBareInterpreterStdin, scope.powershell === true)) {
-      if (unread === true) continue;
-      if (opaque === true) out.push({ ...RULE_DECODED_SCRIPT });
-      else pushAll(out, judgeCode(text, codeLang(commandName(reader[0]?.value ?? '')), scope));
+    // Every command of a `cmd /c` line gets the full assessment, like a
+    // top-level statement: deletes, pattern rules, nested shells (fix
+    // round 2 — `cmd /c rd /s /q C:\` was ok, as it was at 166117a).
+    if (line !== undefined) {
+      noteScript(scope, line, false);
+      collect(line, depth + 1, out, { ...scope, cmdLine: true, powershell: false, dir: here });
     }
   }
+  moveCwd(scope, words, resolved.index);
 }
 
 /**

@@ -30,6 +30,7 @@ import { join } from 'node:path';
 import { describeYamlRefusal, parseYamlBounded } from '../platform/boundedParse.js';
 import type { Category, Finding } from '../types.js';
 import { makeFinding } from '../runners/scannerParsers/index.js';
+import { nameTable } from '../platform/nameTable.js';
 
 export interface PerfBudgets {
   /** Largest Contentful Paint, milliseconds. */
@@ -208,9 +209,9 @@ export function evaluateQualityBudgets(
 // ---------------------------------------------------------------------- findings
 
 /** What a budget's measurement is, where its name alone would mislead: bundle_size_kb is no one bundle's size. */
-const MEASURED_AS: Readonly<Record<string, string>> = {
+const MEASURED_AS: Readonly<Record<string, string>> = nameTable({
   'perf.bundle_size_kb': " (Lighthouse's total-byte-weight: every byte the page loaded, not one bundle)",
-};
+});
 
 /**
  * A budget violation as a {@link Finding}, in the same shape as every other

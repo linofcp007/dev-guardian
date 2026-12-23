@@ -33,6 +33,7 @@ import { powershellAsPosix } from '../hooks/powershellText.js';
 
 export { powershellAsPosix };
 import type { PackageSpec, PkgEcosystem, SkippedSpec } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /**
  * A package of a command. `malwareOnly`: the word is one the pipx reads as a FILE (`pipx install x.whl`, `pipx run x.zip`, measured), so
@@ -827,7 +828,7 @@ const UV_TOOL_UPGRADE_TABLE: FlagTable = {
   dir: set('--directory', '--project'),
 };
 
-const FLAGS: Record<string, FlagTable> = {
+const FLAGS: Record<string, FlagTable> = nameTable({
   npm: NPM_TABLE,
   pnpm: {
     value: set('--registry', '--filter', '-F', '--dir', '-C', '--reporter', '--store-dir', '--global-dir',
@@ -1007,7 +1008,7 @@ const FLAGS: Record<string, FlagTable> = {
     bool: set('--vulnerable', '--interactive'),
     registry: set(),
   },
-};
+});
 
 const UV_VALUED = [
   '--python', '-p', '--index', '--index-url', '--default-index', '--extra-index-url', '--find-links', '-f',
@@ -1028,7 +1029,7 @@ const UV_REGISTRY = ['--index', '--index-url', '--default-index', '--extra-index
  * `uvx` / `uv tool run`, `uv tool install`, `pipx run` and `pipx install`.
  * Keyed by the `Detected.flags` name.
  */
-const LAUNCH_FLAGS: Record<string, FlagTable> = {
+const LAUNCH_FLAGS: Record<string, FlagTable> = nameTable({
   npx: {
     // `-L` (`--location`) and `-m` (`--message`, of type String): measured 2026-11-21 (npm 11.19.0), `npx -L global P` asks the
     // registry for P, never for `global` (M-4; the owner's answer B to question 4). A group of letters keeps the rule of today.
@@ -1202,7 +1203,7 @@ const LAUNCH_FLAGS: Record<string, FlagTable> = {
     registry: set(),
   },
   'pipx-upgrade': PIPX_UPGRADE_TABLE,
-};
+});
 
 /**
  * The most distinct candidate words one command contributes (the words after flags the table does not know). The same
@@ -1779,11 +1780,11 @@ const BUN_INITIALIZER: ReadonlySet<string> = new Set(['create', 'c']);
  * The verbs that run an initializer — they download `create-<x>` and run it (measured 2026-11-20: npm 11.20.0, Yarn 1.22.22 / 3.8.7 /
  * 4.18.1, pnpm 11.24.0, bun 1.4.4) — and the {@link LAUNCH_FLAGS} table of each manager's.
  */
-const INITIALIZER_VERBS: Record<string, ReadonlySet<string>> = { npm: NPM_INITIALIZER, pnpm: CREATE_ONLY, yarn: CREATE_ONLY, bun: BUN_INITIALIZER };
-const INITIALIZER_FLAGS: Record<string, string> = { npm: 'npm-init', pnpm: 'pnpm-create', yarn: 'yarn-create', bun: 'bun-create' };
+const INITIALIZER_VERBS: Record<string, ReadonlySet<string>> = nameTable({ npm: NPM_INITIALIZER, pnpm: CREATE_ONLY, yarn: CREATE_ONLY, bun: BUN_INITIALIZER });
+const INITIALIZER_FLAGS: Record<string, string> = nameTable({ npm: 'npm-init', pnpm: 'pnpm-create', yarn: 'yarn-create', bun: 'bun-create' });
 
 /** The subcommands `detect` reads for each manager: a word after an unknown flag that is none of them is that flag's value. */
-const SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
+const SUBCOMMANDS: Record<string, ReadonlySet<string>> = nameTable({
   npm: new Set([...NPM_INSTALL, ...NPM_MANIFEST_INSTALL, ...NPM_UPDATE, ...NPM_MAINTENANCE, 'audit', 'exec', 'x', ...NPM_INITIALIZER]),
   pnpm: new Set(['add', 'dlx', 'dedupe', ...PNPM_INSTALL, ...PNPM_UPDATE, ...CREATE_ONLY]),
   bun: new Set([...BUN_ADD, 'update', 'x', ...BUN_INITIALIZER]),
@@ -1793,7 +1794,7 @@ const SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
   poetry: new Set(['add']),
   composer: COMPOSER_REQUIRE,
   dotnet: new Set(['add', 'package', 'tool', 'new', 'dnx']),
-};
+});
 /** The verbs of pipx the hook reads: the ones that fetch a package, or an update of one that is installed. */
 const PIPX_SUBCOMMANDS: ReadonlySet<string> = new Set(['install', 'run', 'inject', 'upgrade', 'reinstall', 'runpip', 'upgrade-all']);
 /** The verbs of `uv tool` the hook reads. */
@@ -3510,7 +3511,7 @@ const NPM_ALLOW_BOOL = ['-D', '--save-dev', '-E', '--save-exact', '-O', '--save-
  * registry, config file, directory, workspace, tag, requirements file,
  * any flag not listed — takes the command out of the confident shape.
  */
-const ALLOW: Record<string, Allow> = {
+const ALLOW: Record<string, Allow> = nameTable({
   npm: {
     bool: set(...NPM_ALLOW_BOOL, '-B', '--save-bundle', '-g', '--global', '--save-peer', '--no-save', '--ignore-scripts',
       '--no-audit', '--no-fund', '--silent', '--verbose', '--legacy-peer-deps'),
@@ -3577,7 +3578,7 @@ const ALLOW: Record<string, Allow> = {
   'uv-tool-install': { bool: set('-q', '--quiet', '-v', '--verbose', '--force', '--upgrade', '-U'), value: set() },
   'pipx-install': { bool: set('--force', '-f', '-q', '--quiet', '-v', '--verbose', '--include-deps'), value: set() },
   'pipx-run': { bool: set('-q', '--quiet', '-v', '--verbose', '--no-cache'), value: set() },
-};
+});
 
 /**
  * Characters that, outside quotes, make a command something other than ONE

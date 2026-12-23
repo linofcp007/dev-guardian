@@ -13,11 +13,12 @@
 
 import type { Finding, Severity } from '../../types.js';
 import { asArray, getNumber, getProp, getString, makeFinding, toRelativeIfPossible, type ParserContext, type ParserOutput, type ScannerParser } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const PSALM_TOOL_NAME = 'psalm';
 
 /** Each taint type's severity and CWE (MITRE, CWE 4.20). */
-const PSALM_TAINT_TYPES: Readonly<Record<string, { severity: Severity; cwe?: string }>> = {
+const PSALM_TAINT_TYPES: Readonly<Record<string, { severity: Severity; cwe?: string }>> = nameTable({
   TaintedSql: { severity: 'high', cwe: '89' },
   TaintedShell: { severity: 'critical', cwe: '78' },
   TaintedEval: { severity: 'critical', cwe: '95' },
@@ -38,7 +39,7 @@ const PSALM_TAINT_TYPES: Readonly<Record<string, { severity: Severity; cwe?: str
   TaintedSleep: { severity: 'low', cwe: '400' },
   TaintedCustom: { severity: 'medium' },
   TaintedInput: { severity: 'medium', cwe: '20' },
-};
+});
 
 /** At most this many steps of a trace go into a message. */
 const TRACE_STEPS = 8;

@@ -39,6 +39,9 @@ export { ensureGuardianDirIgnored } from './gitignoreGuard.js';
 export { scanForSecrets } from './hooks/secretScan.js';
 export { assessBashCommand } from './hooks/bashGuard.js';
 export { decodeText } from './hooks/textEncoding.js';
+// What ran last on a project: `scan` leaves it, `status` and `dashboard` show it.
+export { readLastGate, writeLastGate } from './hooks/lastScan.js';
+export { userDataDir } from './hooks/userDataDir.js';
 export { untrustedText } from './platform/untrustedText.js';
 export { resolveVersion } from './platform/version.js';
 // `ci-init`'s refusal under the user's no-CI policy: the one reader of the off spelling (fixpr/policy.ts).

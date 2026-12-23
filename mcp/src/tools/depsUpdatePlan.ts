@@ -160,6 +160,7 @@ import { ProjectPath } from '../schemas.js';
 import { CVE_SOURCE_SCAN_TYPES, type ToolResult } from '../types.js';
 import { defineTool, registerToolModule, type ToolCallMeta, type ToolInput } from './index.js';
 import { toolProjectPath } from './projectArg.js';
+import { nameTable } from '../platform/nameTable.js';
 
 type Classification = 'security' | 'patch' | 'minor' | 'major';
 
@@ -826,7 +827,7 @@ async function runNpmOutdated(
   const steps: UpgradeStep[] = [];
   const unplanned: UnplannedEntry[] = [];
   const failures: RunnerFailure[] = [];
-  let outdatedObj: Record<string, unknown> = {};
+  let outdatedObj: Record<string, unknown> = nameTable();
   const stdout = typeof result.stdout === 'string' ? result.stdout : '';
   if (stdout.trim().length > 0) {
     try {

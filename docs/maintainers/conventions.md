@@ -77,13 +77,16 @@ Enforced by the compiler where possible, by review where not:
 
 ## Conventions that bite if ignored
 
+- **A table looked up by a name from outside is a `nameTable`** (`platform/nameTable.ts`, 3.26.0): in a plain object
+  literal `TABLE['constructor']` is a function, which threw in the command guard and left the rest of the command
+  unjudged. A counter keyed by such a name too (`nameTable<number>()`). `nameTable.test.ts` reads every module.
 - **Text a tool hands a program is validated where it enters, and a batch file
   never gets an argument `cmd.exe` can misread** (review 10, finding 3,
   "BatBadBut"). On Windows WP-CLI, WPScan, Lighthouse, npm, composer and
   bundle are `.bat` / `.cmd` files, which `cmd.exe` parses twice; a `"` before
   an `&` in a slug or a URL ran a second command. `runners/spawn.ts` refuses,
   for every caller, an argument with `"`, `%`, CR, LF or NUL — or ending in
-  two or more backslashes, which cross-spawn escapes wrong (3.4.0) — when the
+  two or more backslashes, which cross-spawn escaped wrong until its 7.1 (3.4.0) — when the
   command runs through `cmd.exe` (`notRun.code: 'batch_argument_refused'`); a tool
   parses a URL and hands over its `href` (`platform/toolArgs.ts#httpUrl`,
   `schemas.ts#httpUrlField`), takes a slug or a token by its alphabet, refuses

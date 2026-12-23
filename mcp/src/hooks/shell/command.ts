@@ -10,6 +10,7 @@
  */
 
 import type { ShellWord } from './split.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 export function basename(value: string): string {
   const parts = value.split(/[\\/]/);
@@ -53,7 +54,7 @@ const RUNNERS = new Set([
  * and only warned as sudo, and `env -i rm -rf /` was ok (review I1). Options
  * whose value is optional and attached (`xargs -i[R]`, `-e[EOF]`) take none.
  */
-const RUNNER_VALUED: Readonly<Record<string, { short: string; long: ReadonlySet<string> }>> = {
+const RUNNER_VALUED: Readonly<Record<string, { short: string; long: ReadonlySet<string> }>> = nameTable({
   sudo: {
     short: 'CDgpRrTtUu',
     long: new Set(['user', 'group', 'host', 'prompt', 'close-from', 'chdir', 'chroot', 'role', 'type', 'other-user', 'command-timeout']),
@@ -75,7 +76,7 @@ const RUNNER_VALUED: Readonly<Record<string, { short: string; long: ReadonlySet<
   ionice: { short: 'cnp', long: new Set(['class', 'classdata', 'pid']) },
   // GNU `parallel`'s commonest valued options; its command template follows them.
   parallel: { short: 'jPNnLSX', long: new Set(['jobs', 'max-args', 'max-replace-args', 'max-lines', 'sshlogin', 'results', 'colsep', 'retries']) },
-};
+});
 
 /** How many words a runner's option takes: 1 for a switch or an attached value, 2 when the value is the next word. */
 export function runnerOptionWords(runner: string, option: string): number {

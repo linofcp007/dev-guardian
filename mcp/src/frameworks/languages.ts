@@ -11,6 +11,8 @@
  * no application-security scan is about. Pure.
  */
 
+import { nameTable } from '../platform/nameTable.js';
+
 export const SOURCE_LANGUAGES = [
   'c',
   'cpp',
@@ -32,7 +34,7 @@ export const SOURCE_LANGUAGES = [
 ] as const;
 export type SourceLanguage = (typeof SOURCE_LANGUAGES)[number];
 
-const ALIASES: Readonly<Record<string, SourceLanguage>> = {
+const ALIASES: Readonly<Record<string, SourceLanguage>> = nameTable({
   c: 'c',
   'c++': 'cpp',
   cpp: 'cpp',
@@ -61,7 +63,7 @@ const ALIASES: Readonly<Record<string, SourceLanguage>> = {
   swift: 'swift',
   ts: 'typescript',
   typescript: 'typescript',
-};
+});
 
 /** A language name as Semgrep (`js`, `C#`, `kt`) or detect_stack spells it, or null when it is not a source language. */
 export function canonicalLanguage(raw: string): SourceLanguage | null {
@@ -73,7 +75,7 @@ export function canonicalLanguage(raw: string): SourceLanguage | null {
  * alike, so the `.c` / `.cpp` files beside it decide, and a C++ project's
  * headers never add C. Objective-C (`.m`, `.mm`) is not in the list at all.
  */
-const EXTENSIONS: Readonly<Record<string, SourceLanguage>> = {
+const EXTENSIONS: Readonly<Record<string, SourceLanguage>> = nameTable({
   '.c': 'c',
   '.cc': 'cpp',
   '.cpp': 'cpp',
@@ -106,7 +108,7 @@ const EXTENSIONS: Readonly<Record<string, SourceLanguage>> = {
   '.tsx': 'typescript',
   '.mts': 'typescript',
   '.cts': 'typescript',
-};
+});
 
 /**
  * Files that are not the product's code even though their extension says a

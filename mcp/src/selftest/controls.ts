@@ -25,6 +25,7 @@ import { ruleIdsInFile } from '../runners/semgrepRuleIds.js';
 import { CANARY_SUFFIX } from './canaries.js';
 import { SECRET_CANARY } from './hookChecks.js';
 import { SELFTEST_SCANNERS, type SelftestScanner } from './store.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The scanners that have a control: every other catalogued one is `no_canary` when installed. */
 export type ScannerName = SelftestScanner;
@@ -57,7 +58,7 @@ const SCANNER_TIMEOUT_MS = 300_000;
 const HOOK_TIMEOUT_MS = 20_000;
 
 /** Each pack's canary, and the rule of that pack it must fire (measured — see `configs/selftest/README.md`). */
-const PACK_CANARIES: Readonly<Record<string, readonly [canary: string, rule: string]>> = {
+const PACK_CANARIES: Readonly<Record<string, readonly [canary: string, rule: string]>> = nameTable({
   'base.yml': ['base/canary.js', 'js-insecure-randomness'],
   'bugfix-cs.yml': ['bugfix-cs/Canary.cs', 'bugfix-cs-race-condition-static-random'],
   'bugfix-go.yml': ['bugfix-go/canary.go', 'bugfix-go-off-by-one-loop-lte-len'],
@@ -74,7 +75,7 @@ const PACK_CANARIES: Readonly<Record<string, readonly [canary: string, rule: str
   'server-abuse.yml': ['server-abuse/canary.py', 'server-xxe-py'],
   'web-js.yml': ['web-js/canary.js', 'web-js-sql-template'],
   'wordpress.yml': ['wordpress/canary.php', 'wordpress-esc-sql-unquoted'],
-};
+});
 
 const packControls: Control[] = Object.entries(PACK_CANARIES).map(([pack, [canary, rule]]) => ({
   id: `semgrep:${pack.replace(/\.ya?ml$/, '')}`,

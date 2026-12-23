@@ -24,6 +24,20 @@ describe('ScansRepo', () => {
     expect(record.finished_at).toBeNull();
   });
 
+  it('tells onCompleted of a completed scan alone, once its row is written, and drops what it throws', () => {
+    const { repo } = freshRepo();
+    const told: unknown[] = [];
+    repo.onCompleted = (scan) => {
+      told.push({ ...scan, status: repo.getLatest()?.status });
+      throw new Error('a full disk');
+    };
+    for (const [id, status] of [['c1', 'completed'], ['c2', 'failed'], ['c3', 'cancelled']] as const) {
+      repo.insert({ scan_id: id, scan_type: 'sast', project_path: '/tmp/proj', tree_hash: id });
+      repo.finalize({ scan_id: id, status, tools_run: [], missing_tools: [] });
+    }
+    expect(told).toEqual([{ project_path: '/tmp/proj', scan_type: 'sast', finished_at: repo.getById('c1')?.finished_at, status: 'completed' }]);
+  });
+
   it('finalizes a scan to completed and persists tools_run / missing_tools', () => {
     const { repo } = freshRepo();
     repo.insert({

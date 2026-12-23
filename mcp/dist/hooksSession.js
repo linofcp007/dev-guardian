@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5493867, sha256: "e385417e1ea5c6e830dbf9ae9b092782567e374c89c430187be538f4a3a3fe06" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5509706, sha256: "d03051dbe56c2723c886a9c7d6dca7cab7d57fc9148c362ee7253426ed73a921" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
@@ -238,6 +238,19 @@ function textOf(bytes) {
 function readText(path, maxBytes) {
   const r = readBoundedBytes(path, maxBytes);
   return r.status === "ok" ? { status: "ok", text: textOf(r.bytes) } : r;
+}
+function readSmallJsonFile(path, maxBytes = MAX_HOOK_CONFIG_BYTES, under) {
+  if (under !== void 0) {
+    const walk = walkLinksUnder(under, path);
+    if (!walk.ok) return { status: "refused", reason: walk.reason };
+  }
+  const r = readText(path, maxBytes);
+  if (r.status !== "ok") return r;
+  try {
+    return { status: "ok", value: JSON.parse(r.text) };
+  } catch {
+    return { status: "invalid" };
+  }
 }
 function readSmallText(path, maxBytes, under) {
   if (under !== void 0) {
@@ -1084,6 +1097,10 @@ import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync2, statSync a
 import { join as join6 } from "node:path";
 
 // src/hooks/userDataDir.ts
+var userDataDir_exports = {};
+__export(userDataDir_exports, {
+  userDataDir: () => userDataDir
+});
 import { homedir } from "node:os";
 import { isAbsolute as isAbsolute4, join as join5, resolve as resolve5 } from "node:path";
 function userDataDir(ctx = {}) {
@@ -1338,6 +1355,8 @@ __export(heartbeat_exports, {
   TOLERANCE_MS: () => TOLERANCE_MS,
   hooksStatus: () => hooksStatus,
   hostPidsOf: () => hostPidsOf,
+  isInside: () => isInside,
+  leavesForTheNetwork: () => leavesForTheNetwork,
   markFileName: () => markFileName,
   pluginServerExpected: () => pluginServerExpected,
   projectKey: () => projectKey,
@@ -1611,9 +1630,9 @@ function candidateMarks(dir, hostPids, project, now) {
     const named = MARK_NAME.exec(name);
     if (named === null) continue;
     if (named[1] !== project && !hostPids.includes(Number(named[2]))) continue;
-    const read = readSmallText(join9(dir, name), MAX_HOOK_CONFIG_BYTES);
-    if (read.status !== "ok") continue;
-    const mark = parseMark(read.text, { now, fileName: name });
+    const read2 = readSmallText(join9(dir, name), MAX_HOOK_CONFIG_BYTES);
+    if (read2.status !== "ok") continue;
+    const mark = parseMark(read2.text, { now, fileName: name });
     if (mark !== null) out.push({ mark, at: Date.parse(mark.at) });
   }
   return out;
@@ -1694,9 +1713,125 @@ function isInside(path, dir, platform) {
   const parent = comparablePath(dir, platform);
   return child === parent || child.startsWith(`${parent}/`);
 }
+
+// src/hooks/lastScan.ts
+var lastScan_exports = {};
+__export(lastScan_exports, {
+  LAST_SCAN_DIR: () => LAST_SCAN_DIR,
+  agoOf: () => agoOf,
+  describeLastGate: () => describeLastGate,
+  readLastGate: () => readLastGate,
+  readLastToolScan: () => readLastToolScan,
+  writeLastGate: () => writeLastGate,
+  writeLastToolScan: () => writeLastToolScan
+});
+import { randomBytes as randomBytes3 } from "node:crypto";
+import { lstatSync as lstatSync6, mkdirSync as mkdirSync3, readdirSync as readdirSync4, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join10 } from "node:path";
+var LAST_SCAN_DIR = "last-scan";
+var MAX_BYTES = 4096;
+var KEEP_MS = 365 * 24 * 60 * 60 * 1e3;
+var PRUNE_MAX2 = 256;
+var RECORD_NAME = /^p[0-9a-f]{16}\.(?:gate|tools)\.json(?:\.\d+\.[0-9a-f]{8}\.tmp)?$/;
+var FUTURE_TOLERANCE_MS = 5 * 60 * 1e3;
+var COVERAGES = ["full", "partial", "none"];
+var FAIL_ON = ["info", "low", "medium", "high", "critical"];
+var fileOf = (dataDir, project, kind) => join10(dataDir, LAST_SCAN_DIR, `p${projectKey(project)}.${kind}.json`);
+var usable = (dataDir, project) => !isNetworkPath(dataDir) && !leavesForTheNetwork(dataDir) && !isInside(dataDir, project, process.platform);
+var count = (n) => typeof n === "number" && Number.isInteger(n) && n >= 0;
+var dated = (at, now) => typeof at === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]{8,16}Z$/.test(at) && Date.parse(at) <= now + FUTURE_TOLERANCE_MS;
+function parseGate(raw, now) {
+  if (raw === null || typeof raw !== "object") return null;
+  const r = raw;
+  const { at, plugin_version: version, exit_code: exit, new_findings: fresh, blocking, baseline_entries: entries, head } = r;
+  const failOn = FAIL_ON.find((s) => s === r["fail_on"]);
+  const coverage = COVERAGES.find((s) => s === r["coverage"]);
+  if (r["v"] !== 1 || !dated(at, now) || failOn === void 0 || coverage === void 0) return null;
+  if (typeof version !== "string" || !/^[\w.+-]{1,40}$/.test(version)) return null;
+  if (exit !== 0 && exit !== 1 && exit !== 2) return null;
+  if (!count(fresh) || !count(blocking) || !(entries === null || count(entries))) return null;
+  if (head !== void 0 && (typeof head !== "string" || !/^[0-9a-f]{40,64}$/.test(head))) return null;
+  return {
+    v: 1,
+    at,
+    plugin_version: version,
+    exit_code: exit,
+    fail_on: failOn,
+    coverage,
+    new_findings: fresh,
+    blocking,
+    baseline_entries: entries,
+    ...head !== void 0 ? { head } : {}
+  };
+}
+function parseTools(raw, now) {
+  if (raw === null || typeof raw !== "object") return null;
+  const { v, at, scan_type: type } = raw;
+  if (v !== 1 || !dated(at, now) || typeof type !== "string" || !/^[a-z0-9_-]{1,40}$/.test(type)) return null;
+  return { v: 1, at, scan_type: type };
+}
+function prune2(dir) {
+  try {
+    for (const name of readdirSync4(dir).filter((n) => RECORD_NAME.test(n)).slice(0, PRUNE_MAX2)) {
+      const path = join10(dir, name);
+      const st = lstatSync6(path);
+      if (st.isFile() && Date.now() - st.mtimeMs > KEEP_MS) unlinkSync2(path);
+    }
+  } catch {
+  }
+}
+function write(dataDir, project, kind, record) {
+  let temp;
+  try {
+    if (!usable(dataDir, project)) return false;
+    const file = fileOf(dataDir, project, kind);
+    mkdirSync3(join10(dataDir, LAST_SCAN_DIR), { recursive: true, mode: 448 });
+    temp = `${file}.${String(process.pid)}.${randomBytes3(4).toString("hex")}.tmp`;
+    writeFileSync2(temp, `${JSON.stringify(record)}
+`, { flag: "wx", mode: 384 });
+    renameSync3(temp, file);
+    prune2(join10(dataDir, LAST_SCAN_DIR));
+    return true;
+  } catch {
+    try {
+      if (temp !== void 0) unlinkSync2(temp);
+    } catch {
+    }
+    return false;
+  }
+}
+var writeLastGate = (dataDir, project, record) => write(dataDir, project, "gate", record);
+var writeLastToolScan = (dataDir, project, record) => write(dataDir, project, "tools", record);
+function read(dataDir, project, kind, parse5, now) {
+  try {
+    if (!usable(dataDir, project)) return null;
+    const r = readSmallJsonFile(fileOf(dataDir, project, kind), MAX_BYTES, dataDir);
+    return r.status === "ok" ? parse5(r.value, now) : null;
+  } catch {
+    return null;
+  }
+}
+var readLastGate = (dataDir, project, now = Date.now()) => read(dataDir, project, "gate", parseGate, now);
+var readLastToolScan = (dataDir, project, now = Date.now()) => read(dataDir, project, "tools", parseTools, now);
+var plural = (n, one) => `${String(n)} ${one}${n === 1 ? "" : "s"}`;
+function agoOf(at, now = Date.now()) {
+  const m = Math.max(0, Math.floor((now - Date.parse(at)) / 6e4));
+  if (m < 1) return "just now";
+  if (m < 60) return `${String(m)}m ago`;
+  if (m < 24 * 60) return `${String(Math.floor(m / 60))}h ago`;
+  return `${String(Math.floor(m / (24 * 60)))}d ago`;
+}
+function describeLastGate(gate, opts = {}) {
+  const verdict = gate.exit_code === 0 ? "passed" : gate.exit_code === 1 ? `FAILED \u2014 ${plural(gate.blocking, "new finding")} at or above ${gate.fail_on}` : "INCOMPLETE \u2014 a scanner did not run in full, so it proves nothing for what that one looks for";
+  const where = gate.head === void 0 ? "" : opts.head === void 0 || opts.head === gate.head ? ` at ${gate.head.slice(0, 8)}` : ` at ${gate.head.slice(0, 8)}, not the commit checked out now`;
+  const known = gate.baseline_entries === null ? "no baseline" : `${String(gate.baseline_entries)} accepted in .guardian/baseline.json`;
+  return `${verdict} \xB7 ${agoOf(gate.at, opts.now)}${where} \xB7 ${plural(gate.new_findings, "new finding")}, ${known}`;
+}
 export {
   dbRegistry_exports as dbRegistry,
   distCheck_exports as distCheck,
   gitSafety_exports as gitSafety,
-  heartbeat_exports as heartbeat
+  heartbeat_exports as heartbeat,
+  lastScan_exports as lastScan,
+  userDataDir_exports as userDataDir
 };

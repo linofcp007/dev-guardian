@@ -238,7 +238,7 @@ Produce a CycloneDX or SPDX JSON SBOM with Syft (Trivy as fallback), always writ
 
 ### `health_status`
 
-Server uptime, database, shell, in-flight scans, tool counts, one project's last scan. Warnings (or null): `storage_warning` — a per-user fallback is used, not .guardian/guardian.db: the user runs the `db adopt` command it names; never run it yourself. `hooks_warning` — no hook started this session, nothing is guarded (`hooks.state`). `selftest_warning` — a scanner read its canary and reported nothing, 0 findings prove nothing. Tell the user. `suppressions.all_projects` hide findings in every project. `storage.future_dated_scans_ignored`, `future_dated_note`: future-dated scans, in no count.
+Uptime, database, shell, load, counts, one project's last scan and `last_gate` (CLI). Warnings (or null): `storage_warning` — a per-user fallback is used, not .guardian/guardian.db: the user runs the `db adopt` command it names; never run it yourself. `hooks_warning` — no hook started this session, nothing is guarded (`hooks.state`). `selftest_warning` — a scanner read its canary and reported nothing, 0 findings prove nothing. Tell the user. `suppressions.all_projects` hide findings in every project. `storage.future_dated_scans_ignored`, `future_dated_note`: future-dated scans, in no count.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

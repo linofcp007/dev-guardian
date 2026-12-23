@@ -50,6 +50,7 @@ import {
   readsFileValue,
 } from './parseCommand.js';
 import type { PackageSpec, PkgEcosystem } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 type ManifestStatus = 'ok' | 'absent' | 'unreadable';
 
@@ -609,7 +610,7 @@ const isBareKeyChar = (c: string): boolean => {
 /** The characters of a bare scalar (a number, `true`, a date) of a key the reader ignores. */
 const isBareValueChar = (c: string): boolean => isBareKeyChar(c) || c === '.' || c === ':' || c === '+';
 const HEX = '0123456789abcdefABCDEF';
-const SIMPLE_ESCAPES: Readonly<Record<string, string>> = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' };
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = nameTable({ b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' });
 
 function skipToLineEnd(x: Lex): void {
   while (x.p < x.s.length && x.s[x.p] !== '\n') x.p += 1;

@@ -1,7 +1,7 @@
 /**
  * What dev-guardian uses of `cross-spawn` (7.x): its parse — Node's `spawn`
  * arguments with Windows' command resolution done, a `.cmd` / `.bat` file
- * turned into a `cmd.exe /d /s /c "…"` line with its arguments escaped, a
+ * turned into a `cmd.exe /d … /s /c "…"` line with its arguments escaped, a
  * shebang read — and the ENOENT hook its own `spawn` adds. `runners/spawn.ts`
  * is the only importer: it parses, judges what `cmd.exe` would be handed, and
  * only then spawns. The package ships no types.

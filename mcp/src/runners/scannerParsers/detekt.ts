@@ -25,19 +25,20 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const DETEKT_TOOL_NAME = 'detekt';
 
-const KIND: Readonly<Record<string, 'complexity' | 'naming'>> = { complexity: 'complexity', naming: 'naming' };
+const KIND: Readonly<Record<string, 'complexity' | 'naming'>> = nameTable({ complexity: 'complexity', naming: 'naming' });
 
-const SEVERITY: Readonly<Record<string, Severity>> = {
+const SEVERITY: Readonly<Record<string, Severity>> = nameTable({
   'potential-bugs': 'medium',
   exceptions: 'medium',
   coroutines: 'medium',
   complexity: 'low',
   performance: 'low',
   'empty-blocks': 'low',
-};
+});
 
 export const detektParser: ScannerParser = {
   name: DETEKT_TOOL_NAME,

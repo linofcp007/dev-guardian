@@ -107,6 +107,7 @@ import { captureOutput } from './spawn.js';
 import { asArray, getProp, getString, parseInputAsJson } from './scannerParsers/index.js';
 import { honouredNote as configNote, REPO_CONFIG, withProjectConfig, type HonouredFile } from './repoConfig.js';
 import { assessManifestCoverage, trivyParser, type ManifestCoverageGap } from './scannerParsers/trivy.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The project's own Trivy suppression file, honoured explicitly. */
 export const PROJECT_TRIVYIGNORE = '.trivyignore';
@@ -235,12 +236,12 @@ function unlistedBecause(args: readonly string[], version: string | null): strin
 }
 
 /** Where each `ExperimentalModifiedFindings` Type goes in a report the parser reads. */
-const FINDING_ARRAY: Readonly<Record<string, string>> = {
+const FINDING_ARRAY: Readonly<Record<string, string>> = nameTable({
   vulnerability: 'Vulnerabilities',
   misconfiguration: 'Misconfigurations',
   secret: 'Secrets',
   license: 'Licenses',
-};
+});
 
 /**
  * What the project's `.trivyignore` suppressed, from a report Trivy wrote

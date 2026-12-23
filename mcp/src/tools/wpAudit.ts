@@ -45,6 +45,7 @@ import { scannerAvailable } from './scanHelpers.js';
 import type { DomainError, ToolResult, ToolRun } from '../types.js';
 import { withWpCli, type WpCli } from '../wordpress/wpCli.js';
 import { defineTool, registerToolModule, type ToolInput } from './index.js';
+import { nameTable } from '../platform/nameTable.js';
 
 const RETRY_DELAYS_MS = [1000, 3000, 9000] as const;
 const DEFAULT_RISKY_LOGINS = ['admin', 'administrator', 'root', 'wpadmin'];
@@ -392,7 +393,7 @@ function groupByComponent(r: WpResult): Record<string, ChecksumFile[]> {
   // to produce { slug: [files] }.
   const rows = checksumRows(r.stdout);
   if (rows === null) return {};
-  const out: Record<string, ChecksumFile[]> = {};
+  const out: Record<string, ChecksumFile[]> = nameTable();
   for (const row of rows) {
     const slug = str(row['plugin_name']) ?? '(unknown)';
     const f: ChecksumFile = {

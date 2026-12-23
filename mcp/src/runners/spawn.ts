@@ -12,15 +12,16 @@
  *
  * A `.cmd` / `.bat` file runs through `cmd.exe`, which parses its command line
  * TWICE: once for `cmd /d /s /c "…"`, and again when the batch file expands
- * `%*` / `%1` into its own lines. cross-spawn escapes for the first parse only
- * (the second, a `^` per metacharacter, only for npm's own shims under
- * `node_modules\.bin`), so an argument with a `"` before an `&` closed its
+ * `%*` / `%1` into its own lines. Until its 7.1 cross-spawn escaped for the
+ * first parse only (the second, a `^` per metacharacter, only for npm's own
+ * shims under `node_modules\.bin`), so an argument with a `"` before an `&` closed its
  * quotes in the second parse and ran the rest as a command — "BatBadBut"
  * (review 10, finding 3): `wp_report { kind: "plugin", slug: 'x"&echo
  * PWNED>f&"' }` wrote `f` through a `wp.bat`, `wp_vuln_check` through
  * `wpscan.bat`, `perf_check` through `lighthouse.cmd`.
  *
- * No escaping is right for every batch file: what is safe depends on how the
+ * 7.1 doubles the quotes for both parses; dev-guardian's own rule stays, since
+ * no escaping is right for every batch file: what is safe depends on how the
  * file itself uses its arguments (`%*`, `"%~1"`, a `call`), which dev-guardian
  * does not know. So such an argument is REFUSED rather than escaped: when
  * cross-spawn's parse says the command runs through `cmd.exe`, an argument
@@ -36,6 +37,14 @@
  * `CreateProcess` alone. The tools validate what they pass as well (a slug
  * as a slug, a URL parsed and re-serialised); this is the layer that holds
  * for every caller.
+ *
+ * ## A bare name is never looked for in the working directory
+ *
+ * On Windows cross-spawn's own search starts there, usually the project, and
+ * since 7.1 it hands `cmd.exe` the path of the batch file it found, which
+ * `NoDefaultCurrentDirectoryInExePath` (`platform/binaryPath.ts`) no longer
+ * stops. Every caller resolves its command first; one that did not is held
+ * here: a name PATH does not have is not started ({@link CommandNotOnPath}).
  *
  * A child that owns a tree — a scanner, a package manager, an application, an
  * MCP server — is started through `childProcess.ts#startChild`, which stops
@@ -69,16 +78,33 @@ const CMD_UNSAFE: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
- * A command not started because `cmd.exe` would have run it with an argument
- * it cannot be handed safely (see the module comment). Thrown by
- * {@link spawnNoShell}; `startChild` and {@link captureOutput} turn it into
- * the spawn failure every caller already handles.
+ * A command {@link spawnNoShell} did not start, thrown before anything ran;
+ * `startChild` and {@link captureOutput} turn it into the spawn failure every
+ * caller already handles.
  */
-export class BatchArgumentRefused extends Error implements NodeJS.ErrnoException {
-  readonly code = 'batch_argument_refused';
+export class SpawnRefused extends Error implements NodeJS.ErrnoException {
   readonly syscall = 'spawn';
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/** Windows: a bare name that PATH does not have — never the working directory's (see the module comment). */
+class CommandNotOnPath extends SpawnRefused {
+  constructor(command: string) {
+    super('ENOENT', `spawn ${command} ENOENT: not found on PATH`);
+    this.name = 'CommandNotOnPath';
+  }
+}
+
+/**
+ * A command not started because `cmd.exe` would have run it with an argument
+ * it cannot be handed safely (see the module comment).
+ */
+class BatchArgumentRefused extends SpawnRefused {
   constructor(command: string, what: string) {
     super(
+      'batch_argument_refused',
       `on Windows ${basename(command)} runs through cmd.exe, which cannot be handed ${what} without ` +
         'risking a second command, so dev-guardian refused to start it',
     );
@@ -93,10 +119,10 @@ function cmdUnsafePart(command: string, args: readonly string[]): string | null 
     const where = index === 0 ? 'a command path' : `an argument (#${index})`;
     const hit = CMD_UNSAFE.find(([char]) => part.includes(char));
     if (hit !== undefined) return `${where} holding ${hit[1]}`;
-    // cross-spawn doubles only the LAST of an argument's trailing backslashes
-    // before the quote it closes it with, so two or more left that quote
-    // escaped: `C:\site\\` swallowed the next argument into it (review 11,
-    // finding 15a). One is doubled right.
+    // Until its 7.1 cross-spawn doubled only the LAST of an argument's trailing
+    // backslashes before the quote it closes it with, so two or more left that
+    // quote escaped: `C:\site\\` swallowed the next argument into it (review 11,
+    // finding 15a). Refused still: a batch file that quotes `%~1` again has the same trouble.
     if (index > 0 && /\\\\$/.test(part)) return `${where} ending in two or more backslashes`;
   }
   return null;
@@ -104,8 +130,9 @@ function cmdUnsafePart(command: string, args: readonly string[]): string | null 
 
 /**
  * `command` with `args`, no shell, no console window. Throws
- * {@link BatchArgumentRefused} — and starts nothing — when Windows would run
- * it through `cmd.exe` with an argument `cmd.exe` cannot be handed safely.
+ * {@link SpawnRefused} — and starts nothing — when Windows would run
+ * it through `cmd.exe` with an argument `cmd.exe` cannot be handed safely, or
+ * when it is a bare name PATH does not have.
  *
  * An npm cmd-shim (`lighthouse.cmd`) is not run through `cmd.exe` at all:
  * Node is started on the script it names, the arguments handed through
@@ -121,16 +148,28 @@ export function spawnNoShell(command: string, args: readonly string[], options: 
     detached: options.detached === true && process.platform !== 'win32',
     stdio: options.stdio,
   };
-  // cross-spawn's own `spawn`, in its three steps, so that what it would hand
-  // `cmd.exe` is judged before anything starts. It sets
-  // `windowsVerbatimArguments` exactly when it built a `cmd.exe` line.
-  const parsed = crossSpawn._parse(command, args, spawnOptions);
-  if (parsed.options.windowsVerbatimArguments === true) {
-    const shim = parsed.file !== undefined ? npmCmdShimTarget(parsed.file, options.env) : null;
-    if (shim !== null) return spawn(shim.program, [...shim.args, ...args], spawnOptions);
-    const unsafe = cmdUnsafePart(command, args);
-    if (unsafe !== null) throw new BatchArgumentRefused(command, unsafe);
+  let program = command;
+  if (process.platform === 'win32') {
+    if (isBareName(command)) {
+      const found = findOnPath(command, options.env);
+      if (found === null) throw new CommandNotOnPath(command);
+      program = found;
+    }
+    // Judged before cross-spawn builds the line: its parse throws a TypeError
+    // of its own on a line break (7.1), and an npm shim takes one. Without
+    // arguments it only says how the command runs — `windowsVerbatimArguments`
+    // is set exactly when that is a `cmd.exe` line.
+    const unsafePath = cmdUnsafePart(program, []);
+    const how = unsafePath !== null && /[\r\n]/.test(program) ? null : crossSpawn._parse(program, [], spawnOptions);
+    if (how === null || how.options.windowsVerbatimArguments === true) {
+      const shim = how?.file !== undefined ? npmCmdShimTarget(how.file, options.env) : null;
+      if (shim !== null) return spawn(shim.program, [...shim.args, ...args], spawnOptions);
+      const unsafe = cmdUnsafePart(program, args);
+      if (unsafe !== null) throw new BatchArgumentRefused(command, unsafe);
+    }
   }
+  // cross-spawn's own `spawn`, in its two steps.
+  const parsed = crossSpawn._parse(program, args, spawnOptions);
   const child = spawn(parsed.command, parsed.args, parsed.options);
   crossSpawn._enoent.hookChildProcess(child, parsed);
   return child;
@@ -218,7 +257,7 @@ export function captureOutput(command: string, args: readonly string[], options:
   try {
     proc = spawnNoShell(file, args, { ...(options.cwd !== undefined ? { cwd: options.cwd } : {}), env, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
-    if (!(e instanceof BatchArgumentRefused)) throw e;
+    if (!(e instanceof SpawnRefused)) throw e;
     return Promise.resolve({ exitCode: null, stdout: '', stderr: '', timedOut: false, spawnError: e.message });
   }
   return new Promise((resolve) => {

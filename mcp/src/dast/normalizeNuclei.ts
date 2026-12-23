@@ -19,6 +19,7 @@
 import { dastFingerprint, type DastFinding } from './analyze.js';
 import { substituteParams } from './plan.js';
 import type { RouteRecord, Severity } from '../types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /**
  * nuclei's own severity words, lower-cased, mapped onto the repo's five-value
@@ -28,13 +29,13 @@ import type { RouteRecord, Severity } from '../types.js';
  * reading, never discarded, so a finding never disappears because of a
  * template metadata field this map does not yet know.
  */
-const SEVERITY_MAP: Readonly<Record<string, Severity>> = {
+const SEVERITY_MAP: Readonly<Record<string, Severity>> = nameTable({
   critical: 'critical',
   high: 'high',
   medium: 'medium',
   low: 'low',
   info: 'info',
-};
+});
 
 function mapSeverity(value: unknown): Severity {
   if (typeof value === 'string') {

@@ -25,19 +25,20 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const RUBOCOP_TOOL_NAME = 'rubocop';
 
-const SEVERITY: Readonly<Record<string, Severity>> = {
+const SEVERITY: Readonly<Record<string, Severity>> = nameTable({
   fatal: 'medium',
   error: 'medium',
   warning: 'low',
   convention: 'info',
   refactor: 'info',
   info: 'info',
-};
+});
 
-const KIND: Readonly<Record<string, 'complexity' | 'naming'>> = { Metrics: 'complexity', Naming: 'naming' };
+const KIND: Readonly<Record<string, 'complexity' | 'naming'>> = nameTable({ Metrics: 'complexity', Naming: 'naming' });
 
 export const rubocopParser: ScannerParser = {
   name: RUBOCOP_TOOL_NAME,

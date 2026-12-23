@@ -32,13 +32,14 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const SPOTBUGS_TOOL_NAME = 'spotbugs';
 
 /** CWEs whose finding is `high` whatever SpotBugs' level (see the module comment). */
 const HIGH_CWES = new Set(['22', '78', '89', '90', '91', '94', '95', '502', '611', '643', '917', '918', '943']);
 
-const LEVEL: Readonly<Record<string, Severity>> = { error: 'high', warning: 'medium', note: 'low' };
+const LEVEL: Readonly<Record<string, Severity>> = nameTable({ error: 'high', warning: 'medium', note: 'low' });
 
 interface RuleInfo {
   cwe?: string;

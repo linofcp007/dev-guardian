@@ -1726,6 +1726,11 @@ function bunRecords(workspaces) {
 // src/pkgvet/manifest.ts
 import { dirname, resolve as resolve2 } from "node:path";
 
+// src/platform/nameTable.ts
+function nameTable(rows = {}) {
+  return Object.assign(/* @__PURE__ */ Object.create(null), rows);
+}
+
 // src/hooks/shell/command.ts
 function basename(value) {
   const parts = value.split(/[\\/]/);
@@ -1757,7 +1762,7 @@ var RUNNERS = /* @__PURE__ */ new Set([
   // cmd's `start [/b] ["title"] PROGRAM` (fix round 2).
   "start"
 ]);
-var RUNNER_VALUED = {
+var RUNNER_VALUED = nameTable({
   sudo: {
     short: "CDgpRrTtUu",
     long: /* @__PURE__ */ new Set(["user", "group", "host", "prompt", "close-from", "chdir", "chroot", "role", "type", "other-user", "command-timeout"])
@@ -1779,7 +1784,7 @@ var RUNNER_VALUED = {
   ionice: { short: "cnp", long: /* @__PURE__ */ new Set(["class", "classdata", "pid"]) },
   // GNU `parallel`'s commonest valued options; its command template follows them.
   parallel: { short: "jPNnLSX", long: /* @__PURE__ */ new Set(["jobs", "max-args", "max-replace-args", "max-lines", "sshlogin", "results", "colsep", "retries"]) }
-};
+});
 function runnerOptionWords(runner, option) {
   const valued = RUNNER_VALUED[runner];
   if (valued === void 0) return 1;
@@ -1984,7 +1989,7 @@ function wordsWithoutRedirections(words) {
 
 // src/hooks/shell/split.ts
 var MASK = " ";
-var ANSI_C_SIMPLE = {
+var ANSI_C_SIMPLE = nameTable({
   a: "\x07",
   b: "\b",
   e: "\x1B",
@@ -1998,7 +2003,7 @@ var ANSI_C_SIMPLE = {
   "'": "'",
   '"': '"',
   "?": "?"
-};
+});
 function decodeAnsiC(body) {
   if (!body.includes("\\")) return body;
   return body.replace(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|.)/g, (all, seq) => {
@@ -3287,7 +3292,7 @@ var UV_TOOL_UPGRADE_TABLE = {
   registryBool: set("--no-index"),
   dir: set("--directory", "--project")
 };
-var FLAGS = {
+var FLAGS = nameTable({
   npm: NPM_TABLE,
   pnpm: {
     value: set(
@@ -3814,7 +3819,7 @@ var FLAGS = {
     bool: set("--vulnerable", "--interactive"),
     registry: set()
   }
-};
+});
 var UV_VALUED = [
   "--python",
   "-p",
@@ -3864,7 +3869,7 @@ var UV_BOOL = [
   "--compile-bytecode"
 ];
 var UV_REGISTRY = ["--index", "--index-url", "--default-index", "--extra-index-url", "--find-links", "-f"];
-var LAUNCH_FLAGS = {
+var LAUNCH_FLAGS = nameTable({
   npx: {
     // `-L` (`--location`) and `-m` (`--message`, of type String): measured 2026-11-21 (npm 11.19.0), `npx -L global P` asks the
     // registry for P, never for `global` (M-4; the owner's answer B to question 4). A group of letters keeps the rule of today.
@@ -4190,7 +4195,7 @@ var LAUNCH_FLAGS = {
     registry: set()
   },
   "pipx-upgrade": PIPX_UPGRADE_TABLE
-};
+});
 var MAX_CANDIDATES_PER_COMMAND = 50;
 function limitCandidates(positionals) {
   const seen = /* @__PURE__ */ new Set();
@@ -4505,9 +4510,9 @@ function scanPositional(words, from, table, subcommands) {
 var NPM_INITIALIZER = /* @__PURE__ */ new Set(["create", "init", "innit"]);
 var CREATE_ONLY = /* @__PURE__ */ new Set(["create"]);
 var BUN_INITIALIZER = /* @__PURE__ */ new Set(["create", "c"]);
-var INITIALIZER_VERBS = { npm: NPM_INITIALIZER, pnpm: CREATE_ONLY, yarn: CREATE_ONLY, bun: BUN_INITIALIZER };
-var INITIALIZER_FLAGS = { npm: "npm-init", pnpm: "pnpm-create", yarn: "yarn-create", bun: "bun-create" };
-var SUBCOMMANDS = {
+var INITIALIZER_VERBS = nameTable({ npm: NPM_INITIALIZER, pnpm: CREATE_ONLY, yarn: CREATE_ONLY, bun: BUN_INITIALIZER });
+var INITIALIZER_FLAGS = nameTable({ npm: "npm-init", pnpm: "pnpm-create", yarn: "yarn-create", bun: "bun-create" });
+var SUBCOMMANDS = nameTable({
   npm: /* @__PURE__ */ new Set([...NPM_INSTALL, ...NPM_MANIFEST_INSTALL, ...NPM_UPDATE, ...NPM_MAINTENANCE, "audit", "exec", "x", ...NPM_INITIALIZER]),
   pnpm: /* @__PURE__ */ new Set(["add", "dlx", "dedupe", ...PNPM_INSTALL, ...PNPM_UPDATE, ...CREATE_ONLY]),
   bun: /* @__PURE__ */ new Set([...BUN_ADD, "update", "x", ...BUN_INITIALIZER]),
@@ -4517,7 +4522,7 @@ var SUBCOMMANDS = {
   poetry: /* @__PURE__ */ new Set(["add"]),
   composer: COMPOSER_REQUIRE,
   dotnet: /* @__PURE__ */ new Set(["add", "package", "tool", "new", "dnx"])
-};
+});
 var PIPX_SUBCOMMANDS = /* @__PURE__ */ new Set(["install", "run", "inject", "upgrade", "reinstall", "runpip", "upgrade-all"]);
 var UV_TOOL_SUBCOMMANDS = /* @__PURE__ */ new Set(["run", "install", "upgrade"]);
 var PIP_FETCH_TABLES = /* @__PURE__ */ new Map([["install", void 0], ["download", "pip-download"], ["wheel", "pip-wheel"]]);
@@ -5784,7 +5789,7 @@ function stripComments(command) {
   return out;
 }
 var NPM_ALLOW_BOOL = ["-D", "--save-dev", "-E", "--save-exact", "-O", "--save-optional", "-P", "--save-prod", "-S", "--save"];
-var ALLOW = {
+var ALLOW = nameTable({
   npm: {
     bool: set(
       ...NPM_ALLOW_BOOL,
@@ -5931,7 +5936,7 @@ var ALLOW = {
   "uv-tool-install": { bool: set("-q", "--quiet", "-v", "--verbose", "--force", "--upgrade", "-U"), value: set() },
   "pipx-install": { bool: set("--force", "-f", "-q", "--quiet", "-v", "--verbose", "--include-deps"), value: set() },
   "pipx-run": { bool: set("-q", "--quiet", "-v", "--verbose", "--no-cache"), value: set() }
-};
+});
 var NOT_SIMPLE = /[;&|()<>`$\\\n\r{}*?[\],]/;
 var BUN_TEMPLATE_REASON = "`bun create` uses a template of that name from a `.bun-create` folder when there is one, which was not looked for";
 function notSingle(why) {
@@ -6444,7 +6449,7 @@ var isBareKeyChar = (c) => {
 };
 var isBareValueChar = (c) => isBareKeyChar(c) || c === "." || c === ":" || c === "+";
 var HEX = "0123456789abcdefABCDEF";
-var SIMPLE_ESCAPES = { b: "\b", t: "	", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\" };
+var SIMPLE_ESCAPES = nameTable({ b: "\b", t: "	", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\" });
 function skipToLineEnd(x) {
   while (x.p < x.s.length && x.s[x.p] !== "\n") x.p += 1;
 }
@@ -7610,7 +7615,7 @@ function npmScopeRegistryOf(ctx = {}) {
     return null;
   }
 }
-var PROJECT_DEFAULT_FILES = {
+var PROJECT_DEFAULT_FILES = nameTable({
   npm: [{ name: ".npmrc", parse: fromNpmrc }],
   npx: [{ name: ".npmrc", parse: fromNpmrc }],
   pnpm: [{ name: ".npmrc", parse: fromNpmrc }],
@@ -7623,7 +7628,7 @@ var PROJECT_DEFAULT_FILES = {
     { name: ".yarnrc.yml", parse: fromYarnrcYml },
     { name: ".yarnrc", parse: fromYarnrc }
   ]
-};
+});
 function npmProjectDefaultRegistry(manager, ctx = {}) {
   const found = [];
   try {
@@ -7873,7 +7878,7 @@ function pyprojectEntries(text) {
     { "tool.uv": { kind: "tool-uv" }, "tool.uv.pip": { kind: "tool-uv-pip", onlyIndexUrl: true } }
   );
 }
-var NOT_OBEYED = {
+var NOT_OBEYED = nameTable({
   "uv add": /* @__PURE__ */ new Set(["uv-pip", "poetry-primary"]),
   "uv pip install": /* @__PURE__ */ new Set(["poetry-primary"]),
   "pipx install": /* @__PURE__ */ new Set(["uv-top", "tool-uv", "tool-uv-index", "tool-uv-index-default", "poetry-primary"]),
@@ -7899,7 +7904,7 @@ var NOT_OBEYED = {
   ]),
   "poetry add": /* @__PURE__ */ new Set(["poetry-explicit", "uv-top", "tool-uv", "tool-uv-index-default"]),
   "pip install": /* @__PURE__ */ new Set(["uv-top", "tool-uv", "tool-uv-index", "tool-uv-index-default", "poetry-primary"])
-};
+});
 function explainingIndex(entries, ctx) {
   const form = ctx.command?.registryForm;
   const skipped = form === void 0 ? void 0 : Object.hasOwn(NOT_OBEYED, form) ? NOT_OBEYED[form] : void 0;
@@ -8223,7 +8228,7 @@ function isRecord2(x) {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 function stringRecord(x) {
-  const out = {};
+  const out = nameTable();
   if (!isRecord2(x)) return out;
   for (const [k, v] of Object.entries(x)) if (typeof v === "string") out[k] = v;
   return out;
@@ -8236,7 +8241,7 @@ async function lookupNpm(name, http) {
   if (r.kind !== "ok") return r;
   if (!isRecord2(r.json) || !isRecord2(r.json["versions"])) return { kind: "error", reason: "npm registry returned an unexpected document" };
   const versions = Object.keys(r.json["versions"]);
-  const installScript = {};
+  const installScript = nameTable();
   for (const [v, meta] of Object.entries(r.json["versions"])) {
     if (isRecord2(meta) && meta["hasInstallScript"] === true) installScript[v] = true;
   }
@@ -8251,7 +8256,7 @@ async function npmFullDocument(name, http) {
   if (r.kind === "not_found") return { kind: "error", reason: "npm registry no longer has this package" };
   if (r.kind === "error") return r;
   if (!isRecord2(r.json)) return { kind: "error", reason: "npm registry returned an unexpected document" };
-  const scripts = {};
+  const scripts = nameTable();
   const versions = r.json["versions"];
   if (isRecord2(versions)) {
     for (const [v, meta] of Object.entries(versions)) {
@@ -8271,7 +8276,7 @@ async function lookupPypi(name, http) {
   if (r.kind !== "ok") return r;
   if (!isRecord2(r.json) || !isRecord2(r.json["info"])) return { kind: "error", reason: "PyPI returned an unexpected document" };
   const releases = isRecord2(r.json["releases"]) ? r.json["releases"] : {};
-  const times = {};
+  const times = nameTable();
   const versions = [];
   for (const [v, files] of Object.entries(releases)) {
     if (!Array.isArray(files) || files.length === 0) continue;
@@ -8297,7 +8302,7 @@ async function lookupPackagist(name, http) {
   if (!Array.isArray(list)) return { kind: "error", reason: "Packagist returned an unexpected document" };
   let carried = {};
   const versions = [];
-  const times = {};
+  const times = nameTable();
   for (const entry of list) {
     if (!isRecord2(entry)) continue;
     const next = { ...carried };
@@ -10152,7 +10157,7 @@ ${tail.join("\n")}` : ""}` };
   return question === void 0 ? { context: lines.join("\n") } : { context: lines.join("\n"), ask: question };
 }
 var NOT_FOUND = "not found on the public registry \u2014 if it is private or local, ignore this.";
-var REGISTRY_FLAG = {
+var REGISTRY_FLAG = nameTable({
   npm: "`--registry <url>`",
   npx: "`--registry <url>`",
   pipx: "`--index-url <url>`",
@@ -10163,11 +10168,11 @@ var REGISTRY_FLAG = {
   uv: "`--index <url>`",
   poetry: "`--source <name>`",
   dotnet: "`--source <url>`"
-};
-var NO_REGISTRY_FLAG = {
+});
+var NO_REGISTRY_FLAG = nameTable({
   yarn: "Yarn Berry has no registry flag",
   composer: "composer has no registry flag"
-};
+});
 function escapeHatch(manager, shell = "bash", sourceFlag) {
   const prefix = shell === "powershell" ? "run `$env:GUARDIAN_PKG_VET = '0'` before it, in the same command" : "prefix the command with `GUARDIAN_PKG_VET=0`";
   const flag = sourceFlag ?? REGISTRY_FLAG[manager];

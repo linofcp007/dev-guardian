@@ -48,6 +48,7 @@
  */
 
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 type Hints = Required<Pick<ToolAnnotations, 'readOnlyHint' | 'destructiveHint' | 'idempotentHint' | 'openWorldHint'>>;
 
@@ -67,7 +68,7 @@ const records = (openWorld: boolean): Hints => ({
   openWorldHint: openWorld,
 });
 
-export const TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
+export const TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = nameTable({
   // ---- reads only
   check_toolchain: readOnly(false),
   health_status: readOnly(false),
@@ -155,4 +156,4 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   llm_scan_start:{ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   llm_scan_task: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   llm_scan_submit: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-};
+});

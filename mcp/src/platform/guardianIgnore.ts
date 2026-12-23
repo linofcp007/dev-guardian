@@ -54,6 +54,7 @@ import { git, isGitUnanswered, splitNul } from '../runners/git.js';
 import { listProjectFiles, SCANNED_WALK_EXCLUDE } from '../runners/projectFiles.js';
 import { isGuardianOutput } from './guardianOutput.js';
 import { describeReadRefusal, presentInProject, projectEntryKind, readProjectText, readProjectTextOrUndefined } from './projectFs.js';
+import { nameTable } from './nameTable.js';
 
 /** The largest `.guardianignore` read — the tree's, and the merge base's the deferral pass reads (3.22.0); a real one is a few KB. */
 export const MAX_GUARDIAN_IGNORE_BYTES = 1024 * 1024;
@@ -273,7 +274,7 @@ type Segment = string | SegmentToken[] | typeof GLOBSTAR;
 const anyChar = (): boolean => true;
 
 /** git's `[:name:]` classes (its own ctype, ASCII only). */
-const POSIX_CLASSES: Readonly<Record<string, (code: number) => boolean>> = {
+const POSIX_CLASSES: Readonly<Record<string, (code: number) => boolean>> = nameTable({
   alnum: (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122),
   alpha: (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122),
   blank: (c) => c === 32 || c === 9,
@@ -286,7 +287,7 @@ const POSIX_CLASSES: Readonly<Record<string, (code: number) => boolean>> = {
   space: (c) => c === 32 || (c >= 9 && c <= 13),
   upper: (c) => c >= 65 && c <= 90,
   xdigit: (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102),
-};
+});
 
 /**
  * The `[…]` opened at `start` (wildmatch.c's loop): where it ends and its
