@@ -8,6 +8,64 @@ version bump.
 
 ## [Unreleased]
 
+## [3.25.0] - 2026-12-23
+
+What autonomous attack agents try first, looked for before they do. Honeypot reports of November 2026 describe the same
+old holes, tried faster and by more machines: default logins, files that should not be served, someone else's record by
+its id. This release looks for them in the code, in the compose file and in the running app. No tool, resource, skill or
+command is added: 50 tools, 18 resources, 13 skills, 10 commands.
+
+### Added
+
+- **`server-abuse`, a pack of 22 Semgrep rules** (Python, PHP and Node; 204 rules in 16 packs now). It runs inside
+  `scan_sast`, and so in `security_scan_full` and `review_pr`, `local_only` included: accounts seeded with an obvious
+  password, a login that looks the password up in the clear, a record read by the id of the request, a role or a whole
+  body the client writes, identity read from a cookie or a header the client sets, uploads kept under the client's name,
+  XML with external entities, templates built with text of the request. Measured on the 104 public XBOW challenges, half
+  of them held out while the rules were written: on that half, 35 → 46 of 84 flaws named; on all, 72 → 104 of 165. On ten
+  real applications (9078 files) it gives one finding, a true one. The two "record by id" rules are `low` and worded as a
+  question: whether a check is missing is for a person, or for the test below, to say.
+- **`scan_dast`: the two-user test.** With `second_auth_header_env` and `owner_paths` (paths only the first user may
+  read), it asks for each as the second user and reports a path that answers with the same bytes (high, CWE-639). It
+  first checks that the owner can read it, and a path where that failed is reported as not tested, never as safe. GET
+  only, at most 20 paths. `summary.cross_user` lists every path's verdict.
+- **`scan_dast` asks for the files a server should never hand out**: thirteen fixed paths (`/.env`, `/.git/HEAD`, a
+  database dump…), without credentials, on every run. A finding needs the file's own content, not a 200, and the body is
+  kept out of the evidence.
+- **`scan_dast` accepts a session cookie as the credential**: a variable that holds `Cookie: name=value` is sent as a
+  cookie, and its values are redacted like a token's.
+- **`scan_containers` reads what a compose file publishes**: a data store or an admin panel on every interface
+  (`compose-exposed-service`: high for one that asks for no login, else medium) and a first login that is missing or
+  obvious (`compose-default-login`: high when published, else medium; the value is never repeated).
+- **`map_attack_surface` says where a login check was seen**: `login_check` on each route read from code (`on_route`,
+  `in_file`, `declared_public`, `handler_elsewhere`, `not_seen`), and `login_checks` in the summary with the counts and
+  the `not_seen` routes, writes first. It is where to look, not a verdict: `auth_hint` is still `unknown`.
+- **Hunt the siblings** (`guardian-bugfix`, `/guardian-fix`): after a confirmed bug, its cause is searched for in the
+  rest of the project before closing, with a table of the places read; three with one cause ask for the fix that makes it
+  impossible.
+
+### Fixed
+
+- **Two services of a compose file with the same defect are two findings.** They had one fingerprint: only the first was
+  stored, and suppressing it silenced the other.
+
+### Compatibility
+
+- **Compose findings come back as new once.** Each now names its service, so its fingerprint changes: a suppression or an
+  accepted baseline entry of a compose finding made before 3.25.0 no longer matches. Look at each again; that is also when
+  a second service hidden behind the first shows up.
+- A `scan_dast` run sends up to thirteen more GETs than before; `max_requests` is still the ceiling of the route probes
+  alone, and `summary.requests_beside_inventory` counts the others.
+- `scan_sast` can report findings it did not before on unchanged code, from the new pack.
+- Two parameter texts repeated across the tools are shorter; no parameter was removed or renamed.
+
+### Known limits
+
+- The pack reads one function at a time: a value of the request that goes through another function is lost. Business
+  rules, races, a badly validated JWT and the CVEs of components are not its subject.
+- The two-user test proves reading, not writing, and only for the paths it is given.
+- `login_check` does not follow a handler into another file, nor a guard put where the router is mounted.
+
 ## [3.24.1] - 2026-12-21
 
 A prose-only patch, shared with dev-spec-driven 1.59.0: how to make something faster without a promise. No tool, resource,

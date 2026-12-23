@@ -23,13 +23,15 @@ Load the `guardian-bugfix` skill (Skill tool, `dev-guardian:guardian-bugfix`) an
 
 1. Run `bug_hunt { project_path: "<project>" }` — or, for a path hint, `bug_hunt { project_path: "<project>", scope: { paths: ["<path>"] } }`. Narrow the response with `categories: ["null_safety", "race_condition"]` when the user named a class. The local rule packs match syntax, not dataflow: a quiet result is a first pass, not a verdict, so read the code the hint points at as well.
 2. For each bug: explain **why** it is a bug, show the minimal patch, and apply it only after the user approves it. Add a regression test when the project has a test suite.
-3. Then run `--verify`.
+3. Look for the same cause in the rest of the project (the skill's "Hunt the siblings") and show what you found, before closing.
+4. Then run `--verify`.
 
 ## `<fingerprint>` — fix one finding
 
 1. `suggest_fix { project_path: "<project>", finding_fingerprint: "<fingerprint>", context_lines: 30 }` returns the snippet, the surrounding code, the rule's metadata and prior suppressions of the same rule. It never calls an LLM — you write the patch from it.
 2. Propose the patch with the reasoning and apply it after approval. Then `--verify` that fingerprint, on its own yes: its re-scan runs the scanner fresh (see `--verify`).
-3. A false positive is not fixed, it is suppressed — on the user's own yes for that suppression, never a batch's: it takes the finding out of every report and gate. `suppress_finding { finding_fingerprint: "<fingerprint>", reason: "<why>" }`, with `expires_at` for a temporary snooze.
+3. A real one: the same cause elsewhere is the next finding. Do the skill's "Hunt the siblings" (`guardian-bugfix`) and show the table; fix the others only on the user's yes.
+4. A false positive is not fixed, it is suppressed — on the user's own yes for that suppression, never a batch's: it takes the finding out of every report and gate. `suppress_finding { finding_fingerprint: "<fingerprint>", reason: "<why>" }`, with `expires_at` for a temporary snooze.
 
 ## `--branch` — scanner-produced fixes on a local branch
 

@@ -56,6 +56,7 @@ import { Force, ProjectPath } from '../schemas.js';
 import { collectEnvVars } from '../surface/collectors/envVars.js';
 import { collectPorts } from '../surface/collectors/ports.js';
 import { extractSurface, languageFromPath } from '../surface/extract.js';
+import { loginCheckSummary, withLoginChecks } from '../surface/loginCheck.js';
 import {
   externalImports,
   extractModuleEdges,
@@ -101,6 +102,11 @@ import { applySemgrepCoverageGaps, semgrepCoverageGaps } from '../runners/semgre
 import { semgrepScanFlags } from '../runners/semgrepRun.js';
 
 const SAMPLE_SIZE = 20;
+
+const LOGIN_CHECK_NOTE =
+  'not_seen: no check of who is asking was seen in the route or its file. It is a question, not a finding: the guard can be ' +
+  'where the router is mounted, or in a helper. handler_elsewhere: the function is in a file this did not read. on_route: somebody must be signed in, which does not say the record is ' +
+  'theirs; scan_dast with a second user and owner_paths proves that.';
 const WEBHOOK_PATTERN = /webhook|callback|hook/i;
 
 /**
@@ -167,8 +173,8 @@ const tool = defineTool({
     'Statically extract the reachable surface — HTTP routes (method, path, params), environment variables ' +
     'read, container ports — across the supported stacks, and diff OpenAPI 3 / Swagger 2 documents ' +
     'against the routes: shadow endpoints and dead documentation. Stores a snapshot ' +
-    '(guardian://surface/latest has the full route list) and returns a summary with samples. scan_dast ' +
-    'and validate_finding need it.',
+    '(guardian://surface/latest has the full route list) and returns a summary with samples, the routes with ' +
+    'no visible login check among them (a question, not a finding). scan_dast and validate_finding need it.',
   inputSchema,
   handler: async (input, ctx) => handler(input, ctx),
 });
@@ -256,7 +262,7 @@ async function handler(
   const targets = await countRouteTargets(projectPath);
   if (targets === 0) {
     const toolsRun: ToolRun[] = [{ name: 'semgrep', status: 'skipped', reason: NOT_APPLICABLE_REASON }];
-    const snapshot = buildSnapshot(EMPTY_SEMGREP_REPORT, projectPath, ctx, toolsRun, includeEnvVars, [], inp.spec_paths);
+    const snapshot = buildSnapshot(EMPTY_SEMGREP_REPORT, new Map(), projectPath, ctx, toolsRun, includeEnvVars, [], inp.spec_paths);
     return persistAndSummarize(snapshot, toolsRun);
   }
 
@@ -369,7 +375,8 @@ async function handler(
   // Rebuild the captures modern Semgrep redacts, before anything downstream
   // looks for them. Reading the files is the impure half and belongs here;
   // `recoverMetavars` itself is pure and takes the text.
-  const recovery = recoverMetavars(parsed, readSources(parsed, projectPath));
+  const sources = readSources(parsed, projectPath);
+  const recovery = recoverMetavars(parsed, sources);
   // Nothing readable at all, and a ROUTE among what was lost: no surface. Lost
   // import / env edges alone are no reason to withhold one (review 8, finding 1).
   if (recovery.intact === 0 && recovery.recovered === 0 && recovery.unrecoverable - recovery.lostEdges > 0) {
@@ -385,6 +392,7 @@ async function handler(
   const toolsRun = [semgrepRun, ...recoveryToolRun(recovery)];
   const snapshot = buildSnapshot(
     recovery.json,
+    sources,
     projectPath,
     ctx,
     toolsRun,
@@ -585,6 +593,7 @@ function cachedToolsRun(snapshot: AttackSurfaceSnapshot): ToolRun[] {
 
 function buildSnapshot(
   parsed: unknown,
+  sources: SourceMap,
   projectPath: string,
   ctx: PluginContext,
   toolsRun: ToolRun[],
@@ -596,7 +605,7 @@ function buildSnapshot(
   const knownFiles = collectAllFiles(parsed);
   const imports = extractImports(parsed, knownFiles);
 
-  const resolved = resolveWordpressRoutes(resolveNodeMounts(routes, mounts, imports));
+  const resolved = withLoginChecks(resolveWordpressRoutes(resolveNodeMounts(routes, mounts, imports)), sources);
 
   // Task 3b: a second, WIDER extraction over the same `guardian_kind:
   // import` matches, feeding the validate_finding import graph rather than
@@ -1092,6 +1101,8 @@ function summarize(
     spec_sample: specSample,
     spec_diff_summary: specDiffSummary(snapshot.spec_diff),
     shadow_sample: shadowSample(snapshot.spec_diff),
+    // Where to look first, not what is wrong: see `surface/loginCheck.ts`.
+    login_checks: { ...loginCheckSummary(codeRoutes, SAMPLE_SIZE), note: LOGIN_CHECK_NOTE },
     // Partial coverage names its files on every read, a cache hit included.
     ...(snapshot.partially_parsed !== undefined ? { partially_parsed: snapshot.partially_parsed } : {}),
     ...(stackDetected ? {} : { note: NO_STACK_NOTE }),
@@ -1163,6 +1174,7 @@ function degradedResult(
     spec_sample: [],
     spec_diff_summary: null,
     shadow_sample: [],
+    login_checks: { ...loginCheckSummary([], SAMPLE_SIZE), note: LOGIN_CHECK_NOTE },
     note,
   };
 }

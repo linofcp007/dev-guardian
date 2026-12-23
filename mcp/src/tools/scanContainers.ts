@@ -16,7 +16,9 @@
  *   - Independently of either of the above, a compose file at the project
  *     root (`docker-compose.yml`, `compose.yml`, `docker-compose.yaml`) is
  *     checked for `privileged: true`, `network_mode: host`, a mounted
- *     `/var/run/docker.sock`, and an unpinned/`:latest` image tag — see
+ *     `/var/run/docker.sock`, an unpinned/`:latest` image tag, a database or
+ *     admin panel published on every interface, and a first account with an
+ *     obvious password — see
  *     `runners/composeChecks.ts`. This never depends on Trivy being
  *     installed: it is a pure text check.
  *   - For the `image`, when cosign ≥ 3.0 is installed and `GUARDIAN_OFFLINE`
@@ -165,9 +167,9 @@ const scanContainers = makeScanTool({
     description:
       'Trivy on a Dockerfile (config) and/or an image (vulnerabilities, secrets, misconfiguration); with ' +
       'neither, ./Dockerfile. hadolint lints the Dockerfile; a root compose file is checked for privileged ' +
-      "containers, host networking, docker.sock and unpinned tags. An image's Sigstore signature is checked " +
-      'with cosign: a real verify with signer_identity and signer_issuer (a rejection is high), else ' +
-      'whether a signature and SLSA provenance exist. A registry failure is unknown, never absent.',
+      "containers, host networking, docker.sock, unpinned tags, exposed databases or admin panels and default " +
+      "passwords. An image's Sigstore signature is checked with cosign: a real verify with signer_identity and " +
+      'signer_issuer (a rejection is high), else whether a signature and SLSA provenance exist. A registry failure is unknown, never absent.',
     scan_type: 'containers',
     category: 'security',
     supportsAutoFix: false,

@@ -311,6 +311,7 @@ export const PACK_CONSUMERS: Readonly<Record<string, string>> = {
   'llm.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'web-js.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'client-trust.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
+  'server-abuse.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'mobile.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'wordpress.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included; and `scan_wordpress`',
   'rgpd.yml': '`compliance_check`',

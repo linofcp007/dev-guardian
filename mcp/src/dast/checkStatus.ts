@@ -50,6 +50,10 @@ interface CheckStatusInput {
   /** A spec diff is what makes shadow / dead-doc reachability decidable. */
   hasSpecDiff: boolean;
   hasCredentials: boolean;
+  /** Probes of `exposedFiles.ts`. */
+  exposedFiles: readonly ProbeResult[];
+  /** Already decided by `crossUser.ts`, which alone knows whether its controls held. */
+  crossUser: CheckStatus;
   rateLimit: RateLimitOutcome;
   nuclei: NucleiOutcome;
 }
@@ -104,6 +108,8 @@ export function computeCheckStatuses(input: CheckStatusInput): Record<DastCheck,
     info_disclosure: fromProbes(plannedAny, completedAny),
     method_surface: fromProbes(plannedAnonymous, completedAnonymous),
     open_redirect: fromProbes(plannedRedirect, completedRedirect),
+    exposed_files: fromProbes(input.exposedFiles.length > 0, input.exposedFiles.some((r) => r.outcome === 'completed')),
+    cross_user_access: input.crossUser,
     rate_limit: rateLimitStatus(input.rateLimit),
     nuclei: nucleiStatus(input.nuclei),
   };

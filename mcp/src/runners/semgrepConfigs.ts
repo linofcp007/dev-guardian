@@ -16,7 +16,10 @@
  * driver, a request path reaching a file API, a request URL fetched), the
  * client-trust pack (`configs/semgrep/client-trust.yml`: a secret behind a
  * browser-exposed env prefix, the Supabase service-role key in browser code,
- * a payment webhook without signature verification), the
+ * a payment webhook without signature verification), the server-abuse pack
+ * (`configs/semgrep/server-abuse.yml`: what an autonomous attack agent tries
+ * first — seeded default passwords, a record read by the request's id, a
+ * privilege the client writes, uploads under the client's name), the
  * mobile pack (`configs/semgrep/mobile.yml`: the Android manifest, its
  * network security config and the iOS Info.plist, read as text — `generic`
  * rules limited to those files by `paths.include`), the WordPress pack
@@ -61,6 +64,9 @@ export const WEBJS_RULES_FILE = 'web-js.yml';
 /** The plugin's client-trust pack (browser-exposed secrets, the Supabase service-role key in browser code, payment webhooks). */
 export const CLIENT_TRUST_RULES_FILE = 'client-trust.yml';
 
+/** The plugin's server-abuse pack (seeded passwords, records by request id, client-set privilege, uploads, XXE, SSTI). */
+export const SERVER_ABUSE_RULES_FILE = 'server-abuse.yml';
+
 /** The plugin's mobile configuration pack (Android manifest, network security config, iOS Info.plist). */
 export const MOBILE_RULES_FILE = 'mobile.yml';
 
@@ -72,6 +78,7 @@ export const PLUGIN_PACK_FILES: readonly string[] = [
   LLM_RULES_FILE,
   WEBJS_RULES_FILE,
   CLIENT_TRUST_RULES_FILE,
+  SERVER_ABUSE_RULES_FILE,
   MOBILE_RULES_FILE,
   WORDPRESS_RULES_FILE,
 ];

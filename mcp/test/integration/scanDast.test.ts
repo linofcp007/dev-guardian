@@ -451,6 +451,8 @@ describe('scan_dast envelope reporting', () => {
       method_surface: 'ok',
       open_redirect: 'ok',
       rate_limit: 'skipped_envelope',
+      exposed_files: 'ok',
+      cross_user_access: 'needs_credentials',
       nuclei: 'skipped_envelope',
     });
     // The skips are real, not merely reported: neither dropped route was sent.

@@ -30,7 +30,9 @@ export const DAST_CHECKS = [
   'method_surface',
   'open_redirect',
   'rate_limit',
-  // Not one of the own engine's nine checks above — nuclei is a separate
+  'exposed_files',
+  'cross_user_access',
+  // Not one of the own engine's eleven checks above — nuclei is a separate
   // scanning engine (the design of record) whose hits are normalised in
   // `normalizeNuclei.ts`. It still needs a `DastCheck` value of its own:
   // `DastFinding.check` is this closed union, and reusing an existing own-
@@ -71,7 +73,14 @@ export type ProbeVariant =
   | 'cors'
   | 'redirect'
   | 'options'
-  | 'rate_limit';
+  | 'rate_limit'
+  /** `exposedFiles.ts`: a file no route serves. Its body is never kept. */
+  | 'exposed_file'
+  /** `crossUser.ts`: the same path as its owner, as somebody else, as nobody, and the control. */
+  | 'owner'
+  | 'other_user'
+  | 'no_user'
+  | 'missing_path';
 
 export interface ProbeRequest {
   /** Stable within one plan: `${variant} ${method} ${path}`. */

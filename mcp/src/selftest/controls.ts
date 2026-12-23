@@ -71,6 +71,7 @@ const PACK_CANARIES: Readonly<Record<string, readonly [canary: string, rule: str
   'mobile.yml': ['mobile/res/xml/network_security_config.xml', 'mobile-android-nsc-cleartext'],
   'rgpd.yml': ['rgpd/canary.js', 'rgpd-pii-in-log-js'],
   'routes.yml': ['routes/server.js', 'guardian-route-express'],
+  'server-abuse.yml': ['server-abuse/canary.py', 'server-xxe-py'],
   'web-js.yml': ['web-js/canary.js', 'web-js-sql-template'],
   'wordpress.yml': ['wordpress/canary.php', 'wordpress-esc-sql-unquoted'],
 };

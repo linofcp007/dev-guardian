@@ -206,3 +206,125 @@ services:
     }
   });
 });
+
+/** One service named `db`, its body given as YAML lines. */
+function service(...lines: string[]): string {
+  return ['services:', '  db:', ...lines.map((l) => `    ${l}`), ''].join('\n');
+}
+
+function found(yaml: string, id: string): Array<{ severity: string; title: string }> {
+  return rule(checkCompose(yaml, 'c.yml'), id).map((f) => ({ severity: f.severity, title: f.title }));
+}
+
+describe('compose-exposed-service', () => {
+  const OPEN = 'Service "db" publishes a data store that asks for no login on every network interface';
+  const STORE = 'Service "db" publishes a database on every network interface';
+  const PANEL = 'Service "db" publishes an admin or automation panel on every network interface';
+
+  it.each([
+    ['redis with no password', service('image: redis:7', 'ports: ["6379:6379"]'), 'high', OPEN],
+    ['mongo with no root user', service('image: mongo:7', 'ports: ["27017:27017"]'), 'high', OPEN],
+    ['elasticsearch with its security off', service('image: elasticsearch:8.17.0', 'environment: ["xpack.security.enabled=false"]', 'ports: ["9200:9200"]'), 'high', OPEN],
+    ['postgres told to trust everyone', service('image: postgres:17', 'environment: {POSTGRES_HOST_AUTH_METHOD: trust}', 'ports: ["5432:5432"]'), 'high', OPEN],
+    ['bitnami redis that allows an empty password', service('image: bitnami/redis:7', 'environment: {ALLOW_EMPTY_PASSWORD: "yes"}', 'ports: ["6379:6379"]'), 'high', OPEN],
+    ['postgres', service('image: postgres:17', 'ports: ["5432:5432"]'), 'medium', STORE],
+    ['redis with requirepass', service('image: redis:7', 'command: redis-server --requirepass ${REDIS_PASSWORD}', 'ports: ["6379:6379"]'), 'medium', STORE],
+    ['mongo with a root user', service('image: mongo:7', 'environment: {MONGO_INITDB_ROOT_USERNAME: root}', 'ports: ["27017:27017"]'), 'medium', STORE],
+    ['SQL Server', service('image: mcr.microsoft.com/mssql/server:2022-latest', 'ports: ["1433:1433"]'), 'medium', STORE],
+    ['jenkins', service('image: jenkins/jenkins:lts', 'ports: ["8080:8080"]'), 'medium', PANEL],
+    ['n8n on a registry with a port', service('image: registry.example:5000/n8nio/n8n:1.80.0', 'ports: ["5678:5678"]'), 'medium', PANEL],
+  ])('names %s', (_what, yaml, severity, title) => {
+    expect(found(yaml, 'compose-exposed-service')).toEqual([{ severity, title }]);
+  });
+
+  it.each([
+    ['a number', 'ports: [5432]'],
+    ['a protocol', 'ports: ["5432:5432/tcp"]'],
+    ['every interface by hand', 'ports: ["0.0.0.0:5432:5432"]'],
+    ['every IPv6 interface', 'ports: ["[::]:5432:5432"]'],
+    ['a variable host port', 'ports: ["${DB_PORT:-5432}:5432"]'],
+    ['a variable address whose default is public', 'ports: ["${BIND:-0.0.0.0}:5432:5432"]'],
+    ['the long form', 'ports: [{target: 5432, published: 5432}]'],
+    ['one public port beside a loopback one', 'ports: ["127.0.0.1:5432:5432", "5433:5432"]'],
+  ])('reads the port written as %s', (_what, ports) => {
+    expect(found(service('image: postgres:17', ports), 'compose-exposed-service')).toHaveLength(1);
+  });
+
+  it.each([
+    ['no published port', 'expose: ["5432"]'],
+    ['IPv4 loopback', 'ports: ["127.0.0.1:5432:5432"]'],
+    ['IPv6 loopback', 'ports: ["[::1]:5432:5432"]'],
+    ['loopback in the long form', 'ports: [{target: 5432, published: 5432, host_ip: 127.0.0.1}]'],
+    ['a variable whose default is loopback', 'ports: ["${BIND:-127.0.0.1}:5432:5432"]'],
+    ['an address nobody can know from the file', 'ports: ["${BIND}:5432:5432"]'],
+    ['a ports key of the wrong shape', 'ports: {a: 1}'],
+  ])('stays silent on %s', (_what, ports) => {
+    expect(found(service('image: postgres:17', ports), 'compose-exposed-service')).toEqual([]);
+  });
+
+  it('stays silent on a web application: a published port alone is what it is for', () => {
+    expect(found(service('image: nginx:1.29', 'ports: ["80:80", "443:443"]'), 'compose-exposed-service')).toEqual([]);
+    expect(found(service('build: .', 'ports: ["3000:3000"]'), 'compose-exposed-service')).toEqual([]);
+  });
+});
+
+describe('compose-default-login', () => {
+  it.each([
+    ['a mapping', service('image: postgres:17', 'environment: {POSTGRES_PASSWORD: postgres}')],
+    ['a list', service('image: mysql:8.4', 'environment: ["MYSQL_ROOT_PASSWORD=root"]')],
+    ['a number', service('image: mysql:8.4', 'environment: {MYSQL_ROOT_PASSWORD: 123456}')],
+    ['a default of a variable', service('image: postgres:17', 'environment: {POSTGRES_PASSWORD: "${DB_PASSWORD:-changeme}"}')],
+    ['the user name again', service('image: postgres:17', 'environment: {POSTGRES_USER: acme, POSTGRES_PASSWORD: Acme}')],
+    ['the first account of an image not known by name', service('image: grafana/grafana:12.0.0', 'environment: {GF_SECURITY_ADMIN_PASSWORD: admin}')],
+    ['the first account of our own build', service('build: .', 'environment: ["ADMIN_PASSWORD=admin123"]')],
+    ['RabbitMQ', service('image: rabbitmq:4', 'environment: {RABBITMQ_DEFAULT_USER: guest, RABBITMQ_DEFAULT_PASS: guest}')],
+    ['Neo4j, both halves in one variable', service('image: neo4j:5', 'environment: {NEO4J_AUTH: neo4j/password}')],
+  ])('names an obvious password written as %s', (_what, yaml) => {
+    expect(found(yaml, 'compose-default-login')).toEqual([
+      { severity: 'medium', title: 'Service "db" creates an account with an obvious password' },
+    ]);
+  });
+
+  it('is high when the port is published, and says a store lets anyone in when it does', () => {
+    expect(found(service('image: postgres:17', 'environment: {POSTGRES_PASSWORD: postgres}', 'ports: ["5432:5432"]'), 'compose-default-login')[0]?.severity).toBe('high');
+    expect(found(service('image: mysql:8.4', 'environment: {MYSQL_ALLOW_EMPTY_PASSWORD: "yes"}', 'ports: ["3306:3306"]'), 'compose-default-login')).toEqual([
+      { severity: 'high', title: 'Service "db" accepts connections with no password' },
+    ]);
+  });
+
+  it.each([
+    ['a variable with no default', 'image: postgres:17', 'environment: {POSTGRES_PASSWORD: "${DB_PASSWORD}"}'],
+    ['a variable the file insists on', 'image: postgres:17', 'environment: {POSTGRES_PASSWORD: "${DB_PASSWORD:?set it}"}'],
+    ['a value taken from the shell', 'image: postgres:17', 'environment: [POSTGRES_PASSWORD]'],
+    ['a file secret', 'image: postgres:17', 'environment: {POSTGRES_PASSWORD_FILE: /run/secrets/password}'],
+    ['a password nobody lists', 'image: postgres:17', 'environment: {POSTGRES_PASSWORD: vT9xq2LmRz}'],
+    ['empty passwords refused', 'image: mysql:8.4', 'environment: {MYSQL_ALLOW_EMPTY_PASSWORD: "no"}'],
+    ["an application's copy of the database password", 'build: .', 'environment: {DB_PASSWORD: postgres}'],
+  ])('stays silent on %s', (_what, image, env) => {
+    expect(found(service(image, env), 'compose-default-login')).toEqual([]);
+  });
+
+  it('never repeats the value, only the name of the variable', () => {
+    const [f] = rule(checkCompose(service('image: postgres:17', 'environment: {POSTGRES_PASSWORD: letmein}'), 'c.yml'), 'compose-default-login');
+    expect(JSON.stringify(f)).not.toContain('letmein');
+    expect(f?.message).toContain('POSTGRES_PASSWORD');
+  });
+});
+
+describe('two services of one file', () => {
+  it('are two findings to the database, whichever the rule: each carries its service', () => {
+    const findings = checkCompose(
+      ['services:', ...['a', 'b'].flatMap((n) => [
+        `  ${n}:`, '    image: redis', '    privileged: true', '    network_mode: host',
+        '    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]', '    ports: ["6379"]', '    environment: {REDIS_PASSWORD: redis}',
+      ])].join('\n'),
+      'c.yml',
+    );
+    const rules = new Set(findings.map((f) => f.rule_id));
+    expect(rules.size).toBe(6);
+    expect(findings).toHaveLength(12);
+    // One row per fingerprint is stored: equal ones would be one service lost.
+    expect(new Set(findings.map((f) => f.fingerprint)).size).toBe(12);
+    expect([...new Set(findings.map((f) => f.snippet))]).toEqual(['services.a', 'services.b']);
+  });
+});

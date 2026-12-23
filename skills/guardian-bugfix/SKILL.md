@@ -35,6 +35,23 @@ stale closures and mutated props.
 5. **Fix** the minimum. No refactor in the same change — that comes after, with `guardian-quality`.
 6. **Regression test** that fails without the fix — non-negotiable, and watch it fail first. No test
    framework yet? Propose the minimal one (pytest, vitest / jest, …).
+7. **Hunt the siblings.** One confirmed bug is a pattern: whoever wrote it once, by hand or with a
+   model, often wrote it again. See below.
+
+## Hunt the siblings
+
+After each confirmed bug — above all a security one: an attacker who finds one route without a check
+tries all the others — look for the same root cause in the rest of the project, before closing.
+
+1. Say the cause in one line that does not name this file: "a record is read by an id of the request
+   without its owner", not "orders.js line 41".
+2. Search for the shape, not the text: every caller of the same helper, every route of the same kind
+   (`map_attack_surface` lists them), every place the check should be. Read each hit.
+3. Report a table — place · same cause? · why — with the ones that are fine and why they are. State
+   what you did not read.
+4. Fix them on the user's yes, each with its own test. Three or more with one cause: propose the fix
+   that makes it impossible (one guarded query, one middleware), not three patches.
+5. A shape a rule can see: offer a project rule (`register_custom_rules`), so it cannot come back.
 
 ## `bug_hunt`
 

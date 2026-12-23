@@ -176,7 +176,7 @@ interface BuildFindingArgs {
  * the request's own `id`, never a counter or anything random, so it stays
  * deterministic across runs.
  */
-function buildFinding(args: BuildFindingArgs): DastFinding {
+export function buildFinding(args: BuildFindingArgs): DastFinding {
   const { check, severity, title, message, route, request, origin, identityParts } = args;
   const path = route?.path_resolved ?? request.path;
   const finding: DastFinding = {
