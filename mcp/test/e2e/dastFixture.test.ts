@@ -1,7 +1,7 @@
 /**
  * End-to-end test for `scan_dast`: the only test in this feature that runs
- * the fully assembled tool — target gate, planner, prober, all eight own-
- * engine checks, the rate-limit burst — against a REAL server over REAL
+ * the fully assembled tool — target gate, planner, prober, the own
+ * engine's checks, the rate-limit burst — against a REAL server over REAL
  * loopback sockets. Every other test in `mcp/test/unit/dast/` and
  * `mcp/test/integration/scanDast.test.ts` either exercises one pure module
  * in isolation or mocks the network at some boundary; this one proves the
@@ -134,6 +134,7 @@ const ROUTES: RouteRecord[] = [
   routeAt('/boom', { file: 'src/routes/boom.ts', line: 9 }),
   routeAt('/users', { method: 'OPTIONS', file: 'src/routes/users.ts', line: 3 }),
   routeAt('/login', { method: 'POST', file: 'src/routes/auth.ts', line: 21 }),
+  routeAt('/api/orders/:id', { file: 'src/routes/orders.ts', line: 14 }),
 ];
 
 /* ------------------------------------------------------------------ */
@@ -168,6 +169,7 @@ describe('E2E — scan_dast against a deliberately vulnerable fixture', () => {
   let projectPath: string;
   let runA: DastOk;
   let runB: DastOk;
+  let runC: DastOk;
 
   async function run(input: Record<string, unknown>): Promise<DastOk | DastErr> {
     const result = await tool().handler({ project_path: projectPath, ...input }, ctx);
@@ -212,10 +214,48 @@ describe('E2E — scan_dast against a deliberately vulnerable fixture', () => {
         rate_limit_path: '/login',
       }),
     );
+
+    // Run C — two users, one signed in by a header and one by a cookie.
+    process.env['GUARDIAN_TEST_DAST_ANA'] = 'Bearer ana';
+    process.env['GUARDIAN_TEST_DAST_BRUNO'] = 'Cookie: sid=bruno-session';
+    try {
+      runC = expectOk(
+        await run({
+          base_url: fixture.origin,
+          auth_header_env: 'GUARDIAN_TEST_DAST_ANA',
+          second_auth_header_env: 'GUARDIAN_TEST_DAST_BRUNO',
+          owner_paths: ['/api/orders/17', '/api/orders/18', '/api/notes/3', '/api/missing/1'],
+        }),
+      );
+    } finally {
+      delete process.env['GUARDIAN_TEST_DAST_ANA'];
+      delete process.env['GUARDIAN_TEST_DAST_BRUNO'];
+    }
   }, 30_000);
 
   afterAll(async () => {
     await fixture.close();
+  });
+
+  it('run A names the Git metadata the server hands out, and not the HTML a single-page app answers at /.env', () => {
+    const exposed = runA.findings.filter((f) => f.subcategory === 'exposed_files');
+    expect(exposed.map((f) => (f as unknown as { title: string }).title)).toEqual(['The server hands out /.git/HEAD']);
+    expect(runA.summary.checks['cross_user_access']).toBe('needs_credentials');
+  });
+
+  it('run C finds the order one user reads from another, once per route, and points at its code', () => {
+    const crossed = runC.findings.filter((f) => f.subcategory === 'cross_user_access');
+    expect(crossed).toHaveLength(1);
+    expect(crossed[0]).toMatchObject({ severity: 'high', file_path: 'src/routes/orders.ts', line_start: 14 });
+    expect(crossed[0]?.message).toContain('/api/orders/17');
+    expect(runC.summary.checks['cross_user_access']).toBe('ok');
+    expect((runC.summary as unknown as { cross_user: unknown }).cross_user).toEqual([
+      { path: '/api/orders/17', verdict: 'read_by_other' },
+      { path: '/api/orders/18', verdict: 'read_by_other' },
+      { path: '/api/notes/3', verdict: 'refused' },
+      { path: '/api/missing/1', verdict: 'control_failed' },
+    ]);
+    expect(JSON.stringify(runC)).not.toContain('bruno-session');
   });
 
   it('run A (read-only defaults) finds exactly the checks the fixture plants — nothing more, nothing less', () => {
@@ -226,11 +266,12 @@ describe('E2E — scan_dast against a deliberately vulnerable fixture', () => {
     // while an unrelated one double-fires). `rate_limit` must be absent
     // because `probe_rate_limit` was never set; `reachability` must be
     // absent because the seeded snapshot carries no spec diff. Both
-    // absences are as much a part of the contract as the six presences.
+    // absences are as much a part of the contract as the seven presences.
     const checks = new Set(runA.findings.map((f) => f.subcategory));
     expect([...checks].sort()).toEqual([
       'anonymous_exposure',
       'cors',
+      'exposed_files',
       'info_disclosure',
       'method_surface',
       'open_redirect',

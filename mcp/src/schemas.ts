@@ -14,13 +14,13 @@ export const ProjectPath = z
   .string()
   .min(1)
   .optional()
-  .describe('Project root; default: the cwd unless root/home/system.');
+  .describe('Project root. Default: cwd (never / or home).');
 
 export const SeverityMin = z
   .enum(SEVERITIES)
   .optional()
   .describe(
-    'Response floor only; every finding is still recorded (`severity_filter`).',
+    'Response floor only; every finding is still recorded.',
   );
 
 export const Force = z

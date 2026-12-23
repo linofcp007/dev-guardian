@@ -20,6 +20,14 @@
  *   - `OPTIONS /users`       204 advertising `Allow: GET, HEAD, OPTIONS,
  *                            DELETE` — DELETE is not in the static inventory.
  *   - `POST /login`          always 200, never 429 — no rate limiter.
+ *   - `GET  /.git/HEAD`      200 with the Git metadata: the project's root is
+ *                            the served folder. No route of the inventory.
+ *   - `GET  /.env`           200 with an HTML page, as a single-page app answers
+ *                            every unknown path. Not an exposed file.
+ *   - `GET  /api/orders/:id` the order of whoever asks, by id, to anyone signed
+ *                            in (`Bearer ana`, or the cookie `sid=bruno-session`)
+ *                            — nobody checks whose order it is.
+ *   - `GET  /api/notes/:id`  the same, done right: only ana reads ana's note.
  *   - No route, anywhere, ever sets a security header (CSP / X-Content-Type-
  *     Options / X-Frame-Options).
  *
@@ -108,6 +116,27 @@ export async function start() {
     if (path === '/users' && method === 'OPTIONS') {
       res.writeHead(204, { allow: 'GET, HEAD, OPTIONS, DELETE' });
       res.end();
+      return;
+    }
+
+    if (path === '/.git/HEAD') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end('ref: refs/heads/main\n');
+      return;
+    }
+
+    if (path === '/.env') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><html><script>\nAPI_URL=1\n</script></html>');
+      return;
+    }
+
+    const record = /^\/api\/(orders|notes)\/\d+$/.exec(path)?.[1];
+    if (record !== undefined) {
+      const user = req.headers.authorization === 'Bearer ana' ? 'ana' : req.headers.cookie === 'sid=bruno-session' ? 'bruno' : null;
+      const allowed = user !== null && (record === 'orders' || user === 'ana');
+      res.writeHead(user === null ? 401 : allowed ? 200 : 404, { 'content-type': 'application/json' });
+      res.end(allowed ? `{"owner":"ana","path":"${path}"}` : '{}');
       return;
     }
 

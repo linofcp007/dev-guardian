@@ -141,7 +141,7 @@ const inputSchema = {
     .boolean()
     .optional()
     .describe(
-      "Semgrep with rules on disk only (the project's, registered, the plugin's LLM, web-JS, client-trust and mobile packs). " +
+      "Semgrep with rules on disk only (the project's, registered, the plugin's LLM and other packs). " +
         'Trivy may still go out.',
     ),
   severity_min: SeverityMin,

@@ -32,6 +32,7 @@
 
 import { PARAM_SYNTAX } from '../surface/specDiff.js';
 import type { HttpMethod, RouteRecord } from '../types.js';
+import { credentialHeader } from './redact.js';
 import type { PlanOutcome, PlanSkip, ProbeRequest, ProbeVariant } from './types.js';
 
 const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'] as const;
@@ -202,7 +203,7 @@ export function planProbes(
             path,
             built.url,
             'authenticated',
-            { authorization: opts.authHeaderValue },
+            credentialHeader(opts.authHeaderValue),
             synthetic,
             routeIndex,
           ),

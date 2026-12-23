@@ -61,7 +61,7 @@ export async function executeProbe(
     }
 
     const res = await fetch(req.url, init);
-    const text = await readCapped(res);
+    const { text, truncated } = await readCapped(res);
 
     const headers: Record<string, string> = {};
     res.headers.forEach((value, key) => {
@@ -75,6 +75,7 @@ export async function executeProbe(
       headers,
       body_prefix: text.slice(0, BODY_PREFIX_BYTES),
       body_hash: createHash('sha256').update(text).digest('hex'),
+      ...(truncated ? { truncated } : {}),
       elapsed_ms: Date.now() - started,
       error: null,
     };
@@ -143,12 +144,13 @@ export async function executeProbes(
  * never closes) must not be able to exhaust this process's memory — the cap is
  * a scanner-safety property, not an optimisation.
  */
-async function readCapped(res: Response): Promise<string> {
+async function readCapped(res: Response): Promise<{ text: string; truncated: boolean }> {
   const body = res.body;
-  if (body === null) return '';
+  if (body === null) return { text: '', truncated: false };
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let truncated = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -156,9 +158,10 @@ async function readCapped(res: Response): Promise<string> {
     chunks.push(value);
     total += value.byteLength;
     if (total >= BODY_READ_CAP_BYTES) {
+      truncated = true;
       await reader.cancel();
       break;
     }
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return { text: Buffer.concat(chunks).toString('utf8'), truncated };
 }

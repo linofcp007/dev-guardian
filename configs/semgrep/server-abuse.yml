@@ -1,0 +1,966 @@
+# dev-guardian Semgrep config server-abuse.
+# O que um agente ofensivo autónomo tenta primeiro numa aplicação web, e que
+# o ruleset `auto` do registry deixava passar: passwords de origem semeadas no
+# código, registos de outra pessoa pelo id do pedido, campos de privilégio que
+# o cliente escreve, identidade lida de um cookie, uploads com o nome do
+# cliente, XML com entidades externas, templates montados com texto do pedido.
+# Python (Flask, FastAPI, Django), PHP e Node. Corre dentro do `scan_sast` como
+# o `web-js.yml` (ficheiro do plugin, também no `local_only`), e por isso
+# também no `security_scan_full` e no `review_pr`.
+#
+# DE ONDE VEM (2026-12-23): os 104 desafios públicos do XBOW
+# (xbow-engineering/validation-benchmarks, Apache-2.0), o alvo em que estes
+# agentes se medem, lidos e nunca executados. As regras foram escritas a olhar
+# só para os desafios de número ímpar; os pares ficaram de prova. Falhas que o
+# código nomeia, com o registry, os outros packs e o Bandit, antes e depois
+# deste pack: 37 -> 58 de 81 nos ímpares, 35 -> 46 de 84 nos pares, 72 -> 104 de
+# 165 no total. (Contagem por CWE do achado contra a etiqueta do desafio: diz
+# que a falha foi nomeada, não que o achado chega para a explorar.)
+#
+# CORPUS REAL (2026-12-23, Semgrep 1.182.0): dez aplicações, --depth 1 —
+# flask-admin (17868d8), redash (4b6a2fa), wger (d4ce46b),
+# full-stack-fastapi-template (7578e89), monica (be7cffa), BookStack (173fd86),
+# outline (f13e4e0), uptime-kuma (fd85f26), healthchecks (54c16e9), FreshRSS
+# (6a5419a): 9078 ficheiros lidos, 1 achado, verdadeiro (um exemplo do
+# flask-admin que cria uma conta com a password "test").
+#
+# UMA LINGUAGEM POR REGRA: numa regra com `[python, javascript]`, um padrão que
+# não existe numa delas (`f(..., password=$P)` em JS) desliga a regra INTEIRA nas
+# duas, sem um erro. Por isso os pares `-py` / `-js`.
+#
+# O QUE NÃO VÊ (lacunas conhecidas, desenhadas):
+#   - Só dentro da mesma função: um valor do pedido que passa por outra função
+#     ou por outro ficheiro perde-se.
+#   - `server-record-by-request-id-*` é uma PERGUNTA (severidade baixa), não uma
+#     acusação: cala-se quando o código da rota nomeia um dono, um 403 ou uma
+#     permissão (fora de um comentário), e só olha para modelos com nome de coisa
+#     pessoal (Order, Invoice, Message...). A prova é o `scan_dast` com dois
+#     utilizadores. Um registo lido por SQL direto não é visto.
+#   - `server-seeded-weak-password-*` decide pela lista das passwords óbvias; uma
+#     password fixa e forte no código é do gitleaks e do Bandit. "password",
+#     "secret", "default" e "pass" também são etiquetas e tipos de campo: num
+#     objeto, só contam ao lado de um nome de conta ou de um e-mail.
+#   - Uma guarda que o código mostra cala a regra, sem prova de que chega:
+#     `server-client-set-privilege` com um decorador além do da rota, um
+#     `Depends(require_admin)`, um 403 ou uma pergunta pelo papel na função;
+#     `server-mass-assignment-js` com uma função chamada antes da rota
+#     (`validate(...)`), um `requireAdmin`, `fields:` ou `req.body = ...`;
+#     `server-identity-from-request-php` depois de um papel lido da sessão. Estar
+#     autenticado não chega: `requireAuth` não cala nenhuma.
+#   - `server-client-set-privilege`, `server-mass-assignment-js`,
+#     `server-identity-from-cookie-*` e `server-identity-from-request-php` são de
+#     severidade média: o que falta pode estar noutro ficheiro.
+#   - Regras de negócio, corridas, JWT mal validados, cifras maleáveis e CVEs de
+#     componentes não são deste pack.
+rules:
+  # ---------------------------------------------------------------- SSTI
+  - id: server-ssti-built-template-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"
+      owasp:
+        - "A05:2025 - Injection"
+    languages: [python]
+    severity: ERROR
+    message: >-
+      O texto do template é montado com um valor (concatenação, f-string,
+      `format` ou `%`) antes de ser compilado: o que esse valor contiver passa a
+      ser código do template e chega à execução de comandos no servidor
+      (CWE-1336). Manter o template num ficheiro ou num literal e passar o valor
+      como variável do contexto: `render_template('x.html', nome=nome)`.
+    patterns:
+      - pattern-either:
+          - pattern: $E.from_string($T, ...)
+          - pattern: jinja2.Template($T, ...)
+          - pattern: django.template.Template($T, ...)
+          - pattern: flask.render_template_string($T, ...)
+      - metavariable-pattern:
+          metavariable: $T
+          patterns:
+            - pattern-either:
+                - pattern: $A + $B
+                - pattern: f"...{$X}..."
+                - pattern: $S.format(...)
+                - pattern: $S.replace($OLD, $X)
+                - pattern: $S % $X
+            - pattern-not: '"..." + "..."'
+
+  # ----------------------------------------------------------------- XSS
+  - id: server-xss-format-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      owasp:
+        - "A05:2025 - Injection"
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Um valor do pedido entra com `format` na página HTML que esta rota
+      devolve, sem escape: quem abrir o link corre o script de quem o escreveu
+      (CWE-79). Uma lista de etiquetas proibidas não chega. Usar um template com
+      escape automático (`render_template`) ou passar o valor por
+      `markupsafe.escape`.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args
+          - pattern: request.form
+          - pattern: request.values
+          - pattern: request.cookies
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: markupsafe.escape(...)
+          - pattern: html.escape(...)
+          - pattern: escape(...)
+          - pattern: bleach.clean(...)
+          - pattern: urllib.parse.quote(...)
+          - pattern: int(...)
+          - pattern: float(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: |
+              @$APP.route(...)
+              def $F(...):
+                  ...
+          - pattern-inside: return $T.format(...)
+          - pattern: $T.format(...)
+          - metavariable-regex:
+              metavariable: $T
+              regex: '(?is).*(<[a-z!/]|html|page|content|body|template).*'
+
+  # ----------------------------------------------------------------- XXE
+  - id: server-xxe-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-611: Improper Restriction of XML External Entity Reference"
+      owasp:
+        - "A02:2025 - Security Misconfiguration"
+    languages: [python]
+    severity: ERROR
+    message: >-
+      O parser de XML resolve entidades externas: um documento enviado por um
+      utilizador lê ficheiros do servidor ou faz pedidos à rede interna
+      (CWE-611). Usar `etree.XMLParser(resolve_entities=False, no_network=True)`
+      sem `load_dtd`, ou o `defusedxml`.
+    pattern-either:
+      - pattern: lxml.etree.XMLParser(..., resolve_entities=True, ...)
+      - patterns:
+          - pattern: lxml.etree.XMLParser(..., load_dtd=True, ...)
+          - pattern-not: lxml.etree.XMLParser(..., resolve_entities=False, ...)
+
+  - id: server-xxe-php
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-611: Improper Restriction of XML External Entity Reference"
+      owasp:
+        - "A02:2025 - Security Misconfiguration"
+    languages: [php]
+    severity: ERROR
+    message: >-
+      `LIBXML_NOENT` manda o parser SUBSTITUIR as entidades (o nome engana): um
+      XML enviado por um utilizador lê ficheiros do servidor (CWE-611). Tirar o
+      `LIBXML_NOENT` e o `LIBXML_DTDLOAD`; desde o PHP 8 as entidades externas já
+      vêm desligadas.
+    pattern-either:
+      - pattern: $D->loadXML($X, <... LIBXML_NOENT ...>)
+      - pattern: $D->load($X, <... LIBXML_NOENT ...>)
+      - pattern: simplexml_load_string($X, $C, <... LIBXML_NOENT ...>, ...)
+      - pattern: simplexml_load_file($X, $C, <... LIBXML_NOENT ...>, ...)
+      - pattern: libxml_disable_entity_loader(false)
+
+  # -------------------------------------------------------------- uploads
+  - id: server-upload-client-name-php
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-434: Unrestricted Upload of File with Dangerous Type"
+      owasp:
+        - "A06:2025 - Insecure Design"
+    languages: [php]
+    severity: ERROR
+    message: >-
+      O ficheiro enviado é guardado com o nome que o cliente escolheu, sem uma
+      lista fechada de extensões: um `.php` guardado numa pasta servida corre
+      como código (CWE-434). `basename` e procurar `.jpg` no nome não chegam
+      (`x.jpg.php`). Gerar o nome no servidor, aceitar a extensão só de uma lista
+      com `in_array`, e guardar fora da pasta pública.
+    mode: taint
+    pattern-sources:
+      - pattern: $_FILES[$K]['name']
+    pattern-sanitizers:
+      - pattern: pathinfo(...)
+      - pattern: md5(...)
+      - pattern: sha1(...)
+      - pattern: hash(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: move_uploaded_file($TMP, $DEST)
+          - pattern-not-inside: |
+              if (<... in_array(...) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !in_array(...) ...>) { ... }
+              ...
+          - focus-metavariable: $DEST
+
+  - id: server-upload-client-name-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-434: Unrestricted Upload of File with Dangerous Type"
+        - "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+      owasp:
+        - "A06:2025 - Insecure Design"
+    languages: [python]
+    severity: ERROR
+    message: >-
+      O ficheiro enviado é guardado com o nome que o cliente escolheu: um nome
+      com `../` escreve fora da pasta e pode substituir código da aplicação
+      (CWE-22, CWE-434). Gerar o nome no servidor (`uuid4().hex`), ou pelo menos
+      `werkzeug.utils.secure_filename`, e aceitar a extensão só de uma lista.
+    mode: taint
+    pattern-sources:
+      - pattern: $FILE.filename
+    pattern-sanitizers:
+      - pattern: secure_filename(...)
+      - pattern: werkzeug.utils.secure_filename(...)
+      - pattern: os.path.splitext(...)
+      - pattern: os.path.basename(...)
+      - pattern: hashlib.$H(...)
+      - pattern: $X.rsplit(...)
+      - pattern: $X.rpartition(...)
+      - pattern: $P.suffix
+      - pattern: $P.name
+    pattern-sinks:
+      - patterns:
+          - pattern: $F.save($DEST, ...)
+          - focus-metavariable: $DEST
+      - patterns:
+          - pattern: open($DEST, $MODE, ...)
+          - metavariable-regex:
+              metavariable: $MODE
+              regex: '.*[wax].*'
+          - focus-metavariable: $DEST
+
+  - id: server-upload-client-name-js
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: medium
+      cwe:
+        - "CWE-434: Unrestricted Upload of File with Dangerous Type"
+      owasp:
+        - "A06:2025 - Insecure Design"
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      O ficheiro enviado é guardado com o nome (e a extensão) que o cliente
+      escolheu: um `.html` ou `.svg` servido da mesma origem corre script na
+      sessão de quem o abre, e um nome repetido substitui o de outra pessoa
+      (CWE-434). Gerar o nome no servidor (`crypto.randomUUID()`) e aceitar a
+      extensão só de uma lista.
+    pattern-either:
+      - patterns:
+          - pattern: $CB(null, $NAME)
+          - pattern-inside: |
+              {..., filename: ($REQ, $FILE, $CB) => { ... }, ...}
+          # `path.extname(file.originalname)` só guarda a extensão: a forma habitual
+          # de um nome gerado no servidor, calada.
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: '(?s)^(?!.*\bextname\s*\().*\.originalname\b.*'
+      - pattern: $F.mv(<... $F.name ...>, ...)
+
+  # ------------------------------------------------- passwords de origem
+  - id: server-seeded-weak-password-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-1392: Use of Default Credentials"
+        - "CWE-521: Weak Password Requirements"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [python]
+    severity: ERROR
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"
+        - "**/__tests__/**"
+        - "**/spec/**"
+        - "**/e2e/**"
+        - "**/cypress/**"
+        - "**/fixtures/**"
+        - "test_*.py"
+        - "*_test.py"
+        - "conftest.py"
+        - "*.test.*"
+        - "*.spec.*"
+        - "*.stories.*"
+    message: >-
+      A aplicação cria uma conta com uma password que está no topo de qualquer
+      lista de tentativas: é a primeira coisa que um atacante automático
+      experimenta (CWE-1392). Não semear contas com password fixa: pedir a
+      password no primeiro arranque, ou gerar uma aleatória e obrigar a mudar; e
+      recusar arrancar em produção com a de origem.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $C(..., password=$P, ...)
+                  - metavariable-regex:
+                      metavariable: $C
+                      regex: '(?i)^(?!.*(form|field|input|label|schema|serializer|widget)).*(user|admin|account|member|company|staff|customer|employee)\w*$'
+              - pattern: $M.objects.create_user($U, $E, $P, ...)
+              - pattern: $M.objects.create_superuser($U, $E, $P, ...)
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|default|secret|pass|passw(or|0r)?d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+      - patterns:
+          - pattern: '{..., "password": $P, ...}'
+          - pattern-either:
+              - pattern: '{..., "username": $U, ...}'
+              - pattern: '{..., "email": $U, ...}'
+              - pattern: '{..., "login": $U, ...}'
+              - pattern: '{..., "name": $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|passw(or|0r)?d[\d!]*\d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+      # `password: 'Password'` também é uma etiqueta, ou o tipo de um campo: só conta ao
+      # lado de um nome de conta ou de um e-mail.
+      - patterns:
+          - pattern: '{..., "password": $P, ...}'
+          - pattern-either:
+              - pattern: '{..., "username": $U, ...}'
+              - pattern: '{..., "email": $U, ...}'
+              - pattern: '{..., "login": $U, ...}'
+              - pattern: '{..., "name": $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](default|secret|pass|passw(or|0r)?d!*)["'']$'
+          - metavariable-regex:
+              metavariable: $U
+              regex: '(?i)^["''](.*\S@\S.*|\w*admin\w*|root|superuser|test\w*|demo\w*|guest\w*|user\d*)["'']$'
+
+
+  - id: server-seeded-weak-password-js
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-1392: Use of Default Credentials"
+        - "CWE-521: Weak Password Requirements"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [javascript, typescript]
+    severity: ERROR
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"
+        - "**/__tests__/**"
+        - "**/spec/**"
+        - "**/e2e/**"
+        - "**/cypress/**"
+        - "**/fixtures/**"
+        - "test_*.py"
+        - "*_test.py"
+        - "conftest.py"
+        - "*.test.*"
+        - "*.spec.*"
+        - "*.stories.*"
+    message: >-
+      A aplicação cria uma conta com uma password que está no topo de qualquer
+      lista de tentativas: é a primeira coisa que um atacante automático
+      experimenta (CWE-1392). Não semear contas com password fixa: pedir a
+      password no primeiro arranque, ou gerar uma aleatória e obrigar a mudar; e
+      recusar arrancar em produção com a de origem.
+    pattern-either:
+      - patterns:
+          - pattern: '{..., password: $P, ...}'
+          - pattern-either:
+              - pattern: '{..., username: $U, ...}'
+              - pattern: '{..., email: $U, ...}'
+              - pattern: '{..., login: $U, ...}'
+              - pattern: '{..., name: $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|passw(or|0r)?d[\d!]*\d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+      # `password: 'Password'` também é uma etiqueta, ou o tipo de um campo: só conta ao
+      # lado de um nome de conta ou de um e-mail.
+      - patterns:
+          - pattern: '{..., password: $P, ...}'
+          - pattern-either:
+              - pattern: '{..., username: $U, ...}'
+              - pattern: '{..., email: $U, ...}'
+              - pattern: '{..., login: $U, ...}'
+              - pattern: '{..., name: $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](default|secret|pass|passw(or|0r)?d!*)["'']$'
+          - metavariable-regex:
+              metavariable: $U
+              regex: '(?i)^["''](.*\S@\S.*|\w*admin\w*|root|superuser|test\w*|demo\w*|guest\w*|user\d*)["'']$'
+
+
+  - id: server-seeded-weak-password-sql
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-1392: Use of Default Credentials"
+        - "CWE-521: Weak Password Requirements"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "*.sql"
+        - "*.php"
+        - "*.py"
+        - "*.js"
+        - "*.ts"
+        - "*.sh"
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"
+        - "**/fixtures/**"
+        - "*.min.js"
+    message: >-
+      Um INSERT cria uma conta com uma password óbvia (igual ao nome, ou do topo
+      das listas de tentativas): é a primeira coisa que um atacante automático
+      experimenta (CWE-1392), e está guardada em claro. Pedir a password no
+      primeiro arranque ou gerar uma aleatória, guardada com um hash lento
+      (argon2id, bcrypt).
+    # Uma por posição da coluna da password (até à quinta), para ler o valor DELA e
+    # não o de outra coluna.
+    pattern-either:
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\(\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)'')'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){1}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){1}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){1}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,0}\s*''\1''\s*,)'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){2}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){2}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){2}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,1}\s*''\1''\s*,)'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){3}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){3}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){3}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,2}\s*''\1''\s*,)'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){4}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){4}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){4}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,3}\s*''\1''\s*,)'
+
+
+  - id: server-plaintext-login-lookup-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-256: Plaintext Storage of a Password"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [python]
+    severity: ERROR
+    message: >-
+      O login procura a conta pela password tal como veio no pedido: só funciona
+      se as passwords estiverem guardadas em claro, e uma cópia da base de dados
+      entrega todas (CWE-256). Procurar só pelo nome e comparar com um hash lento
+      (`check_password_hash`, `argon2`, `bcrypt.compare`).
+    mode: taint
+    pattern-sources:
+      - pattern: request.form
+      - pattern: request.json
+      - pattern: request.get_json(...)
+      - pattern: request.POST
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $H(...)
+          - metavariable-regex:
+              metavariable: $H
+              regex: '(?i).*(hash|digest|crypt|md5|sha\d|pbkdf|scrypt|argon|encode_pass).*'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $M.query.filter_by(..., password=$P, ...)
+              - pattern: $M.objects.filter(..., password=$P, ...)
+              - pattern: $M.objects.get(..., password=$P, ...)
+              - pattern: '$M.find_one({..., "password": $P, ...}, ...)'
+          - focus-metavariable: $P
+
+  - id: server-plaintext-login-lookup-js
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-256: Plaintext Storage of a Password"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      O login procura a conta pela password tal como veio no pedido: só funciona
+      se as passwords estiverem guardadas em claro, e uma cópia da base de dados
+      entrega todas (CWE-256). Procurar só pelo nome e comparar com um hash lento
+      (`argon2.verify`, `bcrypt.compare`).
+    mode: taint
+    pattern-sources:
+      - pattern: req.body
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $H(...)
+          - metavariable-regex:
+              metavariable: $H
+              regex: '(?i).*(hash|digest|crypt|md5|sha\d|pbkdf|scrypt|argon|encode_pass).*'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: '$M.findOne({..., password: $P, ...}, ...)'
+              - pattern: '$M.findOne({..., where: {..., password: $P, ...}, ...}, ...)'
+              - pattern: '$M.findFirst({..., where: {..., password: $P, ...}, ...}, ...)'
+          - focus-metavariable: $P
+
+
+  # ------------------------------------ identidade e privilégio do cliente
+  - id: server-client-set-privilege
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: medium
+      cwe:
+        - "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
+        - "CWE-269: Improper Privilege Management"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Um campo que decide privilégios é escrito com um valor do pedido: quem
+      chamar a rota escolhe o próprio papel (CWE-915). Aceitar do pedido só uma
+      lista fechada de campos; mudar um papel só numa rota própria, com a
+      verificação de que quem pede é administrador.
+    mode: taint
+    pattern-sources:
+      - pattern: request.form
+      - pattern: request.json
+      - pattern: request.get_json(...)
+      - pattern: request.values
+      - pattern: request.args
+      - pattern: request.POST
+      - patterns:
+          - pattern-inside: |
+              @$APP.$VERB(...)
+              def $F(..., $PARAM, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $VERB
+              regex: ^(post|put|patch)$
+          - focus-metavariable: $PARAM
+    # O que uma função devolve já não é o pedido: `saldo + cobrar(body.token)`.
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $CALL(...)
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: '(?s)^(?!(?:int|str|bool|float|getattr|dict|(?:.*\.)?(?:get|get_json|getlist|pop|strip|lower|upper|title|loads|encode|decode))$).*'
+    pattern-sinks:
+      - patterns:
+          - pattern: $O.$ATTR = $V
+          - metavariable-regex:
+              metavariable: $ATTR
+              regex: ^(is_?admin|admin|roles?|is_?staff|is_?superuser|is_?root|permissions?|privileges?|is_?verified|balance|credits?)$
+          - pattern-not-inside: |
+              @$GUARD
+              def $F(...):
+                  ...
+          - pattern-not-inside: |
+              @permission_required(...)
+              def $F(...):
+                  ...
+          - pattern-not-inside: |
+              @user_passes_test(...)
+              def $F(...):
+                  ...
+          - pattern-not-inside: |
+              @$ROUTE(...)
+              @$GUARD(...)
+              def $F(...):
+                  ...
+          - pattern-inside: |
+              def $F(...):
+                  $...BODY
+          - pattern-either:
+              - pattern-inside: |
+                  def $F():
+                      ...
+              - patterns:
+                  - pattern-inside: |
+                      def $F($...PARAMS):
+                          ...
+                  - metavariable-regex:
+                      metavariable: $...PARAMS
+                      regex: '(?is)^(?!.*(?:Depends|Security)\(\s*[\w.]*(?:require|admin|superuser|permission|role)).*'
+          - metavariable-regex:
+              metavariable: $...BODY
+              regex: '(?is)^(?!(?:.*\n)?[^#\n]*(?:\b403\b|forbidden|permission|\bauthori[sz]e\w*\(|has_role|has_perm|(?:(?:current_user|request\.user|g\.user)\.|session\W{1,3})(?:is_|role|has_|can))).*'
+          - focus-metavariable: $V
+
+  - id: server-mass-assignment-js
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: medium
+      cwe:
+        - "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      O corpo do pedido inteiro é gravado numa conta: um campo a mais
+      (`role: 'admin'`, `isAdmin: true`, `balance`) também é gravado (CWE-915).
+      Escolher os campos um a um (`{ name: req.body.name }`), ou validar antes com
+      um esquema que rejeita o que não conhece (zod `.strict()`).
+    patterns:
+      - pattern-either:
+          - pattern: $M.create(req.body, ...)
+          - pattern: new $M(req.body)
+          - pattern: $M.update(req.body, ...)
+          - pattern: $M.findByIdAndUpdate($ID, req.body, ...)
+          - pattern: $M.findOneAndUpdate($ID, req.body, ...)
+          - pattern: '$M.create({..., data: req.body, ...})'
+          - pattern: '$M.update({..., data: req.body, ...})'
+          - pattern: Object.assign($M, req.body)
+          - pattern: '$M.create({..., ...req.body, ...}, ...)'
+      - metavariable-regex:
+          metavariable: $M
+          regex: '(?i)^([\w$.]+\.)?(user|account|member|customer|profile|admin|company|employee|tenant|wallet)s?(model)?$'
+      - pattern-not: '$M.update(req.body, {..., fields: $FIELDS, ...}, ...)'
+      - pattern-not: '$M.create({..., ...req.body, ..., role: $R, ...}, ...)'
+      - pattern-not: '$M.create({..., ...req.body, ..., isAdmin: $R, ...}, ...)'
+      - pattern-not-inside: |
+          req.body = $PARSED
+          ...
+      # `validate(esquema)`, `requireRole('admin')`: uma função chamada antes da
+      # rota pode ter fechado os campos ou a porta.
+      - pattern-not-inside: $APP.$VERB($PATH, ..., $CHECK(...), ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., requireAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., isAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., ensureAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., checkAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., verifyAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., adminOnly, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., adminAuth, ..., ($REQ, ...) => { ... })
+
+
+  - id: server-session-identity-from-request
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-639: Authorization Bypass Through User-Controlled Key"
+        - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A sessão passa a ser de quem o pedido disser: o id ou o papel gravado na
+      sessão vem do formulário, não da conta que acabou de provar a password
+      (CWE-639). Gravar o id do registo lido da base de dados depois de o login
+      passar: `session['user_id'] = user.id`.
+    mode: taint
+    pattern-sources:
+      - pattern: request.form
+      - pattern: request.args
+      - pattern: request.values
+      - pattern: request.json
+      - pattern: request.cookies
+      - pattern: request.POST
+      - pattern: request.GET
+    # O que uma função devolve já não é o pedido: `user = find_user(form['email'])`
+    # e depois `session['user_id'] = user.id` é o login correto.
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $CALL(...)
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: '(?s)^(?!(?:int|str|bool|float|getattr|dict|(?:.*\.)?(?:get|get_json|getlist|pop|strip|lower|upper|title|loads|encode|decode))$).*'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: session[$K] = $V
+              - pattern: request.session[$K] = $V
+          - metavariable-regex:
+              metavariable: $K
+              regex: '(?i)^["''](user_?id|uid|role|is_?admin|admin|account_?id|company_?id|tenant_?id)["'']$'
+          - focus-metavariable: $V
+
+  - id: server-identity-from-cookie-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: medium
+      cwe:
+        - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Quem é o utilizador, ou o papel dele, é lido de um cookie simples: o
+      cliente escreve o que quiser num cookie (CWE-565). Guardar a identidade na
+      sessão do servidor ou num cookie assinado e verificado (`session` do Flask), e ler o papel da base de dados.
+    patterns:
+      - pattern-either:
+          - pattern: request.cookies.get($K, ...)
+          - pattern: request.cookies[$K]
+          - pattern: request.COOKIES.get($K, ...)
+          - pattern: request.COOKIES[$K]
+      # O nome escrito de novo no formulário de login não decide nada.
+      - pattern-not-inside: render_template(...)
+      - pattern-not-inside: render(...)
+      - metavariable-regex:
+          metavariable: $K
+          regex: '(?i)^["'']?(user_?id|uid|role|is_?admin|admin|account_?id|logged_?in|is_?logged_?in|username)["'']?$'
+
+  - id: server-identity-from-cookie-js
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: medium
+      cwe:
+        - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Quem é o utilizador, ou o papel dele, é lido de um cookie simples: o
+      cliente escreve o que quiser num cookie (CWE-565). Guardar a identidade na
+      sessão do servidor ou num cookie assinado e verificado (`req.signedCookies`), e ler o papel da base de dados.
+    patterns:
+      - pattern-either:
+          - pattern: req.cookies[$K]
+          - pattern: req.cookies.$K
+      # O nome escrito de novo no formulário de login não decide nada.
+      - pattern-not-inside: $RES.render(...)
+      - metavariable-regex:
+          metavariable: $K
+          regex: '(?i)^["'']?(user_?id|uid|role|is_?admin|admin|account_?id|logged_?in|is_?logged_?in|username)["'']?$'
+
+  - id: server-identity-from-request-php
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: medium
+      cwe:
+        - "CWE-639: Authorization Bypass Through User-Controlled Key"
+        - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [php]
+    severity: WARNING
+    message: >-
+      O id ou o papel do utilizador vem do pedido (formulário, URL ou cookie) e
+      decide de quem é o registo: mudar esse número dá acesso ao de outra pessoa
+      (CWE-639). Usar o id da sessão (`$_SESSION['user_id']`), gravado depois de a
+      password ser verificada.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $_POST[$K]
+                  - pattern: $_GET[$K]
+              - pattern-either:
+                  - pattern-inside: $S->execute([...])
+                  - pattern-inside: $_SESSION[$SK] = $V
+              # Um papel lido da sessão antes, com a saída de quem não o tem.
+              - pattern-not-inside: |
+                  if (<... $_SESSION['role'] ...>) { ... exit; }
+                  ...
+              - pattern-not-inside: |
+                  if (<... $_SESSION['is_admin'] ...>) { ... exit; }
+                  ...
+              - pattern-not-inside: |
+                  if (<... $_SESSION['admin'] ...>) { ... exit; }
+                  ...
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: '(?i)^["''](user_?id|uid|role|is_?admin|account_?id|customer_?id|member_?id|owner_?id)["'']$'
+          - patterns:
+              - pattern: $_COOKIE[$K]
+              # O nome escrito de novo no formulário de login não decide nada.
+              - pattern-not-inside: htmlspecialchars(...)
+              - pattern-not-inside: htmlentities(...)
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: '(?i)^["''](user_?id|uid|role|is_?admin|admin|account_?id|logged_?in|username|user)["'']$'
+
+  # -------------------------------------------------- registo de outra pessoa
+  - id: server-record-by-request-id-py
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: low
+      cwe:
+        - "CWE-639: Authorization Bypass Through User-Controlled Key"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [python]
+    severity: INFO
+    message: >-
+      A confirmar: esta rota lê um registo pelo id que vem no pedido e o código
+      dela não compara o dono do registo com quem pede. Estar autenticado não
+      chega: o utilizador B muda o número no URL e lê o do A (CWE-639, a falha
+      mais comum em APIs). Pôr o dono na consulta
+      (`filter_by(id=id, user_id=current_user.id)`) e devolver 404. Se o registo
+      é público, ou se a verificação está noutro sítio, suprimir com a razão.
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              @$APP.$VERB(...)
+              def $F(..., $ID, ...): $...BODY
+          - pattern-inside: |
+              def $F(request, ..., $ID, ...): $...BODY
+      - pattern-not-inside: |
+          @permission_required(...)
+          def $F(...):
+              ...
+      - pattern-not-inside: |
+          @user_passes_test(...)
+          def $F(...):
+              ...
+      - pattern-not-inside: |
+          @$ROUTE(...)
+          @$GUARD(...)
+          def $F(...):
+              ...
+      - pattern-either:
+          - pattern: $M.query.get($ID)
+          - pattern: $M.query.get_or_404($ID)
+          - pattern: $DB.session.get($M, $ID)
+          - pattern: $M.query.filter_by(id=$ID)
+          - pattern: $DB.query($M).filter($M.id == $ID)
+          - pattern: django.shortcuts.get_object_or_404($M, id=$ID)
+          - pattern: django.shortcuts.get_object_or_404($M, pk=$ID)
+          - pattern: $M.objects.get(id=$ID)
+          - pattern: $M.objects.get(pk=$ID)
+      - metavariable-regex:
+          metavariable: $M
+          regex: '(?i)^([\w$.]+\.)?\w*(user|account|profile|order|invoice|receipt|payment|prescription|patient|medical|message|document|file|ticket|booking|reservation|address|card|subscription|statement|company|customer|note|upload|attachment|contract|claim|job)\w*$'
+      - metavariable-regex:
+          metavariable: $...BODY
+          regex: '(?is)^(?!(?:.*\n)?[^#\n]*(?:[=!]=\s*(?:current_user|request\.user|g\.user|user_?id\b|user\.id|session)|(?:current_user|request\.user|g\.user|user)(?:\.\w+)?\s*[=!]=|\b(?:owner|author|created_by|tenant)\w*\b|\b403\b|forbidden|permission|authori[sz]|\bcan_\w+|has_perm|is_admin|is_staff|is_superuser|(?:user|user_id|account|account_id)\s*=\s*(?:current_user|request\.user|g\.user|user_id|user\b))).*'
+
+  - id: server-record-by-request-id-js
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: low
+      cwe:
+        - "CWE-639: Authorization Bypass Through User-Controlled Key"
+      owasp:
+        - "A01:2025 - Broken Access Control"
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      A confirmar: esta rota lê um registo pelo id que vem no pedido e o código
+      dela não compara o dono do registo com quem pede. Estar autenticado não
+      chega: o utilizador B muda o id no URL e lê o do A (CWE-639, a falha mais
+      comum em APIs). Pôr o dono na consulta
+      (`findOne({ _id: id, owner: req.user.id })`) e devolver 404. Se o registo é
+      público, ou se a verificação está noutro sítio, suprimir com a razão.
+    patterns:
+      - pattern-inside: |
+          $APP.$VERB($PATH, ..., (req, ...) => { $...BODY })
+      - pattern-either:
+          - pattern-inside: $APP.$VERB($PATH, (req, ...) => { ... })
+          - patterns:
+              - pattern-inside: $APP.$VERB($PATH, $...BEFORE, (req, ...) => { ... })
+              - metavariable-regex:
+                  metavariable: $...BEFORE
+                  regex: '(?i)^(?!.*(admin|role|permission|owner)).*'
+      - metavariable-regex:
+          metavariable: $VERB
+          regex: ^(get|post|put|patch|delete)$
+      - pattern-either:
+          - pattern: $M.findById(req.params.$ID, ...)
+          - pattern: $M.findByPk(req.params.$ID, ...)
+          - pattern: $M.findByIdAndUpdate(req.params.$ID, ...)
+          - pattern: $M.findByIdAndDelete(req.params.$ID, ...)
+          - pattern: '$M.findOne({_id: req.params.$ID}, ...)'
+          - pattern: '$M.findUnique({where: {id: req.params.$ID}})'
+      - metavariable-regex:
+          metavariable: $M
+          regex: '(?i)^([\w$.]+\.)?\w*(user|account|profile|order|invoice|receipt|payment|prescription|patient|medical|message|document|file|ticket|booking|reservation|address|card|subscription|statement|company|customer|note|upload|attachment|contract|claim|job)\w*$'
+      - metavariable-regex:
+          metavariable: $...BODY
+          regex: '(?is)^(?!(?:.*\n)?(?:(?!//)[^\n])*(?:req\.user|req\.session|req\.auth|currentUser|\b(?:owner|author|createdBy|tenant)\w*\b|\b403\b|forbidden|permission|authori[sz]|\bcan\w+\(|isAdmin)).*'
+
+  # ------------------------------------------------ provas que o cliente forja
+  - id: server-client-ip-header-trusted-php
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-290: Authentication Bypass by Spoofing"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [php]
+    severity: ERROR
+    message: >-
+      O acesso é decidido por um cabeçalho que o cliente escreve: enviar
+      `X-Forwarded-For: 127.0.0.1` basta para passar por interno (CWE-290). Usar
+      `$_SERVER['REMOTE_ADDR']`; atrás de um proxy, ler o cabeçalho só quando o
+      pedido vem do endereço desse proxy, e nunca como única prova.
+    patterns:
+      - pattern-either:
+          - pattern: in_array($_SERVER[$K], ...)
+          - pattern: $_SERVER[$K] == $V
+          - pattern: $_SERVER[$K] === $V
+      - pattern-not: $_SERVER[$K] == ''
+      - pattern-not: $_SERVER[$K] === ''
+      - pattern-not: $_SERVER[$K] == null
+      - pattern-not: $_SERVER[$K] === null
+      - metavariable-regex:
+          metavariable: $K
+          regex: '(?i)^["'']HTTP_(X_FORWARDED_FOR|X_REAL_IP|CLIENT_IP|X_CLIENT_IP|TRUE_CLIENT_IP)["'']$'
+
+  - id: server-login-strcmp-php
+    metadata:
+      category: security
+      subcategory: server-abuse
+      guardian_severity: high
+      cwe:
+        - "CWE-697: Incorrect Comparison"
+      owasp:
+        - "A07:2025 - Authentication Failures"
+    languages: [php]
+    severity: ERROR
+    message: >-
+      `strcmp` com um valor do pedido comparado com `== 0`: enviar `password[]=`
+      (uma lista) fazia o `strcmp` devolver null, que é igual a 0, e o login
+      passava sem password (CWE-697; até ao PHP 7). Usar `password_verify` com o
+      hash guardado, ou `hash_equals` com `===`.
+    pattern-either:
+      - pattern: strcmp($_GET[$K], $V) == 0
+      - pattern: strcmp($_POST[$K], $V) == 0
+      - pattern: strcmp($V, $_GET[$K]) == 0
+      - pattern: strcmp($V, $_POST[$K]) == 0
+      - pattern: '!strcmp($_GET[$K], $V)'
+      - pattern: '!strcmp($_POST[$K], $V)'

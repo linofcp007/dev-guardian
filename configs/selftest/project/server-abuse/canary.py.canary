@@ -1,0 +1,4 @@
+# dev-guardian-selftest-canary: one known defect, seeded by "dev-guardian selftest". Never executed.
+from lxml import etree
+
+parser = etree.XMLParser(resolve_entities=True)

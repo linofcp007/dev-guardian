@@ -104,7 +104,10 @@ function requestPart(request: ProbeRequest): Omit<EvidenceExchange, 'response'> 
 }
 
 function responsePart(result: ProbeResult): EvidenceResponse {
-  const body = result.body_prefix;
+  // A file of secrets the server hands out: its body is the leak, so the record
+  // proves the exchange (status, headers, how long the body was) without it.
+  const withheld = result.request.variant === 'exposed_file' && result.body_prefix !== '';
+  const body = withheld ? `«withheld: ${result.body_prefix.length} characters of the file itself»` : result.body_prefix;
   return {
     outcome: result.outcome,
     status: result.status,

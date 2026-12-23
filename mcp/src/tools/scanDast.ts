@@ -10,7 +10,8 @@
  *   3. The surface snapshot. No snapshot is a refusal naming
  *      `map_attack_surface`, never an empty scan: "zero routes probed" and
  *      "zero problems found" must not read alike.
- *   4. Credentials, from `auth_header_env` (recommended) or `auth_header`.
+ *   4. Credentials, from `auth_header_env` (recommended) or `auth_header`, and
+ *      the second user's from `second_auth_header_env`.
  *   5. A liveness probe. Nothing listening is `target_not_found` — again a
  *      refusal, not a clean run.
  *
@@ -20,8 +21,8 @@
  * `diff_scans` and `risk_score` as a scan that found nothing.
  *
  * This file is glue. Every decision about what a response *means* lives in
- * the pure modules (`target`, `plan`, `analyze`, `checkStatus`,
- * `rateLimitFinding`, `normalizeNuclei`); nothing here inspects a status code
+ * the pure modules (`target`, `plan`, `analyze`, `exposedFiles`, `crossUser`,
+ * `checkStatus`, `rateLimitFinding`, `normalizeNuclei`); nothing here inspects a status code
  * or a body to decide anything is wrong.
  */
 
@@ -36,8 +37,16 @@ import {
   type DastFinding,
 } from '../dast/analyze.js';
 import { computeCheckStatuses } from '../dast/checkStatus.js';
+import {
+  analyzeCrossUser,
+  crossUserStatus,
+  MAX_OWNER_PATHS,
+  planCrossUser,
+  type CrossUserPath,
+} from '../dast/crossUser.js';
 import { armDeadline, DEFAULT_WALL_CLOCK_MS } from '../dast/deadline.js';
 import { buildEvidence, writeEvidenceFiles, type EvidenceRecord } from '../dast/evidence.js';
+import { analyzeExposedFiles, planExposedFiles } from '../dast/exposedFiles.js';
 import { livenessMessage, livenessRequest } from '../dast/liveness.js';
 import { runNuclei, runRateLimitBurst } from '../dast/passes.js';
 import { DEFAULT_MAX_REQUESTS, planProbes } from '../dast/plan.js';
@@ -48,9 +57,9 @@ import {
   executeProbes,
   type ProbeOptions,
 } from '../dast/probe.js';
-import { collectSecrets, makeRedactor, redactObject, type Redactor } from '../dast/redact.js';
+import { collectSecrets, credentialHeader, makeRedactor, redactObject, type Redactor } from '../dast/redact.js';
 import { classifyTarget } from '../dast/target.js';
-import type { PlanOutcome, ProbeResult } from '../dast/types.js';
+import type { PlanOutcome, ProbeRequest, ProbeResult } from '../dast/types.js';
 import { ProjectPath } from '../schemas.js';
 import { computeTreeHash } from '../treeHash/computeTreeHash.js';
 import { nameAFew } from '../runners/semgrepReport.js';
@@ -127,8 +136,8 @@ const inputSchema = {
     .min(1)
     .optional()
     .describe(
-      'Name of an environment variable holding the Authorization header; the secret stays out of the ' +
-        'conversation.',
+      'Name of an environment variable holding the Authorization header (or `Cookie: name=value`); the ' +
+        'secret stays out of the conversation.',
     ),
   auth_header: z
     .string()
@@ -137,6 +146,16 @@ const inputSchema = {
     .describe(
       'Literal Authorization header: it lands in the transcript, so prefer auth_header_env.',
     ),
+  second_auth_header_env: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The same for a second, ordinary user, who must not read what owner_paths lists.'),
+  owner_paths: z
+    .array(z.string().min(1).max(500))
+    .max(MAX_OWNER_PATHS)
+    .optional()
+    .describe("Paths only the first user may read, with real ids, e.g. /api/orders/17. Add a page about the user signed in (/me): it shows that the second one is."),
   use_nuclei: z
     .boolean()
     .optional()
@@ -148,7 +167,7 @@ const inputSchema = {
     .int()
     .positive()
     .optional()
-    .describe(`Global request ceiling. Default: ${DEFAULT_MAX_REQUESTS}. Reported when it cuts.`),
+    .describe(`Ceiling on the inventory's probes. Default: ${DEFAULT_MAX_REQUESTS}. Reported when it cuts.`),
   timeout_ms: z
     .number()
     .int()
@@ -176,10 +195,10 @@ const tool = defineTool({
   description:
     'Send real HTTP requests to an already-running application along the latest map_attack_surface ' +
     'inventory (none: no_surface_snapshot): reachability, anonymous access to auth-required routes, ' +
-    'authorization differences, CORS, headers, information disclosure, methods, open redirects; nuclei ' +
-    'and a rate-limit burst are opt-in. Loopback only unless the user attests authorized_target; ' +
-    'read-only methods unless allow_write_methods. No injection payloads: a clean result is no proof of ' +
-    'injection safety.',
+    'authorization differences, CORS, headers, disclosure, methods, open redirects, exposed files (.env, ' +
+    ".git); with a second user and owner_paths, one user reading another's records. nuclei and a rate-limit " +
+    'burst are opt-in. Loopback only unless the user attests authorized_target; read-only methods unless ' +
+    'allow_write_methods. No injection payloads: a clean result is no proof of injection safety.',
   inputSchema,
   handler: (input, ctx, callMeta) => handler(input, ctx, callMeta),
 });
@@ -195,6 +214,8 @@ interface Inputs {
   rate_limit_path?: string;
   auth_header_env?: string;
   auth_header?: string;
+  second_auth_header_env?: string;
+  owner_paths?: string[];
   use_nuclei?: boolean;
   max_requests?: number;
   timeout_ms?: number;
@@ -268,7 +289,8 @@ async function handler(
   // ---- 4. Credentials --------------------------------------------------
   const warnings: string[] = [];
   const credential = resolveCredential(inp, warnings);
-  const redact = makeRedactor(collectSecrets(credential.value));
+  const second = resolveSecondUser(inp, credential.value, warnings);
+  const redact = makeRedactor(collectSecrets(credential.value, second.value));
 
   const { timeoutMs, maxRequests, wallClockMs } = runLimits(inp);
   const aborted = (): boolean => callMeta?.signal?.aborted === true;
@@ -358,6 +380,16 @@ async function handler(
   const results = await executeProbes(plan.requests, probeOpts);
   if (aborted()) return cancel();
 
+  // Beside the inventory's probes, never among them: these paths belong to no
+  // route, so nothing that reasons about the inventory may count them.
+  const beside = planBeside(target.origin, inp.owner_paths ?? [], credential.value, second.value, warnings);
+  const besideResults = await executeProbes(beside, probeOpts);
+  if (aborted()) return cancel();
+  const exposedResults = besideResults.filter((r) => r.request.variant === 'exposed_file');
+  const crossResults = besideResults.filter((r) => r.request.variant !== 'exposed_file');
+  const crossUser = analyzeCrossUser(crossResults, snapshot.routes);
+  warnings.push(...crossUserWarnings(crossUser.paths));
+
   const analyzeInput: AnalyzeInput = {
     plan,
     // The full inventory alongside the probed subset, for the same reason the
@@ -372,7 +404,12 @@ async function handler(
     deadDocPaths: specPaths(snapshot, 'spec_only'),
     hasCredentials: credential.value !== null,
   };
-  const findings: DastFinding[] = [...analyzeRoutes(analyzeInput), ...analyzeOrigin(analyzeInput)];
+  const findings: DastFinding[] = [
+    ...analyzeRoutes(analyzeInput),
+    ...analyzeOrigin(analyzeInput),
+    ...analyzeExposedFiles(exposedResults),
+    ...crossUser.findings,
+  ];
 
   const outcomes = outcomeCounts(results);
   const completed = outcomes.completed;
@@ -423,7 +460,7 @@ async function handler(
   const timedOut = deadline.hit();
   deadline.dispose();
   if (timedOut) {
-    const cut = wallClockCut({ planned: plan.requests.length, outcomes, wallClockMs, burst: burst.summary });
+    const cut = wallClockCut({ planned: plan.requests.length, outcomes, wallClockMs, burst: burst.summary, beside: besideResults });
     toolsRun.push(cut.toolRun);
     warnings.push(cut.warning);
   }
@@ -455,7 +492,7 @@ async function handler(
     findings,
     burstEvidence: burst.evidence,
     origin: target.origin,
-    results,
+    results: [...results, ...besideResults],
     evidenceDir,
     redact,
     warnings,
@@ -466,6 +503,12 @@ async function handler(
     results,
     hasSpecDiff: snapshot.spec_diff !== null,
     hasCredentials: credential.value !== null,
+    exposedFiles: exposedResults,
+    crossUser: crossUserStatus({
+      hasBothUsers: credential.value !== null && second.value !== null,
+      planned: crossResults.length,
+      paths: crossUser.paths,
+    }),
     rateLimit: burst.outcome,
     nuclei: nuclei.outcome,
   });
@@ -483,6 +526,7 @@ async function handler(
     allow_write_methods: inp.allow_write_methods === true,
     // The env var NAME is not a secret; the value never appears anywhere.
     credential_source: credential.source,
+    second_credential_source: second.source,
     requests_planned: plan.requests.length,
     requests_completed: completed,
     truncated: plan.truncated,
@@ -542,6 +586,8 @@ async function handler(
       wallClockMs,
       checks,
       rateLimit: burst.summary,
+      beside: besideResults,
+      crossUser: crossUser.paths,
       surfaceGaps,
     }),
   };
@@ -682,8 +728,11 @@ function wallClockCut(run: {
   outcomes: Record<ProbeResult['outcome'], number>;
   wallClockMs: number;
   burst: { cut_by_ceiling: boolean; sent: number; burst_planned: number } | null;
+  /** The fixed probes beside the inventory: exposed files, the second user. */
+  beside: readonly ProbeResult[];
 }): { toolRun: ToolRun; warning: string } {
   const { planned, outcomes, wallClockMs, burst } = run;
+  const besideCut = run.beside.filter((r) => r.outcome === 'cancelled').length;
   return {
     toolRun: {
       name: `${DAST_ENGINE}:wall-clock`,
@@ -699,6 +748,7 @@ function wallClockCut(run: {
         ? `, and the rate-limit burst stopped after ${burst.sent} of ` +
           `${burst.burst_planned} requests`
         : '') +
+      (besideCut > 0 ? `, and ${besideCut} of the ${run.beside.length} exposed-file and second-user probes were cut` : '') +
       '. Any check reporting target_error below may simply not have been reached rather ' +
       'than having failed against the target — raise wall_clock_ms and re-run before ' +
       'drawing a conclusion from it.',
@@ -768,6 +818,9 @@ function runSummary(run: {
   wallClockMs: number;
   checks: ReturnType<typeof computeCheckStatuses>;
   rateLimit: Awaited<ReturnType<typeof runRateLimitBurst>>['summary'];
+  /** The fixed probes beside the inventory, which `requests_planned` does not count. */
+  beside: readonly ProbeResult[];
+  crossUser: readonly CrossUserPath[];
   surfaceGaps: ReturnType<typeof surfaceGapsOf>;
 }): Record<string, unknown> {
   const { plan, outcomes, timedOut } = run;
@@ -800,6 +853,12 @@ function runSummary(run: {
     skipped: plan.skipped,
     checks: run.checks,
     rate_limit: run.rateLimit,
+    /**
+     * Requests sent outside the inventory (exposed files, the second user),
+     * on top of `requests_planned`: a scanner never under-reports its traffic.
+     */
+    requests_beside_inventory: run.beside.length,
+    ...(run.crossUser.length > 0 ? { cross_user: run.crossUser } : {}),
     // Present only when the surface probed was itself partial.
     ...(run.surfaceGaps !== null ? { surface_gaps: run.surfaceGaps } : {}),
   };
@@ -848,6 +907,79 @@ function resolveCredential(inp: Inputs, warnings: string[]): ResolvedCredential 
     return { value: inp.auth_header, source: 'literal' };
   }
   return { value: null, source: 'none' };
+}
+
+/**
+ * The second user, from the environment only. The same credential twice
+ * proves nothing — A would be compared with A and every record would read as
+ * leaked — so it is refused out loud.
+ */
+function resolveSecondUser(inp: Inputs, first: string | null, warnings: string[]): ResolvedCredential {
+  const envName = inp.second_auth_header_env;
+  if (envName === undefined || envName === '') {
+    if ((inp.owner_paths ?? []).length > 0) {
+      warnings.push('owner_paths was given without second_auth_header_env, so cross-user access was not tested: it needs two users.');
+    }
+    return { value: null, source: 'none' };
+  }
+  const value = process.env[envName];
+  if (value === undefined || value === '') {
+    warnings.push(`second_auth_header_env named the environment variable ${envName}, but it is not set in this process: cross-user access was not tested.`);
+    return { value: null, source: `env:${envName} (unset)` };
+  }
+  if (first === null) {
+    warnings.push('A second user was given without a first one (auth_header_env), so cross-user access was not tested.');
+  } else if (first.trim() === value.trim()) {
+    warnings.push('Both credentials are the same, so cross-user access was not tested: it needs two different users.');
+    return { value: null, source: `env:${envName} (same as the first)` };
+  } else if ((inp.owner_paths ?? []).length === 0) {
+    warnings.push('Two users were given but no owner_paths, so cross-user access was not tested: list paths only the first user may read.');
+  }
+  return { value, source: `env:${envName}` };
+}
+
+/** The exposed files always; the second user's reads when both users and at least one path were given. */
+function planBeside(
+  origin: string,
+  ownerPaths: readonly string[],
+  first: string | null,
+  second: string | null,
+  warnings: string[],
+): ProbeRequest[] {
+  const requests = planExposedFiles(origin);
+  if (first === null || second === null || ownerPaths.length === 0) return requests;
+  const cross = planCrossUser(origin, ownerPaths, credentialHeader(first), credentialHeader(second));
+  if (cross.rejected.length > 0) {
+    warnings.push(`${cross.rejected.length} of owner_paths were not probed (off this origin, or past the limit of ${MAX_OWNER_PATHS}): ${nameAFew(cross.rejected)}.`);
+  }
+  return [...requests, ...cross.requests];
+}
+
+/** What the second-user test could not say, in words: none of these verdicts may read as a pass. */
+function crossUserWarnings(paths: readonly CrossUserPath[]): string[] {
+  const at = (verdict: CrossUserPath['verdict']): string[] => paths.filter((p) => p.verdict === verdict).map((p) => p.path);
+  const failed = at('control_failed');
+  const different = at('different_body');
+  const unproven = at('not_proven');
+  const open = at('open_to_all');
+  const large = at('too_large');
+  return [
+    ...(failed.length > 0
+      ? [`The first user could not read ${nameAFew(failed)} (or got an empty answer, or what an id that does not exist gets), so nothing was proved there: check the ids and the first credential.`]
+      : []),
+    ...(unproven.length > 0
+      ? [`The second user got no record at ${nameAFew(unproven)}, but nothing shows that the server knew who they were: an expired credential, a rate limit or an error looks the same. Check the second credential, and add to owner_paths a page about the signed-in user, such as /me.`]
+      : []),
+    ...(open.length > 0
+      ? [`A request with no credentials gets the first user's answer at ${nameAFew(open)}. If it is a private record, anyone can read it; if it is a public page, it proves nothing here.`]
+      : []),
+    ...(large.length > 0
+      ? [`The answer at ${nameAFew(large)} is too large to compare, so the second user's access was not judged there: open it signed in as the second user.`]
+      : []),
+    ...(different.length > 0
+      ? [`The second user also got a successful, different answer at ${nameAFew(different)}. It may be their own view, or a page that changes on every request: open it signed in as the second user and look whose data it shows.`]
+      : []),
+  ];
 }
 
 /* -------------------------------------------------------------------- */

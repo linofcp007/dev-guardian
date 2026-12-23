@@ -29,6 +29,11 @@ beforeAll(async () => {
       res.end('hello');
       return;
     }
+    if (url.startsWith('/bytes/')) {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('x'.repeat(Number(url.slice('/bytes/'.length))));
+      return;
+    }
     if (url === '/redirect') {
       res.writeHead(302, { location: 'https://elsewhere.example.com/' });
       res.end();
@@ -85,6 +90,11 @@ describe('executeProbe', () => {
     expect(r.body_prefix).toBe('hello');
     expect(r.body_hash).toHaveLength(64);
     expect(r.error).toBeNull();
+  });
+
+  it('says when the body was cut, so its hash is not taken for the whole answer', async () => {
+    expect((await executeProbe(req('/bytes/300000'), OPTS)).truncated).toBe(true);
+    expect((await executeProbe(req('/bytes/200000'), OPTS)).truncated).toBeUndefined();
   });
 
   it('does NOT follow redirects — it reports the 3xx and its Location', async () => {

@@ -42,7 +42,7 @@ The dev-guardian MCP server lists **50 tools** and **18 resources**. This page i
 | [`risk_score`](#risk_score) | Risk score (0-100) | `project_path` |
 | [`sbom_diff`](#sbom_diff) | Compare two SBOMs | `project_path`, `from_scan_id`, `to_scan_id`, `use_full_file` |
 | [`scan_containers`](#scan_containers) | Container scan (Dockerfile, image, compose) | `project_path`, `severity_min`, `dockerfile_path`, `image`, `signer_identity`, `signer_identity_regexp`, `signer_issuer`, `signer_issuer_regexp`, `force` |
-| [`scan_dast`](#scan_dast) | Probe a running app against its route inventory | `project_path`, `base_url`, `authorized_target`, `allow_write_methods`, `probe_rate_limit`, `rate_limit_path`, `auth_header_env`, `auth_header`, `use_nuclei`, `max_requests`, `timeout_ms`, `wall_clock_ms` |
+| [`scan_dast`](#scan_dast) | Probe a running app against its route inventory | `project_path`, `base_url`, `authorized_target`, `allow_write_methods`, `probe_rate_limit`, `rate_limit_path`, `auth_header_env`, `auth_header`, `second_auth_header_env`, `owner_paths`, `use_nuclei`, `max_requests`, `timeout_ms`, `wall_clock_ms` |
 | [`scan_deps`](#scan_deps) | Dependency CVE and licence scan (Trivy) | `project_path`, `severity_min`, `force`, `packages` |
 | [`scan_iac`](#scan_iac) | IaC scan (Terraform, Kubernetes, CloudFormation) | `project_path`, `severity_min`, `force` |
 | [`scan_sast`](#scan_sast) | SAST scan (Semgrep) | `project_path`, `severity_min`, `auto_fix`, `allow_dirty`, `force`, `local_only`, `scope` |
@@ -69,7 +69,7 @@ Audit this project's agent configuration (.mcp.json, .claude/, .cursor/, .vscode
 | --- | --- | --- | --- | --- |
 | `project_path` | string | no | — | The project to audit; default: the cwd unless root/home/system. |
 | `include_user_config` | boolean | no | `false` | Also read the user-level configs every project shares. Default false. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 
 ### `audit_executive`
 
@@ -77,8 +77,8 @@ Run security\_scan\_full, quality\_check, deps\_audit and compliance\_check conc
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `local_only` | boolean | no | — | Semgrep on disk only, no scan\_wordpress; the rest still goes out (`local_only_gaps`). |
 
 ### `audit_mcp_tools`
@@ -99,8 +99,8 @@ Semgrep bug hunt: p/r2c-bug-scan, p/security-audit and local packs (race conditi
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `auto_fix` | boolean | no | `false` | Apply Semgrep's autofixes to the source (a clean tree, unless allow\_dirty). |
 | `allow_dirty` | boolean | no | `false` | With auto\_fix: allow uncommitted changes in the tree. |
 | `categories` | array of string | no | — | Show only these bug subcategories (e.g. race\_condition); every finding is recorded. |
@@ -127,7 +127,7 @@ No parameters.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 
 ### `compliance_evidence`
@@ -136,7 +136,7 @@ A Markdown evidence document from one project's recorded state: latest complianc
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `framework` | one of "gdpr", "soc2", "iso27001", "owasp-top10-2025", "nist-csf-2.0", "generic" | no | — | gdpr, soc2, iso27001, generic (default), or owasp-top10-2025 / nist-csf-2.0 (per category). |
 
 ### `create_fix_pr`
@@ -145,7 +145,7 @@ Apply scanner-made fixes — deps\_update\_plan upgrades, the rules' own Semgrep
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Lowest severity to fix. Default high. |
 | `sources` | array of one of "deps", "semgrep" | no | — | Which fix sources to consider. Default: both ('deps' and 'semgrep'). |
 | `max_prs` | number | no | — | Fixes per run, highest severity first; the rest in `deferred`. Default 3. |
@@ -158,7 +158,7 @@ Open one GitHub issue per top open finding of project\_path with the local gh CL
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Lowest severity filed. Default high; the rest are counted in `filtered`. |
 | `max_issues` | number | no | — | Issues per run, highest severity first. Default 10. |
 | `labels` | array of string | no | — | Labels for every issue. Default \["dev-guardian", "security"\]. |
@@ -170,8 +170,8 @@ Trivy fs plus the stack's own auditors: npm audit on a copy of the manifests, ne
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 
 ### `deps_update_plan`
@@ -180,7 +180,7 @@ Ordered upgrades from each stack's own outdated command (npm on a copy of the ma
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `prefer` | one of "security", "patch", "minor", "major" | no | — | Sort entries so this classification appears first. Default: security. |
 
 ### `detect_stack`
@@ -189,7 +189,7 @@ Detect languages, package managers, frameworks, existing tools, IaC and CI, in-p
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 
 ### `diff_scans`
 
@@ -198,7 +198,7 @@ Compare two scans of a project and type. mode diff (default): new, resolved, unc
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `mode` | one of "diff", "regression" | no | — | diff (default) or regression. |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `scan_type` | one of "security\_full", "sast", "secrets", "deps", "deps\_audit", "containers", "iac", "bugs", "quality", "review\_pr", "compliance", "audit", "sbom", "detect\_stack", "perf", "init", "observability", "wordpress", "wp\_audit", "wp\_vuln\_check", "wp\_vuln\_check\_source", "wp\_cron\_audit", "wp\_rest\_audit", "dotnet\_secrets", "dotnet\_target\_framework", "dotnet\_efcore\_audit", "skill\_audit", "dast", "agent\_audit", "mcp\_tool\_audit", "sarif\_import", "llm\_scan" | no | — | Compare scans of this type. Default: the newest finding-producing scan. |
 | `source_tool` | string | no | — | sarif\_import only: the importing tool. Required when several were imported. |
 | `from_scan_id` | string | no | — | The older side: this exact scan. Takes precedence over from. Default: see from. |
@@ -214,7 +214,7 @@ One .NET check. secrets: appsettings\*.json, \*.config, nuget.config and launchS
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `check` | one of "secrets", "target\_framework", "efcore", "setup" | yes | — | The check to run. |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 
 ### `export_vex`
 
@@ -222,7 +222,7 @@ Write a VEX document for the latest dependency scan, one statement per vulnerabi
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `format` | one of "openvex", "cyclonedx" | no | — | openvex (default) or cyclonedx (CycloneDX 1.6). |
 | `author` | string | no | — | Who makes the statements. Default "Unknown Author". |
 
@@ -232,7 +232,7 @@ Produce a CycloneDX or SPDX JSON SBOM with Syft (Trivy as fallback), always writ
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `format` | one of "cyclonedx-json", "spdx-json" | no | — | SBOM output format. Default: cyclonedx-json. |
 | `inline_max_kb` | number | no | — | Inline the SBOM when it is at most this many KB (0 never; at most 1024). Default 64. |
 
@@ -242,7 +242,7 @@ Server uptime, database, shell, in-flight scans, tool counts, one project's last
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 
 ### `import_sarif`
 
@@ -250,7 +250,7 @@ Import another tool's SARIF 2.1.0 log (CodeQL, Snyk, …) into the history: one 
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `sarif_path` | string | yes | — | The SARIF 2.1.0 log to import: absolute, or relative to project\_path. |
 | `allow_outside_project` | boolean | no | — | Read a log outside project\_path. Default false. |
 | `max_results` | number | no | — | Results imported before stopping (the scan is then partial). Default 50000. |
@@ -261,7 +261,7 @@ Install the gitleaks, Renovate, Semgrep and pre-commit configs (profile minimal,
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `profile` | one of "minimal", "standard", "paranoid" | no | — | minimal (gitleaks, Renovate), standard (+ Semgrep, pre-commit) or paranoid (stricter). Default standard. |
 | `apply` | boolean | no | — | When false, return only the proposed file list without writing. Default: true. |
 | `refresh` | boolean | no | — | Compare installed configs with the current ones; writes only with apply, never over your edits. |
@@ -282,7 +282,7 @@ Check the project's licence (package.json, pyproject.toml, composer.json, .cspro
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 
 ### `llm_scan`
 
@@ -291,7 +291,7 @@ Your model verifies the scanners' findings and hunts what they miss; the server 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `step` | one of "start", "task", "submit" | yes | — | start: plan (with plan\_id: its report). task {plan\_id}: lease the next task. submit {plan\_id, task\_id, lease\_token, independence, payload}: that task's answer. |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `modes` | array of one of "verify", "hunt" | no | — | verify checks scanner findings; hunt looks for what they miss. Default \[verify\]. |
 | `scan_id` | string | no | — | Verify the findings of this scan. Default: the project open set. |
 | `fingerprints` | array of string | no | — | Verify only these findings. |
@@ -308,11 +308,11 @@ Your model verifies the scanners' findings and hunts what they miss; the server 
 
 ### `map_attack_surface`
 
-Statically extract the reachable surface — HTTP routes (method, path, params), environment variables read, container ports — across the supported stacks, and diff OpenAPI 3 / Swagger 2 documents against the routes: shadow endpoints and dead documentation. Stores a snapshot (guardian://surface/latest has the full route list) and returns a summary with samples. scan\_dast and validate\_finding need it.
+Statically extract the reachable surface — HTTP routes (method, path, params), environment variables read, container ports — across the supported stacks, and diff OpenAPI 3 / Swagger 2 documents against the routes: shadow endpoints and dead documentation. Stores a snapshot (guardian://surface/latest has the full route list) and returns a summary with samples, the routes with no visible login check among them (a question, not a finding). scan\_dast and validate\_finding need it.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 | `include_env_vars` | boolean | no | `true` | Collect environment-variable names the code reads. Default: true. |
 | `spec_paths` | array of string | no | — | OpenAPI / Swagger documents to read instead of discovering them. |
@@ -323,7 +323,7 @@ Propose stack-appropriate observability files (Pino logger / structlog / Monolog
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `apply` | boolean | no | — | When true, write the proposed files to disk. Default: false (dry-run). |
 
 ### `perf_check`
@@ -332,7 +332,7 @@ Run Lighthouse against target\_url, or k6 against k6\_script\_path: Core Web Vit
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `target_url` | string | no | — | URL to probe with Lighthouse. Mutually exclusive with k6\_script\_path. |
 | `k6_script_path` | string | no | — | Path to a k6 script to execute. Mutually exclusive with target\_url. |
 | `lighthouse_categories` | array of one of "performance", "accessibility", "best-practices", "seo", "pwa" | no | — | Categories to include. Default: all five. |
@@ -343,7 +343,7 @@ Run `pre-commit install` in the project to wire its .pre-commit-config.yaml into
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 
 ### `prioritize_findings`
 
@@ -352,7 +352,7 @@ One project's open findings (newest usable scan of each type, suppressions out).
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `view` | one of "rank", "triage" | no | — | rank (default) or triage. |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `limit` | number | no | — | rank: how many to return, 1–500. Default 50. |
 | `mission_wellbeing` | one of "low", "medium", "high" | no | — | rank: SSVC Mission & Well-being of this system. Default medium. |
 
@@ -362,7 +362,7 @@ jscpd duplication (any language), ruff and radon complexity for Python, ESLint w
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `categories` | array of one of "duplicate", "complexity", "smell", "naming" | no | — | Show only these classes; every finding is still recorded (`category_filter`). |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 | `scope` | object | no | — | Scan part of the project: paths, a git change set, or changes since a ref or date. Never a baseline. |
@@ -380,7 +380,7 @@ Register Semgrep rule files for this project (paths, or found in .semgrep/, semg
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `paths` | array of string | no | — | Rule files, directories or globs. Default: .semgrep/, semgrep/ and rules/. |
 | `clear` | boolean | no | — | Remove this project's registered rules. |
 
@@ -390,7 +390,7 @@ Write a scan report as markdown (default), html (self-contained, light/dark), sa
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `scan_id` | string | no | — | Scan to export. Default: project\_path's newest usable scan. |
 | `source_tool` | string | no | — | Without scan\_id: export this tool's newest SARIF import. |
 | `format` | one of "html", "sarif", "markdown", "json" | no | `"markdown"` | markdown (default), html (self-contained, light/dark), sarif (SARIF 2.1.0) or json. |
@@ -405,11 +405,11 @@ Scan a branch's changes between base\_ref and head\_ref: Semgrep (scan\_sast's r
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `base_ref` | string | no | — | Base ref for the diff. Defaults to origin/HEAD, then main, then master. |
 | `head_ref` | string | no | — | Head ref. Defaults to HEAD. |
-| `local_only` | boolean | no | — | Semgrep with rules on disk only (the project's, registered, the plugin's LLM, web-JS, client-trust and mobile packs). Trivy may still go out. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `local_only` | boolean | no | — | Semgrep with rules on disk only (the project's, registered, the plugin's LLM and other packs). Trivy may still go out. |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 
 ### `risk_score`
@@ -418,7 +418,7 @@ A 0-100 risk score and band for one project from its recorded scans, open findin
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 
 ### `sbom_diff`
 
@@ -426,19 +426,19 @@ Compare two generate\_sbom scans of project\_path (default: its two latest): com
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `from_scan_id` | string | no | — | The older SBOM scan. Default: the second-newest. |
 | `to_scan_id` | string | no | — | The newer SBOM scan. Default: the newest. |
 | `use_full_file` | boolean | no | — | Ignored; kept for old callers. |
 
 ### `scan_containers`
 
-Trivy on a Dockerfile (config) and/or an image (vulnerabilities, secrets, misconfiguration); with neither, ./Dockerfile. hadolint lints the Dockerfile; a root compose file is checked for privileged containers, host networking, docker.sock and unpinned tags. An image's Sigstore signature is checked with cosign: a real verify with signer\_identity and signer\_issuer (a rejection is high), else whether a signature and SLSA provenance exist. A registry failure is unknown, never absent.
+Trivy on a Dockerfile (config) and/or an image (vulnerabilities, secrets, misconfiguration); with neither, ./Dockerfile. hadolint lints the Dockerfile; a root compose file is checked for privileged containers, host networking, docker.sock, unpinned tags, exposed databases or admin panels and default passwords. An image's Sigstore signature is checked with cosign: a real verify with signer\_identity and signer\_issuer (a rejection is high), else whether a signature and SLSA provenance exist. A registry failure is unknown, never absent.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `dockerfile_path` | string | no | — | Path to a Dockerfile to scan with `trivy config`. |
 | `image` | string | no | — | Container image reference to scan with `trivy image`. |
 | `signer_identity` | string | no | — | The identity `image` must be signed by (a workflow URL or an e-mail). Needs signer\_issuer. |
@@ -449,20 +449,22 @@ Trivy on a Dockerfile (config) and/or an image (vulnerabilities, secrets, miscon
 
 ### `scan_dast`
 
-Send real HTTP requests to an already-running application along the latest map\_attack\_surface inventory (none: no\_surface\_snapshot): reachability, anonymous access to auth-required routes, authorization differences, CORS, headers, information disclosure, methods, open redirects; nuclei and a rate-limit burst are opt-in. Loopback only unless the user attests authorized\_target; read-only methods unless allow\_write\_methods. No injection payloads: a clean result is no proof of injection safety.
+Send real HTTP requests to an already-running application along the latest map\_attack\_surface inventory (none: no\_surface\_snapshot): reachability, anonymous access to auth-required routes, authorization differences, CORS, headers, disclosure, methods, open redirects, exposed files (.env, .git); with a second user and owner\_paths, one user reading another's records. nuclei and a rate-limit burst are opt-in. Loopback only unless the user attests authorized\_target; read-only methods unless allow\_write\_methods. No injection payloads: a clean result is no proof of injection safety.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `base_url` | string | yes | — | Origin of the running application, e.g. `http://localhost:3000`. |
 | `authorized_target` | boolean | no | — | The user's attestation that they may scan this non-loopback host. Never set it on their behalf. |
 | `allow_write_methods` | boolean | no | — | Allow POST/PUT/PATCH/DELETE probes, with an empty body. Default false. |
 | `probe_rate_limit` | boolean | no | — | Send one bounded burst with a fake credential to one login endpoint. Default false. |
 | `rate_limit_path` | string | no | — | Inventory path to aim the rate-limit burst at. Default: inferred from auth-shaped paths. |
-| `auth_header_env` | string | no | — | Name of an environment variable holding the Authorization header; the secret stays out of the conversation. |
+| `auth_header_env` | string | no | — | Name of an environment variable holding the Authorization header (or `Cookie: name=value`); the secret stays out of the conversation. |
 | `auth_header` | string | no | — | Literal Authorization header: it lands in the transcript, so prefer auth\_header\_env. |
+| `second_auth_header_env` | string | no | — | The same for a second, ordinary user, who must not read what owner\_paths lists. |
+| `owner_paths` | array of string | no | — | Paths only the first user may read, with real ids, e.g. /api/orders/17. Add a page about the user signed in (/me): it shows that the second one is. |
 | `use_nuclei` | boolean | no | — | Also run nuclei against the origin (not these routes). Default false. |
-| `max_requests` | number | no | — | Global request ceiling. Default: 750. Reported when it cuts. |
+| `max_requests` | number | no | — | Ceiling on the inventory's probes. Default: 750. Reported when it cuts. |
 | `timeout_ms` | number | no | — | Per-request timeout in milliseconds. Default: 5000. |
 | `wall_clock_ms` | number | no | — | Ceiling on the whole probing phase, in ms. Default 600000. |
 
@@ -472,8 +474,8 @@ Trivy fs over the project's manifests and lock files: each finding with its CVE,
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 | `packages` | array of string | no | — | Show only these packages' findings; the scan records all (`package_filter`). |
 
@@ -483,8 +485,8 @@ Trivy config over Terraform, Kubernetes, CloudFormation and Helm; with .github/w
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 
 ### `scan_sast`
@@ -493,8 +495,8 @@ Semgrep (registry, the project's, register\_custom\_rules' and the plugin's pack
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `auto_fix` | boolean | no | `false` | Apply Semgrep's autofixes to the source (a clean tree, unless allow\_dirty). |
 | `allow_dirty` | boolean | no | `false` | With auto\_fix: allow uncommitted changes in the tree. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
@@ -514,7 +516,7 @@ gitleaks over git history and uncommitted files (the whole directory outside git
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `log_opts` | string | no | — | Narrow the history pass: --all, &lt;ref&gt;..&lt;ref&gt; or --since=&lt;date&gt;. Not with scope. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 | `scope` | object | no | — | Scan part of the project: paths, a git change set, or changes since a ref or date. Never a baseline. |
@@ -536,7 +538,7 @@ Audit a third-party AI skill, MCP server, plugin or agent before installing it (
 | `target` | string | no | — | A directory, file, .zip or git/HTTP(S) URL. Default: the current project. |
 | `check_deps` | boolean | no | `true` | Query OSV.dev for known CVEs in declared dependencies (degrades offline). |
 | `write_reports` | boolean | no | `true` | Write report.sarif + report.json under .guardian/reports/ for CI/IDE. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `fail_on` | one of "SAFE", "REVIEW", "CAUTION", "DO\_NOT\_INSTALL" | no | — | `passed` is false when the recommendation is this band or worse. |
 
 ### `scan_wordpress`
@@ -545,8 +547,8 @@ Source scan of a WordPress plugin, theme or site: Semgrep PHP with the WordPress
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `auto_fix` | boolean | no | `false` | Apply Semgrep's autofixes to the source (a clean tree, unless allow\_dirty). |
 | `allow_dirty` | boolean | no | `false` | With auto\_fix: allow uncommitted changes in the tree. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
@@ -558,11 +560,11 @@ scan\_sast, scan\_secrets, scan\_deps and scan\_iac as one scan: each runs as it
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `auto_fix` | boolean | no | `false` | Apply Semgrep's autofixes to the source (a clean tree, unless allow\_dirty). |
 | `allow_dirty` | boolean | no | `false` | With auto\_fix: allow uncommitted changes in the tree. |
-| `local_only` | boolean | no | — | Semgrep with rules on disk only (the project's, registered, the plugin's LLM, web-JS, client-trust and mobile packs). Trivy still goes out. |
+| `local_only` | boolean | no | — | Semgrep with rules on disk only (the project's, registered, the plugin's LLM and other packs). Trivy still goes out. |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 
 ### `set_baseline`
@@ -571,7 +573,7 @@ Mark a scan as its project's baseline for its type — by default the newest usa
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `scan_id` | string | no | — | Scan to mark as the baseline. Defaults to project\_path's newest usable scan. |
 | `scan_type` | one of "security\_full", "sast", "secrets", "deps", "deps\_audit", "containers", "iac", "bugs", "quality", "review\_pr", "compliance", "audit", "sbom", "detect\_stack", "perf", "init", "observability", "wordpress", "wp\_audit", "wp\_vuln\_check", "wp\_vuln\_check\_source", "wp\_cron\_audit", "wp\_rest\_audit", "dotnet\_secrets", "dotnet\_target\_framework", "dotnet\_efcore\_audit", "skill\_audit", "dast", "agent\_audit", "mcp\_tool\_audit", "sarif\_import", "llm\_scan" | no | — | Without scan\_id: baseline the newest scan of this type. |
 | `source_tool` | string | no | — | sarif\_import only: the importing tool. Required when several were imported. |
@@ -583,7 +585,7 @@ Gather a finding's context — the source around it, rule metadata, earlier supp
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `finding_fingerprint` | string | yes | — | Fingerprint of the finding to gather context for. |
 | `context_lines` | number | no | — | How many lines of source context to include around the finding. Default 20. |
 
@@ -593,7 +595,7 @@ Mark a finding (by the fingerprint a scan showed) as a false positive; it stays 
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `finding_fingerprint` | string | yes | — | SHA-256 fingerprint of the finding to suppress (from a previous scan response). |
 | `reason` | string | yes | — | Why this finding is being suppressed. Required. |
 | `expires_at` | string | no | — | ISO-8601 expiry. When omitted, the suppression never expires. |
@@ -607,7 +609,7 @@ Per open finding: does a file an HTTP route reaches import its file (static) or,
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `fingerprint` | string | no | — | Validate only this finding. Default: every open finding. |
 | `finding_fingerprint` | string | no | — | Same as fingerprint (the name other tools use); pass one. |
 | `providers` | array of one of "static", "dependency" | no | — | static (the finding's file) and/or dependency (a CVE's package). Default: both. |
@@ -643,7 +645,7 @@ What dev-guardian recorded about one WordPress install (project\_path = its root
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `kind` | one of "setup", "hardening", "plugin" | yes | — | setup, hardening or plugin. |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
 | `target_url` | string | no | — | setup, plugin: the site URL its scans were recorded under (nothing is sent). |
 | `slug` | string | no | — | plugin: the wp.org slug, e.g. "contact-form-7". |
 | `wp_install_path` | string | no | — | plugin: a local install; WP-CLI reads the plugin's version and state. |
@@ -658,8 +660,8 @@ Known WordPress vulnerabilities and exposure. mode live (default): WPScan agains
 | `wp_install_path` | string | no | — | live: a local install whose wp-config.php gives the URL. |
 | `target_url` | string | no | — | live, rest: the live site's URL. |
 | `api_token` | string | no | — | WPScan API token. Falls back to WPSCAN\_API\_TOKEN env var. |
-| `project_path` | string | no | — | Project root; default: the cwd unless root/home/system. |
-| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded (`severity_filter`). |
+| `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
+| `severity_min` | one of "info", "low", "medium", "high", "critical" | no | — | Response floor only; every finding is still recorded. |
 | `force` | boolean | no | — | Bypass the tree-hash cache. |
 | `timeout_ms` | number | no | — | rest: per-request timeout, 1000–60000 ms. Default 15000. |
 

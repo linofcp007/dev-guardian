@@ -363,6 +363,37 @@ part of it (the row's match takes them), never a reason; and a byte-order mark i
 removed line 1 alike — before they are compared or read (git's diff keeps it, `readProjectText` drops it; on any
 other line a U+FEFF is that line's own text).
 
+## What an attacker tries first (3.25.0)
+
+Five pieces, one idea: what an autonomous attack agent asks a new host for, asked by us first. Each says what it
+proves and nothing more.
+
+- `configs/semgrep/server-abuse.yml`: the shapes in the server's code (its header holds the origin, the corpus and the
+  gaps). One language per rule: in a rule listing two, a pattern that does not exist in one of them silences the whole
+  rule in both, with no error.
+- `mcp/src/runners/composeExposure.ts` (pure): which image is a store or a panel, whether its port leaves the machine,
+  whether its first login is an obvious one. Known by the image's name, never by the port: an unknown image is silent.
+  "Asks for no login" is an accusation: `env_file`, `extends` or a key taken from the shell may hold the login, and then
+  it is a `store`. A panel is judged by the keys that open the panel; its others repeat its database's password.
+  Every compose finding carries `services.<name>` as its snippet — there is no line, and without it two services with
+  one defect were one fingerprint.
+- `mcp/src/dast/exposedFiles.ts`: thirteen fixed GETs, anonymous even when a credential is set, beside the inventory
+  and outside `max_requests`. A finding needs the file's own content (a single-page app answers 200 to everything),
+  and the body never reaches the evidence.
+- `mcp/src/dast/crossUser.ts`: user B asks for what A may read. The proof is the same bytes, and every
+  verdict that decides has its control. For `read_by_other`: A's answer holds something, a visitor does not get it, and
+  the same path with an id that does not exist (`missingSibling`) gives something else. For `refused`: the server is
+  seen to know B on some path (it asks a visitor to sign in, and gives B the page or a 404). A 403 alone is not that:
+  the usual token check answers 403 to an expired one. The rest is `not_proven`, `open_to_all`, `too_large`… — said in
+  words, never `ok` (`crossUserStatus`). The first version had one control for the origin and called any non-2xx
+  `refused`: an expired token read as a clean bill (independent review of 3.25.0). GET only.
+- `mcp/src/surface/loginCheck.ts`: `login_check` per route of the map. **`auth_hint` stays `unknown`** for every
+  route read from code — it is a claim, `login_check` is what a reader would see. The costly error is a false
+  `on_route`: `db.session.get(…)` is the database's session, not the user's (tested). So a guard speaks only for
+  what `guardAt` can bound: from its line to the end of its block, on its router (`v1 := r.Group(…)` followed), below its
+  path; a decorator for the class it is on. A docstring, an import and `only:` give nothing. `handler_elsewhere` keeps a
+  Django `urls.py` from reading as a list of open routes.
+
 ## The metrics module
 
 `mcp/src/metrics/` (3.17.0) is a leaf: no storage, no runner, no tool module imported. It reads the METRIC

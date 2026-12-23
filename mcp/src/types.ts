@@ -558,6 +558,15 @@ export interface RouteRecord {
    * WordPress `permission_callback: '__return_true'`.
    */
   auth_hint: 'none' | 'required' | 'unknown';
+  /**
+   * Whether a check of who is asking was SEEN in the source, for a route read
+   * from code (`surface/loginCheck.ts` says what each value means). An aid to
+   * decide what to open first, never a verdict: `not_seen` is not missing, and
+   * `on_route` does not say the record belongs to whoever asked. Absent on a
+   * route of a spec, when its file could not be read, and on every snapshot
+   * stored before 3.25.0.
+   */
+  login_check?: 'on_route' | 'in_file' | 'declared_public' | 'handler_elsewhere' | 'not_seen';
   params: string[];
   confidence: 'high' | 'medium' | 'low';
   /**

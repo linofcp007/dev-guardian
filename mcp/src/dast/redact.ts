@@ -46,9 +46,39 @@ export function collectSecrets(...values: readonly (string | null | undefined)[]
     const schemeAndToken = /^\S+\s+(\S.*)$/.exec(trimmed);
     const token = schemeAndToken?.[1];
     if (token !== undefined) out.add(token);
+    for (const cookie of cookieValues(trimmed)) out.add(cookie);
   }
   return [...out];
 }
+
+/**
+ * The header a credential is sent in: `Cookie: name=value` as a cookie, for an
+ * application whose login is a session, and anything else as `Authorization`.
+ */
+export function credentialHeader(value: string): Record<string, string> {
+  const cookie = /^cookie:\s*(\S.*)$/i.exec(value.trim())?.[1];
+  return cookie === undefined ? { authorization: value } : { cookie };
+}
+
+/** The value of each cookie of a `Cookie:` credential: an application can echo one without its name. */
+function cookieValues(value: string): string[] {
+  const { cookie } = credentialHeader(value);
+  if (cookie === undefined) return [];
+  const values = cookie.split(';').map((pair) => pair.slice(pair.indexOf('=') + 1).trim());
+  return [...values, ...values.map(decoded)].filter((v) => v.length >= MIN_COOKIE_SECRET);
+}
+
+/** A session is sent percent-encoded (`s%3Aabc…`) and an application echoes it decoded. */
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** Shorter values (`theme=dark`, `lang=pt`) are no session, and redacting them would eat ordinary text. */
+const MIN_COOKIE_SECRET = 8;
 
 export function makeRedactor(secrets: readonly string[]): Redactor {
   const variants = new Set<string>();

@@ -1069,6 +1069,46 @@ describe('map_attack_surface', () => {
     expect(ctx.storage.surface.getById(result.snapshot_id)?.snapshot.env_vars).toHaveLength(0);
   });
 
+  it('says for each route whether a login check was seen, reading the file it is in, and stores it', async () => {
+    const projectPath = surfaceProject();
+    mkdirSync(join(projectPath, 'src', 'routes'), { recursive: true });
+    const source = [
+      "app.get('/me', requireAuth, (req, res) => res.json(1));",
+      "app.delete('/orders/:id', async (req, res) => {",
+      '  await Order.deleteOne({ _id: req.params.id });',
+      '});',
+    ];
+    writeFileSync(join(projectPath, 'src', 'routes', 'users.ts'), source.join('\n'), 'utf8');
+    const match = (line: number, method: string, path: string): object => ({
+      check_id: 'guardian-route-express',
+      path: 'src/routes/users.ts',
+      start: { line },
+      extra: {
+        metadata: { guardian_kind: 'route', framework: 'express', confidence: 'high' },
+        metavars: { $METHOD: { abstract_content: method }, $PATH: { abstract_content: path } },
+      },
+    });
+    vi.mocked(scannerAvailable).mockResolvedValue('/fake/bin/semgrep');
+    vi.mocked(runProcess).mockResolvedValue(okRun());
+    vi.mocked(readJsonSafe).mockReturnValue(
+      JSON.stringify({ paths: SCANNED, results: [match(1, 'get', '/me'), match(2, 'delete', '/orders/:id')] }),
+    );
+
+    const ctx = makeCtx();
+    const result = okResult<{
+      snapshot_id: number;
+      login_checks: { on_route: number; not_seen: number; not_seen_sample: { method: string; path_resolved: string }[]; note: string };
+    }>(await tool().handler({ project_path: projectPath }, ctx));
+
+    expect(result.login_checks).toMatchObject({ on_route: 1, not_seen: 1, in_file: 0, declared_public: 0, handler_elsewhere: 0 });
+    expect(result.login_checks.not_seen_sample).toEqual([
+      { method: 'DELETE', path_resolved: '/orders/:id', file: 'src/routes/users.ts', line: 2 },
+    ]);
+    expect(result.login_checks.note).toContain('a question, not a finding');
+    const stored = ctx.storage.surface.getById(result.snapshot_id)?.snapshot.routes;
+    expect(stored?.map((r) => [r.login_check, r.auth_hint])).toEqual([['on_route', 'unknown'], ['not_seen', 'unknown']]);
+  });
+
   it('resolves a route in a mounted module for a plain-JS project (extension-less import)', async () => {
     vi.mocked(scannerAvailable).mockResolvedValue('/fake/bin/semgrep');
     vi.mocked(runProcess).mockResolvedValue(okRun());
