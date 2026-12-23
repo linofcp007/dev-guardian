@@ -71,3 +71,10 @@ function show_account($stmt) {
     $stmt->execute([$_GET['account_id']]); // BUG: server-identity-from-request-php -- the id of the URL
     $_SESSION['user_id'] = $_POST['user_id']; // BUG: server-identity-from-request-php -- the session takes the form's id
 }
+
+function change_password($pdo) {
+    // Signed in is not the owner: only a check of the role closes it.
+    if (!isset($_SESSION['user_id'])) { exit; }
+    $change = $pdo->prepare('UPDATE users SET password = ? WHERE id = ?');
+    $change->execute([$hash, $_POST['user_id']]); // BUG: server-identity-from-request-php
+}

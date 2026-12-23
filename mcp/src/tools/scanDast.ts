@@ -155,7 +155,7 @@ const inputSchema = {
     .array(z.string().min(1).max(500))
     .max(MAX_OWNER_PATHS)
     .optional()
-    .describe("Paths only the first user may read, with real ids, e.g. /api/orders/17. Tests cross-user access."),
+    .describe("Paths only the first user may read, with real ids, e.g. /api/orders/17. Add a page about the user signed in (/me): it shows that the second one is."),
   use_nuclei: z
     .boolean()
     .optional()
@@ -955,14 +955,26 @@ function planBeside(
   return [...requests, ...cross.requests];
 }
 
-/** What the second-user test could not say, in words: neither verdict may read as a pass. */
+/** What the second-user test could not say, in words: none of these verdicts may read as a pass. */
 function crossUserWarnings(paths: readonly CrossUserPath[]): string[] {
   const at = (verdict: CrossUserPath['verdict']): string[] => paths.filter((p) => p.verdict === verdict).map((p) => p.path);
   const failed = at('control_failed');
   const different = at('different_body');
+  const unproven = at('not_proven');
+  const open = at('open_to_all');
+  const large = at('too_large');
   return [
     ...(failed.length > 0
-      ? [`The first user could not read ${nameAFew(failed)} (or got an empty answer, or the page every missing path gets), so nothing was proved there: check the ids and the first credential.`]
+      ? [`The first user could not read ${nameAFew(failed)} (or got an empty answer, or what an id that does not exist gets), so nothing was proved there: check the ids and the first credential.`]
+      : []),
+    ...(unproven.length > 0
+      ? [`The second user got no record at ${nameAFew(unproven)}, but nothing shows that the server knew who they were: an expired credential, a rate limit or an error looks the same. Check the second credential, and add to owner_paths a page about the signed-in user, such as /me.`]
+      : []),
+    ...(open.length > 0
+      ? [`A request with no credentials gets the first user's answer at ${nameAFew(open)}. If it is a private record, anyone can read it; if it is a public page, it proves nothing here.`]
+      : []),
+    ...(large.length > 0
+      ? [`The answer at ${nameAFew(large)} is too large to compare, so the second user's access was not judged there: open it signed in as the second user.`]
       : []),
     ...(different.length > 0
       ? [`The second user also got a successful, different answer at ${nameAFew(different)}. It may be their own view, or a page that changes on every request: open it signed in as the second user and look whose data it shows.`]

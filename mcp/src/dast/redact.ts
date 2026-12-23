@@ -64,7 +64,17 @@ export function credentialHeader(value: string): Record<string, string> {
 function cookieValues(value: string): string[] {
   const { cookie } = credentialHeader(value);
   if (cookie === undefined) return [];
-  return cookie.split(';').map((pair) => pair.slice(pair.indexOf('=') + 1).trim()).filter((v) => v.length >= MIN_COOKIE_SECRET);
+  const values = cookie.split(';').map((pair) => pair.slice(pair.indexOf('=') + 1).trim());
+  return [...values, ...values.map(decoded)].filter((v) => v.length >= MIN_COOKIE_SECRET);
+}
+
+/** A session is sent percent-encoded (`s%3Aabc…`) and an application echoes it decoded. */
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 /** Shorter values (`theme=dark`, `lang=pt`) are no session, and redacting them would eat ordinary text. */

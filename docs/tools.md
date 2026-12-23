@@ -462,7 +462,7 @@ Send real HTTP requests to an already-running application along the latest map\_
 | `auth_header_env` | string | no | — | Name of an environment variable holding the Authorization header (or `Cookie: name=value`); the secret stays out of the conversation. |
 | `auth_header` | string | no | — | Literal Authorization header: it lands in the transcript, so prefer auth\_header\_env. |
 | `second_auth_header_env` | string | no | — | The same for a second, ordinary user, who must not read what owner\_paths lists. |
-| `owner_paths` | array of string | no | — | Paths only the first user may read, with real ids, e.g. /api/orders/17. Tests cross-user access. |
+| `owner_paths` | array of string | no | — | Paths only the first user may read, with real ids, e.g. /api/orders/17. Add a page about the user signed in (/me): it shows that the second one is. |
 | `use_nuclei` | boolean | no | — | Also run nuclei against the origin (not these routes). Default false. |
 | `max_requests` | number | no | — | Ceiling on the inventory's probes. Default: 750. Reported when it cuts. |
 | `timeout_ms` | number | no | — | Per-request timeout in milliseconds. Default: 5000. |

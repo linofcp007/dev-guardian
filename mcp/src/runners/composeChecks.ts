@@ -4,7 +4,7 @@
  * image tags) and `scan_containers` never checked any of them: it only ran
  * Trivy against a Dockerfile and/or an image, never a compose file at all.
  * Since 3.25.0 also what the file hands to a scanner of the network: a data
- * store or an admin panel published on every interface, and a first account
+ * store or an admin panel published to the network, and a first account
  * with an obvious password (`composeExposure.ts`).
  *
  * **Each finding carries its service** (`services.<name>`) as its snippet. The
@@ -149,7 +149,7 @@ function checkExposure(name: string, service: Record<string, unknown>, filePath:
       finding({
         ruleId: 'compose-exposed-service',
         severity,
-        title: `Service "${name}" publishes ${what} on every network interface`,
+        title: `Service "${name}" publishes ${what} to the network`,
         message:
           `"${name}" is ${what}, and ports: ${exposed.ports.join(', ')} publishes it to every machine that can reach ` +
           `this host — Docker writes its own firewall rules, so ufw does not close it. ${risk} The other services of the ` +

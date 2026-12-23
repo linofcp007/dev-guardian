@@ -4,7 +4,7 @@
 
 dev-guardian ships **204 rules in 16 packs** under [`configs/semgrep/`](../configs/semgrep/). Messages and comments are in Portuguese; each pack's header comment records what was measured, against which corpus, and why each exclusion exists.
 
-**43 of the 204 rules** have no clause the ablation harness (`npm run ablate`, see [maintainers/ablation.md](maintainers/ablation.md)) can remove — 37 are a bare `pattern` / `pattern-regex` and 6 a `patterns` group of positive terms only. Those rules are checked by axis 0 (the rule fires on its `hits/` fixtures) and nothing else.
+**42 of the 204 rules** have no clause the ablation harness (`npm run ablate`, see [maintainers/ablation.md](maintainers/ablation.md)) can remove — 36 are a bare `pattern` / `pattern-regex` and 6 a `patterns` group of positive terms only. Those rules are checked by axis 0 (the rule fires on its `hits/` fixtures) and nothing else.
 
 | Pack | Run by | Rules | With ablatable clauses | With none | Languages | Severity |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -21,10 +21,10 @@ dev-guardian ships **204 rules in 16 packs** under [`configs/semgrep/`](../confi
 | [`mobile`](#mobile) | `scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included | 14 | 2 | 12 | generic | 3 ERROR, 3 INFO, 8 WARNING |
 | [`rgpd`](#rgpd) | `compliance_check` | 8 | 8 | 0 | csharp, generic, javascript, php, python, typescript | 8 WARNING |
 | [`routes`](#routes) | `map_attack_surface` (and so `scan_dast` and `validate_finding`) | 73 | 53 | 20 | csharp, go, java, javascript, php, python, ruby, rust, typescript | 73 INFO |
-| [`server-abuse`](#server-abuse) | `scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included | 22 | 21 | 1 | generic, javascript, php, python, typescript | 19 ERROR, 2 INFO, 1 WARNING |
+| [`server-abuse`](#server-abuse) | `scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included | 22 | 22 | 0 | generic, javascript, php, python, typescript | 14 ERROR, 2 INFO, 6 WARNING |
 | [`web-js`](#web-js) | `scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included | 3 | 3 | 0 | javascript, typescript | 3 ERROR |
 | [`wordpress`](#wordpress) | `scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included; and `scan_wordpress` | 1 | 1 | 0 | php | 1 WARNING |
-| **total** | | **204** | **161** | **43** | | |
+| **total** | | **204** | **162** | **42** | | |
 
 ## base
 
@@ -308,20 +308,20 @@ dev-guardian ships **204 rules in 16 packs** under [`configs/semgrep/`](../confi
 | `server-upload-client-name-php` | ERROR | php | 2 |
 | `server-upload-client-name-py` | ERROR | python | 1 |
 | `server-upload-client-name-js` | WARNING | javascript, typescript | 4 |
-| `server-seeded-weak-password-py` | ERROR | python | 11 |
-| `server-seeded-weak-password-js` | ERROR | javascript, typescript | 6 |
-| `server-seeded-weak-password-sql` | ERROR | generic | 0 (bare) |
+| `server-seeded-weak-password-py` | ERROR | python | 19 |
+| `server-seeded-weak-password-js` | ERROR | javascript, typescript | 13 |
+| `server-seeded-weak-password-sql` | ERROR | generic | 5 |
 | `server-plaintext-login-lookup-py` | ERROR | python | 5 |
 | `server-plaintext-login-lookup-js` | ERROR | javascript, typescript | 4 |
-| `server-client-set-privilege` | ERROR | python | 4 |
-| `server-mass-assignment-js` | ERROR | javascript, typescript | 10 |
-| `server-session-identity-from-request` | ERROR | python | 3 |
-| `server-identity-from-cookie-py` | ERROR | python | 5 |
-| `server-identity-from-cookie-js` | ERROR | javascript, typescript | 3 |
-| `server-identity-from-request-php` | ERROR | php | 10 |
-| `server-record-by-request-id-py` | INFO | python | 15 |
-| `server-record-by-request-id-js` | INFO | javascript, typescript | 10 |
-| `server-client-ip-header-trusted-php` | ERROR | php | 4 |
+| `server-client-set-privilege` | WARNING | python | 15 |
+| `server-mass-assignment-js` | WARNING | javascript, typescript | 22 |
+| `server-session-identity-from-request` | ERROR | python | 4 |
+| `server-identity-from-cookie-py` | WARNING | python | 7 |
+| `server-identity-from-cookie-js` | WARNING | javascript, typescript | 4 |
+| `server-identity-from-request-php` | WARNING | php | 15 |
+| `server-record-by-request-id-py` | INFO | python | 18 |
+| `server-record-by-request-id-js` | INFO | javascript, typescript | 15 |
+| `server-client-ip-header-trusted-php` | ERROR | php | 8 |
 | `server-login-strcmp-php` | ERROR | php | 6 |
 
 ## web-js

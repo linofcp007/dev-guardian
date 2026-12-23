@@ -37,9 +37,19 @@
 #     pessoal (Order, Invoice, Message...). A prova é o `scan_dast` com dois
 #     utilizadores. Um registo lido por SQL direto não é visto.
 #   - `server-seeded-weak-password-*` decide pela lista das passwords óbvias; uma
-#     password fixa e forte no código é do gitleaks e do Bandit.
-#   - `server-client-set-privilege` cala-se numa função com outro decorador sem
-#     argumentos (`@admin_required`), mesmo que não seja uma guarda.
+#     password fixa e forte no código é do gitleaks e do Bandit. "password",
+#     "secret", "default" e "pass" também são etiquetas e tipos de campo: num
+#     objeto, só contam ao lado de um nome de conta ou de um e-mail.
+#   - Uma guarda que o código mostra cala a regra, sem prova de que chega:
+#     `server-client-set-privilege` com um decorador além do da rota, um
+#     `Depends(require_admin)`, um 403 ou uma pergunta pelo papel na função;
+#     `server-mass-assignment-js` com uma função chamada antes da rota
+#     (`validate(...)`), um `requireAdmin`, `fields:` ou `req.body = ...`;
+#     `server-identity-from-request-php` depois de um papel lido da sessão. Estar
+#     autenticado não chega: `requireAuth` não cala nenhuma.
+#   - `server-client-set-privilege`, `server-mass-assignment-js`,
+#     `server-identity-from-cookie-*` e `server-identity-from-request-php` são de
+#     severidade média: o que falta pode estar noutro ficheiro.
 #   - Regras de negócio, corridas, JWT mal validados, cifras maleáveis e CVEs de
 #     componentes não são deste pack.
 rules:
@@ -232,6 +242,8 @@ rules:
       - pattern: os.path.splitext(...)
       - pattern: os.path.basename(...)
       - pattern: hashlib.$H(...)
+      - pattern: $X.rsplit(...)
+      - pattern: $X.rpartition(...)
       - pattern: $P.suffix
       - pattern: $P.name
     pattern-sinks:
@@ -308,28 +320,45 @@ rules:
       experimenta (CWE-1392). Não semear contas com password fixa: pedir a
       password no primeiro arranque, ou gerar uma aleatória e obrigar a mudar; e
       recusar arrancar em produção com a de origem.
-    patterns:
-      - pattern-either:
-          - patterns:
-              - pattern: $C(..., password=$P, ...)
-              - metavariable-regex:
-                  metavariable: $C
-                  regex: '(?i).*(user|admin|account|member|company|staff|customer|employee)\w*$'
-          - pattern: $M.objects.create_user($U, $E, $P, ...)
-          - pattern: $M.objects.create_superuser($U, $E, $P, ...)
-          - patterns:
-              - pattern: '{..., "password": $P, ...}'
-              - pattern-either:
-                  - pattern: '{..., "username": $U, ...}'
-                  - pattern: '{..., "email": $U, ...}'
-                  - pattern: '{..., "login": $U, ...}'
-                  - pattern: '{..., "name": $U, ...}'
-              - metavariable-regex:
-                  metavariable: $U
-                  regex: ^["'].+["']$
-      - metavariable-regex:
-          metavariable: $P
-          regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|default|secret|pass|passw(or|0r)?d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $C(..., password=$P, ...)
+                  - metavariable-regex:
+                      metavariable: $C
+                      regex: '(?i)^(?!.*(form|field|input|label|schema|serializer|widget)).*(user|admin|account|member|company|staff|customer|employee)\w*$'
+              - pattern: $M.objects.create_user($U, $E, $P, ...)
+              - pattern: $M.objects.create_superuser($U, $E, $P, ...)
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|default|secret|pass|passw(or|0r)?d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+      - patterns:
+          - pattern: '{..., "password": $P, ...}'
+          - pattern-either:
+              - pattern: '{..., "username": $U, ...}'
+              - pattern: '{..., "email": $U, ...}'
+              - pattern: '{..., "login": $U, ...}'
+              - pattern: '{..., "name": $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|passw(or|0r)?d[\d!]*\d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+      # `password: 'Password'` também é uma etiqueta, ou o tipo de um campo: só conta ao
+      # lado de um nome de conta ou de um e-mail.
+      - patterns:
+          - pattern: '{..., "password": $P, ...}'
+          - pattern-either:
+              - pattern: '{..., "username": $U, ...}'
+              - pattern: '{..., "email": $U, ...}'
+              - pattern: '{..., "login": $U, ...}'
+              - pattern: '{..., "name": $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](default|secret|pass|passw(or|0r)?d!*)["'']$'
+          - metavariable-regex:
+              metavariable: $U
+              regex: '(?i)^["''](.*\S@\S.*|\w*admin\w*|root|superuser|test\w*|demo\w*|guest\w*|user\d*)["'']$'
+
 
   - id: server-seeded-weak-password-js
     metadata:
@@ -364,19 +393,33 @@ rules:
       experimenta (CWE-1392). Não semear contas com password fixa: pedir a
       password no primeiro arranque, ou gerar uma aleatória e obrigar a mudar; e
       recusar arrancar em produção com a de origem.
-    patterns:
-      - pattern: '{..., password: $P, ...}'
-      - pattern-either:
-          - pattern: '{..., username: $U, ...}'
-          - pattern: '{..., email: $U, ...}'
-          - pattern: '{..., login: $U, ...}'
-          - pattern: '{..., name: $U, ...}'
-      - metavariable-regex:
-          metavariable: $U
-          regex: ^["'].+["']$
-      - metavariable-regex:
-          metavariable: $P
-          regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|default|secret|pass|passw(or|0r)?d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+    pattern-either:
+      - patterns:
+          - pattern: '{..., password: $P, ...}'
+          - pattern-either:
+              - pattern: '{..., username: $U, ...}'
+              - pattern: '{..., email: $U, ...}'
+              - pattern: '{..., login: $U, ...}'
+              - pattern: '{..., name: $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](admin\d*|administrator|root|toor|test\d*|guest|demo\d*|user\d*|passw(or|0r)?d[\d!]*\d[\d!]*|p@ssw(or|0r)d\d*!?|change_?me\d*!?|1234\d*|qwerty\d*|letmein|welcome\d*)["'']$'
+      # `password: 'Password'` também é uma etiqueta, ou o tipo de um campo: só conta ao
+      # lado de um nome de conta ou de um e-mail.
+      - patterns:
+          - pattern: '{..., password: $P, ...}'
+          - pattern-either:
+              - pattern: '{..., username: $U, ...}'
+              - pattern: '{..., email: $U, ...}'
+              - pattern: '{..., login: $U, ...}'
+              - pattern: '{..., name: $U, ...}'
+          - metavariable-regex:
+              metavariable: $P
+              regex: '(?i)^["''](default|secret|pass|passw(or|0r)?d!*)["'']$'
+          - metavariable-regex:
+              metavariable: $U
+              regex: '(?i)^["''](.*\S@\S.*|\w*admin\w*|root|superuser|test\w*|demo\w*|guest\w*|user\d*)["'']$'
+
 
   - id: server-seeded-weak-password-sql
     metadata:
@@ -409,7 +452,15 @@ rules:
       experimenta (CWE-1392), e está guardada em claro. Pedir a password no
       primeiro arranque ou gerar uma aleatória, guardada com um hash lento
       (argon2id, bcrypt).
-    pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\([^)]*passw[^)]*\)\s*values\s*\((?:[^()'']*|''[^'']*'')*?(?:''(\w{3,20})''\s*,\s*''\1''|''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)'')'
+    # Uma por posição da coluna da password (até à quinta), para ler o valor DELA e
+    # não o de outra coluna.
+    pattern-either:
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\(\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)'')'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){1}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){1}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){1}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,0}\s*''\1''\s*,)'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){2}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){2}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){2}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,1}\s*''\1''\s*,)'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){3}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){3}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){3}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,2}\s*''\1''\s*,)'
+      - pattern-regex: '(?i)insert\s+(?:ignore\s+)?into\s+[`"\[]?\w*(?:user|admin|account|member|login)\w*[`"\]]?\s*\((?:[^,()]+,){4}\s*[`"\[]?(?:\w+_)?passw(?:or)?d[`"\]]?\s*(?:,[^()]{0,400})?\)\s*values\s*\((?:(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){4}\s*''(?:passw(?:or|0r)d[\d!]*|change_?me\d*|12345\d*|qwerty\d*|letmein)''|(?=(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){4}\s*''(\w{3,20})''\s*[,)])(?:(?:\s*''[^'']*''\s*|[^,''()]*(?:\([^()]*\)[^,''()]*)?),){0,3}\s*''\1''\s*,)'
+
 
   - id: server-plaintext-login-lookup-py
     metadata:
@@ -487,14 +538,14 @@ rules:
     metadata:
       category: security
       subcategory: server-abuse
-      guardian_severity: high
+      guardian_severity: medium
       cwe:
         - "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
         - "CWE-269: Improper Privilege Management"
       owasp:
         - "A01:2025 - Broken Access Control"
     languages: [python]
-    severity: ERROR
+    severity: WARNING
     message: >-
       Um campo que decide privilégios é escrito com um valor do pedido: quem
       chamar a rota escolhe o próprio papel (CWE-915). Aceitar do pedido só uma
@@ -517,6 +568,13 @@ rules:
               metavariable: $VERB
               regex: ^(post|put|patch)$
           - focus-metavariable: $PARAM
+    # O que uma função devolve já não é o pedido: `saldo + cobrar(body.token)`.
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $CALL(...)
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: '(?s)^(?!(?:int|str|bool|float|getattr|dict|(?:.*\.)?(?:get|get_json|getlist|pop|strip|lower|upper|title|loads|encode|decode))$).*'
     pattern-sinks:
       - patterns:
           - pattern: $O.$ATTR = $V
@@ -527,19 +585,49 @@ rules:
               @$GUARD
               def $F(...):
                   ...
+          - pattern-not-inside: |
+              @permission_required(...)
+              def $F(...):
+                  ...
+          - pattern-not-inside: |
+              @user_passes_test(...)
+              def $F(...):
+                  ...
+          - pattern-not-inside: |
+              @$ROUTE(...)
+              @$GUARD(...)
+              def $F(...):
+                  ...
+          - pattern-inside: |
+              def $F(...):
+                  $...BODY
+          - pattern-either:
+              - pattern-inside: |
+                  def $F():
+                      ...
+              - patterns:
+                  - pattern-inside: |
+                      def $F($...PARAMS):
+                          ...
+                  - metavariable-regex:
+                      metavariable: $...PARAMS
+                      regex: '(?is)^(?!.*(?:Depends|Security)\(\s*[\w.]*(?:require|admin|superuser|permission|role)).*'
+          - metavariable-regex:
+              metavariable: $...BODY
+              regex: '(?is)^(?!(?:.*\n)?[^#\n]*(?:\b403\b|forbidden|permission|\bauthori[sz]e\w*\(|has_role|has_perm|(?:(?:current_user|request\.user|g\.user)\.|session\W{1,3})(?:is_|role|has_|can))).*'
           - focus-metavariable: $V
 
   - id: server-mass-assignment-js
     metadata:
       category: security
       subcategory: server-abuse
-      guardian_severity: high
+      guardian_severity: medium
       cwe:
         - "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
       owasp:
         - "A01:2025 - Broken Access Control"
     languages: [javascript, typescript]
-    severity: ERROR
+    severity: WARNING
     message: >-
       O corpo do pedido inteiro é gravado numa conta: um campo a mais
       (`role: 'admin'`, `isAdmin: true`, `balance`) também é gravado (CWE-915).
@@ -559,6 +647,23 @@ rules:
       - metavariable-regex:
           metavariable: $M
           regex: '(?i)^([\w$.]+\.)?(user|account|member|customer|profile|admin|company|employee|tenant|wallet)s?(model)?$'
+      - pattern-not: '$M.update(req.body, {..., fields: $FIELDS, ...}, ...)'
+      - pattern-not: '$M.create({..., ...req.body, ..., role: $R, ...}, ...)'
+      - pattern-not: '$M.create({..., ...req.body, ..., isAdmin: $R, ...}, ...)'
+      - pattern-not-inside: |
+          req.body = $PARSED
+          ...
+      # `validate(esquema)`, `requireRole('admin')`: uma função chamada antes da
+      # rota pode ter fechado os campos ou a porta.
+      - pattern-not-inside: $APP.$VERB($PATH, ..., $CHECK(...), ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., requireAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., isAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., ensureAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., checkAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., verifyAdmin, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., adminOnly, ..., ($REQ, ...) => { ... })
+      - pattern-not-inside: $APP.$VERB($PATH, ..., adminAuth, ..., ($REQ, ...) => { ... })
+
 
   - id: server-session-identity-from-request
     metadata:
@@ -586,16 +691,14 @@ rules:
       - pattern: request.cookies
       - pattern: request.POST
       - pattern: request.GET
-    # Um registo lido da base de dados com um valor do pedido já não é o pedido:
-    # `user = User.query.filter_by(username=...).first(); session['user_id'] = user.id`
-    # é o login correto.
+    # O que uma função devolve já não é o pedido: `user = find_user(form['email'])`
+    # e depois `session['user_id'] = user.id` é o login correto.
     pattern-sanitizers:
-      - pattern: $M.query.$Q(...)
-      - pattern: $M.objects.$Q(...)
-      - pattern: $X.first(...)
-      - pattern: $X.fetchone(...)
-      - pattern: $X.find_one(...)
-      - pattern: authenticate(...)
+      - patterns:
+          - pattern: $CALL(...)
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: '(?s)^(?!(?:int|str|bool|float|getattr|dict|(?:.*\.)?(?:get|get_json|getlist|pop|strip|lower|upper|title|loads|encode|decode))$).*'
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -610,13 +713,13 @@ rules:
     metadata:
       category: security
       subcategory: server-abuse
-      guardian_severity: high
+      guardian_severity: medium
       cwe:
         - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
       owasp:
         - "A01:2025 - Broken Access Control"
     languages: [python]
-    severity: ERROR
+    severity: WARNING
     message: >-
       Quem é o utilizador, ou o papel dele, é lido de um cookie simples: o
       cliente escreve o que quiser num cookie (CWE-565). Guardar a identidade na
@@ -627,6 +730,9 @@ rules:
           - pattern: request.cookies[$K]
           - pattern: request.COOKIES.get($K, ...)
           - pattern: request.COOKIES[$K]
+      # O nome escrito de novo no formulário de login não decide nada.
+      - pattern-not-inside: render_template(...)
+      - pattern-not-inside: render(...)
       - metavariable-regex:
           metavariable: $K
           regex: '(?i)^["'']?(user_?id|uid|role|is_?admin|admin|account_?id|logged_?in|is_?logged_?in|username)["'']?$'
@@ -635,13 +741,13 @@ rules:
     metadata:
       category: security
       subcategory: server-abuse
-      guardian_severity: high
+      guardian_severity: medium
       cwe:
         - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
       owasp:
         - "A01:2025 - Broken Access Control"
     languages: [javascript, typescript]
-    severity: ERROR
+    severity: WARNING
     message: >-
       Quem é o utilizador, ou o papel dele, é lido de um cookie simples: o
       cliente escreve o que quiser num cookie (CWE-565). Guardar a identidade na
@@ -650,6 +756,8 @@ rules:
       - pattern-either:
           - pattern: req.cookies[$K]
           - pattern: req.cookies.$K
+      # O nome escrito de novo no formulário de login não decide nada.
+      - pattern-not-inside: $RES.render(...)
       - metavariable-regex:
           metavariable: $K
           regex: '(?i)^["'']?(user_?id|uid|role|is_?admin|admin|account_?id|logged_?in|is_?logged_?in|username)["'']?$'
@@ -658,14 +766,14 @@ rules:
     metadata:
       category: security
       subcategory: server-abuse
-      guardian_severity: high
+      guardian_severity: medium
       cwe:
         - "CWE-639: Authorization Bypass Through User-Controlled Key"
         - "CWE-565: Reliance on Cookies without Validation and Integrity Checking"
       owasp:
         - "A01:2025 - Broken Access Control"
     languages: [php]
-    severity: ERROR
+    severity: WARNING
     message: >-
       O id ou o papel do utilizador vem do pedido (formulário, URL ou cookie) e
       decide de quem é o registo: mudar esse número dá acesso ao de outra pessoa
@@ -680,11 +788,24 @@ rules:
               - pattern-either:
                   - pattern-inside: $S->execute([...])
                   - pattern-inside: $_SESSION[$SK] = $V
+              # Um papel lido da sessão antes, com a saída de quem não o tem.
+              - pattern-not-inside: |
+                  if (<... $_SESSION['role'] ...>) { ... exit; }
+                  ...
+              - pattern-not-inside: |
+                  if (<... $_SESSION['is_admin'] ...>) { ... exit; }
+                  ...
+              - pattern-not-inside: |
+                  if (<... $_SESSION['admin'] ...>) { ... exit; }
+                  ...
               - metavariable-regex:
                   metavariable: $K
                   regex: '(?i)^["''](user_?id|uid|role|is_?admin|account_?id|customer_?id|member_?id|owner_?id)["'']$'
           - patterns:
               - pattern: $_COOKIE[$K]
+              # O nome escrito de novo no formulário de login não decide nada.
+              - pattern-not-inside: htmlspecialchars(...)
+              - pattern-not-inside: htmlentities(...)
               - metavariable-regex:
                   metavariable: $K
                   regex: '(?i)^["''](user_?id|uid|role|is_?admin|admin|account_?id|logged_?in|username|user)["'']$'
@@ -715,6 +836,19 @@ rules:
               def $F(..., $ID, ...): $...BODY
           - pattern-inside: |
               def $F(request, ..., $ID, ...): $...BODY
+      - pattern-not-inside: |
+          @permission_required(...)
+          def $F(...):
+              ...
+      - pattern-not-inside: |
+          @user_passes_test(...)
+          def $F(...):
+              ...
+      - pattern-not-inside: |
+          @$ROUTE(...)
+          @$GUARD(...)
+          def $F(...):
+              ...
       - pattern-either:
           - pattern: $M.query.get($ID)
           - pattern: $M.query.get_or_404($ID)
@@ -753,6 +887,13 @@ rules:
     patterns:
       - pattern-inside: |
           $APP.$VERB($PATH, ..., (req, ...) => { $...BODY })
+      - pattern-either:
+          - pattern-inside: $APP.$VERB($PATH, (req, ...) => { ... })
+          - patterns:
+              - pattern-inside: $APP.$VERB($PATH, $...BEFORE, (req, ...) => { ... })
+              - metavariable-regex:
+                  metavariable: $...BEFORE
+                  regex: '(?i)^(?!.*(admin|role|permission|owner)).*'
       - metavariable-regex:
           metavariable: $VERB
           regex: ^(get|post|put|patch|delete)$
@@ -792,6 +933,10 @@ rules:
           - pattern: in_array($_SERVER[$K], ...)
           - pattern: $_SERVER[$K] == $V
           - pattern: $_SERVER[$K] === $V
+      - pattern-not: $_SERVER[$K] == ''
+      - pattern-not: $_SERVER[$K] === ''
+      - pattern-not: $_SERVER[$K] == null
+      - pattern-not: $_SERVER[$K] === null
       - metavariable-regex:
           metavariable: $K
           regex: '(?i)^["'']HTTP_(X_FORWARDED_FOR|X_REAL_IP|CLIENT_IP|X_CLIENT_IP|TRUE_CLIENT_IP)["'']$'

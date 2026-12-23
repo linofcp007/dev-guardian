@@ -24,22 +24,26 @@ command is added: 50 tools, 18 resources, 13 skills, 10 commands.
   XML with external entities, templates built with text of the request. Measured on the 104 public XBOW challenges, half
   of them held out while the rules were written: on that half, 35 → 46 of 84 flaws named; on all, 72 → 104 of 165. On ten
   real applications (9078 files) it gives one finding, a true one. The two "record by id" rules are `low` and worded as a
-  question: whether a check is missing is for a person, or for the test below, to say.
+  question: whether a check is missing is for a person, or for the test below, to say. Five more are `medium`: the check they find missing may be in
+  another file.
 - **`scan_dast`: the two-user test.** With `second_auth_header_env` and `owner_paths` (paths only the first user may
-  read), it asks for each as the second user and reports a path that answers with the same bytes (high, CWE-639). It
-  first checks that the owner can read it, and a path where that failed is reported as not tested, never as safe. GET
-  only, at most 20 paths. `summary.cross_user` lists every path's verdict.
+  read), it asks for each as the second user and reports a path that answers with the same bytes (high, CWE-639). It says
+  "refused" only when the server is seen to know the second user: an expired token, a rate limit or an error looks the
+  same, and is reported as not proven. A page that anyone gets, an empty list, a page that is the same for every id and an
+  answer too large to compare are not findings either, and each is said in words. GET only, at most 20 paths.
+  `summary.cross_user` lists every path's verdict.
 - **`scan_dast` asks for the files a server should never hand out**: thirteen fixed paths (`/.env`, `/.git/HEAD`, a
   database dump…), without credentials, on every run. A finding needs the file's own content, not a 200, and the body is
   kept out of the evidence.
 - **`scan_dast` accepts a session cookie as the credential**: a variable that holds `Cookie: name=value` is sent as a
   cookie, and its values are redacted like a token's.
-- **`scan_containers` reads what a compose file publishes**: a data store or an admin panel on every interface
+- **`scan_containers` reads what a compose file publishes**: a data store or an admin panel open to the network
   (`compose-exposed-service`: high for one that asks for no login, else medium) and a first login that is missing or
   obvious (`compose-default-login`: high when published, else medium; the value is never repeated).
 - **`map_attack_surface` says where a login check was seen**: `login_check` on each route read from code (`on_route`,
   `in_file`, `declared_public`, `handler_elsewhere`, `not_seen`), and `login_checks` in the summary with the counts and
-  the `not_seen` routes, writes first. It is where to look, not a verdict: `auth_hint` is still `unknown`.
+  the `not_seen` routes, writes first. A guard counts for the routes it covers: those after it, on its router, below its
+  path, inside its group or class. It is where to look, not a verdict: `auth_hint` is still `unknown`.
 - **Hunt the siblings** (`guardian-bugfix`, `/guardian-fix`): after a confirmed bug, its cause is searched for in the
   rest of the project before closing, with a table of the places read; three with one cause ask for the fix that makes it
   impossible.
@@ -63,8 +67,12 @@ command is added: 50 tools, 18 resources, 13 skills, 10 commands.
 
 - The pack reads one function at a time: a value of the request that goes through another function is lost. Business
   rules, races, a badly validated JWT and the CVEs of components are not its subject.
-- The two-user test proves reading, not writing, and only for the paths it is given.
-- `login_check` does not follow a handler into another file, nor a guard put where the router is mounted.
+- The two-user test proves reading, not writing, and only for the paths it is given. It needs one page about the signed-in
+  user (`/me`) among them when the application answers 403 to a stranger.
+- `login_check` does not follow a handler into another file, nor a guard put where the router is mounted. A route that only
+  mentions the user (`req.user ? … : …`) reads as `on_route`.
+- The compose checks do not read `env_file`, `extends` or a mounted configuration file: a store whose login may be in one of
+  them is reported as a published database, not as one that asks for no login.
 
 ## [3.24.1] - 2026-12-21
 

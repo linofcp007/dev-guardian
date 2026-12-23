@@ -11592,7 +11592,7 @@ var require_lexer = __commonJS({
   "node_modules/yaml/dist/parse/lexer.js"(exports) {
     "use strict";
     var cst = require_cst();
-    function isEmpty(ch) {
+    function isEmpty2(ch) {
       switch (ch) {
         case void 0:
         case " ":
@@ -11670,7 +11670,7 @@ var require_lexer = __commonJS({
         }
         if (ch === "-" || ch === ".") {
           const dt = this.buffer.substr(offset, 3);
-          if ((dt === "---" || dt === "...") && isEmpty(this.buffer[offset + 3]))
+          if ((dt === "---" || dt === "...") && isEmpty2(this.buffer[offset + 3]))
             return -1;
         }
         return offset;
@@ -11769,7 +11769,7 @@ var require_lexer = __commonJS({
           if (!this.atEnd && !this.hasChars(4))
             return this.setNext("line-start");
           const s = this.peek(3);
-          if ((s === "---" || s === "...") && isEmpty(this.charAt(3))) {
+          if ((s === "---" || s === "...") && isEmpty2(this.charAt(3))) {
             yield* this.pushCount(3);
             this.indentValue = 0;
             this.indentNext = 0;
@@ -11777,7 +11777,7 @@ var require_lexer = __commonJS({
           }
         }
         this.indentValue = yield* this.pushSpaces(false);
-        if (this.indentNext > this.indentValue && !isEmpty(this.charAt(1)))
+        if (this.indentNext > this.indentValue && !isEmpty2(this.charAt(1)))
           this.indentNext = this.indentValue;
         return yield* this.parseBlockStart();
       }
@@ -11785,7 +11785,7 @@ var require_lexer = __commonJS({
         const [ch0, ch1] = this.peek(2);
         if (!ch1 && !this.atEnd)
           return this.setNext("block-start");
-        if ((ch0 === "-" || ch0 === "?" || ch0 === ":") && isEmpty(ch1)) {
+        if ((ch0 === "-" || ch0 === "?" || ch0 === ":") && isEmpty2(ch1)) {
           const n = (yield* this.pushCount(1)) + (yield* this.pushSpaces(true));
           this.indentNext = this.indentValue + 1;
           this.indentValue += n;
@@ -11849,7 +11849,7 @@ var require_lexer = __commonJS({
         const line = this.getLine();
         if (line === null)
           return this.setNext("flow");
-        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
+        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty2(line[3])) {
           const atFlowEndMarker = indent === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
           if (!atFlowEndMarker) {
             this.flowLevel = 0;
@@ -11891,7 +11891,7 @@ var require_lexer = __commonJS({
             return yield* this.parseQuotedScalar();
           case ":": {
             const next = this.charAt(1);
-            if (this.flowKey || isEmpty(next) || next === ",") {
+            if (this.flowKey || isEmpty2(next) || next === ",") {
               this.flowKey = false;
               yield* this.pushCount(1);
               yield* this.pushSpaces(true);
@@ -11954,7 +11954,7 @@ var require_lexer = __commonJS({
           else if (ch !== "-")
             break;
         }
-        return yield* this.pushUntil((ch) => isEmpty(ch) || ch === "#");
+        return yield* this.pushUntil((ch) => isEmpty2(ch) || ch === "#");
       }
       *parseBlockScalar() {
         let nl = this.pos - 1;
@@ -12036,10 +12036,10 @@ var require_lexer = __commonJS({
         while (ch = this.buffer[++i]) {
           if (ch === ":") {
             const next = this.buffer[i + 1];
-            if (isEmpty(next) || inFlow && flowIndicatorChars.has(next))
+            if (isEmpty2(next) || inFlow && flowIndicatorChars.has(next))
               break;
             end = i;
-          } else if (isEmpty(ch)) {
+          } else if (isEmpty2(ch)) {
             let next = this.buffer[i + 1];
             if (ch === "\r") {
               if (next === "\n") {
@@ -12106,7 +12106,7 @@ var require_lexer = __commonJS({
             case ":": {
               const inFlow = this.flowLevel > 0;
               const ch1 = this.charAt(1);
-              if (isEmpty(ch1) || inFlow && flowIndicatorChars.has(ch1)) {
+              if (isEmpty2(ch1) || inFlow && flowIndicatorChars.has(ch1)) {
                 if (!inFlow)
                   this.indentNext = this.indentValue + 1;
                 else if (this.flowKey)
@@ -12125,7 +12125,7 @@ var require_lexer = __commonJS({
         if (this.charAt(1) === "<") {
           let i = this.pos + 2;
           let ch = this.buffer[i];
-          while (!isEmpty(ch) && ch !== ">")
+          while (!isEmpty2(ch) && ch !== ">")
             ch = this.buffer[++i];
           return yield* this.pushToIndex(ch === ">" ? i + 1 : i, false);
         } else {
@@ -25313,7 +25313,7 @@ async function readLongFiles(a) {
   const outAt = args.indexOf("--output");
   const fixed = args.slice(0, -1).filter((_x, i) => i !== outAt && i !== outAt + 1);
   const ownTime = report["time"];
-  const merged = {
+  const merged2 = {
     results: listOf(report["results"]),
     errors: listOf(report["errors"]),
     scanned: [],
@@ -25348,11 +25348,11 @@ async function readLongFiles(a) {
       const backPaths = back["paths"];
       const backTime = back["time"];
       const got = listOf(backPaths !== null && typeof backPaths === "object" ? backPaths["scanned"] : void 0);
-      merged.results.push(...listOf(back["results"]));
-      merged.errors.push(...listOf(back["errors"]));
-      merged.scanned.push(...got);
-      merged.skipped.push(...listOf(backPaths !== null && typeof backPaths === "object" ? backPaths["skipped"] : void 0));
-      merged.fixpoint.push(...listOf(backTime !== null && typeof backTime === "object" ? backTime["fixpoint_timeouts"] : void 0));
+      merged2.results.push(...listOf(back["results"]));
+      merged2.errors.push(...listOf(back["errors"]));
+      merged2.scanned.push(...got);
+      merged2.skipped.push(...listOf(backPaths !== null && typeof backPaths === "object" ? backPaths["skipped"] : void 0));
+      merged2.fixpoint.push(...listOf(backTime !== null && typeof backTime === "object" ? backTime["fixpoint_timeouts"] : void 0));
       read4 += got.length;
     }
     if (r.outcome === "timed_out") {
@@ -25361,21 +25361,21 @@ async function readLongFiles(a) {
     }
   }
   const unread = unreadFiles > 0 && unreadWhy !== void 0 ? `${String(unreadFiles)} file(s) at a path too long for Windows not read: ${unreadWhy}` : void 0;
-  if (read4 === 0 && merged.errors.length === listOf(report["errors"]).length && merged.fixpoint.length === 0) {
+  if (read4 === 0 && merged2.errors.length === listOf(report["errors"]).length && merged2.fixpoint.length === 0) {
     return unread !== void 0 ? { read: 0, unread } : { read: 0 };
   }
   const ownPaths = paths !== null && typeof paths === "object" ? paths : {};
   const timeObj = ownTime !== null && typeof ownTime === "object" ? ownTime : {};
   const next = {
     ...report,
-    results: merged.results,
-    errors: merged.errors,
+    results: merged2.results,
+    errors: merged2.errors,
     paths: {
       ...ownPaths,
-      scanned: [...listOf(ownPaths["scanned"]), ...merged.scanned],
-      ...merged.skipped.length > 0 || ownPaths["skipped"] !== void 0 ? { skipped: [...listOf(ownPaths["skipped"]), ...merged.skipped] } : {}
+      scanned: [...listOf(ownPaths["scanned"]), ...merged2.scanned],
+      ...merged2.skipped.length > 0 || ownPaths["skipped"] !== void 0 ? { skipped: [...listOf(ownPaths["skipped"]), ...merged2.skipped] } : {}
     },
-    ...merged.fixpoint.length > 0 || ownTime !== void 0 ? { time: { ...timeObj, fixpoint_timeouts: [...listOf(timeObj["fixpoint_timeouts"]), ...merged.fixpoint] } } : {}
+    ...merged2.fixpoint.length > 0 || ownTime !== void 0 ? { time: { ...timeObj, fixpoint_timeouts: [...listOf(timeObj["fixpoint_timeouts"]), ...merged2.fixpoint] } } : {}
   };
   writeFileSync6(a.out, JSON.stringify(next), "utf8");
   return unread !== void 0 ? { read: read4, unread } : { read: read4 };
@@ -33517,13 +33517,13 @@ function handleIntersectionResults(result, left, right) {
         result.issues.push(keyIssues.get(k));
     }
   }
-  const merged = mergeValues(left.value, right.value);
-  if (!merged.valid) {
+  const merged2 = mergeValues(left.value, right.value);
+  if (!merged2.valid) {
     if (aborted(result))
       return result;
-    throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
+    throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged2.mergeErrorPath)}`);
   }
-  result.value = merged.data;
+  result.value = merged2.data;
   return result;
 }
 function getTupleOptStart(items, key) {
@@ -46804,8 +46804,8 @@ function foldObjects(members2) {
         if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part)))
           parts.push(part);
       }
-      const merged = parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts };
-      assignProp(properties, key, merged);
+      const merged2 = parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts };
+      assignProp(properties, key, merged2);
     }
     for (const key of object3.required ?? [])
       required2.add(key);
@@ -49151,14 +49151,14 @@ function isValidJWT2(jwt2, alg) {
     if (!header)
       return false;
     const base643 = header.replace(/-/g, "+").replace(/_/g, "/").padEnd(header.length + (4 - header.length % 4) % 4, "=");
-    const decoded2 = JSON.parse(atob(base643));
-    if (typeof decoded2 !== "object" || decoded2 === null)
+    const decoded3 = JSON.parse(atob(base643));
+    if (typeof decoded3 !== "object" || decoded3 === null)
       return false;
-    if ("typ" in decoded2 && decoded2?.typ !== "JWT")
+    if ("typ" in decoded3 && decoded3?.typ !== "JWT")
       return false;
-    if (!decoded2.alg)
+    if (!decoded3.alg)
       return false;
-    if (alg && decoded2.alg !== alg)
+    if (alg && decoded3.alg !== alg)
       return false;
     return true;
   } catch {
@@ -51086,7 +51086,7 @@ var init_types3 = __esm({
        * upgrade if you are experiencing issues.
        */
       merge(merging) {
-        const merged = new _ZodObject({
+        const merged2 = new _ZodObject({
           unknownKeys: merging._def.unknownKeys,
           catchall: merging._def.catchall,
           shape: () => ({
@@ -51095,7 +51095,7 @@ var init_types3 = __esm({
           }),
           typeName: ZodFirstPartyTypeKind.ZodObject
         });
-        return merged;
+        return merged2;
       }
       // merge<
       //   Incoming extends AnyZodObject,
@@ -51462,8 +51462,8 @@ var init_types3 = __esm({
           if (isAborted(parsedLeft) || isAborted(parsedRight)) {
             return INVALID2;
           }
-          const merged = mergeValues2(parsedLeft.value, parsedRight.value);
-          if (!merged.valid) {
+          const merged2 = mergeValues2(parsedLeft.value, parsedRight.value);
+          if (!merged2.valid) {
             addIssueToContext(ctx, {
               code: ZodIssueCode.invalid_intersection_types
             });
@@ -51472,7 +51472,7 @@ var init_types3 = __esm({
           if (isDirty(parsedLeft) || isDirty(parsedRight)) {
             status.dirty();
           }
-          return { status: status.value, value: merged.data };
+          return { status: status.value, value: merged2.data };
         };
         if (ctx.common.async) {
           return Promise.all([
@@ -63248,22 +63248,22 @@ function checkRequirements(projectDir, starts, checkoutRoot = projectDir, opts =
       if (refuseFile(item, "unreadable", describeReadRefusal(got.reason))) break;
       continue;
     }
-    const decoded2 = decodeRequirements(got.bytes);
-    if (!decoded2.ok) {
-      if (refuseFile(item, "encoding", decoded2.detail)) break;
+    const decoded3 = decodeRequirements(got.bytes);
+    if (!decoded3.ok) {
+      if (refuseFile(item, "encoding", decoded3.detail)) break;
       continue;
     }
     const file2 = shown(abs);
     read4.push(file2);
-    const unusual = UNUSUAL.exec(decoded2.text);
+    const unusual = UNUSUAL.exec(decoded3.text);
     if (unusual !== null) {
-      const line = decoded2.text.slice(0, unusual.index).split(/\r\n|\r|\n/).length;
+      const line = decoded3.text.slice(0, unusual.index).split(/\r\n|\r|\n/).length;
       const code = unusual[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, "0");
       if (refuse({ file: file2, line, kind: "unusual character", detail: `U+${code}` })) break;
       continue;
     }
     let stop = false;
-    for (const { line, text: text3, commentAt } of logicalLines(decoded2.text)) {
+    for (const { line, text: text3, commentAt } of logicalLines(decoded3.text)) {
       const verdict = judgeLine(text3, commentAt);
       if (!verdict.ok) {
         if (refuse({ file: file2, line, ...verdict.refusal })) {
@@ -65076,8 +65076,8 @@ import { isAbsolute as isAbsolute16, join as join54, relative as relative19 } fr
 import { fileURLToPath as fileURLToPath7 } from "node:url";
 function javaUtf8Env(env, platform = process.platform, base2 = process.env) {
   if (platform !== "linux") return env;
-  const merged = { ...base2, ...env };
-  const locale = merged["LC_ALL"] || merged["LC_CTYPE"] || merged["LANG"] || "";
+  const merged2 = { ...base2, ...env };
+  const locale = merged2["LC_ALL"] || merged2["LC_CTYPE"] || merged2["LANG"] || "";
   return /utf-?8/i.test(locale) ? env : { ...env, LC_ALL: "C.UTF-8" };
 }
 function kotlinSources(files) {
@@ -69414,7 +69414,7 @@ var init_securityScanFull = __esm({
           }
           const findings = dedupeFindings(outcomes.flatMap((o) => o.findings));
           const cves = outcomes.flatMap((o) => o.cves);
-          const merged = {
+          const merged2 = {
             name: "security_scan_full",
             parse: () => ({ findings, cves })
           };
@@ -69423,7 +69423,7 @@ var init_securityScanFull = __esm({
             outcome: cancelled ? "cancelled" : "completed",
             tools_run: uniqueRuns(outcomes.flatMap((o) => o.tools_run)),
             missing_tools: [...new Set(outcomes.flatMap((o) => o.missing_tools))],
-            parser_inputs: [{ parser: merged, input: null }],
+            parser_inputs: [{ parser: merged2, input: null }],
             report_paths: outcomes.flatMap((o) => o.report_paths),
             extras: { child_scans: outcomes.map((o) => o.child) }
           };
@@ -69435,7 +69435,7 @@ var init_securityScanFull = __esm({
 
 // src/runners/composeExposure.ts
 function interpolated(text3) {
-  return text3.replace(/\$\{\w+(?::?-([^}]*)|[^}]*)\}|\$\w+/g, (_all, fallback) => fallback ?? UNKNOWN);
+  return text3.slice(0, MAX_TEXT).replace(/\$\{\w+(?::?-([^}]*)|[^}]*)\}|\$\w+/g, (_all, fallback) => fallback ?? UNKNOWN);
 }
 function imageName(image) {
   if (typeof image !== "string") return "";
@@ -69443,19 +69443,24 @@ function imageName(image) {
   const last = (path3.at(-1) ?? "").split(":")[0] ?? "";
   return last === "server" && path3.at(-2) === "mssql" ? "mssql" : last;
 }
+function merged(record8) {
+  const from = [record8["<<"]].flat().filter(isRecord6).reverse();
+  return from.length === 0 ? record8 : { ...Object.assign({}, ...from), ...record8 };
+}
 function environmentOf(service) {
   const out = /* @__PURE__ */ new Map();
-  const env = service["environment"];
+  const env = merged(service)["environment"];
   if (Array.isArray(env)) {
     for (const entry of env) {
       if (typeof entry !== "string") continue;
       const at = entry.indexOf("=");
-      if (at > 0) out.set(entry.slice(0, at).trim(), interpolated(entry.slice(at + 1).trim()));
+      if (at !== 0) out.set((at < 0 ? entry : entry.slice(0, at)).trim().slice(0, MAX_KEY), at < 0 ? UNKNOWN : interpolated(entry.slice(at + 1).trim()));
     }
   } else if (isRecord6(env)) {
-    for (const [key, value] of Object.entries(env)) {
-      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-        out.set(key, interpolated(String(value).trim()));
+    for (const [key, value] of Object.entries(merged(env))) {
+      if (value === null) out.set(key.slice(0, MAX_KEY), UNKNOWN);
+      else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+        out.set(key.slice(0, MAX_KEY), interpolated(String(value).trim()));
       }
     }
   }
@@ -69481,7 +69486,7 @@ function openPorts(ports) {
     let shown;
     if (typeof port === "string" || typeof port === "number") {
       shown = String(port);
-      address = addressOf(interpolated(shown));
+      address = addressOf(interpolated(shown.slice(0, MAX_KEY)));
     } else if (isRecord6(port)) {
       address = typeof port["host_ip"] === "string" ? interpolated(port["host_ip"]) : "";
       shown = [port["published"], port["target"]].filter((v) => v !== void 0).join(":");
@@ -69494,17 +69499,21 @@ function openPorts(ports) {
   return out;
 }
 function commandText(service) {
-  const words = [service["command"], service["entrypoint"], service["volumes"]].flat();
-  return words.filter((w) => typeof w === "string").join(" ");
+  const { command, entrypoint, volumes } = merged(service);
+  return [command, entrypoint, volumes].flat().filter((w) => typeof w === "string").join(" ");
 }
-function setsLogin(service, env) {
+function mayHaveLogin(service, env) {
+  const { env_file: envFile, extends: parent } = merged(service);
+  if ((envFile ?? parent ?? null) !== null) return true;
   if (LOGIN_IN_COMMAND.test(commandText(service))) return true;
   for (const [key, value] of env) {
-    if (LOGIN_KEY.test(key) && !EMPTY_ALLOWED_KEY.test(key) && !OFF.test(value)) return true;
+    if (LOGIN_IN_COMMAND.test(value)) return true;
+    if (LOGIN_KEY.test(key) && !ANYONE_KEY.test(key) && !OFF.test(value)) return true;
   }
   return false;
 }
-function loginSwitchedOff(env) {
+function loginSwitchedOff(service, env) {
+  if (LOGIN_OFF_IN_COMMAND.test(commandText(service))) return true;
   if (/^false$/i.test(env.get("xpack.security.enabled") ?? "")) return true;
   if (/^true$/i.test(env.get("plugins.security.disabled") ?? "")) return true;
   if (/^true$/i.test(env.get("DISABLE_SECURITY_PLUGIN") ?? "")) return true;
@@ -69513,31 +69522,37 @@ function loginSwitchedOff(env) {
 function acceptsAnyone(env) {
   for (const [key, value] of env) {
     if (key === "POSTGRES_HOST_AUTH_METHOD" && value === "trust") return key;
-    if (EMPTY_ALLOWED_KEY.test(key) && !OFF.test(value) && !value.includes(UNKNOWN)) return key;
+    if (key === "NEO4J_AUTH" && value.toLowerCase() === "none") return key;
+    if (ANYONE_KEY.test(key) && !OFF.test(value) && !value.includes(UNKNOWN)) return key;
   }
   return null;
 }
 function exposedService(service) {
-  const image = imageName(service["image"]);
+  const image = imageName(merged(service)["image"]);
   const open2 = OPEN_BY_DEFAULT.has(image);
   const store2 = STORES.has(image);
   if (!open2 && !store2 && !PANELS.has(image)) return null;
-  const ports = openPorts(service["ports"]);
+  const ports = openPorts(merged(service)["ports"]);
   if (ports.length === 0) return null;
   if (!open2 && !store2) return { kind: "panel", ports };
   const env = environmentOf(service);
-  const unlocked = loginSwitchedOff(env) || open2 && !setsLogin(service, env);
+  const unlocked = loginSwitchedOff(service, env) || open2 && !mayHaveLogin(service, env);
   return { kind: unlocked ? "open" : "store", ports };
 }
 function defaultLogin(service) {
   const env = environmentOf(service);
   const anyone = acceptsAnyone(env);
   if (anyone !== null) return { key: anyone, why: "none" };
-  const image = imageName(service["image"]);
-  const known = OPEN_BY_DEFAULT.has(image) || STORES.has(image) || PANELS.has(image);
+  const image = imageName(merged(service)["image"]);
+  const store2 = OPEN_BY_DEFAULT.has(image) || STORES.has(image);
+  const createsAccount = (key) => {
+    if (store2) return PASSWORD_KEY.test(key);
+    if (!PANELS.has(image)) return FIRST_ACCOUNT_KEY.test(key);
+    return PANEL_LOGIN_KEY.test(key) || FIRST_ACCOUNT_KEY.test(key) && !DATABASE_KEY.test(key);
+  };
   const users = new Set([...env].filter(([key, value]) => USER_KEY.test(key) && value !== "").map(([, value]) => value.toLowerCase()));
   for (const [key, value] of env) {
-    if (!(known ? PASSWORD_KEY : FIRST_ACCOUNT_KEY).test(key)) continue;
+    if (!createsAccount(key)) continue;
     if (value === "" || value.includes(UNKNOWN)) continue;
     if (OBVIOUS_PASSWORD.test(value) || users.has(value.toLowerCase())) return { key, why: "obvious" };
   }
@@ -69546,9 +69561,9 @@ function defaultLogin(service) {
   return null;
 }
 function isPublished(service) {
-  return openPorts(service["ports"]).length > 0;
+  return openPorts(merged(service)["ports"]).length > 0;
 }
-var OPEN_BY_DEFAULT, STORES, PANELS, OBVIOUS_PASSWORD, PASSWORD_KEY, FIRST_ACCOUNT_KEY, USER_KEY, EMPTY_ALLOWED_KEY, LOGIN_KEY, LOGIN_IN_COMMAND, OFF, UNKNOWN;
+var OPEN_BY_DEFAULT, STORES, PANELS, OBVIOUS_PASSWORD, PASSWORD_KEY, FIRST_ACCOUNT_KEY, USER_KEY, PANEL_LOGIN_KEY, DATABASE_KEY, ANYONE_KEY, LOGIN_KEY, LOGIN_IN_COMMAND, LOGIN_OFF_IN_COMMAND, OFF, MAX_TEXT, MAX_KEY, UNKNOWN;
 var init_composeExposure = __esm({
   "src/runners/composeExposure.ts"() {
     "use strict";
@@ -69630,10 +69645,15 @@ var init_composeExposure = __esm({
     PASSWORD_KEY = /(?:^|_)(?:PASSWORD|PASSWD|PASS)$/i;
     FIRST_ACCOUNT_KEY = /(?:ROOT|ADMIN|SUPERUSER|DEFAULT|INITIAL|BOOTSTRAP)\w*_(?:PASSWORD|PASSWD|PASS)$/i;
     USER_KEY = /(?:^|_)(?:USER|USERNAME|LOGIN)$/i;
-    EMPTY_ALLOWED_KEY = /ALLOW_EMPTY_(?:ROOT_)?PASSWORD$/i;
-    LOGIN_KEY = /PASS(?:WORD|WD)?$|API_?KEY|AUTH|TOKEN|ROOT_USERNAME$/i;
+    PANEL_LOGIN_KEY = /BASIC_?AUTH_PASSWORD$|^(?:FLOWISE|HTTP|INIT|JENKINS)_PASSWORD$|WWW_USER_PASSWORD$/i;
+    DATABASE_KEY = /^(?:MYSQL|MARIADB|POSTGRES|MONGO|REDIS|DB|DATABASE)/i;
+    ANYONE_KEY = /ALLOW_EMPTY_(?:ROOT_)?PASSWORD$|^ALLOW_NONE_AUTHENTICATION$|^AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED$/i;
+    LOGIN_KEY = /(?:PASS(?:WORD|WD)?|ROOT_USERNAME)(?:_FILE)?$|API_?KEY|AUTH|TOKEN/i;
     LOGIN_IN_COMMAND = /requirepass|aclfile|--auth\b|--keyFile\b|redis\.conf|valkey\.conf|mongod\.conf/i;
+    LOGIN_OFF_IN_COMMAND = /(?:^|\s)--insecure(?:\s|$)/;
     OFF = /^(?:|0|no|none|false|off|disabled)$/i;
+    MAX_TEXT = 4096;
+    MAX_KEY = 200;
     UNKNOWN = "\0";
   }
 });
@@ -69712,7 +69732,7 @@ function checkExposure(name, service, filePath) {
       finding5({
         ruleId: "compose-exposed-service",
         severity,
-        title: `Service "${name}" publishes ${what} on every network interface`,
+        title: `Service "${name}" publishes ${what} to the network`,
         message: `"${name}" is ${what}, and ports: ${exposed.ports.join(", ")} publishes it to every machine that can reach this host \u2014 Docker writes its own firewall rules, so ufw does not close it. ${risk} The other services of the file reach it by name with no published port: remove ports, or bind it to this machine only ("127.0.0.1:5432:5432") and reach it through a tunnel or a proxy with its own login.`,
         filePath,
         service: name
@@ -90548,8 +90568,8 @@ var require_code2 = __commonJS({
           compositeRule: true
         }, schValid);
         gen.assign(valid, (0, codegen_1._)`${valid} || ${schValid}`);
-        const merged = cxt.mergeValidEvaluated(schCxt, schValid);
-        if (!merged)
+        const merged2 = cxt.mergeValidEvaluated(schCxt, schValid);
+        if (!merged2)
           gen.if((0, codegen_1.not)(valid));
       }));
       cxt.result(valid, () => cxt.reset(), () => cxt.error(true));
@@ -92105,9 +92125,9 @@ var require_utils = __commonJS({
           const hex3 = input2.slice(i + 1, i + 3);
           if (isHexPair(hex3)) {
             const normalizedHex = hex3.toUpperCase();
-            const decoded2 = String.fromCharCode(parseInt(normalizedHex, 16));
-            if (decodeUnreserved && isUnreserved(decoded2)) {
-              output2 += decoded2;
+            const decoded3 = String.fromCharCode(parseInt(normalizedHex, 16));
+            if (decodeUnreserved && isUnreserved(decoded3)) {
+              output2 += decoded3;
             } else {
               output2 += "%" + normalizedHex;
             }
@@ -92127,9 +92147,9 @@ var require_utils = __commonJS({
           const hex3 = input2.slice(i + 1, i + 3);
           if (isHexPair(hex3)) {
             const normalizedHex = hex3.toUpperCase();
-            const decoded2 = String.fromCharCode(parseInt(normalizedHex, 16));
-            if (decoded2 !== "." && isUnreserved(decoded2)) {
-              output2 += decoded2;
+            const decoded3 = String.fromCharCode(parseInt(normalizedHex, 16));
+            if (decoded3 !== "." && isUnreserved(decoded3)) {
+              output2 += decoded3;
             } else {
               output2 += "%" + normalizedHex;
             }
@@ -92254,9 +92274,9 @@ var require_utils = __commonJS({
           const hex3 = input2.slice(i + 1, i + 3);
           if (isHexPair(hex3)) {
             const normalizedHex = hex3.toUpperCase();
-            const decoded2 = String.fromCharCode(parseInt(normalizedHex, 16));
-            if (isUnreserved(decoded2)) {
-              output2 += decoded2;
+            const decoded3 = String.fromCharCode(parseInt(normalizedHex, 16));
+            if (isUnreserved(decoded3)) {
+              output2 += decoded3;
             } else {
               output2 += "%" + normalizedHex;
             }
@@ -99259,9 +99279,9 @@ function relativeInProject(uri, baseId, rc) {
     const native = nativePath(uri);
     return native === void 0 ? void 0 : insideRoot(resolve27(native), root);
   }
-  const decoded2 = decode4(uri);
-  if (/[\u0000-\u001f\u007f]/.test(decoded2)) return void 0;
-  const rel2 = decoded2.replace(/\\/g, "/");
+  const decoded3 = decode4(uri);
+  if (/[\u0000-\u001f\u007f]/.test(decoded3)) return void 0;
+  const rel2 = decoded3.replace(/\\/g, "/");
   if (rel2.startsWith("/")) return insideRoot(resolve27(rel2), root);
   return insideRoot(resolve27(baseDirectory(baseId, rc, root), rel2), root);
 }
@@ -99355,13 +99375,13 @@ function withIdentities(findings, projectPath) {
     { projectPath, readSource: makeSourceReader(projectPath) }
   );
   let next = 0;
-  const merged = findings.map((f) => {
+  const merged2 = findings.map((f) => {
     if (f.identity !== void 0) return f;
     const keyed = computed[next];
     next += 1;
     return keyed ?? f;
   });
-  return redactCredentialSnippets(merged);
+  return redactCredentialSnippets(merged2);
 }
 var init_persistImport = __esm({
   "src/sarif/persistImport.ts"() {
@@ -104327,14 +104347,14 @@ function encodedBlobs(text3, limit = Number.POSITIVE_INFINITY) {
     if (out.length >= limit) break;
     const run2 = m[0];
     if (!/[A-Z]/.test(run2) || !/[a-z]/.test(run2) || !/[0-9]/.test(run2)) continue;
-    const decoded2 = Buffer.from(run2.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    const decoded3 = Buffer.from(run2.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
     let printable = 0;
-    for (const ch of decoded2) {
+    for (const ch of decoded3) {
       const code = ch.codePointAt(0) ?? 0;
       if (code >= 32 && code < 127 || code === 10 || code === 13 || code === 9) printable += 1;
     }
-    const isText = decoded2.length > 0 && printable / decoded2.length >= 0.9;
-    out.push({ index: m.index, length: run2.length, decodedText: isText ? decoded2 : null });
+    const isText = decoded3.length > 0 && printable / decoded3.length >= 0.9;
+    out.push({ index: m.index, length: run2.length, decodedText: isText ? decoded3 : null });
   }
   return out;
 }
@@ -107965,8 +107985,14 @@ function indentOf(line) {
   return line.length - line.trimStart().length;
 }
 function codeOf(line) {
-  if (/^\s*(?:\/\/|\/?\*|#(?!\[)|<!-{2})/.test(line)) return "";
+  if (/^\s*(?:\/\/|\*|#(?!\[)|<!-{2})/.test(line) || IMPORTS.test(line)) return "";
   return line.replace(/\s(?:\/\/|#(?!\[)).*$/, "");
+}
+function withoutBlockComments(source) {
+  return source.replace(
+    /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\/\/.*|#.*/g,
+    (part) => /^(?:"""|'''|\/\*)/.test(part) ? part.replace(/[^\n]+/g, " ") : part
+  );
 }
 function endOfBlock(lines, at, max) {
   const indent = indentOf(lines[at] ?? "");
@@ -107995,39 +108021,89 @@ function blockOf(lines, at) {
   }
   return [first, endOfBlock(lines, signature, MAX_HANDLER_LINES)];
 }
-function readFile2(source, routeLines) {
-  const lines = source.split(/\r?\n/);
-  const code = lines.map(codeOf);
-  const blocks = routeLines.map((line) => ({ line, span: blockOf(lines, line - 1) }));
-  const inside = new Set(blocks.flatMap(({ span: [first, last] }) => Array.from({ length: last - first + 1 }, (_, i) => first + i)));
-  const guards = code.flatMap((text3, i) => {
-    if (inside.has(i) || !APPLIES_TO_MANY.test(text3) || MOUNTS_ROUTER.test(text3) || !GUARD.test(text3)) return [];
-    return [OPENS_GROUP.test(text3) ? { from: i, to: endOfBlock(lines, i, lines.length) } : { from: 0, to: lines.length }];
+function scopesOf(lines) {
+  const open2 = [];
+  const ends = /* @__PURE__ */ new Map([[-1, lines.length]]);
+  return lines.map((line, i) => {
+    if (line.trim() === "") return { parent: -1, end: lines.length };
+    const indent = indentOf(line);
+    while (open2.length > 0 && indentOf(lines[open2.at(-1) ?? 0] ?? "") >= indent) open2.pop();
+    const parent = open2.at(-1) ?? -1;
+    open2.push(i);
+    const end = ends.get(parent) ?? endOfBlock(lines, parent, lines.length);
+    ends.set(parent, end);
+    return { parent, end };
   });
-  const covered = (line) => guards.some((g) => line - 1 >= g.from && line - 1 <= g.to);
+}
+function guardAt(code, at, { parent, end: scopeEnd }) {
+  const text3 = code[at] ?? "";
+  const inline2 = INLINE_USE.test(text3);
+  const body = inline2 ? code.slice(at, endOfBlock(code, at, MAX_HANDLER_LINES) + 1).join("\n") : text3;
+  if (!hasGuard(body) || MOUNTS_ROUTER.test(text3) || inline2 && !REFUSES.test(body)) return null;
+  if (ON_ROUTER.test(text3)) {
+    const below = /\.(?:use|Use)\s*\(\s*['"]([^'"*]*)[^'"]*['"]\s*,/.exec(text3)?.[1];
+    return { from: at, to: scopeEnd, router: receiverOf(text3), ...below === void 0 ? {} : { below } };
+  }
+  if (ON_CHAIN.test(text3)) return { from: Math.max(parent, 0), to: scopeEnd };
+  if (ON_NEW_ROUTER.test(text3)) {
+    const start = assignedTo(text3) !== null && !/^\s*dependencies\b/.test(text3) ? at : parent;
+    const router = start < 0 ? null : assignedTo(code[start] ?? "");
+    return router === null ? null : { from: at, to: code.length, router };
+  }
+  if (ON_CLASS.test(text3)) {
+    let decorated = at + 1;
+    while (decorated < code.length && ((code[decorated] ?? "").trim() === "" || DECORATOR.test(code[decorated] ?? ""))) decorated += 1;
+    return /\bclass\b/.test(code[decorated] ?? "") ? { from: at, to: endOfBlock(code, decorated, code.length) } : null;
+  }
+  if (IN_CLASS.test(text3)) return { from: at, to: /\bclass\b/.test(text3) ? endOfBlock(code, at, code.length) : scopeEnd };
+  if (ON_GROUP.test(text3) && (OPENS_GROUP.test(text3) || /^\s*\{/.test(code[at + 1] ?? ""))) return { from: at, to: endOfBlock(code, at, code.length) };
+  return null;
+}
+function readFile2(source, routes) {
+  const code = withoutBlockComments(source).split(/\r?\n/).map(codeOf);
+  const blocks = routes.map((route) => ({ ...route, span: blockOf(code, route.line - 1) }));
+  const inside = new Set(blocks.flatMap(({ span: [first, last] }) => Array.from({ length: last - first + 1 }, (_, i) => first + i)));
+  const scopes = scopesOf(code);
+  const guards = scopes.flatMap((scope, i) => inside.has(i) ? [] : guardAt(code, i, scope) ?? []);
+  const madeFrom = new Map(code.flatMap((line) => {
+    const [, name, from] = /^\s*(?:(?:const|let|var|val)\s+)?(\w+)\s*:?=\s*(\w+)\.\w+\(/.exec(line) ?? [];
+    return name === void 0 || from === void 0 || name === from ? [] : [[name, from]];
+  }));
+  const isOn = (router, wanted) => {
+    let at = router;
+    for (let i = 0; i < 8 && at !== null && at !== void 0; i += 1) {
+      if (at === wanted) return true;
+      at = madeFrom.get(at);
+    }
+    return false;
+  };
+  const covered = (line, path3) => {
+    const router = receiverOf(code[line - 1] ?? "");
+    return guards.some((g) => line - 1 >= g.from && line - 1 <= g.to && (g.router === void 0 || g.router === null || isOn(router, g.router)) && (g.below === void 0 || path3.startsWith(g.below)));
+  };
   return new Map(
-    blocks.map(({ line, span: [first, last] }) => {
+    blocks.map(({ line, path_raw, span: [first, last] }) => {
       const text3 = code.slice(first, last + 1).join("\n");
       if (PUBLIC.test(text3)) return [line, "declared_public"];
-      if (GUARD.test(text3)) return [line, "on_route"];
-      if (covered(line)) return [line, "in_file"];
-      const here = DECORATOR.test(lines[line - 1] ?? "") || INLINE_HANDLER.test(text3);
+      if (hasGuard(text3)) return [line, "on_route"];
+      if (covered(line, path_raw)) return [line, "in_file"];
+      const here = DECORATOR.test(code[line - 1] ?? "") || INLINE_HANDLER.test(text3);
       return [line, here ? "not_seen" : "handler_elsewhere"];
     })
   );
 }
 function withLoginChecks(routes, sources) {
-  const linesByFile = /* @__PURE__ */ new Map();
+  const byFile = /* @__PURE__ */ new Map();
   for (const route of routes) {
     if (route.provenance !== "code") continue;
-    const lines = linesByFile.get(route.file);
-    if (lines === void 0) linesByFile.set(route.file, [route.line]);
-    else lines.push(route.line);
+    const inFile = byFile.get(route.file);
+    if (inFile === void 0) byFile.set(route.file, [route]);
+    else inFile.push(route);
   }
   const answers2 = /* @__PURE__ */ new Map();
-  for (const [file2, lines] of linesByFile) {
+  for (const [file2, inFile] of byFile) {
     const source = sources.get(file2);
-    if (source !== void 0) answers2.set(file2, readFile2(source, lines));
+    if (source !== void 0) answers2.set(file2, readFile2(source, inFile));
   }
   return routes.map((route) => {
     const seen = route.provenance === "code" ? answers2.get(route.file)?.get(route.line) : void 0;
@@ -108045,20 +108121,36 @@ function loginCheckSummary(routes, sampleSize) {
     not_seen_sample: open2.slice(0, sampleSize).map(({ method, path_resolved, file: file2, line }) => ({ method, path_resolved, file: file2, line }))
   };
 }
-var MAX_HANDLER_LINES, MAX_DECORATOR_LINES, GUARD, PUBLIC, APPLIES_TO_MANY, OPENS_GROUP, MOUNTS_ROUTER, INLINE_HANDLER, DECORATOR, CLOSES, WRITES;
+var MAX_HANDLER_LINES, MAX_DECORATOR_LINES, NAMED_GUARD, WHO, SESSION_GUARD, hasGuard, PUBLIC, ON_ROUTER, ON_CHAIN, ON_NEW_ROUTER, ON_CLASS, IN_CLASS, ON_GROUP, OPENS_GROUP, INLINE_USE, REFUSES, MOUNTS_ROUTER, IMPORTS, INLINE_HANDLER, DECORATOR, CLOSES, receiverOf, assignedTo, WRITES;
 var init_loginCheck = __esm({
   "src/surface/loginCheck.ts"() {
     "use strict";
     MAX_HANDLER_LINES = 80;
     MAX_DECORATOR_LINES = 12;
-    GUARD = /\b(?:(?:login|permission|jwt|token|roles?|admin|auth|staff_member)_required|user_passes_test|requires?_?(?:auth|login|user|session|admin|role|permission|scope|api_?key|token)\w*|ensure_?(?:auth|logged|login|user|admin)\w*|is_?authenticated|is_?logged_?in|authenticate\w*|authori[sz]e\w*|verify_?(?:token|jwt|session|auth|user|api_?key)\w*|check_?(?:auth|login|session|permission|role|api_?key)\w*|validate_?(?:token|jwt|session)\w*|has_?(?:permission|role)\w*|(?:get_?)?current_?(?:\w+_)?(?:super)?user\w*|get_?server_?session|UseGuards|PreAuthorize|Secured|RolesAllowed|HTTPBearer|OAuth2\w*|jwt_?(?:auth|guard|middleware)\w*|auth_?(?:guard|middleware|required|check)\w*|LoginRequiredMixin|IsAuthenticated|permission_callback)\b|\breq(?:uest)?\.(?:user|auth|session)\b|(?<![.\w])session\s*(?:\[|\.get\(\s*['"]|\??\.user\b)|\$_SESSION\b|\bg\.user\b|\bAuth::|\bauth\(\)|['"]auth(?::\w+)?['"]|[,([]\s*(?:\w+\.)?auth\s*[,)(\]]/i;
+    NAMED_GUARD = /\b(?:(?:login|permission|jwt|token|roles?|admin|auth|staff_member)_required|user_passes_test|requires?_?(?:auth|login|user|session|admin|role|permission|scope|api_?key|token)\w*|ensure_?(?:auth|logged|login|user|admin)\w*|is_?authenticated|is_?logged_?in|authenticate\w*|authori[sz]e\w*|verify_?(?:token|jwt|session|auth|user|api_?key)\w*|check_?(?:auth|login|session|permission|role|api_?key)\w*|validate_?(?:token|jwt|session)\w*|has_?(?:permission|role)\w*|(?:get_?)?current_?(?:\w+_)?(?:super)?user\w*|get_?server_?session|UseGuards|PreAuthorize|Secured|RolesAllowed|HTTPBearer|OAuth2\w*|jwt_?(?:auth|guard|middleware)\w*|auth_?(?:guard|middleware|required|check)\w*|LoginRequiredMixin|IsAuthenticated|permission_callback)\b(?!\s*[:=]\s*(?:false|null|none)\b|\(\s*['"]session['"])|\bAuth::|\bauth\(\)|\bmiddleware\b[^;\n]{0,80}['"]auth(?::[\w,]+)?['"]|[,([]\s*(?:\w+\.)?auth\s*[,)(\]]/i;
+    WHO = String.raw`(?:id|(?!\w*csrf)\w*(?:user|uid|log(?:ged|in)|auth|account|admin|role|e-?mail|customer|member)\w*)`;
+    SESSION_GUARD = new RegExp(
+      String.raw`\breq(?:uest)?\.(?:user|auth)\b|\bg\.user\b|(?:(?<![.\w])|\breq(?:uest)?\.)session(?:\??\.${WHO}\b|(?:\s*\[|\??\.get\(|\??\.\[)\s*['"]${WHO}['"])|\$_SESSION\s*\[\s*['"]${WHO}['"]`,
+      "i"
+    );
+    hasGuard = (text3) => NAMED_GUARD.test(text3) || SESSION_GUARD.test(text3);
     PUBLIC = /\[AllowAnonymous\]|@PermitAll\b|\bpermitAll\b|\bpermit_all\b|\b__return_true\b|\bskip_before_action\b|\bAllowAny\b|@(?:Public|SkipAuth)\(\)/;
-    APPLIES_TO_MANY = /\.(?:use|Use|addHook|wrap|layer|route_layer|middleware|requireAuthorization|RequireAuthorization)\s*\(|\bmiddleware\b|\bbefore_(?:action|request)\b|\bdependencies\s*=|\bpermission_classes\b|^\s*(?:@UseGuards|@PreAuthorize|@Secured|@RolesAllowed|\[Authorize)|\bLoginRequiredMixin\b/;
+    ON_ROUTER = /\.(?:use|Use|addHook|before_request)\s*\(/;
+    ON_CHAIN = /^\s*\.(?:wrap|layer|route_layer)\s*\(/;
+    ON_NEW_ROUTER = /\bdependencies\s*=|\.RequireAuthorization\s*\(/;
+    ON_CLASS = /^\s*(?:@UseGuards|@PreAuthorize|@Secured|@RolesAllowed|\[Authorize)/;
+    IN_CLASS = /\bbefore_action\b(?!.*\b(?:only|except):)|\bpermission_classes\b|\bclass\b.*\bLoginRequiredMixin\b/;
+    ON_GROUP = /\bmiddleware\b|\.(?:use|group|Group|route|Route)\s*\(/;
     OPENS_GROUP = /(?:\{|\bdo(?:\s*\|[^|]*\|)?)\s*$/;
+    INLINE_USE = /\.(?:use|Use|addHook)\s*\(.*(?:=>|\bfunction\b|\bfunc\s*\()/;
+    REFUSES = /\b40[13]\b|\bunauthori[sz]ed\b|\bforbidden\b|\bredirect\w*\(|\babort\w*\(/i;
     MOUNTS_ROUTER = /\bauth\w*(?:Router|Routes|Controller|Handler|Api)\b/i;
+    IMPORTS = /^\s*(?:import\b|from\s+\S+\s+import\b|\}\s*from\b|(?:export\s+)?(?:const|let|var)\s[^=]*=\s*(?:await\s+)?(?:require|import)\s*\([^)]*\)\s*;?\s*$|use\s+[\w\\:{}, ]+;\s*$|using\s)/;
     INLINE_HANDLER = /=>|\bfunction\b|\bfn\s*\(|\bfunc\s*\(|\blambda\b|\bdef\s|->\s*\{|\bdo\s*(?:\||$)|\|\s*\w*\s*\|/m;
     DECORATOR = /^\s*(?:@|\[|#\[)/;
     CLOSES = /^\s*[)\]}]/;
+    receiverOf = (line) => /^\s*@?(\w+)\??\.\w/.exec(line)?.[1] ?? null;
+    assignedTo = (line) => /^\s*(?:(?:const|let|var|val)\s+)?(\w+)\s*(?::[^=]{1,60})?:?=(?!=)/.exec(line)?.[1] ?? null;
     WRITES = /* @__PURE__ */ new Set(["POST", "PUT", "PATCH", "DELETE", "ANY"]);
   }
 });
@@ -109943,7 +110035,15 @@ function credentialHeader(value) {
 function cookieValues(value) {
   const { cookie } = credentialHeader(value);
   if (cookie === void 0) return [];
-  return cookie.split(";").map((pair) => pair.slice(pair.indexOf("=") + 1).trim()).filter((v) => v.length >= MIN_COOKIE_SECRET);
+  const values2 = cookie.split(";").map((pair) => pair.slice(pair.indexOf("=") + 1).trim());
+  return [...values2, ...values2.map(decoded2)].filter((v) => v.length >= MIN_COOKIE_SECRET);
+}
+function decoded2(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 function makeRedactor(secrets) {
   const variants = /* @__PURE__ */ new Set();
@@ -110633,6 +110733,30 @@ function read2(origin, path3, variant, headers) {
     route_index: null
   };
 }
+function missingValue(value) {
+  const [, name = value, extension = ""] = /^(.+?)(\.[a-z]\w{0,7})?$/i.exec(value) ?? [];
+  if (/^\d+$/.test(name)) return MISSING_ID + extension;
+  return (UUID.test(name) ? MISSING_UUID : MISSING_NAME) + extension;
+}
+function missingSibling(path3) {
+  const at = path3.indexOf("?");
+  const segments = (at < 0 ? path3 : path3.slice(0, at)).split("/");
+  const query = at < 0 ? "" : path3.slice(at);
+  const id = segments.map(looksLikeId).lastIndexOf(true);
+  if (id < 0) {
+    let found2 = false;
+    const pairs = query.split("&").reverse().map((pair) => {
+      const value = pair.slice(pair.indexOf("=") + 1);
+      if (found2 || !pair.includes("=") || !looksLikeId(value)) return pair;
+      found2 = true;
+      return pair.slice(0, pair.indexOf("=") + 1) + missingValue(value);
+    });
+    if (found2) return segments.join("/") + pairs.reverse().join("&");
+  }
+  const target = id >= 0 ? id : Math.max(segments.map((s) => s !== "").lastIndexOf(true), 1);
+  segments[target] = missingValue(segments[target] ?? "");
+  return segments.join("/") + query;
+}
 function planCrossUser(origin, ownerPaths, owner, other) {
   const requests = [];
   const rejected = [];
@@ -110643,13 +110767,43 @@ function planCrossUser(origin, ownerPaths, owner, other) {
       read2(origin, path3, "owner", owner),
       read2(origin, path3, "other_user", other),
       read2(origin, path3, "no_user", {})
-    ];
-    if (three.some((r) => r === null)) rejected.push(path3);
-    else requests.push(...three.filter((r) => r !== null));
+    ].filter((r) => r !== null);
+    const control = read2(origin, missingSibling(three[0]?.path ?? path3), "missing_path", owner);
+    if (three.length < 3 || control === null) {
+      rejected.push(path3);
+      continue;
+    }
+    requests.push(...three);
+    if (!requests.some((r) => r.id === control.id)) requests.push(control);
   }
-  const control = read2(origin, NO_SUCH_PATH, "missing_path", owner);
-  if (requests.length > 0 && control !== null) requests.push(control);
   return { requests, rejected };
+}
+function isEmpty(body) {
+  const text3 = body.trim();
+  if (text3 === "") return true;
+  let value;
+  try {
+    value = JSON.parse(text3);
+  } catch {
+    return false;
+  }
+  if (value === null || typeof value !== "object") return value === null || value === "";
+  let lists = 0;
+  const holds = (v) => {
+    if (typeof v === "string") return v !== "";
+    if (Array.isArray(v)) lists += 1;
+    return v !== null && typeof v === "object" && Object.values(v).some(holds);
+  };
+  return !holds(value) && (lists > 0 ? !hasItem(value) : Object.keys(value).length === 0);
+}
+function hasItem(value) {
+  if (value === null || typeof value !== "object") return false;
+  return Array.isArray(value) && value.length > 0 || Object.values(value).some(hasItem);
+}
+function knewTheOther(other, nobody) {
+  if (other?.outcome !== "completed" || nobody?.outcome !== "completed" || nobody.status === null) return false;
+  const asksToSignIn = nobody.status === 401 || nobody.status === 403 || nobody.status >= 300 && nobody.status < 400;
+  return asksToSignIn && (is2xx(other) || isGone(other));
 }
 function routeOf(path3, routes) {
   const wanted = (path3.split("?")[0] ?? "").replace(/\/+$/, "").split("/");
@@ -110671,25 +110825,23 @@ function routeOf(path3, routes) {
 }
 function analyzeCrossUser(results, routes) {
   const by = (variant, path3) => results.find((r) => r.request.variant === variant && r.request.path === path3);
-  const missing = by("missing_path", NO_SUCH_PATH);
+  const owners = results.filter((r) => r.request.variant === "owner");
+  const signedIn = owners.some(({ request: { path: path3 } }) => knewTheOther(by("other_user", path3), by("no_user", path3)));
   const findings = [];
   const paths = [];
   const reported = /* @__PURE__ */ new Set();
-  for (const owner of results) {
-    if (owner.request.variant !== "owner") continue;
+  for (const owner of owners) {
     const path3 = owner.request.path;
     const other = by("other_user", path3);
-    const verdict = judge6(owner, other, missing);
+    const verdict = judge6({ owner, other, nobody: by("no_user", path3), missing: by("missing_path", missingSibling(path3)), signedIn });
     paths.push({ path: path3, verdict });
     if (verdict !== "read_by_other" || other === void 0) continue;
-    const nobody = by("no_user", path3);
-    const open2 = nobody !== void 0 && nobody.outcome === "completed" && is2xx(nobody) && nobody.body_hash === owner.body_hash;
     const route = routeOf(path3, routes);
     const finding8 = buildFinding2({
       check: "cross_user_access",
       severity: "high",
-      title: open2 ? "A user's record is served to anyone" : "One user can read another user's record",
-      message: `GET ${path3} belongs to the first user, and ${open2 ? "the second user and a request with no credentials both" : "the second user"} received exactly the same ${owner.status} answer (CWE-639). Being signed in is not being the owner: put the owner in the query (where id = \u2026 and user_id = the signed-in user) and answer 404 when nothing matches. Then look for every other route that reads a record by the id of the request.`,
+      title: "One user can read another user's record",
+      message: `GET ${path3} belongs to the first user, and the second user received exactly the same ${owner.status} answer (CWE-639). Being signed in is not being the owner: put the owner in the query (where id = \u2026 and user_id = the signed-in user) and answer 404 when nothing matches. Then look for every other route that reads a record by the id of the request.`,
       route,
       request: other.request
     });
@@ -110699,21 +110851,25 @@ function analyzeCrossUser(results, routes) {
   }
   return { findings, paths };
 }
-function judge6(owner, other, missing) {
+function judge6(r) {
+  const { owner, other, nobody, missing } = r;
   if (owner.outcome !== "completed") return "no_answer";
-  if (!is2xx(owner) || owner.body_prefix === "") return "control_failed";
-  if (missing?.outcome === "completed" && missing.body_hash === owner.body_hash) return "control_failed";
-  if (other === void 0 || other.outcome !== "completed") return "no_answer";
-  if (!is2xx(other)) return "refused";
-  return other.body_hash === owner.body_hash ? "read_by_other" : "different_body";
+  if (!is2xx(owner) || isEmpty(owner.body_prefix)) return "control_failed";
+  if (other?.outcome !== "completed" || nobody?.outcome !== "completed") return "no_answer";
+  if (!is2xx(other)) return r.signedIn && (other.status === 403 || isGone(other)) ? "refused" : "not_proven";
+  if (owner.truncated === true || other.truncated === true) return "too_large";
+  if (missing?.outcome === "completed" && sameBytes(owner, missing)) return "control_failed";
+  if (sameBytes(owner, nobody)) return "open_to_all";
+  if (sameBytes(owner, other)) return "read_by_other";
+  return sameBytes(other, nobody) ? "not_proven" : "different_body";
 }
 function crossUserStatus(input2) {
   if (!input2.hasBothUsers) return "needs_credentials";
   if (input2.planned === 0) return "no_candidate";
-  if (input2.paths.some((p) => p.verdict !== "control_failed" && p.verdict !== "no_answer")) return "ok";
-  return input2.paths.some((p) => p.verdict === "control_failed") ? "no_candidate" : "target_error";
+  if (input2.paths.some((p) => p.verdict === "refused" || p.verdict === "read_by_other")) return "ok";
+  return input2.paths.every((p) => p.verdict === "no_answer") ? "target_error" : "no_candidate";
 }
-var MAX_OWNER_PATHS, NO_SUCH_PATH, is2xx;
+var MAX_OWNER_PATHS, MISSING_ID, MISSING_UUID, MISSING_NAME, UUID, looksLikeId, is2xx, isGone, sameBytes;
 var init_crossUser = __esm({
   "src/dast/crossUser.ts"() {
     "use strict";
@@ -110721,8 +110877,14 @@ var init_crossUser = __esm({
     init_analyze2();
     init_plan();
     MAX_OWNER_PATHS = 20;
-    NO_SUCH_PATH = "/dev-guardian-no-such-path";
+    MISSING_ID = "999999999";
+    MISSING_UUID = "00000000-0000-4000-8000-000000000000";
+    MISSING_NAME = "dev-guardian-no-such-path";
+    UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    looksLikeId = (value) => /^\d+(?:\.[a-z]\w{0,7})?$/i.test(value) || value.length >= 6 && /\d/.test(value);
     is2xx = (r) => r.status !== null && r.status >= 200 && r.status < 300;
+    isGone = (r) => r.status === 404 || r.status === 410;
+    sameBytes = (a, b) => is2xx(b) && a.body_hash === b.body_hash;
   }
 });
 
@@ -110894,16 +111056,17 @@ function analyzeExposedFiles(results) {
   }
   return findings;
 }
-var LOOKS_HTML, ROTATE, isDotenv, isSqlDump, DOTENV, DUMP, GIT, EXPOSED_FILES;
+var LOOKS_MARKUP, ROTATE, isDotenv, isSqlDump, isNpmToken, DOTENV, DUMP, GIT, EXPOSED_FILES;
 var init_exposedFiles = __esm({
   "src/dast/exposedFiles.ts"() {
     "use strict";
     init_analyze2();
     init_plan();
-    LOOKS_HTML = /^\s*<(?:!doctype|html|head|body)\b/i;
+    LOOKS_MARKUP = /^\s*</;
     ROTATE = "Treat every value in it as leaked and replace them all: closing the path does not take back what was read.";
-    isDotenv = (body) => !LOOKS_HTML.test(body) && /^(?:export )?[A-Z][A-Z0-9_]{2,}=/m.test(body);
-    isSqlDump = (body) => !LOOKS_HTML.test(body) && /^PGDMP|^-- (?:MySQL|MariaDB|PostgreSQL) (?:database )?dump|^[ \t]*(?:CREATE TABLE|INSERT INTO)\s/im.test(body);
+    isDotenv = (body) => !LOOKS_MARKUP.test(body) && /^(?:export )?[A-Z][A-Z0-9_]{2,}=/m.test(body);
+    isSqlDump = (body) => !LOOKS_MARKUP.test(body) && /^PGDMP|^-- (?:MySQL|MariaDB|PostgreSQL) (?:database )?dump|^[ \t]*(?:CREATE TABLE|INSERT INTO)\s/im.test(body);
+    isNpmToken = (body) => !LOOKS_MARKUP.test(body) && /^(?:\/\/\S+:)?(?:_authToken|_auth|_password)[ \t]*=[ \t]*(?!['"]?\$\{)\S/m.test(body);
     DOTENV = { what: "an environment file", severity: "high", then: ROTATE, holds: isDotenv };
     DUMP = { what: "a database dump", severity: "high", then: "Delete it from the served folder, and treat the data in it as leaked.", holds: isSqlDump };
     GIT = {
@@ -110916,8 +111079,8 @@ var init_exposedFiles = __esm({
       { path: "/.env.production", ...DOTENV },
       { path: "/.git/HEAD", what: "the Git metadata", ...GIT, holds: (b) => /^(?:ref: refs\/|[0-9a-f]{40}\s*$)/.test(b) },
       { path: "/.git/config", what: "the Git configuration", ...GIT, holds: (b) => /^\[core\]/m.test(b) },
-      { path: "/.aws/credentials", what: "cloud credentials", severity: "high", then: ROTATE, holds: (b) => /^\s*aws_access_key_id\s*=/im.test(b) },
-      { path: "/.npmrc", what: "an npm configuration with a token", severity: "high", then: ROTATE, holds: (b) => /^[^<\n]*(?:_authToken|_auth|_password)\s*=/m.test(b) },
+      { path: "/.aws/credentials", what: "cloud credentials", severity: "high", then: ROTATE, holds: (b) => !LOOKS_MARKUP.test(b) && /^\s*aws_access_key_id\s*=/im.test(b) },
+      { path: "/.npmrc", what: "an npm configuration with a token", severity: "high", then: ROTATE, holds: isNpmToken },
       { path: "/backup.sql", ...DUMP },
       { path: "/dump.sql", ...DUMP },
       { path: "/wp-config.php.bak", what: "a copy of the WordPress configuration", severity: "high", then: ROTATE, holds: (b) => /define\(\s*['"]DB_PASSWORD['"]/.test(b) },
@@ -111194,7 +111357,7 @@ async function executeProbe(req, opts) {
       init.body = req.body;
     }
     const res = await fetch(req.url, init);
-    const text3 = await readCapped(res);
+    const { text: text3, truncated } = await readCapped(res);
     const headers = {};
     res.headers.forEach((value, key) => {
       headers[key.toLowerCase()] = value;
@@ -111206,6 +111369,7 @@ async function executeProbe(req, opts) {
       headers,
       body_prefix: text3.slice(0, BODY_PREFIX_BYTES),
       body_hash: createHash21("sha256").update(text3).digest("hex"),
+      ...truncated ? { truncated } : {},
       elapsed_ms: Date.now() - started,
       error: null
     };
@@ -111256,10 +111420,11 @@ async function executeProbes(reqs, opts) {
 }
 async function readCapped(res) {
   const body = res.body;
-  if (body === null) return "";
+  if (body === null) return { text: "", truncated: false };
   const reader = body.getReader();
   const chunks = [];
   let total = 0;
+  let truncated = false;
   for (; ; ) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -111267,11 +111432,12 @@ async function readCapped(res) {
     chunks.push(value);
     total += value.byteLength;
     if (total >= BODY_READ_CAP_BYTES) {
+      truncated = true;
       await reader.cancel();
       break;
     }
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return { text: Buffer.concat(chunks).toString("utf8"), truncated };
 }
 var BODY_PREFIX_BYTES, BODY_READ_CAP_BYTES, DEFAULT_PROBE_TIMEOUT_MS, DEFAULT_CONCURRENCY2;
 var init_probe = __esm({
@@ -112059,8 +112225,14 @@ function crossUserWarnings(paths) {
   const at = (verdict) => paths.filter((p) => p.verdict === verdict).map((p) => p.path);
   const failed = at("control_failed");
   const different = at("different_body");
+  const unproven = at("not_proven");
+  const open2 = at("open_to_all");
+  const large = at("too_large");
   return [
-    ...failed.length > 0 ? [`The first user could not read ${nameAFew(failed)} (or got an empty answer, or the page every missing path gets), so nothing was proved there: check the ids and the first credential.`] : [],
+    ...failed.length > 0 ? [`The first user could not read ${nameAFew(failed)} (or got an empty answer, or what an id that does not exist gets), so nothing was proved there: check the ids and the first credential.`] : [],
+    ...unproven.length > 0 ? [`The second user got no record at ${nameAFew(unproven)}, but nothing shows that the server knew who they were: an expired credential, a rate limit or an error looks the same. Check the second credential, and add to owner_paths a page about the signed-in user, such as /me.`] : [],
+    ...open2.length > 0 ? [`A request with no credentials gets the first user's answer at ${nameAFew(open2)}. If it is a private record, anyone can read it; if it is a public page, it proves nothing here.`] : [],
+    ...large.length > 0 ? [`The answer at ${nameAFew(large)} is too large to compare, so the second user's access was not judged there: open it signed in as the second user.`] : [],
     ...different.length > 0 ? [`The second user also got a successful, different answer at ${nameAFew(different)}. It may be their own view, or a page that changes on every request: open it signed in as the second user and look whose data it shows.`] : []
   ];
 }
@@ -112148,7 +112320,7 @@ var init_scanDast = __esm({
         "Literal Authorization header: it lands in the transcript, so prefer auth_header_env."
       ),
       second_auth_header_env: external_exports.string().min(1).optional().describe("The same for a second, ordinary user, who must not read what owner_paths lists."),
-      owner_paths: external_exports.array(external_exports.string().min(1).max(500)).max(MAX_OWNER_PATHS).optional().describe("Paths only the first user may read, with real ids, e.g. /api/orders/17. Tests cross-user access."),
+      owner_paths: external_exports.array(external_exports.string().min(1).max(500)).max(MAX_OWNER_PATHS).optional().describe("Paths only the first user may read, with real ids, e.g. /api/orders/17. Add a page about the user signed in (/me): it shows that the second one is."),
       use_nuclei: external_exports.boolean().optional().describe(
         "Also run nuclei against the origin (not these routes). Default false."
       ),
@@ -130848,11 +131020,11 @@ function previewMcpConfig(host, scope, serverJsPath, env) {
   }
   const configPath = resolveMcpConfigPath(host, eff, env);
   const entry = buildServerEntry(serverJsPath, m.format === "json-servers");
-  const merged = m.format === "toml" ? mergeTomlConfig(null, entry, false) : mergeJsonConfig(null, m.serverKey, entry, false);
+  const merged2 = m.format === "toml" ? mergeTomlConfig(null, entry, false) : mergeJsonConfig(null, m.serverKey, entry, false);
   return {
     ...base2,
     ...configPath ? { config_path: configPath } : {},
-    block: merged.content ?? "",
+    block: merged2.content ?? "",
     manual: false
   };
 }
@@ -130885,30 +131057,30 @@ function installRulesOne(host, spec, hostsDir, projectPath, apply, force, cliPat
   }
   const existingText = existing.status === "ok" ? existing.bytes.toString("utf8") : null;
   const rendered = substituteCliPath(templateText, cliPath);
-  const merged = OWNED_WHOLE_FILE_HOSTS.has(host) ? mergeOwnedRulesFile(existingText, rendered) : mergeRulesBlock(existingText, rendered, force, loadKnownLegacyTemplates());
-  if (merged.status === "already_present") return { ...base2, status: "already_present" };
-  if (merged.status === "needs_update") {
+  const merged2 = OWNED_WHOLE_FILE_HOSTS.has(host) ? mergeOwnedRulesFile(existingText, rendered) : mergeRulesBlock(existingText, rendered, force, loadKnownLegacyTemplates());
+  if (merged2.status === "already_present") return { ...base2, status: "already_present" };
+  if (merged2.status === "needs_update") {
     return {
       ...base2,
       status: "needs_update",
       reason: "the installed rules block differs from the current template; pass --update-mcp to refresh it"
     };
   }
-  if (merged.status === "manual_merge_required") {
+  if (merged2.status === "manual_merge_required") {
     return {
       ...base2,
       status: "manual_merge_required",
       reason: `this file mentions dev-guardian but its content does not match a known dev-guardian template exactly (whole, or as a leading/trailing region), so it will NOT be merged automatically \u2014 doing so could destroy content that only coincidentally sits near the mention. Add the managed block yourself at ${dst}, between ${RULES_BLOCK_BEGIN} and ${RULES_BLOCK_END}.`
     };
   }
-  const { content } = merged;
+  const { content } = merged2;
   if (content === void 0) {
     return { ...base2, status: "failed", reason: "internal error: merge produced no content to write" };
   }
   if (!apply) {
     return {
       ...base2,
-      status: merged.status === "written" ? "would_write" : "would_merge",
+      status: merged2.status === "written" ? "would_write" : "would_merge",
       bytes: Buffer.byteLength(content, "utf8")
     };
   }
@@ -130916,7 +131088,7 @@ function installRulesOne(host, spec, hostsDir, projectPath, apply, force, cliPat
     mode: existingText === null ? "create" : "replace"
   });
   if (!w.ok) return { ...base2, status: "failed", reason: `${dst}: ${describeWriteRefusal(w.reason, w.detail)}` };
-  return { ...base2, status: merged.status, bytes: w.bytes };
+  return { ...base2, status: merged2.status, bytes: w.bytes };
 }
 function registerMcpOne(host, spec, scope, serverJsPath, env, apply, force) {
   const m = spec.mcp;
@@ -130954,9 +131126,9 @@ function registerMcpOne(host, spec, scope, serverJsPath, env, apply, force) {
     }
   }
   const entry = buildServerEntry(serverJsPath, m.format === "json-servers");
-  let merged;
+  let merged2;
   try {
-    merged = m.format === "toml" ? mergeTomlConfig(existing, entry, force) : mergeJsonConfig(existing, m.serverKey, entry, force);
+    merged2 = m.format === "toml" ? mergeTomlConfig(existing, entry, force) : mergeJsonConfig(existing, m.serverKey, entry, force);
   } catch (e) {
     return {
       status: "failed",
@@ -130966,10 +131138,10 @@ function registerMcpOne(host, spec, scope, serverJsPath, env, apply, force) {
       reason: `existing config could not be parsed safely (left untouched): ${e.message}`
     };
   }
-  if (merged.status === "already_present") {
+  if (merged2.status === "already_present") {
     return { status: "already_present", config_path: configPath, key: m.serverKey, scope };
   }
-  if (merged.status === "needs_update") {
+  if (merged2.status === "needs_update") {
     return {
       status: "needs_update",
       config_path: configPath,
@@ -130980,13 +131152,13 @@ function registerMcpOne(host, spec, scope, serverJsPath, env, apply, force) {
   }
   if (!apply) {
     return {
-      status: merged.status === "written" ? "would_write" : "would_merge",
+      status: merged2.status === "written" ? "would_write" : "would_merge",
       config_path: configPath,
       key: m.serverKey,
       scope
     };
   }
-  const { content } = merged;
+  const { content } = merged2;
   if (content === void 0) {
     return {
       status: "failed",
@@ -131007,11 +131179,11 @@ function registerMcpOne(host, spec, scope, serverJsPath, env, apply, force) {
         reason: describeWriteRefusal(w.reason, w.detail)
       };
     }
-    return { status: merged.status, config_path: configPath, key: m.serverKey, scope };
+    return { status: merged2.status, config_path: configPath, key: m.serverKey, scope };
   }
   try {
     replaceUserFile(configPath, content);
-    return { status: merged.status, config_path: configPath, key: m.serverKey, scope };
+    return { status: merged2.status, config_path: configPath, key: m.serverKey, scope };
   } catch (e) {
     return { status: "failed", config_path: configPath, key: m.serverKey, scope, reason: e.message };
   }
@@ -132142,8 +132314,8 @@ function base64Literals(text3) {
   let tried = 0;
   for (const m of text3.matchAll(/[A-Za-z0-9+/]{16,}={0,2}/g)) {
     if ((tried += 1) > MAX_BASE64_LITERALS) break;
-    const decoded2 = decodeBase64(m[0]);
-    if (decoded2 !== void 0 && !decoded2.includes("\uFFFD")) out.push(decoded2);
+    const decoded3 = decodeBase64(m[0]);
+    if (decoded3 !== void 0 && !decoded3.includes("\uFFFD")) out.push(decoded3);
   }
   return out;
 }
@@ -133251,7 +133423,7 @@ function hereStringText(words) {
 }
 function textOutputOf(members2, feed = {}, end = members2.length) {
   let decodes = 0;
-  const decoded2 = (text3) => {
+  const decoded3 = (text3) => {
     let t = text3;
     for (let k = 0; k < decodes; k += 1) {
       const d = decodeBase64(t);
@@ -133264,12 +133436,12 @@ function textOutputOf(members2, feed = {}, end = members2.length) {
     const last = members2[i];
     if (last === void 0) return void 0;
     const lone = last.length === 1 ? last[0] : void 0;
-    if (feed.powershell === true && i === 0 && lone !== void 0 && lone.quoted) return decoded2(lone.value);
+    if (feed.powershell === true && i === 0 && lone !== void 0 && lone.quoted) return decoded3(lone.value);
     const at = resolveCommand(last).index;
     const name = commandName(last[at]?.value ?? "");
     const args = withoutRedirections(last.slice(at + 1));
-    if (name === "echo") return decoded2(args.filter((a, k) => !(k === 0 && /^-[neE]+$/.test(a))).join(" "));
-    if (name === "printf") return decoded2(args[args.length - 1] ?? "");
+    if (name === "echo") return decoded3(args.filter((a, k) => !(k === 0 && /^-[neE]+$/.test(a))).join(" "));
+    if (name === "printf") return decoded3(args[args.length - 1] ?? "");
     if (!(name === "cat" && args.every((a) => a === "-") || name === "tee")) {
       const decoder2 = decoderOf(last);
       if (decoder2 === void 0) return decodes > 0 ? "opaque" : void 0;
@@ -133277,8 +133449,8 @@ function textOutputOf(members2, feed = {}, end = members2.length) {
       decodes += 1;
     }
     const here = hereStringText(last);
-    if (here !== void 0) return decoded2(here);
-    if (feed.heredocs !== void 0 && feed.heredocs.length > 0) return decoded2(feed.heredocs.join("\n"));
+    if (here !== void 0) return decoded3(here);
+    if (feed.heredocs !== void 0 && feed.heredocs.length > 0) return decoded3(feed.heredocs.join("\n"));
   }
   return decodes > 0 ? "opaque" : void 0;
 }

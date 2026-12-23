@@ -114,6 +114,8 @@ export interface ProbeResult {
   body_prefix: string;
   /** sha256 over the (capped) body. Empty string when nothing was read. */
   body_hash: string;
+  /** True when the body was longer than what is read: `body_hash` is then not the hash of the whole answer. */
+  truncated?: boolean;
   elapsed_ms: number;
   error: string | null;
 }

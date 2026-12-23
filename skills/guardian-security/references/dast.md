@@ -35,14 +35,20 @@ URL and reads what belongs to A, and no scanner sees it in the code for certain.
 does, with two accounts the user owns:
 
 1. Ask the user for two **test** accounts with no admin rights, and for the paths of records only A may read
-   (`/orders/41`, `/invoices/7.pdf`). Never a real customer's account or record.
+   (`/orders/41`, `/invoices/7.pdf`). The records must hold something: an empty list proves nothing. Add one page
+   about the signed-in user (`/me`), which shows that the server knows B. Never a real customer's account or record.
 2. The user sets two environment variables with each one's header (`Bearer …`, or `Cookie: session=…`). You get
    the variables' names, never the values.
 3. `scan_dast { project_path: "<project>", base_url: "<url>", auth_header_env: "USER_A", second_auth_header_env:
-   "USER_B", owner_paths: ["/orders/41"] }`. It sends GET only.
-4. Read `summary.cross_user`, path by path: `read_by_other` is the finding (B got the same bytes as A);
-   `refused` is what you want; `different_body` needs a person to compare; `control_failed` means A could not
-   read it either, or got an empty answer, so **nothing was tested** there.
+   "USER_B", owner_paths: ["/orders/41", "/me"] }`. It sends GET only.
+4. Read `summary.cross_user`, path by path. Two verdicts decide: `read_by_other` is the finding (B got the same
+   bytes as A, and a visitor did not), and `refused` is what you want (B is known to be signed in, and got 403,
+   404 or 410). With every other one, **nothing was proved** there, and the warnings say why:
+   - `not_proven`: B got no record, but may simply not be signed in (an expired credential, a rate limit, an error).
+   - `different_body`: B got another answer. A person opens it as B and looks whose data it shows.
+   - `open_to_all`: a visitor gets it too. A private record there is a worse flaw; a public page proves nothing.
+   - `control_failed`: A could not read it, got an empty answer, or got what an id that does not exist gets.
+   - `too_large`, `no_answer`: the answer was cut at 256 KB, or never came.
 
 It proves reading only. For writing (`PUT`, `DELETE`), write the same test in the project's own suite: B asks for
 A's record and gets 404, and the record is unchanged.

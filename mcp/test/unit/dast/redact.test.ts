@@ -28,6 +28,11 @@ describe('collectSecrets — a Cookie credential', () => {
     expect(redact('the dark theme')).toBe('the dark theme');
   });
 
+  it('removes a session sent percent-encoded where the target echoes it decoded, and takes one that decodes to nothing', () => {
+    const both = makeRedactor(collectSecrets('Cookie: sid=s%3Aabcdef.gh%2F1; bad=%E0%A4%A-broken'));
+    expect(both('{"a":"s%3Aabcdef.gh%2F1","b":"s:abcdef.gh/1","c":"%E0%A4%A-broken"}')).toBe('{"a":"«redacted»","b":"«redacted»","c":"«redacted»"}');
+  });
+
   it("two users' credentials are both removed", () => {
     const both = makeRedactor(collectSecrets('Bearer token-of-a', 'Bearer token-of-b'));
     expect(both('token-of-a token-of-b')).toBe('«redacted» «redacted»');

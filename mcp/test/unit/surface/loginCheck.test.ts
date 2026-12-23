@@ -48,6 +48,10 @@ describe('login_check — a guard on the route', () => {
     ['php session', ["«$app->get('/a', function ($req, $res) {", "    if (empty($_SESSION['uid'])) { return $res->withStatus(401); }", '});']],
     ['gin', ['«r.GET("/a", AuthMiddleware(), func(c *gin.Context) {', '  c.JSON(200, 1)', '})']],
     ['wordpress', ["«register_rest_route('x/v1', '/a', [", "  'permission_callback' => 'my_check',", ']);']],
+    ['django view told to ask', ["«path('a', View.as_view(login_required=True), name='a'),"]],
+    ['the user of an express session', ["«app.get('/a', (req, res) => {", '  if (!req.session.userId) return res.sendStatus(401);', '});']],
+    ['an id in the php session', ["«$app->get('/a', function ($req, $res) {", "    $me = $_SESSION['id'];", '});']],
+    ['laravel middleware list', ["«Route::get('/a', [A::class, 'show'])->middleware(['web', 'auth']);"]],
   ])('%s', (_name, source) => {
     expect(answer(...source)).toBe('on_route');
   });
@@ -74,6 +78,18 @@ describe('login_check — a guard for the whole file', () => {
     expect(answer(...source)).toBe('in_file');
   });
 
+  it.each<[string, string[]]>([
+    ['fastapi router made over several lines', ['router = APIRouter(', '    prefix="/x",', '    dependencies=[Depends(get_current_user)],', ')', "«@router.get('/a')", 'def a():', '    return 1']],
+    ['an inline guard that refuses', ['app.use((req, res, next) => {', '  if (!req.user) return res.sendStatus(401);', '  next();', '});', "«app.get('/a', (req, res) => {", '  res.json(1);', '});']],
+    ['gin, a group made from the guarded engine', ['func main() {', '  r := gin.New()', '  r.Use(AuthRequired())', '  v1 := r.Group("/v1")', '  «v1.GET("/a", func(c *gin.Context) {', '    c.JSON(200, 1)', '  })', '}']],
+    ['asp.net minimal group', ['var g = app.MapGroup("/x").RequireAuthorization();', '«g.MapGet("/a", () => 1);']],
+    ['asp.net controller', ['[Authorize]', '[ApiController]', 'public class A : ControllerBase', '{', '    «[HttpGet("/a")]', '    public int Get() => 1;', '}']],
+    ['axum layer, below the routes it covers', ['let app = Router::new()', '    «.route("/a", get(|| async { 1 }))', '    .layer(middleware::from_fn(require_auth));']],
+    ['laravel group, its brace on the next line', ["Route::group(['middleware' => ['auth']], function ()", '{', "    «Route::get('/a', fn () => 1);", '});']],
+  ])('%s', (_name, source) => {
+    expect(answer(...source)).toBe('in_file');
+  });
+
   it('a group with a guard covers what is inside it, not what is beside it', () => {
     const source = ["Route::get('/open', fn () => 1);", "Route::middleware('auth')->group(function () {", "    Route::get('/in', fn () => 2);", '});', "Route::get('/after', fn () => 3);"];
     const read = withLoginChecks([route('/p/f', 1), route('/p/f', 3), route('/p/f', 5)], new Map([['/p/f', source.join('\n')]]));
@@ -82,6 +98,31 @@ describe('login_check — a guard for the whole file', () => {
 
   it('a mounted login router guards nothing', () => {
     expect(answer("app.use('/auth', authRouter);", "«app.get('/a', (req, res) => {", '  res.json(1);', '});')).toBe('not_seen');
+  });
+
+  it.each<[string, string[]]>([
+    ['one on another path', ["app.use('/admin', requireAuth);"]],
+    ['one on another router', ['adminRouter.use(requireAuth);']],
+    ['one given to another router', ['admin = APIRouter(dependencies=[Depends(get_current_user)])']],
+    ['one on another group', ['auth := r.Group("/admin")', 'auth.Use(AuthRequired())']],
+    ['a session restored, not asked for', ["app.use(passport.authenticate('session'));"]],
+    ['a user handed to the pages, nobody refused', ['app.use((req, res, next) => { res.locals.user = req.user; next(); });']],
+    ['one of another method', ['  @UseGuards(AuthGuard)', '  helper() {}', '']],
+    ['one chained to another route', ["Route::middleware('auth')->get('/me', fn () => 1);"]],
+    ['one that leaves some actions out', ["before_action :authenticate_user!, only: [:edit]"]],
+    ['an import', ["import { requireAuth } from './middleware/auth';", "const { requireLogin } = require('./middleware');", 'from middleware import require_auth']],
+  ])('%s is not one for this route', (_name, before) => {
+    expect(answer(...before, "«app.get('/a', (req, res) => {", '  res.json(1);', '});')).toBe('not_seen');
+  });
+
+  it('a guard on a path covers the routes below that path', () => {
+    const source = "app.use('/admin/*', requireAuth);\napp.get('/admin/a', (req, res) => {});\napp.get('/open', (req, res) => {});";
+    const read = withLoginChecks([route('/p/f', 2, { path_raw: '/admin/a' }), route('/p/f', 3, { path_raw: '/open' })], new Map([['/p/f', source]]));
+    expect(read.map((r) => r.login_check)).toEqual(['in_file', 'not_seen']);
+  });
+
+  it('a guard set after the route does not cover it', () => {
+    expect(answer("«app.get('/a', (req, res) => {", '  res.json(1);', '});', 'app.use(requireAuth);')).toBe('not_seen');
   });
 
   it('a guard inside ANOTHER route is not one for the file', () => {
@@ -98,9 +139,18 @@ describe('login_check — nothing seen', () => {
     ['a comment about login is not a check', ["«app.get('/a', (req, res) => {", '  // TODO: requireAuth here', '  res.json(1); // no req.user yet', '});']],
     ['a python comment', ["«@app.route('/a')", 'def a():', '    # login_required?', '    return 1  # session["uid"]']],
     ['the session of the database is not the user\'s', ["«@app.route('/a/<int:id>')", 'def a(id):', '    o = db.session.get(Order, id)', '    session.exec(select(Order))', '    return session.get(Order, id)']],
+    ['a block comment', ["«app.get('/a', /* requireAuth, */ (req, res) => {", '  /*', '  requireAuth', '  */', '  res.json(1);', '});']],
+    ['a docstring', ["«@app.route('/a')", 'def a():', '    """Return it. TODO: login_required."""', '    return 1']],
+    ['a preference kept in the session', ["«@app.route('/a')", 'def a():', '    lang = session.get("lang", "pt")', "    token = session['csrf_token']", '    return page(lang)']],
+    ['a page told that nobody is signed in', ["«app.get('/a', (req, res) => {", "  res.render('a', { isAuthenticated: false });", '});']],
+    ['a word in a log line', ["«app.get('/a', (req, res) => {", "  log.info('auth', 'none');", '});']],
     ['words that only start like a guard', ["«app.get('/a', (req, res) => {", "  res.json({ author: 'x', authority: 1 });", '});']],
   ])('%s', (_name, source) => {
     expect(answer(...source)).toBe('not_seen');
+  });
+
+  it('a path with a star opens no comment', () => {
+    expect(answer("app.get('/files/*', sendFile);", "«app.get('/a', requireAuth, (req, res) => {", '  res.json(1); /* done */', '});')).toBe('on_route');
   });
 
   it('the next handler is not part of this one', () => {

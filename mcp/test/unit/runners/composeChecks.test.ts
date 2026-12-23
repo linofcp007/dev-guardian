@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { checkCompose } from '../../../src/runners/composeChecks.js';
+import { hangBound } from '../../helpers/timing.js';
 
 function rule(findings: ReturnType<typeof checkCompose>, id: string) {
   return findings.filter((f) => f.rule_id === id);
@@ -217,9 +218,9 @@ function found(yaml: string, id: string): Array<{ severity: string; title: strin
 }
 
 describe('compose-exposed-service', () => {
-  const OPEN = 'Service "db" publishes a data store that asks for no login on every network interface';
-  const STORE = 'Service "db" publishes a database on every network interface';
-  const PANEL = 'Service "db" publishes an admin or automation panel on every network interface';
+  const OPEN = 'Service "db" publishes a data store that asks for no login to the network';
+  const STORE = 'Service "db" publishes a database to the network';
+  const PANEL = 'Service "db" publishes an admin or automation panel to the network';
 
   it.each([
     ['redis with no password', service('image: redis:7', 'ports: ["6379:6379"]'), 'high', OPEN],
@@ -227,7 +228,20 @@ describe('compose-exposed-service', () => {
     ['elasticsearch with its security off', service('image: elasticsearch:8.17.0', 'environment: ["xpack.security.enabled=false"]', 'ports: ["9200:9200"]'), 'high', OPEN],
     ['postgres told to trust everyone', service('image: postgres:17', 'environment: {POSTGRES_HOST_AUTH_METHOD: trust}', 'ports: ["5432:5432"]'), 'high', OPEN],
     ['bitnami redis that allows an empty password', service('image: bitnami/redis:7', 'environment: {ALLOW_EMPTY_PASSWORD: "yes"}', 'ports: ["6379:6379"]'), 'high', OPEN],
+    ['neo4j told to ask nothing', service('image: neo4j:5', 'environment: [NEO4J_AUTH=none]', 'ports: ["7687:7687"]'), 'high', OPEN],
+    ['etcd told to ask nothing', service('image: bitnami/etcd:3.5', 'environment: [ALLOW_NONE_AUTHENTICATION=yes]', 'ports: ["2379:2379"]'), 'high', OPEN],
+    ['weaviate that lets anonymous users in', service('image: semitechnologies/weaviate:1.28', 'environment: {AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"}', 'ports: ["8080:8080"]'), 'high', OPEN],
+    ['cockroach started insecure', service('image: cockroachdb/cockroach:v24', 'command: start-single-node --insecure', 'ports: ["26257:26257"]'), 'high', OPEN],
+    ['redis whose environment says nothing of a login', service('image: redis:7', 'environment: {TZ: UTC, REDIS_PASSWORD: ""}', 'ports: ["6379:6379"]'), 'high', OPEN],
     ['postgres', service('image: postgres:17', 'ports: ["5432:5432"]'), 'medium', STORE],
+    ['mongo whose settings are in a file', service('image: mongo:7', 'env_file: .env', 'ports: ["27017:27017"]'), 'medium', STORE],
+    ['mongo built on another service', service('image: mongo:7', 'extends: {file: base.yml, service: db}', 'ports: ["27017:27017"]'), 'medium', STORE],
+    ['mongo with its user from the shell, a list', service('image: mongo:7', 'environment: [MONGO_INITDB_ROOT_USERNAME]', 'ports: ["27017:27017"]'), 'medium', STORE],
+    ['mongo with its user from the shell, a mapping', service('image: mongo:7', 'environment: {MONGO_INITDB_ROOT_USERNAME: }', 'ports: ["27017:27017"]'), 'medium', STORE],
+    ['mongo with its password in a file secret', service('image: mongo:7', 'environment: {MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/p}', 'ports: ["27017:27017"]'), 'medium', STORE],
+    ['redis with its command in a variable', service('image: redis/redis-stack:7.4.0-v1', 'environment: {REDIS_ARGS: "--requirepass ${P}"}', 'ports: ["6379:6379"]'), 'medium', STORE],
+    ['redis with its command in a merge key', 'x-r: &r\n  command: redis-server --requirepass ${P}\n  ports: ["6379:6379"]\nservices:\n  db:\n    <<: *r\n    image: redis:7\n', 'medium', STORE],
+    ['a store bound to one address of the machine', service('image: postgres:17', 'ports: ["10.8.0.1:5432:5432"]'), 'medium', STORE],
     ['redis with requirepass', service('image: redis:7', 'command: redis-server --requirepass ${REDIS_PASSWORD}', 'ports: ["6379:6379"]'), 'medium', STORE],
     ['mongo with a root user', service('image: mongo:7', 'environment: {MONGO_INITDB_ROOT_USERNAME: root}', 'ports: ["27017:27017"]'), 'medium', STORE],
     ['SQL Server', service('image: mcr.microsoft.com/mssql/server:2022-latest', 'ports: ["1433:1433"]'), 'medium', STORE],
@@ -235,6 +249,23 @@ describe('compose-exposed-service', () => {
     ['n8n on a registry with a port', service('image: registry.example:5000/n8nio/n8n:1.80.0', 'ports: ["5678:5678"]'), 'medium', PANEL],
   ])('names %s', (_what, yaml, severity, title) => {
     expect(found(yaml, 'compose-exposed-service')).toEqual([{ severity, title }]);
+  });
+
+  it('reads what a merge key brings, under what the service says itself', () => {
+    const merged = (own: string) => `x-e: &e\n  POSTGRES_PASSWORD: postgres\nservices:\n  db:\n    image: postgres:17\n    environment:\n      <<: *e\n      ${own}\n`;
+    expect(found(merged('TZ: UTC'), 'compose-default-login')).toHaveLength(1);
+    expect(found(merged('POSTGRES_PASSWORD: vT9xq2LmRz'), 'compose-default-login')).toEqual([]);
+  });
+
+  it('reads a file made to be slow in no time', () => {
+    const started = Date.now();
+    const long = 200_000;
+    for (const lines of [
+      ['image: x', `environment: {A: "${'${a'.repeat(long / 3)}"}`],
+      ['image: x', `environment: ["${'ADMIN_'.repeat(long / 6)}=v"]`],
+      ['image: redis', `ports: ["${'${a'.repeat(long / 3)}"]`],
+    ]) checkCompose(service(...lines), 'c.yml');
+    expect(Date.now() - started).toBeLessThan(hangBound(2_000));
   });
 
   it.each([
@@ -278,6 +309,7 @@ describe('compose-default-login', () => {
     ['the first account of an image not known by name', service('image: grafana/grafana:12.0.0', 'environment: {GF_SECURITY_ADMIN_PASSWORD: admin}')],
     ['the first account of our own build', service('build: .', 'environment: ["ADMIN_PASSWORD=admin123"]')],
     ['RabbitMQ', service('image: rabbitmq:4', 'environment: {RABBITMQ_DEFAULT_USER: guest, RABBITMQ_DEFAULT_PASS: guest}')],
+    ['the login page of a panel', service('image: mongo-express:1', 'environment: {ME_CONFIG_BASICAUTH_PASSWORD: pass}')],
     ['Neo4j, both halves in one variable', service('image: neo4j:5', 'environment: {NEO4J_AUTH: neo4j/password}')],
   ])('names an obvious password written as %s', (_what, yaml) => {
     expect(found(yaml, 'compose-default-login')).toEqual([
@@ -300,6 +332,9 @@ describe('compose-default-login', () => {
     ['a password nobody lists', 'image: postgres:17', 'environment: {POSTGRES_PASSWORD: vT9xq2LmRz}'],
     ['empty passwords refused', 'image: mysql:8.4', 'environment: {MYSQL_ALLOW_EMPTY_PASSWORD: "no"}'],
     ["an application's copy of the database password", 'build: .', 'environment: {DB_PASSWORD: postgres}'],
+    ["metabase's copy of its database's password", 'image: metabase/metabase:v0.52', 'environment: {MB_DB_USER: metabase, MB_DB_PASS: metabase}'],
+    ["superset's copy of its database's password", 'image: apache/superset:4.1', 'environment: {DATABASE_PASSWORD: superset, DATABASE_USER: superset}'],
+    ["phpMyAdmin's copy of the root password", 'image: phpmyadmin:5', 'environment: {MYSQL_ROOT_PASSWORD: root, PMA_PASSWORD: root}'],
   ])('stays silent on %s', (_what, image, env) => {
     expect(found(service(image, env), 'compose-default-login')).toEqual([]);
   });

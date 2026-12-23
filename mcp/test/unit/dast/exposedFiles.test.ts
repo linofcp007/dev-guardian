@@ -58,10 +58,19 @@ describe('exposed files', () => {
     }
   });
 
+  it('is silent on an npm configuration that names a variable, and not on one that holds the token', () => {
+    const npmrc = (body: string) => titles([answer('/.npmrc', body)]).length;
+    expect(npmrc('registry=https://r.example/\n//r.example/:_authToken=${NPM_TOKEN}\n_auth = "${AUTH}"\n')).toBe(0);
+    expect(npmrc('//r.example/:_authToken=${NPM_TOKEN}\n//other.example/:_password="EXAMPLE"\n')).toBe(1);
+    expect(npmrc('_auth = EXAMPLE\n')).toBe(1);
+  });
+
   it('stays silent on what a server answers to any unknown path with a 200', () => {
     for (const body of [
       '<!doctype html><html><head><title>App</title></head><script>\nAPI_URL=1\n</script></html>',
       '<html><body>Not found</body></html>',
+      '<div>\nAPI_URL=1\n_authToken=EXAMPLE\nINSERT INTO t\naws_access_key_id=EXAMPLE\n</div>',
+      '<!doctype html>\n<script>\n  window.__auth = null;\n</script>',
       '{"error":"not found"}',
       'OK',
       '',

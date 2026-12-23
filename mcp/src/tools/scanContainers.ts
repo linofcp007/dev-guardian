@@ -17,7 +17,7 @@
  *     root (`docker-compose.yml`, `compose.yml`, `docker-compose.yaml`) is
  *     checked for `privileged: true`, `network_mode: host`, a mounted
  *     `/var/run/docker.sock`, an unpinned/`:latest` image tag, a database or
- *     admin panel published on every interface, and a first account with an
+ *     admin panel published to the network, and a first account with an
  *     obvious password — see
  *     `runners/composeChecks.ts`. This never depends on Trivy being
  *     installed: it is a pure text check.

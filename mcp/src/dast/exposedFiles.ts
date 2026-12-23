@@ -35,13 +35,16 @@ interface ExposedFile {
   holds: (body: string) => boolean;
 }
 
-const LOOKS_HTML = /^\s*<(?:!doctype|html|head|body)\b/i;
+/** Any markup, not only a whole page: a fragment, a comment or an XML error has lines of any shape. */
+const LOOKS_MARKUP = /^\s*</;
 const ROTATE = 'Treat every value in it as leaked and replace them all: closing the path does not take back what was read.';
 
 /** A `KEY=value` line — in a page of HTML the same shape is a script, not a dotenv. */
-const isDotenv = (body: string): boolean => !LOOKS_HTML.test(body) && /^(?:export )?[A-Z][A-Z0-9_]{2,}=/m.test(body);
+const isDotenv = (body: string): boolean => !LOOKS_MARKUP.test(body) && /^(?:export )?[A-Z][A-Z0-9_]{2,}=/m.test(body);
 const isSqlDump = (body: string): boolean =>
-  !LOOKS_HTML.test(body) && /^PGDMP|^-- (?:MySQL|MariaDB|PostgreSQL) (?:database )?dump|^[ \t]*(?:CREATE TABLE|INSERT INTO)\s/im.test(body);
+  !LOOKS_MARKUP.test(body) && /^PGDMP|^-- (?:MySQL|MariaDB|PostgreSQL) (?:database )?dump|^[ \t]*(?:CREATE TABLE|INSERT INTO)\s/im.test(body);
+/** A token written in the file: `_authToken=${NPM_TOKEN}` names a variable, and says nothing. */
+const isNpmToken = (body: string): boolean => !LOOKS_MARKUP.test(body) && /^(?:\/\/\S+:)?(?:_authToken|_auth|_password)[ \t]*=[ \t]*(?!['"]?\$\{)\S/m.test(body);
 
 const DOTENV = { what: 'an environment file', severity: 'high', then: ROTATE, holds: isDotenv } as const;
 const DUMP = { what: 'a database dump', severity: 'high', then: 'Delete it from the served folder, and treat the data in it as leaked.', holds: isSqlDump } as const;
@@ -56,8 +59,8 @@ export const EXPOSED_FILES: readonly ExposedFile[] = [
   { path: '/.env.production', ...DOTENV },
   { path: '/.git/HEAD', what: 'the Git metadata', ...GIT, holds: (b) => /^(?:ref: refs\/|[0-9a-f]{40}\s*$)/.test(b) },
   { path: '/.git/config', what: 'the Git configuration', ...GIT, holds: (b) => /^\[core\]/m.test(b) },
-  { path: '/.aws/credentials', what: 'cloud credentials', severity: 'high', then: ROTATE, holds: (b) => /^\s*aws_access_key_id\s*=/im.test(b) },
-  { path: '/.npmrc', what: 'an npm configuration with a token', severity: 'high', then: ROTATE, holds: (b) => /^[^<\n]*(?:_authToken|_auth|_password)\s*=/m.test(b) },
+  { path: '/.aws/credentials', what: 'cloud credentials', severity: 'high', then: ROTATE, holds: (b) => !LOOKS_MARKUP.test(b) && /^\s*aws_access_key_id\s*=/im.test(b) },
+  { path: '/.npmrc', what: 'an npm configuration with a token', severity: 'high', then: ROTATE, holds: isNpmToken },
   { path: '/backup.sql', ...DUMP },
   { path: '/dump.sql', ...DUMP },
   { path: '/wp-config.php.bak', what: 'a copy of the WordPress configuration', severity: 'high', then: ROTATE, holds: (b) => /define\(\s*['"]DB_PASSWORD['"]/.test(b) },
