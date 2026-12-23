@@ -29,7 +29,7 @@
  *     (`GUARDIAN_HOOKS=off`, `GUARDIAN_HOOKS_BASH_BLOCK=0`, `GUARDIAN_PKG_VET=0`).
  */
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import module from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -670,17 +670,6 @@ function pluginVersion() {
   }
 }
 
-/** @param {number} ms */
-function relativeTime(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `~${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `~${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `~${d}d ago`;
-}
 
 /**
  * `git` in `cwd` through `execGit` from `mcp/src/platform/gitSafety.ts`: git
@@ -1205,7 +1194,7 @@ async function handleSessionStart(root, cfg, marked) {
   // way it once held the config read. Walked first, with lstat + readlink only.
   const reachable = walkLinksUnder(root, dbPath).ok;
   const initialized = reachable ? existsSync(guardianDir) : true;
-  const { branch, changed } = branchAndChanges(await status);
+  const { branch, changed, head: commit } = branchAndChanges(await status);
 
   const state = guardsOff
     ? 'running with guards OFF (see below)'
@@ -1219,16 +1208,10 @@ async function handleSessionStart(root, cfg, marked) {
   if (changed > 0) lines.push(`${changed} uncommitted change(s) in the working tree.`);
 
   if (initialized) {
-    let scanNote = '';
-    try {
-      if (reachable && existsSync(dbPath)) {
-        const ageMs = Date.now() - statSync(dbPath).mtimeMs;
-        scanNote = ` Last scan activity: ${relativeTime(ageMs)}.`;
-      }
-    } catch {
-      /* ignore */
-    }
+    const { gate, tools } = await lastScans(root, commit);
+    const scanNote = tools !== '' ? ` Last scan: ${tools}.` : '';
     lines.push(`Project is guardian-initialized.${scanNote} Use /guardian-status for the dashboard, /guardian-scan before pushing.`);
+    if (gate !== '') lines.push(`Last gate (\`dev-guardian scan\`): ${gate}.`);
     // Since 3.1.0 a project database is used only when it is registered as
     // the user's; one from 3.0.0 is not, until the user adopts it.
     if (reachable && databaseRegistration(dbPath) === 'unregistered') {
@@ -1252,20 +1235,52 @@ async function handleSessionStart(root, cfg, marked) {
 }
 
 /**
- * `git status --porcelain=v2 --branch`'s branch (none when detached or unknown) and number of changed entries.
+ * What ran last on this project, as the briefing says it: the CLI's gate and
+ * the MCP tools' scan, each from its record in the user's data directory
+ * (`mcp/src/hooks/lastScan.ts`) — '' for one that is not recorded. The
+ * database file's date used to stand for both: in WAL mode it is the last
+ * checkpoint's, and the gate never wrote there (3.26.0: "~70d ago" on a
+ * project scanned that same afternoon).
+ *
+ * @param {string} root
+ * @param {string} commit the commit checked out, '' when unknown
+ * @returns {Promise<{ gate: string, tools: string }>}
+ */
+async function lastScans(root, commit) {
+  try {
+    const [records, where] = await Promise.all([detector('loadLastScan'), detector('loadUserDataDir')]);
+    const dataDir = where.userDataDir();
+    const gate = records.readLastGate(dataDir, root);
+    const tools = records.readLastToolScan(dataDir, root);
+    return {
+      gate: gate === null ? '' : records.describeLastGate(gate, commit !== '' ? { head: commit } : {}),
+      tools: tools === null ? '' : `${tools.scan_type}, ${records.agoOf(tools.at)}`,
+    };
+  } catch (err) {
+    debug(`last scan: not read — ${err instanceof Error ? err.message : String(err)}`);
+    return { gate: '', tools: '' };
+  }
+}
+
+/**
+ * `git status --porcelain=v2 --branch`'s branch (none when detached or unknown), number of changed entries and commit.
  *
  * @param {string} status
  */
 function branchAndChanges(status) {
   let branch = '';
   let changed = 0;
+  let head = '';
   for (const line of status.split('\n')) {
     if (line.startsWith('# branch.head ')) {
-      const head = line.slice('# branch.head '.length).trim();
-      branch = head === '(detached)' ? 'HEAD' : head;
+      const name = line.slice('# branch.head '.length).trim();
+      branch = name === '(detached)' ? 'HEAD' : name;
+    } else if (line.startsWith('# branch.oid ')) {
+      const oid = line.slice('# branch.oid '.length).trim();
+      if (/^[0-9a-f]{40,64}$/.test(oid)) head = oid;
     } else if (line !== '' && !line.startsWith('#')) changed += 1;
   }
-  return { branch, changed };
+  return { branch, changed, head };
 }
 
 /** What marks a folder as a code project: version control, or a manifest of a language dev-guardian scans. */

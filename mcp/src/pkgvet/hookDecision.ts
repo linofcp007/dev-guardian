@@ -94,6 +94,7 @@ import { buildPopularIndex, normalizePackageName, type PopularIndex } from './ty
 import type { PackageChecks, PackageSpec, PackageVetResult, PkgEcosystem } from './types.js';
 import { HOOK_BUDGET_MS, registryHost, vetPackages, vetTyposquatOnly } from './vet.js';
 import { isExactVersion } from './versions.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The part of `fs.Stats` the decision reads: `lstat` of a word of `dotnet new install`, which a test replaces. */
 export type LstatLike = (path: string) => { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean };
@@ -2114,7 +2115,7 @@ export async function decideInstallCommand(command: string, opts: HookVetOptions
 const NOT_FOUND = 'not found on the public registry — if it is private or local, ignore this.';
 
 /** The flag that names a registry, per package manager (`InstallCommand.manager`). */
-const REGISTRY_FLAG: Readonly<Record<string, string>> = {
+const REGISTRY_FLAG: Readonly<Record<string, string>> = nameTable({
   npm: '`--registry <url>`',
   npx: '`--registry <url>`',
   pipx: '`--index-url <url>`',
@@ -2125,13 +2126,13 @@ const REGISTRY_FLAG: Readonly<Record<string, string>> = {
   uv: '`--index <url>`',
   poetry: '`--source <name>`',
   dotnet: '`--source <url>`',
-};
+});
 
 /** Tools with no registry flag to name one with (Yarn classic has one, Berry has not; neither form can be told apart here). */
-const NO_REGISTRY_FLAG: Readonly<Record<string, string>> = {
+const NO_REGISTRY_FLAG: Readonly<Record<string, string>> = nameTable({
   yarn: 'Yarn Berry has no registry flag',
   composer: 'composer has no registry flag',
-};
+});
 
 /**
  * The missing-name deny's own escape hatch (controller ruling, round 2): a way

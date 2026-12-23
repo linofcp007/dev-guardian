@@ -11,6 +11,7 @@
  */
 
 import { isLegitimateInvisible, subdivisionFlagTags } from './invisibleChars.js';
+import { nameTable } from './nameTable.js';
 
 /**
  * Code points that render as nothing, or reorder what does: Unicode's own
@@ -111,7 +112,7 @@ export function escapeInvisible(text: string): string {
  * capitals and small letters with a Latin twin. `Іgnоrе` (three of them)
  * reads as "Ignore" and matches no ASCII pattern.
  */
-const CONFUSABLES: Record<string, string> = {
+const CONFUSABLES: Record<string, string> = nameTable({
   // Cyrillic
   а: 'a', А: 'A', В: 'B', е: 'e', Е: 'E', ё: 'e', Ё: 'E', К: 'K', к: 'k', М: 'M', Н: 'H', о: 'o', О: 'O',
   р: 'p', Р: 'P', с: 'c', С: 'C', Т: 'T', у: 'y', У: 'Y', х: 'x', Х: 'X', і: 'i', І: 'I', ї: 'i', Ї: 'I',
@@ -119,7 +120,7 @@ const CONFUSABLES: Record<string, string> = {
   // Greek
   Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y',
   Χ: 'X', ο: 'o', ν: 'v', ρ: 'p', ι: 'i', κ: 'k', υ: 'u', χ: 'x', α: 'a',
-};
+});
 
 /**
  * What the text reads as: NFKC (full-width `Ｉｇｎｏｒｅ` → `Ignore`, and the

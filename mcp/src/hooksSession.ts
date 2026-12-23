@@ -9,3 +9,5 @@ export * as gitSafety from './platform/gitSafety.js';
 export * as dbRegistry from './storage/dbRegistry.js';
 export * as distCheck from './hooks/distCheck.js';
 export * as heartbeat from './hooks/heartbeat.js';
+export * as lastScan from './hooks/lastScan.js';
+export * as userDataDir from './hooks/userDataDir.js';

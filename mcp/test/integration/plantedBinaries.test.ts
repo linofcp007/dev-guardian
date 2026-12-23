@@ -20,6 +20,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commandFor, findFileOnPath, findOnPath, hardenCommandSearch, searchDirs } from '../../src/platform/binaryPath.js';
 import { execGit, execGitSync } from '../../src/platform/gitSafety.js';
 import { resolveBinary } from '../../src/platform/pkgManagerDetect.js';
+import { startChild } from '../../src/runners/childProcess.js';
 import { runProcess } from '../../src/runners/processRunner.js';
 import { cleanupTempDirs, makeTempDir } from '../helpers/tempDir.js';
 
@@ -139,14 +140,23 @@ describe.runIf(WIN)('Windows — a .bat, .cmd or .exe planted in the project nev
     expect(commandFor('node').toLowerCase().startsWith(project.toLowerCase())).toBe(false);
     expect(commandFor('dgplanted')).toBe('dgplanted');
     writeFileSync(join(project, 'dgplantedbat.bat'), `@echo off\r\necho bat>"${marker}"\r\n`);
-    // The control for the .bat route (cross-spawn hands it to cmd.exe, whose search starts in the current directory).
-    await execa('dgplantedbat', [], { cwd: project, reject: false });
-    expect(existsSync(marker), 'the planted .bat ran through cmd.exe').toBe(true);
-    rmSync(marker, { force: true });
     process.env[NO_CWD] = '1'; // what hardenCommandSearch sets at startup
     const exe = await execa(commandFor('dgplanted'), [], { cwd: project, reject: false });
     expect(exe.exitCode).not.toBe(0);
-    await execa(commandFor('dgplantedbat'), [], { cwd: project, reject: false });
+    // The .bat, and the control: since 7.1 cross-spawn alone runs it even so — by the path its own search found, which
+    // starts in the current directory, past what NO_CWD tells cmd.exe. So the bare name is held to PATH by our spawn.
+    await execa('dgplantedbat', [], { cwd: project, reject: false });
+    expect(existsSync(marker), 'the planted .bat ran through cross-spawn alone').toBe(true);
+    rmSync(marker, { force: true });
+    for (const name of ['dgplantedbat', 'dgplanted', 'nuclei-not-there']) {
+      const child = startChild(name, [], { cwd: project, env: { ...process.env } });
+      expect(child.process, name).toBeNull();
+      expect((await child.done).spawnError?.code, name).toBe('ENOENT');
+    }
+    expect(existsSync(marker)).toBe(false);
+    // A name PATH has still starts, from PATH.
+    const real = startChild('node', ['-e', ''], { cwd: project, env: { ...process.env } });
+    expect((await real.done).exitCode).toBe(0);
     expect(existsSync(marker)).toBe(false);
   });
 

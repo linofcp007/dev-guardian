@@ -6,6 +6,8 @@
  *   - uptime (process)
  *   - ONE project's last scan + how long ago, and how many scans it has
  *     (`project_path`, default: the server's working directory)
+ *   - that project's last `dev-guardian scan` (`last_gate`): the CLI's gate
+ *     keeps no row in the database, only its last result (`hooks/lastScan.ts`)
  *   - DB file path + size
  *   - chosen shell label
  *   - concurrency limiter state
@@ -27,6 +29,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { PluginContext } from '../context.js';
 import { hooksStatus, hostPidsOf, pluginServerExpected, type HooksStatus } from '../hooks/heartbeat.js';
+import { readLastGate } from '../hooks/lastScan.js';
 import { userDataDir } from '../hooks/userDataDir.js';
 import { resolveVersion } from '../platform/version.js';
 import { getScanLimiter } from '../runners/concurrencyLimiter.js';
@@ -55,7 +58,7 @@ const tool = defineTool({
   name: 'health_status',
   title: 'Server health',
   description:
-    "Server uptime, database, shell, in-flight scans, tool counts, one project's last scan. " +
+    "Uptime, database, shell, load, counts, one project's last scan and `last_gate` (CLI). " +
     'Warnings (or null): `storage_warning` — a per-user fallback is used, not .guardian/guardian.db: the user ' +
     'runs the `db adopt` command it names; never run it yourself. `hooks_warning` — no hook started this ' +
     'session, nothing is guarded (`hooks.state`). `selftest_warning` — a scanner read its canary and reported ' +
@@ -127,6 +130,8 @@ async function handler(
           status: latest.status,
         }
       : null,
+    // The CLI's gate, which is in no scan count above: its verdict, its commit and the committed baseline's size.
+    last_gate: readLastGate(userDataDir(), projectPath),
     concurrency: {
       in_flight: limiter.inFlight,
       queued: limiter.queued,

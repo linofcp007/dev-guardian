@@ -297,6 +297,7 @@ const ENGINE_EXPORTS = [
   'previewMcpConfig',
   'PROJECT_LOCKFILE_MAX_BYTES',
   'projectWriteRefusal',
+  'readLastGate',
   'readMetricFile',
   'readMetricOutput',
   'readProjectText',
@@ -305,6 +306,8 @@ const ENGINE_EXPORTS = [
   'scanForSecrets',
   'setupHost',
   'untrustedText',
+  'userDataDir',
+  'writeLastGate',
   'writeProjectFile',
 ];
 /** @param {string} why */
@@ -407,6 +410,7 @@ const {
   previewMcpConfig,
   PROJECT_LOCKFILE_MAX_BYTES,
   projectWriteRefusal,
+  readLastGate,
   readMetricFile,
   readMetricOutput,
   readProjectText,
@@ -415,6 +419,8 @@ const {
   scanForSecrets,
   setupHost,
   untrustedText,
+  userDataDir,
+  writeLastGate,
   writeProjectFile,
 } = engine;
 
@@ -2174,6 +2180,9 @@ async function cmdScan(argv) {
   // scan like the tree's; one that cannot be read is a note (the tree's reading alone), never exit 3 — it is the base's.
   const atMergeBase = diffBase !== null && baselineRef === null ? await readBaselineAtMergeBase(projectPath, diffBase) : null;
 
+  // The commit the scan starts on, for the record it leaves (leaveLastGate): read now, since one may be made meanwhile.
+  const startedOn = headCommit(projectPath);
+
   // The scan writes `.guardian/reports/`: its own `.gitignore` keeps them out
   // of git (gitignoreGuard.ts#ensureGuardianDirIgnored).
   ensureGuardianDirIgnored(projectPath);
@@ -2336,6 +2345,8 @@ async function cmdScan(argv) {
     ...(taintIncomplete !== undefined ? { taintIncomplete } : {}),
     ...(mergeBaseBaseline !== undefined ? { mergeBaseBaseline } : {}),
   });
+
+  leaveLastGate(projectPath, verdict, { failOn, head: startedOn, baselineEntries: parsedBaseline ? parsedBaseline.file.entries.length : null });
 
   // --sarif is independent of --format: a pipeline commonly wants a human
   // headline in its own log AND a SARIF file for code-scanning upload in
@@ -3738,7 +3749,10 @@ function buildProjectSnapshot(mods, projectPath) {
     // Rows are keyed by the canonical spelling every MCP tool stores
     // (resolveProjectPath); the database FILE is still located from
     // `projectPath` as given, as the server itself does.
-    return mods.buildSnapshot(storage, canonicalPath(projectPath), Date.now());
+    const snapshot = mods.buildSnapshot(storage, canonicalPath(projectPath), Date.now());
+    // The gate's last result: in no row of this database (leaveLastGate).
+    const gate = readLastGate(userDataDir(), canonicalPath(projectPath));
+    return gate === null ? snapshot : { ...snapshot, last_gate: gate };
   } finally {
     db.close();
   }
@@ -3799,6 +3813,45 @@ function parseDashboardArgs(argv) {
     else return { error: `Unknown flag: ${a}` };
   }
   return { value: out };
+}
+
+/**
+ * The commit checked out in `projectPath`, or `undefined`: no repository, no commit yet, or no answer.
+ *
+ * @param {string} projectPath
+ */
+function headCommit(projectPath) {
+  try {
+    const r = execGitSync(projectPath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { timeoutMs: 10_000 });
+    const head = r.stdout.trim();
+    return /^[0-9a-f]{40,64}$/.test(head) ? head : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The gate's last result, in the user's data directory (mcp/src/hooks/lastScan.ts): what the session briefing,
+ * `status`, `dashboard` and `health_status` say of a scan that keeps no history. Best effort — nothing decides by it.
+ *
+ * @param {string} projectPath
+ * @param {ReturnType<CiModules['evaluateGate']>} verdict
+ * @param {{ failOn: GateInput['failOn'], head: string | undefined, baselineEntries: number | null }} run
+ */
+function leaveLastGate(projectPath, verdict, run) {
+  if (verdict.exitCode === USAGE_ERROR_EXIT) return;
+  writeLastGate(userDataDir(), canonicalPath(projectPath), {
+    v: 1,
+    at: new Date().toISOString(),
+    plugin_version: resolveVersion(),
+    exit_code: verdict.exitCode,
+    fail_on: run.failOn,
+    coverage: verdict.coverage,
+    new_findings: verdict.newFindings.length,
+    blocking: verdict.blocking.length,
+    baseline_entries: run.baselineEntries,
+    ...(run.head !== undefined ? { head: run.head } : {}),
+  });
 }
 
 /** @param {string[]} argv */

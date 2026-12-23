@@ -19,6 +19,7 @@
  */
 
 import type { PartialParse, ToolRun } from '../types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** How many `partially_parsed` entries a response carries per list. */
 export const RESPONSE_PARTIAL_ENTRIES = 20;
@@ -31,7 +32,7 @@ interface BoundedList {
 
 function bound(list: readonly PartialParse[]): BoundedList | null {
   if (list.length <= RESPONSE_PARTIAL_ENTRIES) return null;
-  const byType: Record<string, number> = {};
+  const byType: Record<string, number> = nameTable();
   for (const p of list) byType[p.type] = (byType[p.type] ?? 0) + 1;
   return {
     partially_parsed: list.slice(0, RESPONSE_PARTIAL_ENTRIES),

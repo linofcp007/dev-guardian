@@ -11,11 +11,12 @@ Run `node "${CLAUDE_PLUGIN_ROOT}/cli/dev-guardian.mjs" status --project .` and s
 2. **Risk score and band**, carrying a coverage caveat whenever the scan behind it was partial.
 3. **Open findings and CVEs**, by severity.
 4. **Both deltas** — since the previous scan of the same type, and since the active baseline. Either shows as an explicit "none" when there's nothing to compare against, never as a zero.
+   A **LAST GATE** line follows when `dev-guardian scan` ran on this machine: its verdict, when, on which commit, and how many findings the committed `.guardian/baseline.json` accepts. That gate keeps no history, so it is in none of the numbers above; "no baseline set" means the scan history's own (`set_baseline`), not that file.
 5. **Hotspots** — up to 3 files, ranked by finding count, not severity.
 6. **Missing scanners**, and what that leaves out of the numbers — shown only when coverage is partial.
 7. **Suppressions** — active count, and anything expiring within 7 days.
 
-`status` always exits `0` once it renders — including over a project full of criticals, or one that's never been scanned, in which case it names the scan command to run instead of showing empty numbers. It reports; it does not gate. The only non-zero exit is `3`, on a usage error.
+`status` always exits `0` once it renders — including over a project full of criticals, or one that's never been scanned, in which case it names the command that fills the page (`/guardian-scan`) instead of showing empty numbers. It reports; it does not gate. The only non-zero exit is `3`, on a usage error.
 
 Add, on top of that verbatim output:
 

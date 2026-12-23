@@ -8,6 +8,42 @@ version bump.
 
 ## [Unreleased]
 
+## [3.26.0] - 2026-12-23
+
+What a full review of the plugin on its own maintainers' projects found. No tool, resource, skill or command is added.
+
+### Security
+
+- **One word switched the command guard off for the rest of the line.** `constructor` — or `__proto__` — as a command's
+  name, before a command the guard blocks, turned the block into a warning that part of the command was not assessed: a
+  table looked up by that word answered with what every JavaScript object inherits, and the assessment threw. The reader
+  of install commands threw the same way, so the install after that word was not vetted. The guard had this since 3.0.0,
+  the install reader since 3.15.0. Every such table of the plugin now answers with its own rows alone, and a test holds
+  new ones to it. What throws for any other reason takes only its own command with it: the rest of the line is still
+  judged. On 14,024 commands of real sessions, every other verdict is the same.
+- **`cross-spawn` 7.1.2** (was 7.0.6), bundled in `mcp/dist` and used to start every scanner: three advisories on Windows,
+  one critical and two high — a crafted argument to a batch file could run a command
+  ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m),
+  [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh),
+  [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)). `hono` (in the MCP SDK's HTTP transport,
+  which dev-guardian does not use) and `vite` (development only) are updated too: `npm audit` reports nothing. The new
+  version looks for a batch file in the working directory first and runs it by its full path, past the setting that kept
+  Windows out of there; dev-guardian's own start of a program now holds a bare name to PATH.
+
+### Fixed
+
+- **The session briefing said "Last scan activity: ~70d ago" on a project scanned that afternoon.** It read the date of
+  the database file: in WAL mode that is the last checkpoint's, and `dev-guardian scan` — the gate a pre-push hook, a
+  pipeline or dev-spec-driven's finish runs — writes to no database at all. `scan` now leaves its last result in the
+  user's data directory (never in the project: a clone could bring one), and so do the MCP tools the date of theirs. The
+  briefing says both, and when the gate ran on another commit than the one checked out.
+- **`status` answered "No scan yet — run `dev-guardian scan`" after `dev-guardian scan`,** which could never fill that
+  page. It names `/guardian-scan`, which does, and shows a **LAST GATE** line: the verdict, when, the commit, and how many
+  findings the committed baseline accepts. `dashboard` shows it too, and `health_status` returns it as `last_gate`.
+- **A `sed -i` whose script held the word `PhysicalDrive3` was refused as a raw write to a disk,** and so was a copy to
+  a file whose name contained it. The Windows disk name now counts only as a whole device path; every way of writing one
+  that was refused before still is.
+
 ## [3.25.0] - 2026-12-23
 
 What autonomous attack agents try first, looked for before they do. Honeypot reports of November 2026 describe the same

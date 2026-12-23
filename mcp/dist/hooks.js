@@ -343,6 +343,8 @@ var loadGitSafety = async () => (await import("./hooksSession.js")).gitSafety;
 var loadDbRegistry = async () => (await import("./hooksSession.js")).dbRegistry;
 var loadDistCheck = async () => (await import("./hooksSession.js")).distCheck;
 var loadHeartbeat = async () => (await import("./hooksSession.js")).heartbeat;
+var loadLastScan = async () => (await import("./hooksSession.js")).lastScan;
+var loadUserDataDir = async () => (await import("./hooksSession.js")).userDataDir;
 export {
   loadBashGuard,
   loadConfigFile,
@@ -355,7 +357,9 @@ export {
   loadHeartbeat,
   loadInstallGate,
   loadInstallVetting,
+  loadLastScan,
   loadSecretScan,
   loadSessionDirs,
-  loadSettingsGuard
+  loadSettingsGuard,
+  loadUserDataDir
 };

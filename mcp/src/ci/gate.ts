@@ -99,6 +99,7 @@ import {
   type ScanStepResult,
   type TimeoutAcceptanceRef,
 } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 export type { AcceptedGapDetail, CoverageGapDetail, GapCause, GapKind } from './types.js';
 
@@ -574,11 +575,11 @@ function kindOfRefusal(reason: string | undefined): GapKind {
 }
 
 /** Install hints a missing-tool remedy can name. */
-const INSTALL_HINT: Readonly<Record<string, string>> = {
+const INSTALL_HINT: Readonly<Record<string, string>> = nameTable({
   semgrep: 'pipx install semgrep',
   bandit: 'pipx install bandit',
   zizmor: 'pipx install zizmor',
-};
+});
 
 /**
  * One short English sentence saying what clears a gap of `kind` — runnable

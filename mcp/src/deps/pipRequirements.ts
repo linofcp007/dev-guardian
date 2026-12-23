@@ -43,6 +43,7 @@
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { strayAt, withCommentAt } from '../pkgvet/strayAt.js';
 import { describeReadRefusal, isWithinDir, listProjectDir, projectPathKind, readProjectBytes } from '../platform/projectFs.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** What made a requirements file not installable. */
 type PipRefusalKind =
@@ -233,11 +234,11 @@ const LONG_OPTIONS: ReadonlyArray<readonly [string, PipRefusalKind]> = [
   ['--config-settings', 'option'],
   ['--use-feature', 'option'],
 ];
-const SHORT_OPTIONS: Readonly<Record<string, PipRefusalKind>> = {
+const SHORT_OPTIONS: Readonly<Record<string, PipRefusalKind>> = nameTable({
   i: 'index option',
   f: 'find-links option',
   e: 'editable requirement',
-};
+});
 
 /** What a refused option token means to pip. */
 function optionKind(token: string): PipRefusalKind {

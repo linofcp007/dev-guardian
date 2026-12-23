@@ -26,6 +26,7 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const GOSEC_TOOL_NAME = 'gosec';
 
@@ -36,7 +37,7 @@ const GOSEC_TOOL_NAME = 'gosec';
  * (CWE-798); G117 (CWE-499) flags a field that MAY be marshalled out, not a
  * value, and is not one.
  */
-const CREDENTIAL_RULES: Readonly<Record<string, string>> = { G101: 'hardcoded_credentials' };
+const CREDENTIAL_RULES: Readonly<Record<string, string>> = nameTable({ G101: 'hardcoded_credentials' });
 
 export const gosecParser: ScannerParser = {
   name: GOSEC_TOOL_NAME,

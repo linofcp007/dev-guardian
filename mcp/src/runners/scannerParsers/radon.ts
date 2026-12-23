@@ -26,10 +26,11 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const RADON_TOOL_NAME = 'radon';
 
-const RANK_SEVERITY: Record<string, Severity> = { C: 'low', D: 'medium', E: 'high', F: 'high' };
+const RANK_SEVERITY: Record<string, Severity> = nameTable({ C: 'low', D: 'medium', E: 'high', F: 'high' });
 
 export const radonParser: ScannerParser = {
   name: RADON_TOOL_NAME,

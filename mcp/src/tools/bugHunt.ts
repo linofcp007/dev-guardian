@@ -165,6 +165,7 @@ import {
   type ScannerInvocation,
   type ScanToolBaseInput,
 } from './scanToolFactory.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /**
  * `bug_hunt`'s input, beyond the fields every scan tool shares.
@@ -437,7 +438,7 @@ export function categoriesView(
 ): ResponseView | null {
   if (categories === undefined || categories.length === 0) return null;
   const visible: Finding[] = [];
-  const withheldBySubcategory: Record<string, number> = {};
+  const withheldBySubcategory: Record<string, number> = nameTable();
   for (const f of findings) {
     if (f.subcategory !== undefined && categories.includes(f.subcategory)) {
       visible.push(f);

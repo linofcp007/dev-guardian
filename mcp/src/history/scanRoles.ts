@@ -41,6 +41,7 @@
 
 import { isSarifSlot, sarifSlotOfMeta, type SarifSlot } from '../storage/slots.js';
 import type { Finding, ScanRecord, ScanType, ToolRun } from '../types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 export { isSarifSlot, sarifSlot, type SarifSlot } from '../storage/slots.js';
 
@@ -142,13 +143,13 @@ export function isScriptEraFullScan(scan: Pick<ScanRecord, 'scan_type' | 'meta'>
  * `trivy config Dockerfile` pass — exactly what `scan_containers` re-runs
  * under the same name.
  */
-const SCRIPT_ERA_RUN_SLOTS: Readonly<Record<string, ScanType>> = {
+const SCRIPT_ERA_RUN_SLOTS: Readonly<Record<string, ScanType>> = nameTable({
   semgrep: 'sast',
   bandit: 'sast',
   gitleaks: 'secrets',
   trivy: 'deps',
   'trivy-dockerfile': 'containers',
-};
+});
 
 /**
  * The slot of a finding a script-era row holds. Every Trivy finding carries

@@ -42,6 +42,7 @@ import { listedCall } from './fold.js';
 import { defineTool, registerToolModule, type ToolCallMeta, type ToolInput, TOOLS } from './index.js';
 import { toolProjectPath } from './projectArg.js';
 import { countBySeverity, topFindings } from '../severity/counts.js';
+import { nameTable } from '../platform/nameTable.js';
 
 const BASE_SUB_TOOLS = ['security_scan_full', 'quality_check', 'deps_audit', 'compliance_check'] as const;
 const WP_EXTRA_SUB_TOOLS = ['scan_wordpress'] as const;
@@ -365,11 +366,11 @@ function rollUpCoverage(subResults: Record<string, SubScanSummary>): {
  * it rather than run: what they would send is exactly what the caller asked
  * not to send.
  */
-const NO_LOCAL_ONLY_MODE: Readonly<Record<string, string>> = {
+const NO_LOCAL_ONLY_MODE: Readonly<Record<string, string>> = nameTable({
   scan_wordpress:
     'it has no local-only mode: its Semgrep packs (p/php, p/wordpress) come from the Semgrep registry, ' +
     'with usage metrics. Run it without local_only to cover WordPress.',
-};
+});
 
 /**
  * What `local_only` does not stop, for the children this audit ran — the

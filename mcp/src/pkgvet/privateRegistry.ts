@@ -71,6 +71,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'n
 import { climbsOut, isRemoteOrDeviceTarget, readSmallText, walkLinksUnder, type TextRead } from '../hooks/configFile.js';
 import { withCommentAt } from './strayAt.js';
 import type { PkgEcosystem } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /**
  * What the lookups of one hook call (or one `vet_packages` call) share, so
@@ -1113,7 +1114,7 @@ export function npmScopeRegistryOf(ctx: RegistryContext = {}): (name: string) =>
  * (measured 2026-11-18: npm 11, pnpm 10, bun 1.4, Yarn 1.22 and 4.18 — the word `yarn` does not tell the two Yarns
  * apart, so it counts the files of both).
  */
-const PROJECT_DEFAULT_FILES: Record<string, ReadonlyArray<{ name: string; parse: NpmParser }>> = {
+const PROJECT_DEFAULT_FILES: Record<string, ReadonlyArray<{ name: string; parse: NpmParser }>> = nameTable({
   npm: [{ name: '.npmrc', parse: fromNpmrc }],
   npx: [{ name: '.npmrc', parse: fromNpmrc }],
   pnpm: [{ name: '.npmrc', parse: fromNpmrc }],
@@ -1126,7 +1127,7 @@ const PROJECT_DEFAULT_FILES: Record<string, ReadonlyArray<{ name: string; parse:
     { name: '.yarnrc.yml', parse: fromYarnrcYml },
     { name: '.yarnrc', parse: fromYarnrc },
   ],
-};
+});
 
 /**
  * EVERY project file that sets the default registry for `manager` (`npm`, `npx`, `pnpm`, `bun` or `yarn`) to one that
@@ -1540,7 +1541,7 @@ function pyprojectEntries(text: string): IndexEntry[] {
  * 1.18.16, pip 23.0.1), by the form the command was written in: the kinds of index that then explain nothing. Outside this table a
  * project file counts, as it did (a pair nobody measured, a form the parse does not tell).
  */
-const NOT_OBEYED: Readonly<Record<string, ReadonlySet<IndexKind>>> = {
+const NOT_OBEYED: Readonly<Record<string, ReadonlySet<IndexKind>>> = nameTable({
   'uv add': new Set<IndexKind>(['uv-pip', 'poetry-primary']),
   'uv pip install': new Set<IndexKind>(['poetry-primary']),
   'pipx install': new Set<IndexKind>(['uv-top', 'tool-uv', 'tool-uv-index', 'tool-uv-index-default', 'poetry-primary']),
@@ -1555,7 +1556,7 @@ const NOT_OBEYED: Readonly<Record<string, ReadonlySet<IndexKind>>> = {
   ]),
   'poetry add': new Set<IndexKind>(['poetry-explicit', 'uv-top', 'tool-uv', 'tool-uv-index-default']),
   'pip install': new Set<IndexKind>(['uv-top', 'tool-uv', 'tool-uv-index', 'tool-uv-index-default', 'poetry-primary']),
-};
+});
 
 /** The URL of the first entry of a PROJECT file that explains a 404 for the command: `[tool.uv.pip]` only for `uv pip install`, and not the pairs of {@link NOT_OBEYED}. */
 function explainingIndex(entries: readonly IndexEntry[], ctx: RegistryContext): string | undefined {

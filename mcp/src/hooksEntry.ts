@@ -56,3 +56,5 @@ export const loadGitSafety = async () => (await import('./hooksSession.js')).git
 export const loadDbRegistry = async () => (await import('./hooksSession.js')).dbRegistry;
 export const loadDistCheck = async () => (await import('./hooksSession.js')).distCheck;
 export const loadHeartbeat = async () => (await import('./hooksSession.js')).heartbeat;
+export const loadLastScan = async () => (await import('./hooksSession.js')).lastScan;
+export const loadUserDataDir = async () => (await import('./hooksSession.js')).userDataDir;

@@ -37,6 +37,7 @@
  */
 
 import { forwardSearch } from './forwardSearch.js';
+import { nameTable } from '../platform/nameTable.js';
 
 type CodeKind = 'fenced' | 'indented' | 'pre' | 'inline';
 
@@ -64,13 +65,13 @@ const INDENTED = /^(?: {4,}|\t)(?=\S)/;
 // or `x <pre ` 32 000 characters long: ratio 52 and 47 for 8x, measured).
 const HTML_CODE_TAG = /<\/?(?:pre|code|kbd|samp|tt)\b[^>]*>/gi;
 const HTML_CODE_OPEN = /<(pre|code|kbd|samp|tt)\b/gi;
-const HTML_CODE_CLOSE: Readonly<Record<string, RegExp>> = {
+const HTML_CODE_CLOSE: Readonly<Record<string, RegExp>> = nameTable({
   pre: /<\/pre\s*>/gi,
   code: /<\/code\s*>/gi,
   kbd: /<\/kbd\s*>/gi,
   samp: /<\/samp\s*>/gi,
   tt: /<\/tt\s*>/gi,
-};
+});
 /** `<pre>` opens a block anywhere outside a backtick span; a multi-line `<code>` only at the start of its line. */
 const PRE_OPEN = /<pre\b/i;
 const CODE_BLOCK_OPEN = /^[ \t>]{0,3}<code\b[^>]*>/i;
@@ -125,7 +126,7 @@ export function joinContinued(first: string, next: string): string {
   return `${first.replace(BACKSLASH_CONTINUATION, '')} ${next.trim()}`;
 }
 
-const NAMED_ENTITIES: Record<string, string> = {
+const NAMED_ENTITIES: Record<string, string> = nameTable({
   lt: '<',
   gt: '>',
   amp: '&',
@@ -139,7 +140,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   lpar: '(',
   rpar: ')',
   sol: '/',
-};
+});
 
 /** HTML character references, the way a renderer — and a model — reads them (`&#124;` is `|`). */
 function decodeEntities(text: string): string {

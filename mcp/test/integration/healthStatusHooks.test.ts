@@ -11,13 +11,14 @@
 
 import { GuardianDatabase as Database } from '../../src/storage/db.js';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { symlinkSync } from 'node:fs';
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PluginContext } from '../../src/context.js';
 import type { HooksStatus } from '../../src/hooks/heartbeat.js';
+import { writeLastGate, writeLastToolScan } from '../../src/hooks/lastScan.js';
 import { runMigrations } from '../../src/storage/migrations/runner.js';
 import { Storage } from '../../src/storage/index.js';
 import { TOOLS } from '../../src/tools/index.js';
@@ -109,6 +110,50 @@ function sessionStart(project: string, dataDir: string, hostPid: number): void {
   );
   expect(r.status, r.stderr).toBe(0);
 }
+
+describe('health_status and the session briefing say what ran last (3.26.0)', () => {
+  /** The briefing of a SessionStart in `project`, with `dataDir` as the user's. */
+  const briefing = (project: string, dataDir: string): string => {
+    const r = runHook(
+      { hook_event_name: 'SessionStart', source: 'startup', cwd: project },
+      { cwd: project, homeDir: makeTempDir('guardian-hs-home-'), env: { GUARDIAN_DATA_DIR: dataDir } },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    return (r.stdout as { hookSpecificOutput?: { additionalContext?: string } } | undefined)?.hookSpecificOutput?.additionalContext ?? '';
+  };
+
+  it('the gate and the tools\' scan from their records, never the database file\'s date', async () => {
+    const project = makeTempDir('guardian-hs-last-');
+    const dataDir = join(makeTempDir('guardian-hs-data-'), 'dev-guardian');
+    process.env['GUARDIAN_DATA_DIR'] = dataDir;
+    process.env['CLAUDE_PROJECT_DIR'] = project;
+    const db = join(project, '.guardian', 'guardian.db');
+    mkdirSync(join(project, '.guardian'));
+    writeFileSync(db, 'never opened here');
+    // In WAL mode the file keeps the last checkpoint's date: 70 days old on a project scanned an hour ago.
+    const old = new Date(Date.now() - 70 * 86_400_000);
+    utimesSync(db, old, old);
+    const none = briefing(project, dataDir);
+    expect(none).toMatch(/guardian-initialized\. Use \/guardian-status/);
+    expect(none).not.toMatch(/70d|Last scan|Last gate/);
+
+    const hourAgo = new Date(Date.now() - 3_600_000 - 5_000).toISOString();
+    writeLastToolScan(dataDir, project, { v: 1, at: hourAgo, scan_type: 'containers' });
+    const record = {
+      v: 1, at: hourAgo, plugin_version: '3.26.0', exit_code: 0, fail_on: 'medium', coverage: 'full', new_findings: 0, blocking: 0, baseline_entries: 854,
+    } as const;
+    writeLastGate(dataDir, project, record);
+    const said = briefing(project, dataDir);
+    expect(said).toMatch(/guardian-initialized\. Last scan: containers, 1h ago\. Use/);
+    expect(said).toMatch(/Last gate \(`dev-guardian scan`\): passed · 1h ago · 0 new findings, 854 accepted in \.guardian\/baseline\.json\./);
+
+    const tool = TOOLS.find((t) => t.name === 'health_status');
+    const here = (await tool?.handler({ project_path: project }, plugin())) as unknown as { last_gate: unknown };
+    expect(here.last_gate).toEqual(record);
+    const elsewhere = (await tool?.handler({ project_path: makeTempDir('guardian-hs-none-') }, plugin())) as unknown as { last_gate: unknown };
+    expect(elsewhere.last_gate).toBeNull();
+  });
+});
 
 describe('health_status says whether the hooks started in this session', () => {
   it('T-20 hooks and hooks_warning are always there; after the dispatcher\'s SessionStart, in the same host process, the state is running', async () => {

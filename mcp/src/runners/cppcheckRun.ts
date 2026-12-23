@@ -62,6 +62,7 @@ import { scannerAvailable } from '../tools/scanHelpers.js';
 import { runProcess, type ProcessRunResult } from './processRunner.js';
 import { nameRepoConfig } from './repoConfig.js';
 import { toPosixPath, toRelativeIfPossible } from './scannerParsers/index.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The `tools_run` name of the cppcheck pass. */
 const CPPCHECK = 'cppcheck';
@@ -119,7 +120,7 @@ export interface CppcheckError {
   locations: Array<{ file: string; line?: number; column?: number; info?: string }>;
 }
 
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const ENTITIES: Readonly<Record<string, string>> = nameTable({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" });
 
 function decode(text: string): string {
   return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, name: string) => {

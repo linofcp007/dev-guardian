@@ -14,6 +14,7 @@ import { windowsName } from '../guardedPath.js';
 import { commandName } from './command.js';
 import { perlLike, withoutRedirectWords } from './effects.js';
 import type { ShellWord } from './split.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const PYTHON = /^(?:python[0-9.]*|py|pypy[0-9.]*)$/;
 const INTERPRETERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'perl', 'ruby', 'php', 'pwsh', 'powershell']);
@@ -27,12 +28,12 @@ export function isInterpreter(name: string): boolean {
 /** Commands that launch the program named after their own flags: `npx node …`, cmd's `start /b node …`. */
 const LAUNCHERS = new Set(['npx', 'bunx', 'pnpx', 'start']);
 /** Package managers whose subcommand launches a program: `pnpm dlx`, `npm exec`, `yarn dlx`, `bun x`, … */
-const LAUNCHER_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+const LAUNCHER_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = nameTable({
   npm: new Set(['exec', 'x']),
   pnpm: new Set(['dlx', 'exec']),
   yarn: new Set(['dlx', 'exec']),
   bun: new Set(['x']),
-};
+});
 /** Launcher options whose next word is their value, not the program (`npx -p pkg`). */
 export const LAUNCHER_VALUED = new Set(['-p', '--package', '-c', '--call', '/d']);
 

@@ -72,6 +72,7 @@
 import { makeFinding } from '../runners/scannerParsers/index.js';
 import type { Finding, Severity } from '../types.js';
 import { isTestFile, LINE_ENDS_BESIDES_LF, NOT_TESTS, type DiffLine } from './detect.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The `tool` of every finding here, and the pass's `tools_run` name. */
 export const SUPPRESSIONS_TOOL = 'guardian-suppressions';
@@ -641,7 +642,7 @@ const BANDIT_WORD = new RegExp(`(?<![A-Za-z]{2})${BANDIT_NOSEC.source}`);
  * `--ignore-gitleaks-allow`, `--ignore-nosec`). gosec's is not undone (its bare one stays this pass's medium).
  */
 export type ScannerDirectiveKind = 'semgrep' | 'gitleaks' | 'bandit';
-const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = { ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks', ['bandit-nosec']: 'bandit' };
+const RESTORABLE: Readonly<Record<string, ScannerDirectiveKind>> = nameTable({ ['nosemgrep']: 'semgrep', ['gitleaks-allow']: 'gitleaks', ['bandit-nosec']: 'bandit' });
 
 const ROWS: readonly Row[] = [
   // ---- the scanners dev-guardian runs: hidden from its own scans and gate

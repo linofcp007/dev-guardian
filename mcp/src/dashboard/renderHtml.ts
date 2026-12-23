@@ -39,6 +39,7 @@
 
 import type { Cve, Finding, Severity } from '../types.js';
 import { escapeHtml, renderHtmlDocument, severityBar, severityChip, SEVERITY_COLORS } from '../report/htmlTheme.js';
+import { describeLastGate } from '../hooks/lastScan.js';
 import { redactCredentialSnippets } from '../redaction/secretFindingRedaction.js';
 import type {
   BaselineState,
@@ -107,7 +108,8 @@ export function renderDashboard(rawSnapshot: DashboardSnapshot): string {
 function renderNoScan(snapshot: DashboardSnapshot): string {
   const sections = [
     `<section>
-  <p>No scan yet — run <code>dev-guardian scan</code> (or <code>/guardian-scan</code> inside Claude Code) to get started.</p>
+  <p>No scan yet in this project's history — run <code>/guardian-scan</code> inside Claude Code to fill this page (<code>dev-guardian scan</code> is the pass / fail gate: it keeps no history, only its last result).</p>
+  ${gateLine(snapshot)}
 </section>`,
     payloadScript(snapshot),
     interactionScript(),
@@ -287,7 +289,15 @@ function deltasSection(snapshot: DashboardSnapshot, scanType: string): string {
   <h2>Change</h2>
   ${previous}
   ${baseline}
+  ${gateLine(snapshot)}
 </section>`;
+}
+
+/** The last `dev-guardian scan`, judged against the committed baseline file — empty when none is recorded. */
+function gateLine(snapshot: DashboardSnapshot): string {
+  const gate = snapshot.last_gate;
+  if (gate === undefined) return '';
+  return `<p><strong>Last gate:</strong> ${escapeHtml(describeLastGate(gate, { now: Date.parse(snapshot.generated_at) }))}</p>`;
 }
 
 function renderDelta(label: string, delta: FindingDelta | null, emptyMessage: string): string {

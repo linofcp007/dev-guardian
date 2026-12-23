@@ -89,6 +89,7 @@ import { reachFrom, type ImportGraph, type ReachResult } from './importGraph.js'
 import { groupRoutesByRelFile, hopWord, mostInformative, routeLabel } from './staticProvider.js';
 import type { FindingValidation, ValidationEvidence } from './types.js';
 import type { AttackSurfaceSnapshot, Finding, RouteRecord } from '../types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** A package, its ecosystem (a purl type: `npm`, `pypi`, …), which copy and whose. */
 export interface DependencySubject {
@@ -522,7 +523,7 @@ function normalizePypiName(name: string): string {
  * A fork can still install a listed module under another name (`redis3`
  * for `redis`); the table cannot know every fork.
  */
-export const PYPI_MODULES: Readonly<Record<string, readonly string[]>> = {
+export const PYPI_MODULES: Readonly<Record<string, readonly string[]>> = nameTable({
   aiohttp: ['aiohttp'],
   attrs: ['attrs'],
   babel: ['babel'],
@@ -576,7 +577,7 @@ export const PYPI_MODULES: Readonly<Record<string, readonly string[]>> = {
   waitress: ['waitress'],
   werkzeug: ['werkzeug'],
   wheel: ['wheel'],
-};
+});
 
 /**
  * Modules a distribution in {@link PYPI_MODULES} also installs but that are
@@ -584,18 +585,18 @@ export const PYPI_MODULES: Readonly<Record<string, readonly string[]>> = {
  * named, with that other distribution, when they are the only import found
  * (review of part C, M-g).
  */
-const PYPI_SHARED_MODULES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+const PYPI_SHARED_MODULES: Readonly<Record<string, Readonly<Record<string, string>>>> = nameTable<Readonly<Record<string, string>>>({
   attrs: { attr: "the 'attr' distribution" },
   pymongo: { bson: "the 'bson' distribution" },
   'python-multipart': { multipart: "the 'multipart' distribution" },
-};
+});
 
 /**
  * Distributions whose module another distribution also installs — checked
  * against PyPI on 2026-09-28 (each named distribution exists). An import of
  * the module does not say which one is loaded, so these answer `unknown`.
  */
-export const PYPI_AMBIGUOUS: Readonly<Record<string, string>> = {
+export const PYPI_AMBIGUOUS: Readonly<Record<string, string>> = nameTable({
   pyjwt: "its module 'jwt' is also installed by the 'jwt' distribution",
   'python-jose': "its module 'jose' is also installed by the 'jose' distribution",
   pycryptodome: "its module 'Crypto' is also installed by 'pycrypto'",
@@ -605,18 +606,18 @@ export const PYPI_AMBIGUOUS: Readonly<Record<string, string>> = {
   'opencv-python': "its module 'cv2' is also installed by the other OpenCV distributions",
   'opencv-python-headless': "its module 'cv2' is also installed by the other OpenCV distributions",
   'opencv-contrib-python': "its module 'cv2' is also installed by the other OpenCV distributions",
-};
+});
 
 /* ---------------------------------------------------------------------- *
  * Which package, from which ecosystem, a finding is about
  * ---------------------------------------------------------------------- */
 
 /** Scanners that only ever audit one ecosystem. */
-const TOOL_ECOSYSTEMS: Readonly<Record<string, string>> = {
+const TOOL_ECOSYSTEMS: Readonly<Record<string, string>> = nameTable({
   'npm-audit': 'npm',
   'pip-audit': 'pypi',
   wpscan: 'wordpress',
-};
+});
 
 /**
  * The package a dependency finding is about — its name, ecosystem, exact
@@ -653,7 +654,7 @@ function ecosystemOf(finding: Finding): string | null {
 }
 
 /** Lockfiles and manifests by exact basename, as purl types. */
-const MANIFEST_ECOSYSTEMS: Readonly<Record<string, string>> = {
+const MANIFEST_ECOSYSTEMS: Readonly<Record<string, string>> = nameTable({
   'package-lock.json': 'npm',
   'npm-shrinkwrap.json': 'npm',
   'yarn.lock': 'npm',
@@ -685,7 +686,7 @@ const MANIFEST_ECOSYSTEMS: Readonly<Record<string, string>> = {
   gemfile: 'gem',
   'mix.lock': 'hex',
   'pubspec.lock': 'pub',
-};
+});
 
 /**
  * Rules for names that vary: `requirements-dev.txt`, `dev-requirements.txt`,

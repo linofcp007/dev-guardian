@@ -77,6 +77,7 @@ import {
   type ResponseView,
   type ScannerInvocation,
 } from './scanToolFactory.js';
+import { nameTable } from '../platform/nameTable.js';
 
 export const QUALITY_CATEGORIES = ['duplicate', 'complexity', 'smell', 'naming'] as const;
 export type QualityCategory = (typeof QUALITY_CATEGORIES)[number];
@@ -769,7 +770,7 @@ export function qualityCategoriesView(
 ): ResponseView | null {
   if (categories === undefined || categories.length === 0) return null;
   const visible: Finding[] = [];
-  const withheldByCategory: Record<string, number> = {};
+  const withheldByCategory: Record<string, number> = nameTable();
   for (const f of findings) {
     const category = qualityCategoryOf(f);
     if (categories.includes(category)) visible.push(f);

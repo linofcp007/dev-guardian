@@ -374,6 +374,11 @@ function pushAll(into, from) {
   for (const x of from) into.push(x);
 }
 
+// src/platform/nameTable.ts
+function nameTable(rows = {}) {
+  return Object.assign(/* @__PURE__ */ Object.create(null), rows);
+}
+
 // src/hooks/shell/command.ts
 function basename(value) {
   const parts = value.split(/[\\/]/);
@@ -405,7 +410,7 @@ var RUNNERS = /* @__PURE__ */ new Set([
   // cmd's `start [/b] ["title"] PROGRAM` (fix round 2).
   "start"
 ]);
-var RUNNER_VALUED = {
+var RUNNER_VALUED = nameTable({
   sudo: {
     short: "CDgpRrTtUu",
     long: /* @__PURE__ */ new Set(["user", "group", "host", "prompt", "close-from", "chdir", "chroot", "role", "type", "other-user", "command-timeout"])
@@ -427,7 +432,7 @@ var RUNNER_VALUED = {
   ionice: { short: "cnp", long: /* @__PURE__ */ new Set(["class", "classdata", "pid"]) },
   // GNU `parallel`'s commonest valued options; its command template follows them.
   parallel: { short: "jPNnLSX", long: /* @__PURE__ */ new Set(["jobs", "max-args", "max-replace-args", "max-lines", "sshlogin", "results", "colsep", "retries"]) }
-};
+});
 function runnerOptionWords(runner, option) {
   const valued = RUNNER_VALUED[runner];
   if (valued === void 0) return 1;
@@ -1376,12 +1381,12 @@ function isInterpreter(name) {
   return PYTHON.test(name) || INTERPRETERS.has(name);
 }
 var LAUNCHERS = /* @__PURE__ */ new Set(["npx", "bunx", "pnpx", "start"]);
-var LAUNCHER_SUBCOMMANDS = {
+var LAUNCHER_SUBCOMMANDS = nameTable({
   npm: /* @__PURE__ */ new Set(["exec", "x"]),
   pnpm: /* @__PURE__ */ new Set(["dlx", "exec"]),
   yarn: /* @__PURE__ */ new Set(["dlx", "exec"]),
   bun: /* @__PURE__ */ new Set(["x"])
-};
+});
 var LAUNCHER_VALUED = /* @__PURE__ */ new Set(["-p", "--package", "-c", "--call", "/d"]);
 function firstNonFlag(words, from) {
   let k = from;
@@ -1743,7 +1748,7 @@ function asWindowsOpens(paths) {
 
 // src/hooks/shell/split.ts
 var MASK = " ";
-var ANSI_C_SIMPLE = {
+var ANSI_C_SIMPLE = nameTable({
   a: "\x07",
   b: "\b",
   e: "\x1B",
@@ -1757,7 +1762,7 @@ var ANSI_C_SIMPLE = {
   "'": "'",
   '"': '"',
   "?": "?"
-};
+});
 function decodeAnsiC(body) {
   if (!body.includes("\\")) return body;
   return body.replace(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|.)/g, (all, seq) => {
@@ -2534,7 +2539,7 @@ function spelledKind(t, tildeUsers) {
   return globNamesCatastrophic(t) ? "root" : null;
 }
 var MAX_PLAIN_TARGET = 4096;
-var ROOT_VARIABLES = {
+var ROOT_VARIABLES = nameTable({
   windir: "C:/Windows",
   systemroot: "C:/Windows",
   programfiles: "C:/Program Files",
@@ -2544,7 +2549,7 @@ var ROOT_VARIABLES = {
   allusersprofile: "C:/ProgramData",
   systemdrive: "C:/",
   homedrive: "C:/"
-};
+});
 var HOME_VARIABLES = /* @__PURE__ */ new Set(["home", "userprofile"]);
 function leadingVariable(t) {
   const m = /^(?:\$\{(?:env:)?([A-Za-z_][\w()]*)\}|\$(?:env:)?([A-Za-z_]\w*(?:\(x86\))?)|%([A-Za-z_][\w()]*)%)/i.exec(t);
@@ -3319,7 +3324,7 @@ var RULE_ELSEWHERE = {
   level: "warn",
   reason: "Writes a file named like the guardrail hooks' configuration or Claude Code's settings outside this project, the working directory and the home directory \u2014 not the one this session reads; confirm the target"
 };
-var BLOCK_DEVICE = /^\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|md|dm-)|PhysicalDrive\d/i;
+var BLOCK_DEVICE = /^\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|md|dm-)|^[\\/.?]*(?:GLOBALROOT[\\/](?:\w+[\\/])*)?PhysicalDrive\d+[\\/]?$/i;
 var RULE_DISK_WRITE = {
   id: "disk-overwrite",
   level: "block",
@@ -5321,7 +5326,7 @@ function targetVariables(env) {
     }
     return void 0;
   };
-  const out = {};
+  const out = nameTable();
   for (const [name, from] of [
     ["temp", ["TEMP", "TMP"]],
     ["tmp", ["TMP", "TEMP"]],
@@ -5341,7 +5346,40 @@ function collect(command, depth, out, scope, source) {
     scope.notes.budget = true;
     return;
   }
-  const { maskedCommand, interpolatedCommand, statements } = splitShell(cmd);
+  const split = splitShell(cmd);
+  const { statements } = split;
+  const part = (judge) => {
+    try {
+      judge();
+    } catch {
+      scope.notes.failed = true;
+    }
+  };
+  part(() => collectWhole(cmd, split, depth, out, scope, source));
+  let dirs = [];
+  part(() => {
+    dirs = workdirs(statements);
+  });
+  const startDir = scope.dir;
+  let memoSteps;
+  let memoDir;
+  const dirOf2 = (steps) => {
+    if (steps !== memoSteps) {
+      memoDir = dirAfter(startDir, steps, { homePath: scope.homePath, vars: scope.vars, bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true });
+      memoSteps = steps;
+    }
+    return memoDir;
+  };
+  for (const [s, written] of statements.entries()) {
+    if (scope.notes.now() > scope.notes.deadline) {
+      scope.notes.budget = true;
+      return;
+    }
+    part(() => collectStatement(written, dirs[s], dirOf2, part, depth, out, scope));
+  }
+}
+function collectWhole(cmd, split, depth, out, scope, source) {
+  const { maskedCommand, interpolatedCommand, statements } = split;
   const commandText = collapseBlanks(maskedCommand);
   for (const rule of BASH_RULES) {
     if (rule.scope === "command" && (rule.test ?? ((t) => rule.pattern.test(t)))(commandText)) {
@@ -5378,17 +5416,6 @@ function collect(command, depth, out, scope, source) {
     }
   }
   if (source !== void 0) collectSubexpressions(source, depth, out, scope);
-  const dirs = workdirs(statements);
-  const startDir = scope.dir;
-  let memoSteps;
-  let memoDir;
-  const dirOf2 = (steps) => {
-    if (steps !== memoSteps) {
-      memoSteps = steps;
-      memoDir = dirAfter(startDir, steps, { homePath: scope.homePath, vars: scope.vars, bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true });
-    }
-    return memoDir;
-  };
   const powershellScope = scope.powershell === true;
   collectFed(
     [
@@ -5401,102 +5428,100 @@ function collect(command, depth, out, scope, source) {
     out,
     scope
   );
-  for (const [s, written] of statements.entries()) {
+}
+function collectStatement(written, runsIn, dirOf2, part, depth, out, scope) {
+  const commands = written.commands.map(expandWords);
+  const expanded = commands.some((c, k) => c !== written.commands[k]);
+  const statement = expanded ? { ...written, commands } : written;
+  const masked = capText(collapseBlanks(statement.masked), scope.notes);
+  const expandedText = expanded ? capText(collapseBlanks(commands.map((ws) => ws.map((w) => w.quoted ? MASK : w.value).join(" ")).join(" | ")), scope.notes) : void 0;
+  for (const rule of BASH_RULES) {
+    if (rule.scope === "command") continue;
+    const test = rule.test ?? ((t) => rule.pattern.test(t));
+    if (test(masked) || expandedText !== void 0 && test(expandedText)) {
+      out.push({ id: rule.id, level: rule.level, reason: rule.reason });
+    }
+  }
+  const piped = pipesDownloadIntoShell(statement);
+  if (piped !== null) out.push(piped);
+  for (const [c, words] of statement.commands.entries()) {
     if (scope.notes.now() > scope.notes.deadline) {
       scope.notes.budget = true;
       return;
     }
-    const commands = written.commands.map(expandWords);
-    const expanded = commands.some((c, k) => c !== written.commands[k]);
-    const statement = expanded ? { ...written, commands } : written;
-    const masked = capText(collapseBlanks(statement.masked), scope.notes);
-    const expandedText = expanded ? capText(collapseBlanks(commands.map((ws) => ws.map((w) => w.quoted ? MASK : w.value).join(" ")).join(" | ")), scope.notes) : void 0;
-    for (const rule of BASH_RULES) {
-      if (rule.scope === "command") continue;
-      const test = rule.test ?? ((t) => rule.pattern.test(t));
-      if (test(masked) || expandedText !== void 0 && test(expandedText)) {
-        out.push({ id: rule.id, level: rule.level, reason: rule.reason });
+    part(() => collectCommand(statement, c, words, dirOf2(runsIn?.[c]?.may ?? null), depth, out, scope));
+  }
+  const fed = fedScripts(statement, readsScript, scope.powershell === true);
+  if (fed.length > 0) collectFed(fed, depth, out, { ...scope, dir: dirOf2(runsIn?.[0]?.may ?? null) });
+  for (const { text, reader, opaque, unread } of fedScripts(statement, isBareInterpreterStdin, scope.powershell === true)) {
+    if (unread === true) continue;
+    if (opaque === true) out.push({ ...RULE_DECODED_SCRIPT });
+    else pushAll(out, judgeCode(text, codeLang(commandName(reader[0]?.value ?? "")), scope));
+  }
+}
+function collectCommand(statement, c, words, here, depth, out, scope) {
+  const resolved = resolveCommand(words);
+  if (resolved.elevated) out.push({ ...SUDO_RULE });
+  const deleting = {
+    dir: here,
+    vars: scope.vars,
+    bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true,
+    piped: scope.powershell === true && c > 0 ? pipedItems(statement.commands[c - 1] ?? []) : void 0,
+    pipedRecursive: scope.powershell === true && c > 0 ? listsRecursively(statement.commands[c - 1] ?? []) : void 0
+  };
+  const del = assessRecursiveDelete(words, resolved.index, scope.home, scope.tildeUsers, deleting);
+  if (del !== null) out.push(del);
+  const find = assessFind(words, resolved.index, scope.home, scope.tildeUsers, deleting);
+  if (find !== null) out.push(find);
+  const findXargs = findPipedIntoDeleter(statement.commands, c, scope.home, scope.tildeUsers !== false, deleting);
+  if (findXargs !== null) out.push(findXargs);
+  const fed = findFedToDeleter(statement.commands, c);
+  if (fed !== void 0) pushAll(out, placedRule(RULE_SETTINGS_REMOVE, findTakesSettings(fed.words, fed.at, scope)));
+  if (hereStringFetchIntoShell(words, resolved.index)) out.push(RULE_FETCH_EXEC);
+  const hereText = hereStringText(words);
+  const hereReader = hereText === void 0 ? void 0 : scriptReader(words);
+  if (hereText !== void 0 && hereReader !== void 0) {
+    const generated = substitutionOutput(hereText) ?? hereText;
+    collectFed([generated === "opaque" ? { text: "", reader: words, opaque: true } : { text: generated, reader: words, kind: hereReader }], depth, out, { ...scope, dir: here });
+  }
+  if (inlineCode(words, resolved.index).some(isBareRemoteFetch)) out.push(RULE_FETCH_EXEC);
+  pushAll(out, assessGuardConfig(words, resolved.index, scope));
+  if (adoptsDatabase(words, resolved.index) || adoptsDatabaseThroughLauncher(words, resolved.index)) out.push({ ...RULE_DB_ADOPT });
+  if (updatesBaseline(words, resolved.index) || throughLauncher(words, resolved.index, updatesBaseline)) {
+    out.push({ ...RULE_BASELINE_UPDATE });
+  }
+  const perms = recursivePermsOnRoot(words, resolved.index, scope.tildeUsers);
+  if (perms !== null) out.push(perms);
+  const destructive = destructiveCommand(words, resolved.index);
+  if (destructive !== null) out.push(destructive);
+  const scripts = nestedScripts(words, resolved.index);
+  const split = envSplitScript(words, resolved.index);
+  if (split !== void 0) scripts.push(shellScript(split));
+  const started = startedCommandLine(words, resolved.index);
+  if (started !== void 0) scripts.push(shellScript(started));
+  const cmdHead = words[resolved.index];
+  const line = cmdHead !== void 0 && commandName(cmdHead.value) === "cmd" ? cmdLineText(withoutRedirections(words.slice(resolved.index + 1))) : void 0;
+  if (depth >= MAX_NESTING && (scripts.length > 0 || line !== void 0)) scope.notes.depth = true;
+  if (depth < MAX_NESTING) {
+    for (const { text: script, powershell, iex, unread } of scripts) {
+      if (unread === true) {
+        out.push({ ...RULE_UNREAD_SCRIPT });
+        continue;
       }
+      if (isBareRemoteFetch(script)) out.push(RULE_FETCH_EXEC);
+      if (!powershell) collectGenerated([substitutionOutput(script)], depth, out, scope);
+      if (iex === true && PS_DOWNLOAD.test(script)) out.push(RULE_IEX_DOWNLOAD);
+      noteScript(scope, script, powershell);
+      collect(script, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here }, powershell ? script : void 0);
+      const asPowerShell = powershell ? powershellAsPosix(script) : script;
+      if (asPowerShell !== script) collect(asPowerShell, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here });
     }
-    const piped = pipesDownloadIntoShell(statement);
-    if (piped !== null) out.push(piped);
-    for (const [c, words] of statement.commands.entries()) {
-      if (scope.notes.now() > scope.notes.deadline) {
-        scope.notes.budget = true;
-        return;
-      }
-      const resolved = resolveCommand(words);
-      if (resolved.elevated) out.push({ ...SUDO_RULE });
-      const here = dirOf2(dirs[s]?.[c]?.may ?? null);
-      const deleting = {
-        dir: here,
-        vars: scope.vars,
-        bareDriveRoot: scope.bareDriveRoot === true && scope.powershell !== true && scope.cmdLine !== true,
-        piped: scope.powershell === true && c > 0 ? pipedItems(statement.commands[c - 1] ?? []) : void 0,
-        pipedRecursive: scope.powershell === true && c > 0 ? listsRecursively(statement.commands[c - 1] ?? []) : void 0
-      };
-      const del = assessRecursiveDelete(words, resolved.index, scope.home, scope.tildeUsers, deleting);
-      if (del !== null) out.push(del);
-      const find = assessFind(words, resolved.index, scope.home, scope.tildeUsers, deleting);
-      if (find !== null) out.push(find);
-      const findXargs = findPipedIntoDeleter(statement.commands, c, scope.home, scope.tildeUsers !== false, deleting);
-      if (findXargs !== null) out.push(findXargs);
-      const fed2 = findFedToDeleter(statement.commands, c);
-      if (fed2 !== void 0) pushAll(out, placedRule(RULE_SETTINGS_REMOVE, findTakesSettings(fed2.words, fed2.at, scope)));
-      if (hereStringFetchIntoShell(words, resolved.index)) out.push(RULE_FETCH_EXEC);
-      const hereText = hereStringText(words);
-      const hereReader = hereText === void 0 ? void 0 : scriptReader(words);
-      if (hereText !== void 0 && hereReader !== void 0) {
-        const generated = substitutionOutput(hereText) ?? hereText;
-        collectFed([generated === "opaque" ? { text: "", reader: words, opaque: true } : { text: generated, reader: words, kind: hereReader }], depth, out, { ...scope, dir: here });
-      }
-      if (inlineCode(words, resolved.index).some(isBareRemoteFetch)) out.push(RULE_FETCH_EXEC);
-      pushAll(out, assessGuardConfig(words, resolved.index, scope));
-      if (adoptsDatabase(words, resolved.index) || adoptsDatabaseThroughLauncher(words, resolved.index)) out.push({ ...RULE_DB_ADOPT });
-      if (updatesBaseline(words, resolved.index) || throughLauncher(words, resolved.index, updatesBaseline)) {
-        out.push({ ...RULE_BASELINE_UPDATE });
-      }
-      const perms = recursivePermsOnRoot(words, resolved.index, scope.tildeUsers);
-      if (perms !== null) out.push(perms);
-      const destructive = destructiveCommand(words, resolved.index);
-      if (destructive !== null) out.push(destructive);
-      const scripts = nestedScripts(words, resolved.index);
-      const split = envSplitScript(words, resolved.index);
-      if (split !== void 0) scripts.push(shellScript(split));
-      const started = startedCommandLine(words, resolved.index);
-      if (started !== void 0) scripts.push(shellScript(started));
-      const cmdHead = words[resolved.index];
-      const line = cmdHead !== void 0 && commandName(cmdHead.value) === "cmd" ? cmdLineText(withoutRedirections(words.slice(resolved.index + 1))) : void 0;
-      if (depth >= MAX_NESTING && (scripts.length > 0 || line !== void 0)) scope.notes.depth = true;
-      if (depth < MAX_NESTING) {
-        for (const { text: script, powershell, iex, unread } of scripts) {
-          if (unread === true) {
-            out.push({ ...RULE_UNREAD_SCRIPT });
-            continue;
-          }
-          if (isBareRemoteFetch(script)) out.push(RULE_FETCH_EXEC);
-          if (!powershell) collectGenerated([substitutionOutput(script)], depth, out, scope);
-          if (iex === true && PS_DOWNLOAD.test(script)) out.push(RULE_IEX_DOWNLOAD);
-          noteScript(scope, script, powershell);
-          collect(script, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here }, powershell ? script : void 0);
-          const asPowerShell = powershell ? powershellAsPosix(script) : script;
-          if (asPowerShell !== script) collect(asPowerShell, depth + 1, out, { ...scope, cmdLine: false, powershell, dir: here });
-        }
-        if (line !== void 0) {
-          noteScript(scope, line, false);
-          collect(line, depth + 1, out, { ...scope, cmdLine: true, powershell: false, dir: here });
-        }
-      }
-      moveCwd(scope, words, resolved.index);
-    }
-    const fed = fedScripts(statement, readsScript, scope.powershell === true);
-    if (fed.length > 0) collectFed(fed, depth, out, { ...scope, dir: dirOf2(dirs[s]?.[0]?.may ?? null) });
-    for (const { text, reader, opaque, unread } of fedScripts(statement, isBareInterpreterStdin, scope.powershell === true)) {
-      if (unread === true) continue;
-      if (opaque === true) out.push({ ...RULE_DECODED_SCRIPT });
-      else pushAll(out, judgeCode(text, codeLang(commandName(reader[0]?.value ?? "")), scope));
+    if (line !== void 0) {
+      noteScript(scope, line, false);
+      collect(line, depth + 1, out, { ...scope, cmdLine: true, powershell: false, dir: here });
     }
   }
+  moveCwd(scope, words, resolved.index);
 }
 function collectFed(fed, depth, out, scope) {
   if (fed.length === 0) return;

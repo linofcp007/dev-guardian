@@ -57,6 +57,7 @@ import { randomUUID } from 'node:crypto';
 import { makeFinding, type ParserCveInput } from '../runners/scannerParsers/index.js';
 import type { Finding, Severity } from '../types.js';
 import type { WpSourceInventory } from './sourceInventory.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** Written to `findings.tool` for every match this module produces. */
 const WORDFENCE_TOOL_NAME = 'wordfence';
@@ -118,8 +119,8 @@ export function comparePhpVersions(a: string, b: string): number {
 
 const TIER_UNRECOGNIZED = 1;
 const TIER_NUMBER = 6;
-const LOWER_TIERS: Readonly<Record<string, number>> = { dev: 2, alpha: 3, a: 3, beta: 4, b: 4, rc: 5 };
-const HIGHER_TIERS: Readonly<Record<string, number>> = { pl: 7, p: 7 };
+const LOWER_TIERS: Readonly<Record<string, number>> = nameTable({ dev: 2, alpha: 3, a: 3, beta: 4, b: 4, rc: 5 });
+const HIGHER_TIERS: Readonly<Record<string, number>> = nameTable({ pl: 7, p: 7 });
 
 interface VersionComponent {
   tier: number;

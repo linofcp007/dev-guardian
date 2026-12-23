@@ -47,6 +47,8 @@ const USED: Readonly<Record<string, readonly string[]>> = {
   loadDbRegistry: ['databaseRegistration'],
   loadDistCheck: ['engineDamage'],
   loadHeartbeat: ['writeHeartbeat', 'pruneHeartbeats'],
+  loadLastScan: ['readLastGate', 'readLastToolScan', 'describeLastGate', 'agoOf'],
+  loadUserDataDir: ['userDataDir'],
   loadSessionDirs: ['chooseSessionDirs', 'unreachableLines'],
   loadFolderProbe: ['probeFolders'],
 };

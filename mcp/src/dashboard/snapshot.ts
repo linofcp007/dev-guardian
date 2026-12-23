@@ -81,6 +81,7 @@ import {
   type SuppressionState,
   type TruncationNotice,
 } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The design of record: findings inlined for display are capped at 2000 items. */
 const FINDINGS_CAP = 2000;
@@ -524,13 +525,13 @@ function noScanRisk(): RiskAssessment {
       baseline: { score: 0, has_active_baseline: false },
     },
     next_action:
-      'Run `dev-guardian scan` (or /guardian-scan) — this project has not been scanned yet.',
+      'Run /guardian-scan — this project has no scan in its history yet.',
     coverage_caveat: true,
   };
 }
 
 function groupBy(findings: readonly Finding[], keyOf: (f: Finding) => string): Record<string, number> {
-  const out: Record<string, number> = {};
+  const out: Record<string, number> = nameTable();
   for (const f of findings) {
     const key = keyOf(f);
     out[key] = (out[key] ?? 0) + 1;

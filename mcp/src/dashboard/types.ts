@@ -7,8 +7,10 @@
  * `DashboardSnapshot` and its other parts.
  */
 
+import type { LastGate } from '../hooks/lastScan.js';
 import type { CveIntelResult } from '../intel/types.js';
 import type { Cve, Finding, Severity } from '../types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /**
  * Already-scoped inputs `scoreRisk` needs to compute a risk assessment.
@@ -64,12 +66,12 @@ export interface RiskAssessment {
 
 /** Tools whose absence removes a whole class of finding from the numbers.
  *  A tool absent from this table contributes its own name, never nothing. */
-export const TOOL_CATEGORIES: Readonly<Record<string, string>> = {
+export const TOOL_CATEGORIES: Readonly<Record<string, string>> = nameTable({
   semgrep: 'static-analysis',
   gitleaks: 'secrets',
   trivy: 'container and dependency',
   nuclei: 'dynamic',
-};
+});
 
 /**
  * The delta between two scans — produced by `delta.ts#compareFindings`.
@@ -150,6 +152,11 @@ export interface DashboardSnapshot {
   baseline: BaselineState;
   suppressions: SuppressionState;
   truncation: TruncationNotice[]; // empty when nothing was capped
+  /**
+   * The last `dev-guardian scan` of this project (3.26.0), which leaves no row in the database these numbers come from:
+   * the CLI adds it (`hooks/lastScan.ts`), `buildSnapshot` never does. Absent: none is recorded.
+   */
+  last_gate?: LastGate;
 }
 
 export interface CoverageState {

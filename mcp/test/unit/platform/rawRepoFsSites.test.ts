@@ -123,6 +123,15 @@ const ALLOWED: Record<string, Allowed> = {
       'project is not looked at at all, and one on the network, or reached through a link that leaves for it, is ' +
       'not asked about (isNetworkPath, walkLinksUnder); each mark is then read through the bounded reader',
   },
+  'src/hooks/lastScan.ts': {
+    apis: { writeFileSync: 1, readdirSync: 1 },
+    kind: 'own',
+    reason:
+      "the per-user data directory's record of what ran last on a project (last-scan/): written under a temporary " +
+      'name (flag wx) and renamed, the listing for the removal of year-old ones. Never the project: a data directory ' +
+      'inside it, on the network, or reached through a link that leaves for it is neither written nor read; a record ' +
+      'is read through the bounded reader',
+  },
   'src/hooks/distCheck.ts': {
     apis: { readFileSync: 1 },
     kind: 'own',

@@ -23,6 +23,7 @@
  */
 
 import type { PkgEcosystem } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 export interface HttpOptions {
   fetchImpl: typeof fetch;
@@ -87,7 +88,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 }
 
 function stringRecord(x: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = nameTable();
   if (!isRecord(x)) return out;
   for (const [k, v] of Object.entries(x)) if (typeof v === 'string') out[k] = v;
   return out;
@@ -102,7 +103,7 @@ async function lookupNpm(name: string, http: HttpOptions): Promise<RegistryLooku
   if (r.kind !== 'ok') return r;
   if (!isRecord(r.json) || !isRecord(r.json['versions'])) return { kind: 'error', reason: 'npm registry returned an unexpected document' };
   const versions = Object.keys(r.json['versions']);
-  const installScript: Record<string, boolean> = {};
+  const installScript: Record<string, boolean> = nameTable();
   for (const [v, meta] of Object.entries(r.json['versions'])) {
     if (isRecord(meta) && meta['hasInstallScript'] === true) installScript[v] = true;
   }
@@ -122,7 +123,7 @@ export async function npmFullDocument(
   if (r.kind === 'not_found') return { kind: 'error', reason: 'npm registry no longer has this package' };
   if (r.kind === 'error') return r;
   if (!isRecord(r.json)) return { kind: 'error', reason: 'npm registry returned an unexpected document' };
-  const scripts: Record<string, Record<string, string>> = {};
+  const scripts: Record<string, Record<string, string>> = nameTable();
   const versions = r.json['versions'];
   if (isRecord(versions)) {
     for (const [v, meta] of Object.entries(versions)) {
@@ -149,7 +150,7 @@ async function lookupPypi(name: string, http: HttpOptions): Promise<RegistryLook
   if (r.kind !== 'ok') return r;
   if (!isRecord(r.json) || !isRecord(r.json['info'])) return { kind: 'error', reason: 'PyPI returned an unexpected document' };
   const releases = isRecord(r.json['releases']) ? r.json['releases'] : {};
-  const times: Record<string, string> = {};
+  const times: Record<string, string> = nameTable();
   const versions: string[] = [];
   for (const [v, files] of Object.entries(releases)) {
     if (!Array.isArray(files) || files.length === 0) continue; // a release with no files cannot be installed
@@ -178,7 +179,7 @@ async function lookupPackagist(name: string, http: HttpOptions): Promise<Registr
   // from the one before it, so fields are carried forward.
   let carried: Record<string, unknown> = {};
   const versions: string[] = [];
-  const times: Record<string, string> = {};
+  const times: Record<string, string> = nameTable();
   for (const entry of list) {
     if (!isRecord(entry)) continue;
     const next: Record<string, unknown> = { ...carried };

@@ -106,6 +106,7 @@ import { filesToRerun, hiddenFindings } from '../testintegrity/hiddenByDirective
 import { SUPPRESSIONS_TOOL, type DirectiveHandOff } from '../testintegrity/suppressions.js';
 import { rememberSecretValues, secretValueFormsOf } from './secretValues.js';
 import type { PartialParseRef, RulesSource, ScanStepResult } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 // Side-effect registration of every tool — populates TOOLS. See
 // registerAll.ts's own doc comment; server.ts imports it for the same reason,
@@ -710,7 +711,7 @@ function partialParsesOf(
   toolsRun: readonly ToolRun[],
   missingTools: readonly string[],
 ): Record<string, PartialParseRef[]> | null {
-  const out: Record<string, PartialParseRef[]> = {};
+  const out: Record<string, PartialParseRef[]> = nameTable();
   const add = (key: string, refs: readonly PartialParseRef[]): void => {
     const list = out[key] ?? [];
     for (const ref of refs) {

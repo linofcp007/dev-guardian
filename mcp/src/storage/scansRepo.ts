@@ -134,6 +134,13 @@ interface FinalizeScanInput {
 }
 
 export class ScansRepo {
+  /**
+   * Told of each scan as it completes — the server's, which leaves the record
+   * the session briefing reads (`hooks/lastScan.ts`); unset everywhere else,
+   * the CLI's in-memory database included. What it throws is dropped.
+   */
+  onCompleted?: (scan: { project_path: string; scan_type: string; finished_at: string }) => void;
+
   private readonly insertStmt: Statement<[
     string, string, string, string, string, string, string, string, string | null, string,
     number, string, string | null,
@@ -321,6 +328,14 @@ export class ScansRepo {
       input.meta !== undefined ? JSON.stringify(input.meta) : null,
       input.scan_id,
     );
+    if (input.status === 'completed' && this.onCompleted !== undefined) {
+      try {
+        const scan = this.getById(input.scan_id);
+        if (scan !== null) this.onCompleted({ project_path: scan.project_path, scan_type: scan.scan_type, finished_at: finishedAt });
+      } catch {
+        /* a courtesy to the next session: never the scan's problem */
+      }
+    }
     return finishedAt;
   }
 

@@ -38,6 +38,7 @@
 import { parseJsonBounded } from '../platform/boundedJson.js';
 import { makeFinding } from '../runners/scannerParsers/index.js';
 import type { Finding, Severity } from '../types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The `tool` of every finding here, and the pass's `tools_run` name. */
 export const TEST_INTEGRITY_TOOL = 'guardian-test-integrity';
@@ -304,7 +305,7 @@ function scriptsOf(text: string | null | undefined): Record<string, string> | nu
   if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null) return null;
   const scripts = (parsed.value as { scripts?: unknown }).scripts;
   if (typeof scripts !== 'object' || scripts === null) return {};
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = nameTable();
   for (const [k, v] of Object.entries(scripts as Record<string, unknown>)) if (typeof v === 'string') out[k] = v;
   return out;
 }

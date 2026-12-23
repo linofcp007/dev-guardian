@@ -1023,6 +1023,20 @@ describe('renderDashboard — credential findings never carry their snippet into
   });
 });
 
+describe('renderDashboard — the last `dev-guardian scan` (3.26.0)', () => {
+  it('is said with the deltas and on the page of a project with no history; absent when none is recorded', () => {
+    const last_gate = {
+      v: 1, at: '2026-08-15T10:00:00.000Z', plugin_version: '3.26.0', exit_code: 0, fail_on: 'high', coverage: 'full',
+      new_findings: 0, blocking: 0, baseline_entries: null,
+    } as const;
+    const at = { generated_at: '2026-08-15T12:00:00.000Z', last_gate };
+    const line = '<p><strong>Last gate:</strong> passed · 2h ago · 0 new findings, no baseline</p>';
+    expect(renderDashboard(snap(at))).toContain(line);
+    expect(renderDashboard(snap({ ...at, scan: null }))).toContain(line);
+    expect(renderDashboard(snap())).not.toContain('Last gate:');
+  });
+});
+
 describe('renderDashboard — footer telemetry wording (Task 12 fix round 1)', () => {
   it('states the qualified telemetry wording, not the bare "no telemetry" claim', () => {
     const html = renderDashboard(snap());

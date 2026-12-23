@@ -24,6 +24,7 @@ import { ProjectPath } from '../schemas.js';
 import type { ToolResult } from '../types.js';
 import { defineTool, registerToolModule, type ToolInput } from './index.js';
 import { toolProjectPath } from './projectArg.js';
+import { nameTable } from '../platform/nameTable.js';
 
 interface FrameworkSupport {
   tfm: string;
@@ -31,7 +32,7 @@ interface FrameworkSupport {
   hint: string;
 }
 
-const SUPPORT: Record<string, FrameworkSupport> = {
+const SUPPORT: Record<string, FrameworkSupport> = nameTable({
   'net10.0':       { tfm: 'net10.0',       status: 'lts-current', hint: 'LTS until Nov 2028.' },
   'net9.0':        { tfm: 'net9.0',        status: 'sts-current', hint: 'STS until May 2026.' },
   'net8.0':        { tfm: 'net8.0',        status: 'lts-current', hint: 'LTS until Nov 2026.' },
@@ -47,7 +48,7 @@ const SUPPORT: Record<string, FrameworkSupport> = {
   'net461':        { tfm: 'net461',        status: 'eol',         hint: '.NET Framework 4.6.1 — out of support April 2022.' },
   'net46':         { tfm: 'net46',         status: 'eol',         hint: '.NET Framework 4.6 — out of support April 2022.' },
   'net45':         { tfm: 'net45',         status: 'eol',         hint: '.NET Framework 4.5 — out of support.' },
-};
+});
 
 const inputSchema = { project_path: ProjectPath };
 

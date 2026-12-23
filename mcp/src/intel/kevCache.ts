@@ -24,6 +24,7 @@
  */
 
 import { fetchKevCatalog, type KevCatalogOptions, type KevCatalogResult } from './kev.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** How often the catalog itself may be re-downloaded, regardless of how many
  *  distinct CVEs ask about it in the meantime. Same value as
@@ -125,7 +126,7 @@ function parseStoredCatalog(raw: unknown): StoredKevCatalog | null {
   const rec = raw as Record<string, unknown>;
   if (typeof rec['fetched_at'] !== 'string') return null;
   if (rec['entries'] === null || typeof rec['entries'] !== 'object' || Array.isArray(rec['entries'])) return null;
-  const entries: Record<string, string> = {};
+  const entries: Record<string, string> = nameTable();
   for (const [k, v] of Object.entries(rec['entries'] as Record<string, unknown>)) {
     if (typeof v === 'string') entries[k] = v;
   }

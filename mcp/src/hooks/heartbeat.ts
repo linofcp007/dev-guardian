@@ -612,13 +612,13 @@ export function hooksStatus(opts: HooksStatusOptions): { hooks: HooksStatus; war
 }
 
 /** Whether a link on the way from the home directory to `dataDir` points at the network (lstat and readlink only). */
-function leavesForTheNetwork(dataDir: string): boolean {
+export function leavesForTheNetwork(dataDir: string): boolean {
   const home = safeHome();
   return home !== undefined && !walkLinksUnder(home, dataDir).ok;
 }
 
 /** Whether `path` is `dir` or lies below it, compared as the filesystem compares them. */
-function isInside(path: string, dir: string, platform: NodeJS.Platform): boolean {
+export function isInside(path: string, dir: string, platform: NodeJS.Platform): boolean {
   const child = comparablePath(path, platform);
   const parent = comparablePath(dir, platform);
   return child === parent || child.startsWith(`${parent}/`);

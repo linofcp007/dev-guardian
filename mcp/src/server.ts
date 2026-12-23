@@ -49,6 +49,8 @@ import type { PluginContext } from './context.js';
 import { hardenCommandSearch } from './platform/binaryPath.js';
 import { holdsNoProject } from './platform/projectPath.js';
 import { ensureGuardianIgnored } from './gitignoreGuard.js';
+import { writeLastToolScan } from './hooks/lastScan.js';
+import { userDataDir } from './hooks/userDataDir.js';
 import { resolveScriptsDir } from './platform/scriptsDir.js';
 import { probeShell } from './platform/shellProbe.js';
 import { ensureUserBinOnPath } from './platform/userBin.js';
@@ -98,6 +100,9 @@ async function main(): Promise<void> {
   const noProject = holdsNoProject(projectPath);
   const { db, path: dbPath, warning: storageWarning } = openDatabase({ projectPath, ...(noProject ? { inProject: false as const } : {}) });
   const storage = new Storage(db);
+  // The date of the last scan, for the next session's briefing: it cannot open the database (hooks/lastScan.ts).
+  storage.scans.onCompleted = (scan) =>
+    void writeLastToolScan(userDataDir(), scan.project_path, { v: 1, at: scan.finished_at, scan_type: scan.scan_type });
   logErr(`db opened: ${dbPath}`);
   if (noProject) logErr(`working directory ${projectPath} is no project: history in ${dbPath}; every tool needs project_path`);
   if (storageWarning) logErr(`db warning: ${storageWarning}`);

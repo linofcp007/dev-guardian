@@ -75,6 +75,7 @@ import { realpathSync } from 'node:fs';
 import { readProjectBytes } from '../platform/projectFs.js';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { normalizePathPosix } from './findingFingerprint.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** What modern Semgrep puts in `extra.lines` without `semgrep login`. */
 export const REDACTED_SNIPPET = 'requires login';
@@ -759,7 +760,7 @@ function contentSource(
  * and a colon (`"15: \trows, _ := db.Query(q)"`); those numbers are exactly
  * what the identity must not depend on.
  */
-const LINE_NUMBER_PREFIX: Readonly<Record<string, RegExp>> = { bandit: /^\d+ /, gosec: /^\d+: / };
+const LINE_NUMBER_PREFIX: Readonly<Record<string, RegExp>> = nameTable({ bandit: /^\d+ /, gosec: /^\d+: / });
 
 function snippetText(tool: string, snippet: string): string {
   const prefix = LINE_NUMBER_PREFIX[tool.toLowerCase()];

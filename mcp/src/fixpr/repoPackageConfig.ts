@@ -49,14 +49,15 @@ import {
 } from '../platform/projectFs.js';
 import { checkRequirements, describePipRefusal, findRequirementFiles, urlHost, type PipRefusal } from '../deps/pipRequirements.js';
 import { checkPyproject, checkSetupCfg } from '../deps/pythonProject.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** Names moved aside in each directory, lower-cased (the match is case-insensitive). */
 const TOP_LEVEL = new Set(['.npmrc', '.pnpmrc', '.yarnrc', '.yarnrc.yml', 'pip.conf', 'pip.ini', '.pip', 'nuget.config']);
 /** `<dir>/<name>` → the files in it that are moved aside. */
-const NESTED: Record<string, ReadonlySet<string>> = {
+const NESTED: Record<string, ReadonlySet<string>> = nameTable({
   '.cargo': new Set(['config.toml', 'config']),
   '.bundle': new Set(['config']),
-};
+});
 
 export interface SetAside {
   /** What was moved, relative to the checkout's root, POSIX separators. */

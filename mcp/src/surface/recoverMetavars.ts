@@ -86,6 +86,7 @@
  */
 
 import { INHERITED_PATH, INHERITED_PATH_KEY, SCOPE_KIND } from './extract.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** Source text of each file Semgrep reported, keyed by the `path` value verbatim. */
 export type SourceMap = ReadonlyMap<string, string>;
@@ -1088,7 +1089,7 @@ function synthesizeEnv(span: string): Metavars | undefined {
  */
 
 const IDENTIFIER = /([A-Za-z_$][\w$]*)/;
-const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+const CLOSERS: Record<string, string> = nameTable({ '(': ')', '[': ']', '{': '}' });
 
 function isQuote(ch: string): boolean {
   return ch === "'" || ch === '"' || ch === '`';

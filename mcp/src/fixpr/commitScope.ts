@@ -20,6 +20,7 @@
  */
 
 import type { FixGroup } from './types.js';
+import { nameTable } from '../platform/nameTable.js';
 
 export interface CommitScope {
   /** Whether a changed path (repository-relative POSIX) belongs in the commit. */
@@ -27,13 +28,13 @@ export interface CommitScope {
 }
 
 /** Per ecosystem: names allowed in the project's directory, and names also allowed in each one above it. */
-const ECOSYSTEM_FILES: Readonly<Record<string, { here: readonly string[]; above: readonly string[]; pattern?: RegExp }>> = {
+const ECOSYSTEM_FILES: Readonly<Record<string, { here: readonly string[]; above: readonly string[]; pattern?: RegExp }>> = nameTable({
   npm: { here: ['package.json', 'package-lock.json', 'npm-shrinkwrap.json'], above: ['package-lock.json', 'npm-shrinkwrap.json'] },
   composer: { here: ['composer.json', 'composer.lock'], above: [] },
   cargo: { here: ['Cargo.toml', 'Cargo.lock'], above: ['Cargo.lock'] },
   go: { here: ['go.mod', 'go.sum'], above: ['go.work.sum'] },
   dotnet: { here: ['packages.lock.json', 'Directory.Packages.props'], above: ['Directory.Packages.props'], pattern: /^[^/]+\.(?:cs|fs|vb)proj$/i },
-};
+});
 
 export function commitScopeFor(group: FixGroup, prefix: string): CommitScope {
   const base = prefix.replace(/\/+$/, '');

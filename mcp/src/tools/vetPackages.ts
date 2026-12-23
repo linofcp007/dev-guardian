@@ -18,8 +18,9 @@ import type { ToolResult } from '../types.js';
 import type { ToolCallMeta } from './index.js';
 import { defineTool, registerToolModule, type ToolInput } from './index.js';
 import { toolProjectPath } from './projectArg.js';
+import { nameTable } from '../platform/nameTable.js';
 
-const ECOSYSTEM_ALIASES: Record<string, PkgEcosystem> = {
+const ECOSYSTEM_ALIASES: Record<string, PkgEcosystem> = nameTable({
   npm: 'npm',
   pnpm: 'npm',
   yarn: 'npm',
@@ -34,7 +35,7 @@ const ECOSYSTEM_ALIASES: Record<string, PkgEcosystem> = {
   php: 'packagist',
   nuget: 'nuget',
   dotnet: 'nuget',
-};
+});
 
 const inputSchema = {
   ecosystem: z

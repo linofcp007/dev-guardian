@@ -4,8 +4,10 @@
  * `bashGuard.ts` (which explains why it segments at all) so that the install
  * vetting's parser can read a command without loading the whole guard.
  *
- * Pure functions. No I/O. No dependencies.
+ * Pure functions. No I/O.
  */
+
+import { nameTable } from '../../platform/nameTable.js';
 
 // ─────────────────────────────────────────────────────────── shell scanning
 
@@ -97,9 +99,9 @@ interface PendingHeredoc {
 }
 
 /** The single-character ANSI-C escapes (`$'…'`), each decoded to the byte it stands for. */
-const ANSI_C_SIMPLE: Readonly<Record<string, string>> = {
+const ANSI_C_SIMPLE: Readonly<Record<string, string>> = nameTable({
   a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?',
-};
+});
 
 /**
  * An ANSI-C quoted string's body (`$'…'`) with its escapes decoded — the

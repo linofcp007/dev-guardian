@@ -75,6 +75,7 @@ import {
   readProjectText,
 } from '../platform/projectFs.js';
 import { urlHost } from './pipRequirements.js';
+import { nameTable } from '../platform/nameTable.js';
 
 /** The largest NuGet configuration read; a real one is a few kilobytes. */
 const MAX_CONFIG_BYTES = 1024 * 1024;
@@ -130,7 +131,7 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
 
 // ------------------------------------------------------------------ parsing
 
-const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+const ENTITIES: Record<string, string> = nameTable({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" });
 
 function codePoint(n: number, fallback: string): string {
   return Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : fallback;

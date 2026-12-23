@@ -881,6 +881,17 @@ describe('dev-guardian scan — against a real, clean fixture', () => {
     expect((doc.runs ?? []).length).toBeGreaterThan(0);
   });
 
+  it('leaves its result for `status` and the next session: the verdict it exited with, on the commit it ran on', () => {
+    // It kept no trace anywhere before 3.26.0: `status` answered "No scan yet — run `dev-guardian scan`" after one.
+    const status = runCli(['status', '--project', fixture]);
+    expect(status.status).toBe(0);
+    const head = spawnSyncCapped('git', ['rev-parse', 'HEAD'], { cwd: fixture, encoding: 'utf8', timeout: FAST_TIMEOUT_MS }).stdout.trim();
+    const verdict = { 0: 'passed', 1: 'FAILED', 2: 'INCOMPLETE' }[result.status ?? -1];
+    expect(verdict).toBeDefined();
+    expect(status.stdout).toMatch(new RegExp(`LAST GATE {11}${verdict ?? ''} .*(?:ago|just now)`));
+    expect(status.stdout).toContain(` at ${head.slice(0, 8)} · `);
+  });
+
   it('prints nothing to stderr on a normal run', () => {
     // Pristine output: a CI log full of stray warnings trains people to
     // ignore it. This must hold regardless of whether coverage happens to

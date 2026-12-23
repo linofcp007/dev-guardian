@@ -23,10 +23,11 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
+import { nameTable } from '../../platform/nameTable.js';
 
 const SHELLCHECK_TOOL_NAME = 'shellcheck';
 
-const SEVERITY: Readonly<Record<string, Severity>> = { error: 'medium', warning: 'low', info: 'low', style: 'info' };
+const SEVERITY: Readonly<Record<string, Severity>> = nameTable({ error: 'medium', warning: 'low', info: 'low', style: 'info' });
 
 export const shellcheckParser: ScannerParser = {
   name: SHELLCHECK_TOOL_NAME,

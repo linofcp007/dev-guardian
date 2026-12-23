@@ -18,6 +18,7 @@ import { ProjectPath } from '../schemas.js';
 import type { ToolResult } from '../types.js';
 import { defineTool, registerToolModule, type ToolInput } from './index.js';
 import { toolProjectPath } from './projectArg.js';
+import { nameTable } from '../platform/nameTable.js';
 
 interface LicenseEntry {
   license: string;
@@ -688,7 +689,7 @@ function findFirstCsproj(projectPath: string): string | null {
 }
 
 function groupByLicense(rows: IncompatibilityRow[]): Record<string, number> {
-  const out: Record<string, number> = {};
+  const out: Record<string, number> = nameTable();
   for (const r of rows) {
     out[r.dep_license] = (out[r.dep_license] ?? 0) + r.packages.length;
   }

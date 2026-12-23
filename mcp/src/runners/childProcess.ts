@@ -42,7 +42,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { onExit } from 'signal-exit';
-import { BatchArgumentRefused, isSpawnFailure, settlesWithin, spawnNoShell } from './spawn.js';
+import { isSpawnFailure, settlesWithin, spawnNoShell, SpawnRefused } from './spawn.js';
 import { killWindowsTree, PROC_TREE_ENV } from './windowsTreeKill.js';
 
 export { readText } from './spawn.js';
@@ -69,7 +69,7 @@ export interface Child {
   /**
    * The process; null when none was started because `cmd.exe` would have
    * been handed an argument it cannot take safely (`spawn.ts`,
-   * `BatchArgumentRefused`) — `done` has then settled with that `spawnError`.
+   * `SpawnRefused`) — `done` has then settled with that `spawnError`.
    */
   readonly process: ChildProcess | null;
   /** The command as spawned — `windowsTreeKill` reads the Git Bash it may be. */
@@ -96,7 +96,8 @@ const POSIX_GROUP = process.platform !== 'win32';
  *
  * `command` is an absolute path: a caller resolves a bare name with
  * `findOnPath` first (`platform/binaryPath.ts`) — `cross-spawn`'s own lookup
- * on Windows tries the working directory, usually the project, first.
+ * on Windows tries the working directory, usually the project, first
+ * (`spawnNoShell` holds it to PATH there too).
  */
 export function startChild(command: string, args: readonly string[], options: StartChildOptions): Child {
   const treeToken = POSIX_GROUP ? null : randomUUID();
@@ -106,7 +107,7 @@ export function startChild(command: string, args: readonly string[], options: St
     // `detached` never on Windows (spawnNoShell): there it means a new console, not a group.
     proc = spawnNoShell(command, args, { cwd: options.cwd, env, detached: true, stdio: [options.stdin ?? 'ignore', 'pipe', 'pipe'] });
   } catch (e) {
-    if (!(e instanceof BatchArgumentRefused)) throw e;
+    if (!(e instanceof SpawnRefused)) throw e;
     const refused: ChildState = {
       process: null,
       command,

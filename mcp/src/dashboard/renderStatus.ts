@@ -23,6 +23,7 @@
  *    against" (§7).
  */
 
+import { describeLastGate } from '../hooks/lastScan.js';
 import type {
   CoverageState,
   CveSummary,
@@ -74,7 +75,9 @@ export function renderStatus(snapshot: DashboardSnapshot, opts: { color: boolean
     return [
       `dev-guardian · ${snapshot.project_path}`,
       '',
-      '  No scan yet — run `dev-guardian scan` (or `/guardian-scan` inside Claude Code) to get started.',
+      ...(snapshot.last_gate !== undefined ? [renderGateLine(snapshot)] : []),
+      '  No scan yet in this project\'s history — run `/guardian-scan` inside Claude Code to fill this page',
+      '  (`dev-guardian scan` is the pass / fail gate: it keeps no history, only its last result).',
     ].join('\n');
   }
   const scan = snapshot.scan;
@@ -100,6 +103,7 @@ export function renderStatus(snapshot: DashboardSnapshot, opts: { color: boolean
 
   lines.push(renderSincePrevious(snapshot.deltas.since_previous, scan.scan_type, color));
   lines.push(renderSinceBaseline(snapshot.deltas.since_baseline, snapshot.baseline.age_days, color));
+  if (snapshot.last_gate !== undefined) lines.push(renderGateLine(snapshot));
   lines.push('');
 
   const hottest = renderHottest(snapshot.findings.hotspots);
@@ -306,6 +310,12 @@ function unmeasured(delta: FindingDelta, color: boolean): string {
     parts.push(`${delta.not_previously_measured_count} not previously measured`);
   }
   return parts.length === 0 ? '' : `   ${paint(`⚠ ${parts.join(', ')}`, '33', color)}`;
+}
+
+/** The last `dev-guardian scan`: judged against the committed `.guardian/baseline.json`, not the baseline above. */
+function renderGateLine(snapshot: DashboardSnapshot): string {
+  const gate = snapshot.last_gate;
+  return gate === undefined ? '' : `  LAST GATE           ${describeLastGate(gate, { now: Date.parse(snapshot.generated_at) })}`;
 }
 
 function renderSinceBaseline(delta: FindingDelta | null, ageDays: number | null, color: boolean): string {

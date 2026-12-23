@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
-import crossSpawn from 'cross-spawn';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
 import { startChild, stopTree } from '../../../src/runners/childProcess.js';
 import { runProcess } from '../../../src/runners/processRunner.js';
@@ -91,7 +91,7 @@ describe('startChild / stopTree', () => {
 
 /**
  * A `.cmd` / `.bat` runs through cmd.exe, which parses its line twice — the
- * second time when the batch file expands `%*` — and cross-spawn escapes for
+ * second time when the batch file expands `%*` — and until its 7.1 cross-spawn escaped for
  * the first parse only (review 10, finding 3, "BatBadBut"). The old test here
  * put every `"` AFTER the `&`, so the quotes it opened were still open; a `"`
  * BEFORE an `&` closes them, and the rest ran as a command. Such an argument
@@ -108,10 +108,25 @@ describe.runIf(process.platform === 'win32')('a batch file is handed only what c
   /** The payload: a `"` that closes the quotes, then a second command writing `pwned.txt` in the child's cwd. */
   const PAYLOAD = 'x"&echo PWNED>pwned.txt&"';
 
-  it('the control: cross-spawn alone runs the payload as a second command', async () => {
+  /**
+   * `shim` run with its arguments escaped for cmd.exe's FIRST parse alone, as cross-spawn did until 7.1 (its 7.0.6
+   * `lib/util/escape.js`): what the refusals below are for, whatever the version installed does.
+   */
+  function escapedOnce(shim: string, args: readonly string[], dir: string): ChildProcess {
+    const meta = (s: string): string => s.replace(/([()\][%!^"`<>&|;, *?])/g, '^$1');
+    const quoted = args.map((a) => meta(`"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(?<!\\)(\\)$|\\(\\)$/, '$1$1$2$2$2')}"`));
+    return spawn(process.env['comspec'] ?? 'cmd.exe', ['/d', '/s', '/c', `"${[meta(shim), ...quoted].join(' ')}"`], {
+      cwd: dir,
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+  }
+
+  it('the control: escaped for the first parse alone, the payload runs as a second command', async () => {
     const dir = makeTempDir('child-bat-control-');
     const { shim } = echoShim(dir, 'tool.bat');
-    const proc = crossSpawn(shim, [PAYLOAD], { cwd: dir, stdio: 'ignore', windowsHide: true });
+    const proc = escapedOnce(shim, [PAYLOAD], dir);
+    proc.stdout?.resume();
     await new Promise((resolve) => proc.once('close', resolve));
     expect(existsSync(join(dir, 'pwned.txt')), 'the payload must be a real injection for the tests below to mean anything').toBe(true);
   });
@@ -190,14 +205,14 @@ describe.runIf(process.platform === 'win32')('a batch file is handed only what c
     expect(existsSync(join(dir, 'pwned.txt'))).toBe(false);
   });
 
-  // Review 11, finding 15a: cross-spawn doubles only the LAST trailing
-  // backslash, so `C:\site\\` left its closing quote escaped and swallowed the
-  // next argument.
-  it('an argument ending in two or more backslashes is refused (cross-spawn alone splits the next one into it)', async () => {
+  // Review 11, finding 15a: until its 7.1 cross-spawn doubled only the LAST
+  // trailing backslash, so `C:\site\\` left its closing quote escaped and
+  // swallowed the next argument.
+  it('an argument ending in two or more backslashes is refused (with the last one alone doubled, the next splits into it)', async () => {
     const dir = makeTempDir('child-bat-bs-');
     const { shim } = echoShim(dir, 'tool.cmd');
     const args = ['C:\\site\\\\', 'p --injected=1'];
-    const control = crossSpawn(shim, args, { cwd: dir, windowsHide: true });
+    const control = escapedOnce(shim, args, dir);
     let out = '';
     control.stdout?.on('data', (c: Buffer) => (out += c.toString()));
     await new Promise((resolve) => control.once('close', resolve));
