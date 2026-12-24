@@ -28,6 +28,10 @@ resource, skill or command is added.
   setup-node v7.2.0, codeql-action v4.39.7 and setup-go v7.1.0. Each was at least 72 hours old, the Python ones two
   weeks, and its sum was compared with a second source. The rule packs' tests pass with the new Semgrep on Windows and on
   Linux. Psalm 7 and WP-CLI 3 are new major versions and wait for a release of their own.
+  - **What the new Semgrep reads less of** (since its 1.183): in a GitHub Actions `run:` block that holds an unquoted
+    `${{ … }}`, a rule that reads the block as shell finds nothing any more. Two rules of the public registry do that, both
+    about `curl … | bash`: with the expression on another line of the block, `gha-curl-pipe-shell` misses what 1.182
+    found. The scan still says so: the file is listed among those read only in part, and the coverage is `partial`.
 
 ### Security
 

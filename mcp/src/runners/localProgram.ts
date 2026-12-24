@@ -20,7 +20,7 @@
  * The project's tests are left out: a fake server there serves the tests.
  */
 
-import { builtinModules } from 'node:module';
+import { isBuiltin } from 'node:module';
 import { extname } from 'node:path';
 import { languageOfFile } from '../frameworks/languages.js';
 import { gitListSync } from '../frameworks/projectLanguages.js';
@@ -33,8 +33,7 @@ const MAX_SCRIPT_BYTES = 64 * 1024 * 1024;
 const NOT_WALKED: ReadonlySet<string> = new Set(['node_modules', '.git', '.guardian']);
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|fixtures)\/|\.(?:test|spec)\.[cm]?[jt]s$/;
 /** Node's own modules that take a connection, or run code that does. */
-const LISTENERS: ReadonlySet<string> = new Set(['http', 'http2', 'https', 'net', 'tls', 'dgram', 'inspector', 'cluster']);
-const CORE: ReadonlySet<string> = new Set(builtinModules);
+const LISTENERS: ReadonlySet<string> = new Set(['http', 'http2', 'https', 'net', 'tls', 'dgram', 'quic', 'inspector', 'cluster']);
 const SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set(['.js', '.cjs', '.mjs', '.ts', '.cts', '.mts']);
 /** Pages and components: a browser, or a server that renders them. */
 const PAGE_EXTENSIONS: ReadonlySet<string> = new Set(['.jsx', '.tsx', '.vue', '.svelte', '.astro', '.ejs', '.hbs', '.pug']);
@@ -106,7 +105,8 @@ function codeServesOthers(source: string): string | null {
   for (const [, , specifier = ''] of IMPORTED.flatMap((re) => [...text.matchAll(re)])) {
     if (specifier.startsWith('.')) continue;
     const module = specifier.replace(/^node:/, '').split('/')[0] ?? '';
-    if (LISTENERS.has(module) || !(CORE.has(module) || CORE.has(`node:${module}`))) return `imports ${specifier.slice(0, 60)}`;
+    // `isBuiltin`, not `builtinModules`: before Node 23.5 that list has no `node:sqlite`; and a bare `sqlite` is a package.
+    if (LISTENERS.has(module) || !isBuiltin(specifier)) return `imports ${specifier.slice(0, 60)}`;
   }
   return REQUEST.test(text) ? 'reads a request' : null;
 }

@@ -48,6 +48,8 @@ describe('a local program', () => {
     ['a package loaded late', { 'lib/s.js': "const load = () => require( 'some-server' );\n" }, /imports some-server/],
     ['an import over several lines', { 'lib/s.ts': "import {\n  serve,\n} from '@hono/node-server';\n" }, /imports @hono/],
     ['a re-export', { 'lib/s.ts': "export * from 'koa';\n" }, /imports koa/],
+    ["a package with the name of one of Node's prefix-only modules", { 'lib/s.js': "require('sqlite');\n" }, /imports sqlite/],
+    ['a module this Node does not have', { 'lib/s.js': "require('node:not-there');\n" }, /imports node:not-there/],
     ["Node's own server", { 'lib/s.js': "const { createServer } = require('node:http');\n" }, /imports node:http/],
     ['a raw socket', { 'lib/s.js': "import net from 'net';\n" }, /imports net/],
     ['a server module by getBuiltinModule', { 'lib/s.js': "process.getBuiltinModule('http').createServer();\n" }, /imports http/],

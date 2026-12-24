@@ -25921,7 +25921,7 @@ var init_dockerScanner = __esm({
 });
 
 // src/runners/localProgram.ts
-import { builtinModules } from "node:module";
+import { isBuiltin } from "node:module";
 import { extname as extname2 } from "node:path";
 function notLocalProgram(root) {
   const files = (gitListSync(root) ?? listProjectFiles(root, NOT_WALKED)).filter((f) => !TEST_PATH.test(f));
@@ -25976,11 +25976,11 @@ function codeServesOthers(source) {
   for (const [, , specifier = ""] of IMPORTED.flatMap((re) => [...text3.matchAll(re)])) {
     if (specifier.startsWith(".")) continue;
     const module = specifier.replace(/^node:/, "").split("/")[0] ?? "";
-    if (LISTENERS.has(module) || !(CORE.has(module) || CORE.has(`node:${module}`))) return `imports ${specifier.slice(0, 60)}`;
+    if (LISTENERS.has(module) || !isBuiltin(specifier)) return `imports ${specifier.slice(0, 60)}`;
   }
   return REQUEST.test(text3) ? "reads a request" : null;
 }
-var MAX_FILES, MAX_SCRIPT_BYTES, NOT_WALKED, TEST_PATH, LISTENERS, CORE, SCRIPT_EXTENSIONS, PAGE_EXTENSIONS, DEPLOYED, IMPORTED, REQUEST;
+var MAX_FILES, MAX_SCRIPT_BYTES, NOT_WALKED, TEST_PATH, LISTENERS, SCRIPT_EXTENSIONS, PAGE_EXTENSIONS, DEPLOYED, IMPORTED, REQUEST;
 var init_localProgram = __esm({
   "src/runners/localProgram.ts"() {
     "use strict";
@@ -25992,8 +25992,7 @@ var init_localProgram = __esm({
     MAX_SCRIPT_BYTES = 64 * 1024 * 1024;
     NOT_WALKED = /* @__PURE__ */ new Set(["node_modules", ".git", ".guardian"]);
     TEST_PATH = /(?:^|\/)(?:tests?|__tests__|fixtures)\/|\.(?:test|spec)\.[cm]?[jt]s$/;
-    LISTENERS = /* @__PURE__ */ new Set(["http", "http2", "https", "net", "tls", "dgram", "inspector", "cluster"]);
-    CORE = new Set(builtinModules);
+    LISTENERS = /* @__PURE__ */ new Set(["http", "http2", "https", "net", "tls", "dgram", "quic", "inspector", "cluster"]);
     SCRIPT_EXTENSIONS = /* @__PURE__ */ new Set([".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"]);
     PAGE_EXTENSIONS = /* @__PURE__ */ new Set([".jsx", ".tsx", ".vue", ".svelte", ".astro", ".ejs", ".hbs", ".pug"]);
     DEPLOYED = /(?:^|\/)(?:wrangler\.(?:toml|jsonc?)|vercel\.json|netlify\.toml|serverless\.(?:ya?ml|json|[jt]s)|firebase\.json|app\.ya?ml|fly\.toml|procfile|(?:.*\.)?dockerfile(?:\..*)?|(?:docker-)?compose[\w.-]*\.ya?ml)$/i;
@@ -82692,7 +82691,7 @@ var init_staticProvider = __esm({
 });
 
 // src/validate/dependencyProvider.ts
-import { isBuiltin } from "node:module";
+import { isBuiltin as isBuiltin2 } from "node:module";
 function prepareDependencyIndex(input2) {
   const routesByFile = groupRoutesByRelFile(input2.snapshot.routes, input2.projectPath);
   return {
@@ -82916,7 +82915,7 @@ function matcherFor(subject) {
   }
 }
 function npmSpecifierMatches(specifier, name) {
-  if (specifier.startsWith("node:") || isBuiltin(specifier)) return false;
+  if (specifier.startsWith("node:") || isBuiltin2(specifier)) return false;
   return specifier === name || specifier.startsWith(`${name}/`);
 }
 function normalizePypiName(name) {
