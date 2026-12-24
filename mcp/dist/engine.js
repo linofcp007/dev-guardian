@@ -32,9 +32,9 @@ var __export = (target, all) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -258,12 +258,12 @@ function realpathOrNull(p) {
   }
 }
 function realRoot(root) {
-  const key = resolve2(root);
-  const cached2 = rootCache.get(key);
+  const key2 = resolve2(root);
+  const cached2 = rootCache.get(key2);
   if (cached2 !== void 0) return cached2;
-  const real = realpathOrNull(key) ?? key;
+  const real = realpathOrNull(key2) ?? key2;
   if (rootCache.size > 64) rootCache.clear();
-  rootCache.set(key, real);
+  rootCache.set(key2, real);
   return real;
 }
 function locate(root, path3) {
@@ -837,14 +837,14 @@ function parseTomlKeys(text3, from) {
     while (text3[i] === " " || text3[i] === "	") i++;
     const c = text3[i];
     if (c === '"' || c === "'") {
-      let key = "";
+      let key2 = "";
       let j = i + 1;
       for (; j < text3.length && text3[j] !== c; j++) {
         if (c === '"' && text3[j] === "\\") j++;
-        key += text3[j] ?? "";
+        key2 += text3[j] ?? "";
       }
       if (j >= text3.length) return null;
-      keys.push(key);
+      keys.push(key2);
       i = j + 1;
     } else {
       const bare = /^[A-Za-z0-9_-]+/.exec(text3.slice(i));
@@ -1118,8 +1118,8 @@ import { accessSync, constants as constants3, lstatSync as lstatSync4, statSync 
 import { extname, join as join5 } from "node:path";
 function envValue(env, name, platform) {
   if (platform !== "win32") return env[name];
-  const key = Object.keys(env).filter((k) => k.toUpperCase() === name).sort()[0];
-  return key === void 0 ? void 0 : env[key];
+  const key2 = Object.keys(env).filter((k) => k.toUpperCase() === name).sort()[0];
+  return key2 === void 0 ? void 0 : env[key2];
 }
 function searchable(entry, platform) {
   return platform === "win32" ? /^[A-Za-z]:[\\/]/.test(entry) : entry.startsWith("/");
@@ -1192,8 +1192,8 @@ function commandFor(command, env = process.env) {
 }
 function hardenCommandSearch(platform = process.platform) {
   if (platform === "win32") process.env["NoDefaultCurrentDirectoryInExePath"] = "1";
-  const key = platform === "win32" ? Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH" : "PATH";
-  const current = process.env[key];
+  const key2 = platform === "win32" ? Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH" : "PATH";
+  const current = process.env[key2];
   if (current === void 0) return [];
   const sepChar = platform === "win32" ? ";" : ":";
   const kept = [];
@@ -1208,7 +1208,7 @@ function hardenCommandSearch(platform = process.platform) {
     changed = true;
     if (entry !== "") dropped.push(raw);
   }
-  if (changed) process.env[key] = kept.join(sepChar);
+  if (changed) process.env[key2] = kept.join(sepChar);
   return dropped;
 }
 var DEFAULT_PATHEXT, found, FOUND_CACHE_MAX;
@@ -1243,7 +1243,7 @@ function staticConfig(hooksPath) {
   ];
 }
 function withoutHooksPath(safety) {
-  return { ...safety, config: safety.config.filter(([key]) => key !== "core.hooksPath") };
+  return { ...safety, config: safety.config.filter(([key2]) => key2 !== "core.hooksPath") };
 }
 function staticGitSafety(platform = process.platform) {
   return { config: staticConfig(noHooksPath(platform)), vars: STATIC_VARS, notApplied: [], refused: null };
@@ -1267,9 +1267,9 @@ function parseConfigListing(bytes) {
     if (scopeBytes === void 0 || kv === void 0) break;
     const lf = kv.indexOf(10);
     const keyBytes = lf < 0 ? kv : kv.subarray(0, lf);
-    let key;
+    let key2;
     try {
-      key = STRICT_UTF8.decode(keyBytes);
+      key2 = STRICT_UTF8.decode(keyBytes);
     } catch {
       return {
         refused: `the repository's git configuration has a key that is not UTF-8 (${JSON.stringify(keyBytes.toString("latin1"))}), which cannot be overridden from the environment`
@@ -1283,21 +1283,21 @@ function parseConfigListing(bytes) {
         value = null;
       }
     }
-    entries3.push({ scope: scopeBytes.toString("utf8"), key, value });
+    entries3.push({ scope: scopeBytes.toString("utf8"), key: key2, value });
   }
   return { entries: entries3 };
 }
-function neutralValue(key, env) {
-  if (FILTER_KEY.test(key)) return "";
-  if (/^diff\..+\.textconv$/.test(key)) return "cat";
-  if (key === "core.sshcommand") {
+function neutralValue(key2, env) {
+  if (FILTER_KEY.test(key2)) return "";
+  if (/^diff\..+\.textconv$/.test(key2)) return "cat";
+  if (key2 === "core.sshcommand") {
     const gitSsh = envValue2(env, "GIT_SSH");
     return gitSsh !== void 0 && gitSsh !== "" ? shellQuote(gitSsh) : "ssh";
   }
-  if (key === "gpg.program" || key === "gpg.openpgp.program") return "gpg";
-  if (key === "gpg.x509.program") return "gpgsm";
-  if (key === "gpg.ssh.program") return "ssh-keygen";
-  const http = HTTP_KEY.exec(key);
+  if (key2 === "gpg.program" || key2 === "gpg.openpgp.program") return "gpg";
+  if (key2 === "gpg.x509.program") return "gpgsm";
+  if (key2 === "gpg.ssh.program") return "ssh-keygen";
+  const http = HTTP_KEY.exec(key2);
   if (http !== null) {
     const name = http[2] ?? "";
     if (name === "proxy") return envProxy(env, http[1]);
@@ -1306,7 +1306,7 @@ function neutralValue(key, env) {
     if (name === "followredirects") return "initial";
     return "";
   }
-  if (/^remote\..+\.proxy$/.test(key)) return envProxy(env, void 0);
+  if (/^remote\..+\.proxy$/.test(key2)) return envProxy(env, void 0);
   return "";
 }
 function envProxy(env, url2) {
@@ -1334,64 +1334,64 @@ function neutraliseListing(entries3, env) {
   const notRunKeys = /* @__PURE__ */ new Set();
   const extraHeaders = /* @__PURE__ */ new Set();
   let credentials = false;
-  const trustedValue = (key) => {
+  const trustedValue = (key2) => {
     let v = null;
-    for (const e of trusted) if (e.key === key) v = e.value;
+    for (const e of trusted) if (e.key === key2) v = e.value;
     return v;
   };
-  for (const { key } of untrusted) {
-    notApplied.add(key);
-    if (STATIC_KEYS.has(key) || /^pager\./.test(key)) continue;
-    if (CREDENTIAL_HELPER.test(key)) {
+  for (const { key: key2 } of untrusted) {
+    notApplied.add(key2);
+    if (STATIC_KEYS.has(key2) || /^pager\./.test(key2)) continue;
+    if (CREDENTIAL_HELPER.test(key2)) {
       credentials = true;
       continue;
     }
-    const http = HTTP_KEY.exec(key);
+    const http = HTTP_KEY.exec(key2);
     if (http?.[2] === "extraheader") {
-      extraHeaders.add(key);
+      extraHeaders.add(key2);
       continue;
     }
     if (http !== null) {
-      const mine2 = trustedValue(key) ?? (http[1] !== void 0 ? trustedValue(`http.${http[2] ?? ""}`) : null);
-      config2.push([key, mine2 ?? neutralValue(key, env)]);
+      const mine2 = trustedValue(key2) ?? (http[1] !== void 0 ? trustedValue(`http.${http[2] ?? ""}`) : null);
+      config2.push([key2, mine2 ?? neutralValue(key2, env)]);
       continue;
     }
-    if (key === "core.gitproxy") {
+    if (key2 === "core.gitproxy") {
       if (envValue2(env, "GIT_PROXY_COMMAND") === void 0) vars["GIT_PROXY_COMMAND"] = "";
       continue;
     }
-    if (/^remote\..+\.(uploadpack|receivepack)$/.test(key)) {
-      if (key.endsWith(".uploadpack")) vars["GIT_NO_LAZY_FETCH"] = "1";
+    if (/^remote\..+\.(uploadpack|receivepack)$/.test(key2)) {
+      if (key2.endsWith(".uploadpack")) vars["GIT_NO_LAZY_FETCH"] = "1";
       continue;
     }
-    const mine = trustedValue(key);
-    const value = mine ?? neutralValue(key, env);
-    config2.push([key, value]);
-    const filter = FILTER_KEY.exec(key);
+    const mine = trustedValue(key2);
+    const value = mine ?? neutralValue(key2, env);
+    config2.push([key2, value]);
+    const filter = FILTER_KEY.exec(key2);
     if (filter?.[1] !== void 0) {
-      filterKeys.push([key, filter[1]]);
+      filterKeys.push([key2, filter[1]]);
       if (mine === null) drivers.add(filter[1]);
     }
   }
   for (const driver of drivers) config2.push([`filter.${driver}.required`, "false"]);
   const applied = (driver, name) => {
-    const key = `filter.${driver}.${name}`;
-    return trustedValue(key) ?? (untrusted.some((e) => e.key === key) ? "" : null);
+    const key2 = `filter.${driver}.${name}`;
+    return trustedValue(key2) ?? (untrusted.some((e) => e.key === key2) ? "" : null);
   };
   const runs = (driver) => {
     const process5 = applied(driver, "process");
     return process5 !== null ? process5 !== "" : (applied(driver, "clean") ?? "") !== "";
   };
-  for (const [key, driver] of filterKeys) if (!runs(driver)) notRunKeys.add(key);
+  for (const [key2, driver] of filterKeys) if (!runs(driver)) notRunKeys.add(key2);
   const filtersDefined = /* @__PURE__ */ new Set();
-  for (const { key } of entries3) {
-    const driver = FILTER_KEY.exec(key)?.[1];
+  for (const { key: key2 } of entries3) {
+    const driver = FILTER_KEY.exec(key2)?.[1];
     if (driver !== void 0) filtersDefined.add(driver);
   }
-  for (const key of extraHeaders) {
-    config2.push([key, ""]);
+  for (const key2 of extraHeaders) {
+    config2.push([key2, ""]);
     for (const e of trusted) {
-      if ((e.key === key || e.key === "http.extraheader") && e.value !== null) config2.push([key, e.value]);
+      if ((e.key === key2 || e.key === "http.extraheader") && e.value !== null) config2.push([key2, e.value]);
     }
   }
   if (credentials) {
@@ -1603,20 +1603,20 @@ function gitlinksError(error62, dir, timeoutMs) {
   }
   return { kind: "refused", message: `could not list the submodules of ${dir}: ${error62.message}` };
 }
-function cachedGitlinks(key, reuseMs) {
-  const hit = gitlinkCache.get(key);
+function cachedGitlinks(key2, reuseMs) {
+  const hit = gitlinkCache.get(key2);
   if (hit === void 0 || Date.now() - hit.at > reuseMs) return null;
   return hit.links;
 }
-function rememberGitlinks(key, links) {
+function rememberGitlinks(key2, links) {
   if (links.kind === "refused") return links;
   if (gitlinkCache.size >= PROBE_CACHE_MAX) gitlinkCache.clear();
-  gitlinkCache.set(key, { at: Date.now(), links });
+  gitlinkCache.set(key2, { at: Date.now(), links });
   return links;
 }
 function gitlinksSync(git2, dir, env, timeoutMs, reuseMs) {
-  const key = probeCacheKey(git2, dir, env);
-  const hit = cachedGitlinks(key, reuseMs);
+  const key2 = probeCacheKey(git2, dir, env);
+  const hit = cachedGitlinks(key2, reuseMs);
   if (hit !== null) return hit;
   const r = spawnSync(git2, gitlinkArgs(dir), {
     env,
@@ -1626,42 +1626,42 @@ function gitlinksSync(git2, dir, env, timeoutMs, reuseMs) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   if (r.error !== void 0) return gitlinksError(r.error, dir, timeoutMs);
-  return rememberGitlinks(key, parseGitlinks(dir, r.status, Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0)));
+  return rememberGitlinks(key2, parseGitlinks(dir, r.status, Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0)));
 }
 async function gitlinksAsync(git2, dir, env, timeoutMs, reuseMs) {
-  const key = probeCacheKey(git2, dir, env);
-  const hit = cachedGitlinks(key, reuseMs);
+  const key2 = probeCacheKey(git2, dir, env);
+  const hit = cachedGitlinks(key2, reuseMs);
   if (hit !== null) return hit;
   const r = await gitSpawner(git2, gitlinkArgs(dir), { env, timeoutMs, maxBuffer: GITLINK_LISTING_MAX_BYTES });
   if (r.error !== void 0) return gitlinksError(r.error, dir, timeoutMs);
-  return rememberGitlinks(key, parseGitlinks(dir, r.status, r.stdout));
+  return rememberGitlinks(key2, parseGitlinks(dir, r.status, r.stdout));
 }
 function probeCacheKey(git2, dir, env) {
   const relevant = Object.keys(env).filter((k) => /^(GIT_|HOME$|USERPROFILE$|XDG_CONFIG_HOME$|PATH$|PROGRAMDATA$|APPDATA$)/i.test(k)).sort().map((k) => `${k}=${env[k] ?? ""}`);
   return JSON.stringify([git2, dir, relevant]);
 }
-function cachedProbe(key, reuseMs) {
-  const hit = probeCache.get(key);
+function cachedProbe(key2, reuseMs) {
+  const hit = probeCache.get(key2);
   if (hit === void 0) return null;
   if (Date.now() - hit.at > reuseMs) {
-    probeCache.delete(key);
+    probeCache.delete(key2);
     return null;
   }
   return hit.probe;
 }
-function rememberProbe(key, probe3) {
+function rememberProbe(key2, probe3) {
   if (probe3.kind === "refused") return probe3;
   if (probeCache.size >= PROBE_CACHE_MAX) probeCache.clear();
-  probeCache.set(key, { at: Date.now(), probe: probe3 });
+  probeCache.set(key2, { at: Date.now(), probe: probe3 });
   return probe3;
 }
 function probeSync(git2, dir, env, timeoutMs, reuseMs) {
-  const key = probeCacheKey(git2, dir, env);
-  return cachedProbe(key, reuseMs) ?? rememberProbe(key, probeSyncUncached(git2, dir, env, timeoutMs));
+  const key2 = probeCacheKey(git2, dir, env);
+  return cachedProbe(key2, reuseMs) ?? rememberProbe(key2, probeSyncUncached(git2, dir, env, timeoutMs));
 }
 async function probeAsync(git2, dir, env, timeoutMs, reuseMs) {
-  const key = probeCacheKey(git2, dir, env);
-  return cachedProbe(key, reuseMs) ?? rememberProbe(key, await probeAsyncUncached(git2, dir, env, timeoutMs));
+  const key2 = probeCacheKey(git2, dir, env);
+  return cachedProbe(key2, reuseMs) ?? rememberProbe(key2, await probeAsyncUncached(git2, dir, env, timeoutMs));
 }
 function probeSyncUncached(git2, dir, env, timeoutMs) {
   const r = spawnSync(git2, probeArgs(dir), {
@@ -1696,8 +1696,8 @@ function applyGitSafety(safety, base2, platform = process.platform) {
   const countName = Object.keys(env).find((name) => sameName(name, "GIT_CONFIG_COUNT", platform));
   const trimmed = (countName === void 0 ? "" : env[countName] ?? "").trim();
   let n = trimmed === "" ? 0 : Number(trimmed);
-  for (const [key, value] of safety.config) {
-    setVar(env, `GIT_CONFIG_KEY_${n}`, key, platform);
+  for (const [key2, value] of safety.config) {
+    setVar(env, `GIT_CONFIG_KEY_${n}`, key2, platform);
     setVar(env, `GIT_CONFIG_VALUE_${n}`, value, platform);
     n += 1;
   }
@@ -1717,9 +1717,9 @@ function dockerGitEnvArgs(safety) {
 }
 function localReceivePackCommand(safety) {
   const words = [GIT_COMMAND];
-  for (const [key, value] of safety.config) {
-    if (key.includes("=")) return null;
-    words.push("-c", shellQuote(`${key}=${value}`));
+  for (const [key2, value] of safety.config) {
+    if (key2.includes("=")) return null;
+    words.push("-c", shellQuote(`${key2}=${value}`));
   }
   words.push("receive-pack");
   return words.join(" ");
@@ -1909,7 +1909,7 @@ function setVar(env, name, value, platform) {
   env[name] = value;
 }
 function envValue2(env, name, platform = process.platform) {
-  for (const key of Object.keys(env)) if (sameName(key, name, platform)) return env[key];
+  for (const key2 of Object.keys(env)) if (sameName(key2, name, platform)) return env[key2];
   return void 0;
 }
 function sameName(a, b, platform) {
@@ -2310,15 +2310,15 @@ function isEnvValueChar(c) {
 function findEnvAssignment(text3, from) {
   if (!text3.includes("=", from)) return null;
   const end = runEnds(text3, isEnvValueChar);
-  const key = new RegExp(ENV_KEY.source, ENV_KEY.flags);
-  key.lastIndex = from;
-  for (let m = key.exec(text3); m !== null; m = key.exec(text3)) {
+  const key2 = new RegExp(ENV_KEY.source, ENV_KEY.flags);
+  key2.lastIndex = from;
+  for (let m = key2.exec(text3); m !== null; m = key2.exec(text3)) {
     const v = m.index + m[0].length;
     const e = end(v);
     if (e - v >= 8 && (e === text3.length || /\s/.test(text3.charAt(e)))) {
       return { index: m.index, text: text3.slice(m.index, e), value: text3.slice(v, e) };
     }
-    key.lastIndex = m.index + 1;
+    key2.lastIndex = m.index + 1;
   }
   return null;
 }
@@ -5643,7 +5643,7 @@ function gitIndexAt(projectPath, opts = {}) {
 }
 function gitEnvironment() {
   const env = { ...process.env, LC_ALL: "C", LANGUAGE: "C", GIT_OPTIONAL_LOCKS: "0" };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE"]) delete env[key];
+  for (const key2 of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE"]) delete env[key2];
   return env;
 }
 function gitProblem(index) {
@@ -6042,11 +6042,11 @@ function gateMatchKeys(findings, opts = {}) {
       return;
     }
     const pass2 = isGitleaksSecret(finding8) ? isHistoryLocator(finding8) ? "history" : "files" : "";
-    const key = `${head}
+    const key2 = `${head}
 ${pass2}`;
-    const members2 = groups.get(key);
+    const members2 = groups.get(key2);
     const member = { index, finding: finding8, pass: pass2, head };
-    if (members2 === void 0) groups.set(key, [member]);
+    if (members2 === void 0) groups.set(key2, [member]);
     else members2.push(member);
   });
   const slots = /* @__PURE__ */ new Map();
@@ -6134,8 +6134,8 @@ function locate3(filePath, projectPath) {
       insideProject2 = true;
     }
   }
-  const key = normalizePathPosix(path3).replace(/^(\.\/)+/, "");
-  return { key, readable: insideProject2 ? path3.replace(/\\/g, "/") : null };
+  const key2 = normalizePathPosix(path3).replace(/^(\.\/)+/, "");
+  return { key: key2, readable: insideProject2 ? path3.replace(/\\/g, "/") : null };
 }
 function contentSource(f, readable2, linesOf2) {
   const dependency = dependencyCoordinates(f);
@@ -6325,11 +6325,11 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key, node2, visitor, path3) {
-      const ctrl = callVisitor(key, node2, visitor, path3);
+    function visit_(key2, node2, visitor, path3) {
+      const ctrl = callVisitor(key2, node2, visitor, path3);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path3, ctrl);
-        return visit_(key, ctrl, visitor, path3);
+        replaceNode(key2, path3, ctrl);
+        return visit_(key2, ctrl, visitor, path3);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
@@ -6373,11 +6373,11 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node2, visitor, path3) {
-      const ctrl = await callVisitor(key, node2, visitor, path3);
+    async function visitAsync_(key2, node2, visitor, path3) {
+      const ctrl = await callVisitor(key2, node2, visitor, path3);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path3, ctrl);
-        return visitAsync_(key, ctrl, visitor, path3);
+        replaceNode(key2, path3, ctrl);
+        return visitAsync_(key2, ctrl, visitor, path3);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
@@ -6427,27 +6427,27 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node2, visitor, path3) {
+    function callVisitor(key2, node2, visitor, path3) {
       if (typeof visitor === "function")
-        return visitor(key, node2, path3);
+        return visitor(key2, node2, path3);
       if (identity.isMap(node2))
-        return visitor.Map?.(key, node2, path3);
+        return visitor.Map?.(key2, node2, path3);
       if (identity.isSeq(node2))
-        return visitor.Seq?.(key, node2, path3);
+        return visitor.Seq?.(key2, node2, path3);
       if (identity.isPair(node2))
-        return visitor.Pair?.(key, node2, path3);
+        return visitor.Pair?.(key2, node2, path3);
       if (identity.isScalar(node2))
-        return visitor.Scalar?.(key, node2, path3);
+        return visitor.Scalar?.(key2, node2, path3);
       if (identity.isAlias(node2))
-        return visitor.Alias?.(key, node2, path3);
+        return visitor.Alias?.(key2, node2, path3);
       return void 0;
     }
-    function replaceNode(key, path3, node2) {
+    function replaceNode(key2, path3, node2) {
       const parent = path3[path3.length - 1];
       if (identity.isCollection(parent)) {
-        parent.items[key] = node2;
+        parent.items[key2] = node2;
       } else if (identity.isPair(parent)) {
-        if (key === "key")
+        if (key2 === "key")
           parent.key = node2;
         else
           parent.value = node2;
@@ -6708,7 +6708,7 @@ var require_anchors = __commonJS({
 var require_applyReviver = __commonJS({
   "node_modules/yaml/dist/doc/applyReviver.js"(exports) {
     "use strict";
-    function applyReviver(reviver, obj, key, val) {
+    function applyReviver(reviver, obj, key2, val) {
       if (val && typeof val === "object") {
         if (Array.isArray(val)) {
           for (let i = 0, len = val.length; i < len; ++i) {
@@ -6748,7 +6748,7 @@ var require_applyReviver = __commonJS({
           }
         }
       }
-      return reviver.call(obj, key, val);
+      return reviver.call(obj, key2, val);
     }
     exports.applyReviver = applyReviver;
   }
@@ -7111,14 +7111,14 @@ var require_Collection = __commonJS({
         if (isEmptyPath(path3))
           this.add(value);
         else {
-          const [key, ...rest] = path3;
-          const node2 = this.get(key, true);
+          const [key2, ...rest] = path3;
+          const node2 = this.get(key2, true);
           if (identity.isCollection(node2))
             node2.addIn(rest, value);
           else if (node2 === void 0 && this.schema)
-            this.set(key, collectionFromPath(this.schema, rest, value));
+            this.set(key2, collectionFromPath(this.schema, rest, value));
           else
-            throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
+            throw new Error(`Expected YAML collection at ${key2}. Remaining path: ${rest}`);
         }
       }
       /**
@@ -7126,14 +7126,14 @@ var require_Collection = __commonJS({
        * @returns `true` if the item was found and removed.
        */
       deleteIn(path3) {
-        const [key, ...rest] = path3;
+        const [key2, ...rest] = path3;
         if (rest.length === 0)
-          return this.delete(key);
-        const node2 = this.get(key, true);
+          return this.delete(key2);
+        const node2 = this.get(key2, true);
         if (identity.isCollection(node2))
           return node2.deleteIn(rest);
         else
-          throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
+          throw new Error(`Expected YAML collection at ${key2}. Remaining path: ${rest}`);
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -7141,8 +7141,8 @@ var require_Collection = __commonJS({
        * `true` (collections are always returned intact).
        */
       getIn(path3, keepScalar) {
-        const [key, ...rest] = path3;
-        const node2 = this.get(key, true);
+        const [key2, ...rest] = path3;
+        const node2 = this.get(key2, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node2) ? node2.value : node2;
         else
@@ -7160,10 +7160,10 @@ var require_Collection = __commonJS({
        * Checks if the collection includes a value with the key `key`.
        */
       hasIn(path3) {
-        const [key, ...rest] = path3;
+        const [key2, ...rest] = path3;
         if (rest.length === 0)
-          return this.has(key);
-        const node2 = this.get(key, true);
+          return this.has(key2);
+        const node2 = this.get(key2, true);
         return identity.isCollection(node2) ? node2.hasIn(rest) : false;
       }
       /**
@@ -7171,17 +7171,17 @@ var require_Collection = __commonJS({
        * boolean to add/remove the item from the set.
        */
       setIn(path3, value) {
-        const [key, ...rest] = path3;
+        const [key2, ...rest] = path3;
         if (rest.length === 0) {
-          this.set(key, value);
+          this.set(key2, value);
         } else {
-          const node2 = this.get(key, true);
+          const node2 = this.get(key2, true);
           if (identity.isCollection(node2))
             node2.setIn(rest, value);
           else if (node2 === void 0 && this.schema)
-            this.set(key, collectionFromPath(this.schema, rest, value));
+            this.set(key2, collectionFromPath(this.schema, rest, value));
           else
-            throw new Error(`Expected YAML collection at ${key}. Remaining path: ${rest}`);
+            throw new Error(`Expected YAML collection at ${key2}. Remaining path: ${rest}`);
         }
       }
     };
@@ -7759,19 +7759,19 @@ var require_stringifyPair = __commonJS({
     var Scalar = require_Scalar();
     var stringify = require_stringify();
     var stringifyComment = require_stringifyComment();
-    function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
+    function stringifyPair({ key: key2, value }, ctx, onComment, onChompKeep) {
       const { allNullValues, doc, indent, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
-      let keyComment = identity.isNode(key) && key.comment || null;
+      let keyComment = identity.isNode(key2) && key2.comment || null;
       if (simpleKeys) {
         if (keyComment) {
           throw new Error("With simple keys, key nodes cannot have comments");
         }
-        if (identity.isCollection(key) || !identity.isNode(key) && typeof key === "object") {
+        if (identity.isCollection(key2) || !identity.isNode(key2) && typeof key2 === "object") {
           const msg = "With simple keys, collection cannot be used as a key value";
           throw new Error(msg);
         }
       }
-      let explicitKey = !simpleKeys && (!key || keyComment && value == null && !ctx.inFlow || identity.isCollection(key) || (identity.isScalar(key) ? key.type === Scalar.Scalar.BLOCK_FOLDED || key.type === Scalar.Scalar.BLOCK_LITERAL : typeof key === "object"));
+      let explicitKey = !simpleKeys && (!key2 || keyComment && value == null && !ctx.inFlow || identity.isCollection(key2) || (identity.isScalar(key2) ? key2.type === Scalar.Scalar.BLOCK_FOLDED || key2.type === Scalar.Scalar.BLOCK_LITERAL : typeof key2 === "object"));
       ctx = Object.assign({}, ctx, {
         allNullValues: false,
         implicitKey: !explicitKey && (simpleKeys || !allNullValues),
@@ -7779,7 +7779,7 @@ var require_stringifyPair = __commonJS({
       });
       let keyCommentDone = false;
       let chompKeep = false;
-      let str7 = stringify.stringify(key, ctx, () => keyCommentDone = true, () => chompKeep = true);
+      let str7 = stringify.stringify(key2, ctx, () => keyCommentDone = true, () => chompKeep = true);
       if (!explicitKey && !ctx.inFlow && str7.length > 1024) {
         if (simpleKeys)
           throw new Error("With simple keys, single line scalar must not span more than 1024 characters");
@@ -7923,7 +7923,7 @@ var require_merge = __commonJS({
       }),
       stringify: () => MERGE_KEY
     };
-    var isMergeKey = (ctx, key) => (merge2.identify(key) || identity.isScalar(key) && (!key.type || key.type === Scalar.Scalar.PLAIN) && merge2.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default);
+    var isMergeKey = (ctx, key2) => (merge2.identify(key2) || identity.isScalar(key2) && (!key2.type || key2.type === Scalar.Scalar.PLAIN) && merge2.identify(key2.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge2.tag && tag.default);
     function addMergeToJSMap(ctx, map2, value) {
       const source = resolveAliasValue(ctx, value);
       if (identity.isSeq(source))
@@ -7940,14 +7940,14 @@ var require_merge = __commonJS({
       if (!identity.isMap(source))
         throw new Error("Merge sources must be maps or map aliases");
       const srcMap = source.toJSON(null, ctx, Map);
-      for (const [key, value2] of srcMap) {
+      for (const [key2, value2] of srcMap) {
         if (map2 instanceof Map) {
-          if (!map2.has(key))
-            map2.set(key, value2);
+          if (!map2.has(key2))
+            map2.set(key2, value2);
         } else if (map2 instanceof Set) {
-          map2.add(key);
-        } else if (!Object.prototype.hasOwnProperty.call(map2, key)) {
-          Object.defineProperty(map2, key, {
+          map2.add(key2);
+        } else if (!Object.prototype.hasOwnProperty.call(map2, key2)) {
+          Object.defineProperty(map2, key2, {
             value: value2,
             writable: true,
             enumerable: true,
@@ -7975,19 +7975,19 @@ var require_addPairToJSMap = __commonJS({
     var stringify = require_stringify();
     var identity = require_identity();
     var toJS = require_toJS();
-    function addPairToJSMap(ctx, map2, { key, value }) {
-      if (identity.isNode(key) && key.addToJSMap)
-        key.addToJSMap(ctx, map2, value);
-      else if (merge2.isMergeKey(ctx, key))
+    function addPairToJSMap(ctx, map2, { key: key2, value }) {
+      if (identity.isNode(key2) && key2.addToJSMap)
+        key2.addToJSMap(ctx, map2, value);
+      else if (merge2.isMergeKey(ctx, key2))
         merge2.addMergeToJSMap(ctx, map2, value);
       else {
-        const jsKey = toJS.toJS(key, "", ctx);
+        const jsKey = toJS.toJS(key2, "", ctx);
         if (map2 instanceof Map) {
           map2.set(jsKey, toJS.toJS(value, jsKey, ctx));
         } else if (map2 instanceof Set) {
           map2.add(jsKey);
         } else {
-          const stringKey = stringifyKey(key, jsKey, ctx);
+          const stringKey = stringifyKey(key2, jsKey, ctx);
           const jsValue = toJS.toJS(value, stringKey, ctx);
           if (stringKey in map2)
             Object.defineProperty(map2, stringKey, {
@@ -8002,19 +8002,19 @@ var require_addPairToJSMap = __commonJS({
       }
       return map2;
     }
-    function stringifyKey(key, jsKey, ctx) {
+    function stringifyKey(key2, jsKey, ctx) {
       if (jsKey === null)
         return "";
       if (typeof jsKey !== "object")
         return String(jsKey);
-      if (identity.isNode(key) && ctx?.doc) {
+      if (identity.isNode(key2) && ctx?.doc) {
         const strCtx = stringify.createStringifyContext(ctx.doc, {});
         strCtx.anchors = /* @__PURE__ */ new Set();
         for (const node2 of ctx.anchors.keys())
           strCtx.anchors.add(node2.anchor);
         strCtx.inFlow = true;
         strCtx.inStringifyKey = true;
-        const strKey = key.toString(strCtx);
+        const strKey = key2.toString(strCtx);
         if (!ctx.mapKeyWarned) {
           let jsonStr = JSON.stringify(strKey);
           if (jsonStr.length > 40)
@@ -8038,24 +8038,24 @@ var require_Pair = __commonJS({
     var stringifyPair = require_stringifyPair();
     var addPairToJSMap = require_addPairToJSMap();
     var identity = require_identity();
-    function createPair(key, value, ctx) {
-      const k = createNode.createNode(key, void 0, ctx);
+    function createPair(key2, value, ctx) {
+      const k = createNode.createNode(key2, void 0, ctx);
       const v = createNode.createNode(value, void 0, ctx);
       return new Pair(k, v);
     }
     var Pair = class _Pair {
-      constructor(key, value = null) {
+      constructor(key2, value = null) {
         Object.defineProperty(this, identity.NODE_TYPE, { value: identity.PAIR });
-        this.key = key;
+        this.key = key2;
         this.value = value;
       }
       clone(schema) {
-        let { key, value } = this;
-        if (identity.isNode(key))
-          key = key.clone(schema);
+        let { key: key2, value } = this;
+        if (identity.isNode(key2))
+          key2 = key2.clone(schema);
         if (identity.isNode(value))
           value = value.clone(schema);
-        return new _Pair(key, value);
+        return new _Pair(key2, value);
       }
       toJSON(_, ctx) {
         const pair = ctx?.mapAsMap ? /* @__PURE__ */ new Map() : {};
@@ -8231,11 +8231,11 @@ var require_YAMLMap = __commonJS({
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    function findPair(items, key) {
-      const k = identity.isScalar(key) ? key.value : key;
+    function findPair(items, key2) {
+      const k = identity.isScalar(key2) ? key2.value : key2;
       for (const it of items) {
         if (identity.isPair(it)) {
-          if (it.key === key || it.key === k)
+          if (it.key === key2 || it.key === k)
             return it;
           if (identity.isScalar(it.key) && it.key.value === k)
             return it;
@@ -8258,20 +8258,20 @@ var require_YAMLMap = __commonJS({
       static from(schema, obj, ctx) {
         const { keepUndefined, replacer } = ctx;
         const map2 = new this(schema);
-        const add2 = (key, value) => {
+        const add2 = (key2, value) => {
           if (typeof replacer === "function")
-            value = replacer.call(obj, key, value);
-          else if (Array.isArray(replacer) && !replacer.includes(key))
+            value = replacer.call(obj, key2, value);
+          else if (Array.isArray(replacer) && !replacer.includes(key2))
             return;
           if (value !== void 0 || keepUndefined)
-            map2.items.push(Pair.createPair(key, value, ctx));
+            map2.items.push(Pair.createPair(key2, value, ctx));
         };
         if (obj instanceof Map) {
-          for (const [key, value] of obj)
-            add2(key, value);
+          for (const [key2, value] of obj)
+            add2(key2, value);
         } else if (obj && typeof obj === "object") {
-          for (const key of Object.keys(obj))
-            add2(key, obj[key]);
+          for (const key2 of Object.keys(obj))
+            add2(key2, obj[key2]);
         }
         if (typeof schema.sortMapEntries === "function") {
           map2.items.sort(schema.sortMapEntries);
@@ -8311,23 +8311,23 @@ var require_YAMLMap = __commonJS({
           this.items.push(_pair);
         }
       }
-      delete(key) {
-        const it = findPair(this.items, key);
+      delete(key2) {
+        const it = findPair(this.items, key2);
         if (!it)
           return false;
         const del = this.items.splice(this.items.indexOf(it), 1);
         return del.length > 0;
       }
-      get(key, keepScalar) {
-        const it = findPair(this.items, key);
+      get(key2, keepScalar) {
+        const it = findPair(this.items, key2);
         const node2 = it?.value;
         return (!keepScalar && identity.isScalar(node2) ? node2.value : node2) ?? void 0;
       }
-      has(key) {
-        return !!findPair(this.items, key);
+      has(key2) {
+        return !!findPair(this.items, key2);
       }
-      set(key, value) {
-        this.add(new Pair.Pair(key, value), true);
+      set(key2, value) {
+        this.add(new Pair.Pair(key2, value), true);
       }
       /**
        * @param ctx - Conversion context, originally set in Document#toJS()
@@ -8416,15 +8416,15 @@ var require_YAMLSeq = __commonJS({
        *
        * @returns `true` if the item was found and removed.
        */
-      delete(key) {
-        const idx = asItemIndex(key);
+      delete(key2) {
+        const idx = asItemIndex(key2);
         if (typeof idx !== "number")
           return false;
         const del = this.items.splice(idx, 1);
         return del.length > 0;
       }
-      get(key, keepScalar) {
-        const idx = asItemIndex(key);
+      get(key2, keepScalar) {
+        const idx = asItemIndex(key2);
         if (typeof idx !== "number")
           return void 0;
         const it = this.items[idx];
@@ -8436,8 +8436,8 @@ var require_YAMLSeq = __commonJS({
        * `key` must contain a representation of an integer for this to succeed.
        * It may be wrapped in a `Scalar`.
        */
-      has(key) {
-        const idx = asItemIndex(key);
+      has(key2) {
+        const idx = asItemIndex(key2);
         return typeof idx === "number" && idx < this.items.length;
       }
       /**
@@ -8447,10 +8447,10 @@ var require_YAMLSeq = __commonJS({
        * If `key` does not contain a representation of an integer, this will throw.
        * It may be wrapped in a `Scalar`.
        */
-      set(key, value) {
-        const idx = asItemIndex(key);
+      set(key2, value) {
+        const idx = asItemIndex(key2);
         if (typeof idx !== "number")
-          throw new Error(`Expected a valid index, not ${key}.`);
+          throw new Error(`Expected a valid index, not ${key2}.`);
         const prev = this.items[idx];
         if (identity.isScalar(prev) && Scalar.isScalarValue(value))
           prev.value = value;
@@ -8484,8 +8484,8 @@ var require_YAMLSeq = __commonJS({
           let i = 0;
           for (let it of obj) {
             if (typeof replacer === "function") {
-              const key = obj instanceof Set ? it : String(i++);
-              it = replacer.call(obj, key, it);
+              const key2 = obj instanceof Set ? it : String(i++);
+              it = replacer.call(obj, key2, it);
             }
             seq.items.push(createNode.createNode(it, void 0, ctx));
           }
@@ -8493,8 +8493,8 @@ var require_YAMLSeq = __commonJS({
         return seq;
       }
     };
-    function asItemIndex(key) {
-      let idx = identity.isScalar(key) ? key.value : key;
+    function asItemIndex(key2) {
+      let idx = identity.isScalar(key2) ? key2.value : key2;
       if (idx && typeof idx === "string")
         idx = Number(idx);
       return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
@@ -8908,25 +8908,25 @@ ${cn.comment}` : item.comment;
         for (let it of iterable) {
           if (typeof replacer === "function")
             it = replacer.call(iterable, String(i++), it);
-          let key, value;
+          let key2, value;
           if (Array.isArray(it)) {
             if (it.length === 2) {
-              key = it[0];
+              key2 = it[0];
               value = it[1];
             } else
               throw new TypeError(`Expected [key, value] tuple: ${it}`);
           } else if (it && it instanceof Object) {
             const keys = Object.keys(it);
             if (keys.length === 1) {
-              key = keys[0];
-              value = it[key];
+              key2 = keys[0];
+              value = it[key2];
             } else {
               throw new TypeError(`Expected tuple with one key, not ${keys.length} keys`);
             }
           } else {
-            key = it;
+            key2 = it;
           }
-          pairs2.items.push(Pair.createPair(key, value, ctx));
+          pairs2.items.push(Pair.createPair(key2, value, ctx));
         }
       return pairs2;
     }
@@ -8973,16 +8973,16 @@ var require_omap = __commonJS({
         if (ctx?.onCreate)
           ctx.onCreate(map2);
         for (const pair of this.items) {
-          let key, value;
+          let key2, value;
           if (identity.isPair(pair)) {
-            key = toJS.toJS(pair.key, "", ctx);
-            value = toJS.toJS(pair.value, key, ctx);
+            key2 = toJS.toJS(pair.key, "", ctx);
+            value = toJS.toJS(pair.value, key2, ctx);
           } else {
-            key = toJS.toJS(pair, "", ctx);
+            key2 = toJS.toJS(pair, "", ctx);
           }
-          if (map2.has(key))
+          if (map2.has(key2))
             throw new Error("Ordered maps must not include duplicate keys");
-          map2.set(key, value);
+          map2.set(key2, value);
         }
         return map2;
       }
@@ -9003,12 +9003,12 @@ var require_omap = __commonJS({
       resolve(seq, onError) {
         const pairs$1 = pairs.resolvePairs(seq, onError);
         const seenKeys = [];
-        for (const { key } of pairs$1.items) {
-          if (identity.isScalar(key)) {
-            if (seenKeys.includes(key.value)) {
-              onError(`Ordered maps must not include duplicate keys: ${key.value}`);
+        for (const { key: key2 } of pairs$1.items) {
+          if (identity.isScalar(key2)) {
+            if (seenKeys.includes(key2.value)) {
+              onError(`Ordered maps must not include duplicate keys: ${key2.value}`);
             } else {
-              seenKeys.push(key.value);
+              seenKeys.push(key2.value);
             }
           }
         }
@@ -9193,14 +9193,14 @@ var require_set = __commonJS({
         super(schema);
         this.tag = _YAMLSet.tag;
       }
-      add(key) {
+      add(key2) {
         let pair;
-        if (identity.isPair(key))
-          pair = key;
-        else if (key && typeof key === "object" && "key" in key && "value" in key && key.value === null)
-          pair = new Pair.Pair(key.key, null);
+        if (identity.isPair(key2))
+          pair = key2;
+        else if (key2 && typeof key2 === "object" && "key" in key2 && "value" in key2 && key2.value === null)
+          pair = new Pair.Pair(key2.key, null);
         else
-          pair = new Pair.Pair(key, null);
+          pair = new Pair.Pair(key2, null);
         const prev = YAMLMap.findPair(this.items, pair.key);
         if (!prev)
           this.items.push(pair);
@@ -9209,18 +9209,18 @@ var require_set = __commonJS({
        * If `keepPair` is `true`, returns the Pair matching `key`.
        * Otherwise, returns the value of that Pair's key.
        */
-      get(key, keepPair) {
-        const pair = YAMLMap.findPair(this.items, key);
+      get(key2, keepPair) {
+        const pair = YAMLMap.findPair(this.items, key2);
         return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
       }
-      set(key, value) {
+      set(key2, value) {
         if (typeof value !== "boolean")
           throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
-        const prev = YAMLMap.findPair(this.items, key);
+        const prev = YAMLMap.findPair(this.items, key2);
         if (prev && !value) {
           this.items.splice(this.items.indexOf(prev), 1);
         } else if (!prev && value) {
-          this.items.push(new Pair.Pair(key));
+          this.items.push(new Pair.Pair(key2));
         }
       }
       toJSON(_, ctx) {
@@ -9467,7 +9467,7 @@ var require_tags = __commonJS({
         if (Array.isArray(customTags))
           tags = [];
         else {
-          const keys = Array.from(schemas.keys()).filter((key) => key !== "yaml11").map((key) => JSON.stringify(key)).join(", ");
+          const keys = Array.from(schemas.keys()).filter((key2) => key2 !== "yaml11").map((key2) => JSON.stringify(key2)).join(", ");
           throw new Error(`Unknown schema "${schemaName}"; use one of ${keys} or define customTags array`);
         }
       }
@@ -9483,7 +9483,7 @@ var require_tags = __commonJS({
         const tagObj = typeof tag === "string" ? tagsByName[tag] : tag;
         if (!tagObj) {
           const tagName = JSON.stringify(tag);
-          const keys = Object.keys(tagsByName).map((key) => JSON.stringify(key)).join(", ");
+          const keys = Object.keys(tagsByName).map((key2) => JSON.stringify(key2)).join(", ");
           throw new Error(`Unknown custom tag ${tagName}; use one of ${keys}`);
         }
         if (!tags2.includes(tagObj))
@@ -9747,8 +9747,8 @@ var require_Document = __commonJS({
        * Convert a key and a value into a `Pair` using the current schema,
        * recursively wrapping all values as `Scalar` or `Collection` nodes.
        */
-      createPair(key, value, options = {}) {
-        const k = this.createNode(key, null, options);
+      createPair(key2, value, options = {}) {
+        const k = this.createNode(key2, null, options);
         const v = this.createNode(value, null, options);
         return new Pair.Pair(k, v);
       }
@@ -9756,8 +9756,8 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      delete(key) {
-        return assertCollection(this.contents) ? this.contents.delete(key) : false;
+      delete(key2) {
+        return assertCollection(this.contents) ? this.contents.delete(key2) : false;
       }
       /**
        * Removes a value from the document.
@@ -9777,8 +9777,8 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      get(key, keepScalar) {
-        return identity.isCollection(this.contents) ? this.contents.get(key, keepScalar) : void 0;
+      get(key2, keepScalar) {
+        return identity.isCollection(this.contents) ? this.contents.get(key2, keepScalar) : void 0;
       }
       /**
        * Returns item at `path`, or `undefined` if not found. By default unwraps
@@ -9793,8 +9793,8 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value with the key `key`.
        */
-      has(key) {
-        return identity.isCollection(this.contents) ? this.contents.has(key) : false;
+      has(key2) {
+        return identity.isCollection(this.contents) ? this.contents.has(key2) : false;
       }
       /**
        * Checks if the document includes a value at `path`.
@@ -9808,11 +9808,11 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      set(key, value) {
+      set(key2, value) {
         if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, [key], value);
+          this.contents = Collection.collectionFromPath(this.schema, [key2], value);
         } else if (assertCollection(this.contents)) {
-          this.contents.set(key, value);
+          this.contents.set(key2, value);
         }
       }
       /**
@@ -10120,24 +10120,24 @@ var require_resolve_props = __commonJS({
 var require_util_contains_newline = __commonJS({
   "node_modules/yaml/dist/compose/util-contains-newline.js"(exports) {
     "use strict";
-    function containsNewline(key) {
-      if (!key)
+    function containsNewline(key2) {
+      if (!key2)
         return null;
-      switch (key.type) {
+      switch (key2.type) {
         case "alias":
         case "scalar":
         case "double-quoted-scalar":
         case "single-quoted-scalar":
-          if (key.source.includes("\n"))
+          if (key2.source.includes("\n"))
             return true;
-          if (key.end) {
-            for (const st of key.end)
+          if (key2.end) {
+            for (const st of key2.end)
               if (st.type === "newline")
                 return true;
           }
           return false;
         case "flow-collection":
-          for (const it of key.items) {
+          for (const it of key2.items) {
             for (const st of it.start)
               if (st.type === "newline")
                 return true;
@@ -10211,10 +10211,10 @@ var require_resolve_block_map = __commonJS({
       let offset = bm.offset;
       let commentEnd = null;
       for (const collItem of bm.items) {
-        const { start, key, sep: sep24, value } = collItem;
+        const { start, key: key2, sep: sep24, value } = collItem;
         const keyProps = resolveProps.resolveProps(start, {
           indicator: "explicit-key-ind",
-          next: key ?? sep24?.[0],
+          next: key2 ?? sep24?.[0],
           offset,
           onError,
           parentIndent: bm.indent,
@@ -10222,10 +10222,10 @@ var require_resolve_block_map = __commonJS({
         });
         const implicitKey = !keyProps.found;
         if (implicitKey) {
-          if (key) {
-            if (key.type === "block-seq")
+          if (key2) {
+            if (key2.type === "block-seq")
               onError(offset, "BLOCK_AS_IMPLICIT_KEY", "A block sequence may not be used as an implicit map key");
-            else if ("indent" in key && key.indent !== bm.indent)
+            else if ("indent" in key2 && key2.indent !== bm.indent)
               onError(offset, "BAD_INDENT", startColMsg);
           }
           if (!keyProps.anchor && !keyProps.tag && !sep24) {
@@ -10238,17 +10238,17 @@ var require_resolve_block_map = __commonJS({
             }
             continue;
           }
-          if (keyProps.newlineAfterProp || utilContainsNewline.containsNewline(key)) {
-            onError(key ?? start[start.length - 1], "MULTILINE_IMPLICIT_KEY", "Implicit keys need to be on a single line");
+          if (keyProps.newlineAfterProp || utilContainsNewline.containsNewline(key2)) {
+            onError(key2 ?? start[start.length - 1], "MULTILINE_IMPLICIT_KEY", "Implicit keys need to be on a single line");
           }
         } else if (keyProps.found?.indent !== bm.indent) {
           onError(offset, "BAD_INDENT", startColMsg);
         }
         ctx.atKey = true;
         const keyStart = keyProps.end;
-        const keyNode = key ? composeNode(ctx, key, keyProps, onError) : composeEmptyNode(ctx, keyStart, start, null, keyProps, onError);
+        const keyNode = key2 ? composeNode(ctx, key2, keyProps, onError) : composeEmptyNode(ctx, keyStart, start, null, keyProps, onError);
         if (ctx.schema.compat)
-          utilFlowIndentCheck.flowIndentCheck(bm.indent, key, onError);
+          utilFlowIndentCheck.flowIndentCheck(bm.indent, key2, onError);
         ctx.atKey = false;
         if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
           onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -10258,7 +10258,7 @@ var require_resolve_block_map = __commonJS({
           offset: keyNode.range[2],
           onError,
           parentIndent: bm.indent,
-          startOnNewline: !key || key.type === "block-scalar"
+          startOnNewline: !key2 || key2.type === "block-scalar"
         });
         offset = valueProps.end;
         if (valueProps.found) {
@@ -10422,11 +10422,11 @@ var require_resolve_flow_collection = __commonJS({
       let offset = fc.offset + fc.start.source.length;
       for (let i = 0; i < fc.items.length; ++i) {
         const collItem = fc.items[i];
-        const { start, key, sep: sep24, value } = collItem;
+        const { start, key: key2, sep: sep24, value } = collItem;
         const props = resolveProps.resolveProps(start, {
           flow: fcName,
           indicator: "explicit-key-ind",
-          next: key ?? sep24?.[0],
+          next: key2 ?? sep24?.[0],
           offset,
           onError,
           parentIndent: fc.indent,
@@ -10447,9 +10447,9 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap3 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap3 && ctx.options.strict && utilContainsNewline.containsNewline(key2))
             onError(
-              key,
+              key2,
               // checked by containsNewline()
               "MULTILINE_IMPLICIT_KEY",
               "Implicit keys of flow sequence pairs need to be on a single line"
@@ -10496,8 +10496,8 @@ var require_resolve_flow_collection = __commonJS({
         } else {
           ctx.atKey = true;
           const keyStart = props.end;
-          const keyNode = key ? composeNode(ctx, key, props, onError) : composeEmptyNode(ctx, keyStart, start, null, props, onError);
-          if (isBlock(key))
+          const keyNode = key2 ? composeNode(ctx, key2, props, onError) : composeEmptyNode(ctx, keyStart, start, null, props, onError);
+          if (isBlock(key2))
             onError(keyNode.range, "BLOCK_IN_FLOW", blockMsg);
           ctx.atKey = false;
           const valueProps = resolveProps.resolveProps(sep24 ?? [], {
@@ -11647,9 +11647,9 @@ var require_cst_scalar = __commonJS({
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
-        for (const key of Object.keys(token))
-          if (key !== "type" && key !== "offset")
-            delete token[key];
+        for (const key2 of Object.keys(token))
+          if (key2 !== "type" && key2 !== "offset")
+            delete token[key2];
         Object.assign(token, { type: "block-scalar", indent, props, source: body });
       }
     }
@@ -11697,9 +11697,9 @@ var require_cst_scalar = __commonJS({
         default: {
           const indent = "indent" in token ? token.indent : -1;
           const end = "end" in token && Array.isArray(token.end) ? token.end.filter((st) => st.type === "space" || st.type === "comment" || st.type === "newline") : [];
-          for (const key of Object.keys(token))
-            if (key !== "type" && key !== "offset")
-              delete token[key];
+          for (const key2 of Object.keys(token))
+            if (key2 !== "type" && key2 !== "offset")
+              delete token[key2];
           Object.assign(token, { type, indent, source, end });
         }
       }
@@ -11754,12 +11754,12 @@ var require_cst_stringify = __commonJS({
         }
       }
     }
-    function stringifyItem({ start, key, sep: sep24, value }) {
+    function stringifyItem({ start, key: key2, sep: sep24, value }) {
       let res = "";
       for (const st of start)
         res += st.source;
-      if (key)
-        res += stringifyToken(key);
+      if (key2)
+        res += stringifyToken(key2);
       if (sep24)
         for (const st of sep24)
           res += st.source;
@@ -13091,7 +13091,7 @@ var require_parser = __commonJS({
                   });
                 } else if (isFlowToken(it.key) && !includesToken(it.sep, "newline")) {
                   const start2 = getFirstKeyStartProps(it.start);
-                  const key = it.key;
+                  const key2 = it.key;
                   const sep24 = it.sep;
                   sep24.push(this.sourceToken);
                   delete it.key;
@@ -13100,7 +13100,7 @@ var require_parser = __commonJS({
                     type: "block-map",
                     offset: this.offset,
                     indent: this.indent,
-                    items: [{ start: start2, key, sep: sep24 }]
+                    items: [{ start: start2, key: key2, sep: sep24 }]
                   });
                 } else if (start.length > 0) {
                   it.sep = it.sep.concat(start, this.sourceToken);
@@ -13712,8 +13712,8 @@ function yamlDocumentValue(doc) {
   return doc.toJS({ maxAliasCount: -1 });
 }
 function duplicateYamlKey(doc) {
-  const keyOf4 = (key) => {
-    const node2 = (0, import_yaml.isAlias)(key) ? key.resolve(doc) : key;
+  const keyOf4 = (key2) => {
+    const node2 = (0, import_yaml.isAlias)(key2) ? key2.resolve(doc) : key2;
     return (0, import_yaml.isScalar)(node2) ? String(node2.value) : String(node2);
   };
   const stack = [doc.contents];
@@ -13722,9 +13722,9 @@ function duplicateYamlKey(doc) {
     if ((0, import_yaml.isMap)(node2)) {
       const seen = /* @__PURE__ */ new Set();
       for (const pair of node2.items) {
-        const key = keyOf4(pair.key);
-        if (seen.has(key)) return key;
-        seen.add(key);
+        const key2 = keyOf4(pair.key);
+        if (seen.has(key2)) return key2;
+        seen.add(key2);
         stack.push(pair.value);
       }
     } else if ((0, import_yaml.isSeq)(node2)) {
@@ -14482,8 +14482,8 @@ var init_scansRepo = __esm({
         ).all(projectPath).map((r) => r.tool);
       }
       completedOfTypesStmt(arity, shape) {
-        const key = `${arity}:${shape.before ? "b" : "-"}${shape.after ? "a" : "-"}${shape.noParents ? "p" : "-"}`;
-        const cached2 = this.completedOfTypesCache.get(key);
+        const key2 = `${arity}:${shape.before ? "b" : "-"}${shape.after ? "a" : "-"}${shape.noParents ? "p" : "-"}`;
+        const cached2 = this.completedOfTypesCache.get(key2);
         if (cached2 !== void 0) return cached2;
         const placeholders = Array.from({ length: arity }, () => "?").join(", ");
         const beforeClause = shape.before ? "AND (started_at, rowid) < (SELECT started_at, rowid FROM scans WHERE id = ?)" : "";
@@ -14496,7 +14496,7 @@ var init_scansRepo = __esm({
       ORDER BY started_at DESC, rowid DESC
       LIMIT ? OFFSET ?
     `);
-        this.completedOfTypesCache.set(key, stmt);
+        this.completedOfTypesCache.set(key2, stmt);
         return stmt;
       }
       /**
@@ -14611,7 +14611,7 @@ function rekeyRows(db, rows2, match, projectOf) {
       projectOf.get(scanId)
     );
     renamed.forEach((r, i) => {
-      const key = keys[i];
+      const key2 = keys[i];
       const fingerprint = computeFingerprint({
         tool: r.tool,
         rule_id: r.short,
@@ -14620,8 +14620,8 @@ function rekeyRows(db, rows2, match, projectOf) {
         ...r.line_end !== null ? { line_end: r.line_end } : {},
         ...r.snippet !== null ? { snippet: r.snippet } : {}
       });
-      const identity = r.identity === null ? null : key?.identity ?? null;
-      const contentKey = r.content_key === null ? null : key?.content_key ?? r.content_key;
+      const identity = r.identity === null ? null : key2?.identity ?? null;
+      const contentKey = r.content_key === null ? null : key2?.content_key ?? r.content_key;
       if (updateFinding.run(r.short, fingerprint, identity, contentKey, r.rid).changes === 0) return;
       changed += 1;
       if (fingerprint !== r.fingerprint) {
@@ -14946,8 +14946,8 @@ function structuralProblems(db, table, reference) {
     if (problem !== null) out.push(`table ${table}: column ${column.name} is ${problem}`);
   }
   const allowedKeys = reference.uniqueKeys.get(table) ?? /* @__PURE__ */ new Set();
-  for (const key of uniqueKeysOf(db, table)) {
-    if (!allowedKeys.has(key)) out.push(`table ${table}: a UNIQUE key on ${key} (INSERT OR IGNORE would skip rows)`);
+  for (const key2 of uniqueKeysOf(db, table)) {
+    if (!allowedKeys.has(key2)) out.push(`table ${table}: a UNIQUE key on ${key2} (INSERT OR IGNORE would skip rows)`);
   }
   return out;
 }
@@ -16100,30 +16100,30 @@ function parseSettings(doc) {
   const out = defaultScanSettings();
   if (doc === null || doc === void 0) return out;
   if (!isRecord(doc)) return "the document must be a mapping with a semgrep: key";
-  for (const key of Object.keys(doc)) {
-    if (key !== "semgrep") return `unrecognised top-level key "${key}" (only semgrep)`;
+  for (const key2 of Object.keys(doc)) {
+    if (key2 !== "semgrep") return `unrecognised top-level key "${key2}" (only semgrep)`;
   }
   const semgrep2 = doc["semgrep"];
   if (semgrep2 === null || semgrep2 === void 0) return out;
   if (!isRecord(semgrep2)) return '"semgrep:" must be a mapping';
-  for (const [key, value] of Object.entries(semgrep2)) {
-    if (key === "timeout") {
+  for (const [key2, value] of Object.entries(semgrep2)) {
+    if (key2 === "timeout") {
       if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 3600) {
         return `semgrep.timeout must be a whole number of seconds from 0 to 3600, got ${JSON.stringify(value)}`;
       }
       out.semgrep.timeout = value;
-    } else if (key === "timeout_threshold") {
+    } else if (key2 === "timeout_threshold") {
       if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 1e4) {
         return `semgrep.timeout_threshold must be a whole number from 0 to 10000, got ${JSON.stringify(value)}`;
       }
       out.semgrep.timeoutThreshold = value;
-    } else if (key === "jobs") {
+    } else if (key2 === "jobs") {
       if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_SEMGREP_JOBS) {
         return `semgrep.jobs must be a whole number from 1 to ${MAX_SEMGREP_JOBS}, got ${JSON.stringify(value)}`;
       }
       out.semgrep.jobs = Math.min(value, DEFAULT_SEMGREP_JOBS);
       if (value > DEFAULT_SEMGREP_JOBS) out.semgrep.jobsAboveDefault = value;
-    } else if (key === "accept_timeouts") {
+    } else if (key2 === "accept_timeouts") {
       if (value === null) continue;
       if (!Array.isArray(value)) return "semgrep.accept_timeouts must be a list of project-relative file paths";
       for (const entry of value) {
@@ -16136,7 +16136,7 @@ function parseSettings(doc) {
         if (!out.semgrep.acceptTimeouts.includes(normal)) out.semgrep.acceptTimeouts.push(normal);
       }
     } else {
-      return `unrecognised semgrep setting "${key}" (known: timeout, timeout_threshold, jobs, accept_timeouts)`;
+      return `unrecognised semgrep setting "${key2}" (known: timeout, timeout_threshold, jobs, accept_timeouts)`;
     }
   }
   return out;
@@ -16802,7 +16802,7 @@ var require_path_key = __commonJS({
       if (platform !== "win32") {
         return "PATH";
       }
-      return Object.keys(environment).reverse().find((key) => key.toUpperCase() === "PATH") || "Path";
+      return Object.keys(environment).reverse().find((key2) => key2.toUpperCase() === "PATH") || "Path";
     };
     module.exports = pathKey;
     module.exports.default = pathKey;
@@ -16817,8 +16817,8 @@ var require_resolveCommand = __commonJS({
     var which = require_which();
     var getPathKey = require_path_key();
     function getPathExt(env) {
-      const key = Object.keys(env).find((name) => name.toUpperCase() === "PATHEXT");
-      return key ? env[key] : void 0;
+      const key2 = Object.keys(env).find((name) => name.toUpperCase() === "PATHEXT");
+      return key2 ? env[key2] : void 0;
     }
     function resolveCommandAttempt(parsed2, withoutPathExt) {
       const env = parsed2.options.env || process.env;
@@ -18224,8 +18224,8 @@ function atLeast(version2, major, minor) {
 }
 function envValue3(env, name) {
   if (process.platform !== "win32") return env[name];
-  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
-  return key === void 0 ? void 0 : env[key];
+  const key2 = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return key2 === void 0 ? void 0 : env[key2];
 }
 function firstLine3(text3) {
   return text3.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
@@ -18350,11 +18350,11 @@ function readReportMatches(reportDirs, prefix) {
           if (!path3.startsWith(prefix)) continue;
           path3 = path3.slice(prefix.length);
         }
-        const key = locationKey(rule, commit, start, end, path3);
+        const key2 = locationKey(rule, commit, start, end, path3);
         const entropy = typeof e["Entropy"] === "number" ? e["Entropy"] : void 0;
-        const list2 = out.get(key) ?? [];
+        const list2 = out.get(key2) ?? [];
         list2.push({ startColumn: sc, endColumn: ec, match, ...entropy !== void 0 ? { entropy } : {} });
-        out.set(key, list2);
+        out.set(key2, list2);
       }
     }
   }
@@ -18420,13 +18420,13 @@ async function secretsHeldAt(projectPath, items, opts = {}) {
       const cuts = located.map((m) => secretFromLine(m.match.endsWith("\r") ? counted : withoutCr(counted), m, f.line_start === 1));
       if (!cuts.every((s) => s !== null)) continue;
       const wholes = located.map((m, i) => m.match.split("REDACTED").join(cuts[i] ?? "").replace(/\r$/, ""));
-      const key = `${commit}
+      const key2 = `${commit}
 ${file2}`;
-      let text3 = blobs.get(key);
+      let text3 = blobs.get(key2);
       if (text3 === void 0) {
         if (blobs.size >= MAX_BLOBS) continue;
         text3 = git(projectPath, ["cat-file", "blob", `${commit}:${file2}`]).then((b) => b.exitCode === 0 && b.stdout.length <= MAX_BLOB_BYTES ? b.stdout : null);
-        blobs.set(key, text3);
+        blobs.set(key2, text3);
       }
       const stored = await text3;
       const at = stored === null ? null : rawLineAt(stored, line);
@@ -18447,15 +18447,15 @@ async function rememberSecretValues(projectPath, findings, opts = {}) {
   const matches3 = readReportMatches(opts.reportDirs ?? [], prefix);
   const blobs = /* @__PURE__ */ new Map();
   const blob = (commit, path3) => {
-    const key = `${commit}
+    const key2 = `${commit}
 ${path3}`;
-    let text3 = blobs.get(key);
+    let text3 = blobs.get(key2);
     if (text3 === void 0) {
       if (blobs.size >= MAX_BLOBS) return Promise.resolve(null);
       text3 = git(projectPath, ["cat-file", "blob", `${commit}:./${path3}`]).then(
         (r) => r.exitCode === 0 && r.stdout.length <= MAX_BLOB_BYTES ? r.stdout : null
       );
-      blobs.set(key, text3);
+      blobs.set(key2, text3);
     }
     return text3;
   };
@@ -18666,9 +18666,9 @@ function buildBaseline(findings, previous, now, renamedFrom, taintIncomplete = [
       file_path: finding8.file_path,
       added
     };
-    const key = keyOfFingerprint.get(finding8.fingerprint) ?? entryKey(entry);
-    keyOfFingerprint.set(finding8.fingerprint, key);
-    byKey.set(key, entry);
+    const key2 = keyOfFingerprint.get(finding8.fingerprint) ?? entryKey(entry);
+    keyOfFingerprint.set(finding8.fingerprint, key2);
+    byKey.set(key2, entry);
   });
   const entries3 = [...byKey.values()].sort(
     (a, b) => entryKey(a).localeCompare(entryKey(b)) || a.fingerprint.localeCompare(b.fingerprint)
@@ -18689,9 +18689,9 @@ function newAgainstBoth(findings, tree, base2) {
   const inBase = new Set(base2);
   const groups = /* @__PURE__ */ new Map();
   findings.forEach((finding8, index) => {
-    const key = interchangeableGroupOf(finding8) ?? `#${index}`;
-    const members2 = groups.get(key);
-    if (members2 === void 0) groups.set(key, [finding8]);
+    const key2 = interchangeableGroupOf(finding8) ?? `#${index}`;
+    const members2 = groups.get(key2);
+    if (members2 === void 0) groups.set(key2, [finding8]);
     else members2.push(finding8);
   });
   const more = /* @__PURE__ */ new Set();
@@ -18734,13 +18734,13 @@ function baselineMatcher(baseline, findings, renamedFrom) {
   });
   const matched = exact.map((entry, index) => {
     if (entry !== void 0) return entry;
-    const key = keys[index]?.matchKey;
-    if (key === void 0) return void 0;
-    const claimable = (byMatchKey.get(key) ?? []).find((e) => {
+    const key2 = keys[index]?.matchKey;
+    if (key2 === void 0) return void 0;
+    const claimable = (byMatchKey.get(key2) ?? []).find((e) => {
       const owner = takenBy.get(e);
-      return owner === void 0 || owner === key;
+      return owner === void 0 || owner === key2;
     });
-    if (claimable !== void 0 && !takenBy.has(claimable)) takenBy.set(claimable, key);
+    if (claimable !== void 0 && !takenBy.has(claimable)) takenBy.set(claimable, key2);
     return claimable;
   });
   return { keys, entryFor: (_finding, index) => matched[index] };
@@ -19619,18 +19619,18 @@ function normalizeSeverity(raw) {
       return "medium";
   }
 }
-function getProp(obj, key) {
+function getProp(obj, key2) {
   if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-    return obj[key];
+    return obj[key2];
   }
   return void 0;
 }
-function getString(obj, key) {
-  const v = getProp(obj, key);
+function getString(obj, key2) {
+  const v = getProp(obj, key2);
   return typeof v === "string" ? v : void 0;
 }
-function getNumber(obj, key) {
-  const v = getProp(obj, key);
+function getNumber(obj, key2) {
+  const v = getProp(obj, key2);
   return typeof v === "number" && Number.isFinite(v) ? v : void 0;
 }
 function asArray(value) {
@@ -19863,11 +19863,11 @@ function pythonManifestDeclaresNothing(r, path3) {
     }
     const kv = /^["']?([A-Za-z0-9_.-]+)["']?\s*=\s*(.*)$/.exec(line);
     if (kv?.[1] === void 0 || kv[2] === void 0) continue;
-    const key = kv[1];
+    const key2 = kv[1];
     const empty = EMPTY_TOML_VALUE.test(kv[2]);
-    const lastSegment2 = key.slice(key.lastIndexOf(".") + 1);
+    const lastSegment2 = key2.slice(key2.lastIndexOf(".") + 1);
     if (PY_DEPENDENCY_KEYS.has(lastSegment2) && !empty) return false;
-    if (PY_DEPENDENCY_TABLES.test(table) && !empty && !(table.startsWith("tool.poetry.") && key === "python")) {
+    if (PY_DEPENDENCY_TABLES.test(table) && !empty && !(table.startsWith("tool.poetry.") && key2 === "python")) {
       return false;
     }
   }
@@ -19877,9 +19877,9 @@ function posixPath(path3) {
   return path3.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 function dirOf2(path3) {
-  const posix8 = posixPath(path3);
-  const i = posix8.lastIndexOf("/");
-  return i < 0 ? "" : posix8.slice(0, i);
+  const posix9 = posixPath(path3);
+  const i = posix9.lastIndexOf("/");
+  return i < 0 ? "" : posix9.slice(0, i);
 }
 function walkManifests(projectPath, opts) {
   const maxDirs = opts.maxDirs ?? MAX_MANIFEST_WALK_DIRS;
@@ -19961,8 +19961,8 @@ function workspaceGlob(pattern) {
   }
   return globMatcher(steps);
 }
-function tomlArrayIn(text3, table, key) {
-  const keyRe = new RegExp(`^${key}\\s*=\\s*(\\[.*)$`);
+function tomlArrayIn(text3, table, key2) {
+  const keyRe = new RegExp(`^${key2}\\s*=\\s*(\\[.*)$`);
   let inTable = false;
   let collecting = false;
   let buf = "";
@@ -20003,11 +20003,11 @@ function compileDecl(include, exclude) {
   return inc.length > 0 ? { include: inc, exclude: compile2(exclude) } : null;
 }
 function workspaceOf(r, rootAbs, ecosystem) {
-  const key = `${rootAbs}\0${ecosystem}`;
-  const known = r.workspaces.get(key);
+  const key2 = `${rootAbs}\0${ecosystem}`;
+  const known = r.workspaces.get(key2);
   if (known !== void 0) return known;
   const decl = readWorkspace(r, rootAbs, ecosystem);
-  r.workspaces.set(key, decl);
+  r.workspaces.set(key2, decl);
   return decl;
 }
 function readWorkspace(r, rootAbs, ecosystem) {
@@ -20974,9 +20974,9 @@ function repoSuppressionFrom(raw, projectPath) {
         distinct.add(id);
         if (ids2.length < MAX_SUPPRESSED_IDS) ids2.push(id);
       }
-      const key = FINDING_ARRAY[getString(entry, "Type") ?? ""];
-      if (key === void 0 || findings.length >= MAX_SUPPRESSED_FINDINGS) continue;
-      const one = { Results: [{ Target: getString(result, "Target") ?? "", [key]: [finding8] }] };
+      const key2 = FINDING_ARRAY[getString(entry, "Type") ?? ""];
+      if (key2 === void 0 || findings.length >= MAX_SUPPRESSED_FINDINGS) continue;
+      const one = { Results: [{ Target: getString(result, "Target") ?? "", [key2]: [finding8] }] };
       for (const f of trivyParser.parse(one, { project_path: projectPath }).findings) {
         const { message: _description, ...bounded2 } = f;
         findings.push(bounded2);
@@ -21942,11 +21942,11 @@ function submodulesNotIgnored(projectPath, submodules, configRoot = projectPath)
 function projectPathTest(projectPath) {
   const exists = /* @__PURE__ */ new Map();
   const onDisk2 = (segments) => {
-    const key = segments.join("/");
-    let v = exists.get(key);
+    const key2 = segments.join("/");
+    let v = exists.get(key2);
     if (v === void 0) {
       v = presentInProject(projectPath, join32(...segments));
-      exists.set(key, v);
+      exists.set(key2, v);
     }
     return v;
   };
@@ -22329,7 +22329,7 @@ function semgrepExcludeForDir(rel2) {
 function rewriteReportPaths(raw, rewrite) {
   if (raw === null || typeof raw !== "object") return raw;
   const map2 = (p) => typeof p === "string" ? rewrite(p) ?? p : p;
-  const withPath = (o, key) => o !== null && typeof o === "object" ? { ...o, [key]: map2(o[key]) } : o;
+  const withPath = (o, key2) => o !== null && typeof o === "object" ? { ...o, [key2]: map2(o[key2]) } : o;
   const report = { ...raw };
   if (Array.isArray(report["results"])) report["results"] = report["results"].map((r) => withPath(r, "path"));
   if (Array.isArray(report["errors"])) {
@@ -23523,8 +23523,8 @@ async function semgrepCoverageGaps(projectPath, opts = {}) {
   const all = submodulesNotIgnored(projectPath, await initialisedSubmodules(projectPath), from);
   const among = opts.among ?? opts.files;
   const submodules = among === void 0 ? all : all.filter((sub) => isGitUnanswered(sub) || among.some((p) => {
-    const posix8 = p.split("\\").join("/");
-    return posix8 === sub || posix8.startsWith(`${sub}/`);
+    const posix9 = p.split("\\").join("/");
+    return posix9 === sub || posix9.startsWith(`${sub}/`);
   }));
   const out = { oversized: sized.files, submodules };
   if (sized.incomplete !== void 0) out.incomplete = sized.incomplete;
@@ -23579,8 +23579,8 @@ function notScanned(candidates2, reports) {
   const seen = listed2.map((p) => p.split("\\").join("/").replace(/^\.\//, "").toLowerCase());
   const exact = new Set(seen);
   return candidates2.filter((rel2) => {
-    const key = rel2.toLowerCase();
-    return !exact.has(key) && !seen.some((s) => s.endsWith(`/${key}`));
+    const key2 = rel2.toLowerCase();
+    return !exact.has(key2) && !seen.some((s) => s.endsWith(`/${key2}`));
   });
 }
 function applyGaps(run2, gaps, opts, tooLong) {
@@ -24496,14 +24496,14 @@ function mergedDirectives(readings) {
   const byKey = /* @__PURE__ */ new Map();
   for (const r of readings) {
     for (const d of r) {
-      const key = `${d.kind}\0${d.file}\0${String(d.line)}`;
-      const was = byKey.get(key);
+      const key2 = `${d.kind}\0${d.file}\0${String(d.line)}`;
+      const was = byKey.get(key2);
       if (was === void 0) {
-        byKey.set(key, d);
+        byKey.set(key2, d);
         continue;
       }
       const carried = was.carried === true && d.carried === true;
-      byKey.set(key, {
+      byKey.set(key2, {
         file: was.file,
         line: was.line,
         kind: was.kind,
@@ -24553,10 +24553,10 @@ function directivesOf(f, after2, lang, lineOf) {
   }
   return out;
 }
-function take(pool, key) {
-  const left = pool?.get(key) ?? 0;
+function take(pool, key2) {
+  const left = pool?.get(key2) ?? 0;
   if (left <= 0) return false;
-  pool?.set(key, left - 1);
+  pool?.set(key2, left - 1);
   return true;
 }
 function detectSuppressions(files, opts = {}) {
@@ -25619,9 +25619,9 @@ function semgrepScanFlags(configRoot) {
   };
 }
 function metricsSetting(env) {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === METRICS_VAR);
-  const value = key !== void 0 ? env[key] : void 0;
-  return key !== void 0 && value !== void 0 && value !== "" ? { key, value } : null;
+  const key2 = Object.keys(env).find((k) => k.toUpperCase() === METRICS_VAR);
+  const value = key2 !== void 0 ? env[key2] : void 0;
+  return key2 !== void 0 && value !== void 0 && value !== "" ? { key: key2, value } : null;
 }
 function readMetrics(value) {
   const v = value.trim().toLowerCase();
@@ -25740,9 +25740,9 @@ async function readLongFiles(a) {
   const prefixes = [a.target, base2].map((p) => `${p.split("\\").join("/").replace(/\/+$/, "").toLowerCase()}/`);
   const scanned = new Set(
     listOf(paths !== null && typeof paths === "object" ? paths["scanned"] : void 0).filter((p) => typeof p === "string").map((p) => {
-      const key = p.split("\\").join("/").replace(/^\.\//, "").toLowerCase();
-      const under = prefixes.find((prefix) => key.startsWith(prefix));
-      return under === void 0 ? key : key.slice(under.length);
+      const key2 = p.split("\\").join("/").replace(/^\.\//, "").toLowerCase();
+      const under = prefixes.find((prefix) => key2.startsWith(prefix));
+      return under === void 0 ? key2 : key2.slice(under.length);
     })
   );
   const args = a.opts.args ?? [];
@@ -25962,8 +25962,8 @@ function packageServesOthers(text3) {
   if (typeof manifest !== "object" || manifest === null) return "was not read";
   const fields = manifest;
   if (fields["private"] !== true) return "is not private: others may call it";
-  for (const key of ["dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies"]) {
-    const declared = fields[key];
+  for (const key2 of ["dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies"]) {
+    const declared = fields[key2];
     if (declared !== void 0 && (typeof declared !== "object" || declared === null || Object.keys(declared).length > 0)) {
       return "declares runtime dependencies";
     }
@@ -27093,9 +27093,9 @@ function dedupeFindings(findings) {
   const seen = /* @__PURE__ */ new Set();
   const out = [];
   for (const f of kindsApart(findings)) {
-    const key = findingMergeKey(f);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = findingMergeKey(f);
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     out.push(f);
   }
   return out;
@@ -27136,15 +27136,15 @@ async function acceptedByHistoryIgnores(projectPath, findings) {
   const prefix = shown.stdout.trim();
   const blobs = /* @__PURE__ */ new Map();
   const blob = (commit, file2) => {
-    const key = `${commit}
+    const key2 = `${commit}
 ${file2}`;
-    let read5 = blobs.get(key);
+    let read5 = blobs.get(key2);
     if (read5 === void 0) {
       if (blobs.size >= MAX_BLOBS2) return Promise.resolve(null);
       read5 = git(projectPath, ["cat-file", "blob", `${commit}:${file2}`]).then(
         (r) => r.exitCode === 0 && r.stdout.length <= MAX_FILE_BYTES ? r.stdout : null
       );
-      blobs.set(key, read5);
+      blobs.set(key2, read5);
     }
     return read5;
   };
@@ -27204,11 +27204,11 @@ async function readInHistoryHunks(projectPath, findings, opts = {}) {
     }
     const count2 = await counted;
     if (count2 === null || count2 > 1) continue;
-    const key = `${origin.commit}\0${origin.file}`;
-    let text3 = textDiffs.get(key);
+    const key2 = `${origin.commit}\0${origin.file}`;
+    let text3 = textDiffs.get(key2);
     if (text3 === void 0) {
       text3 = isTextDiff(projectPath, origin);
-      textDiffs.set(key, text3);
+      textDiffs.set(key2, text3);
     }
     if (!await text3) continue;
     if (declared.has(path3)) held.push({ finding: f, ...origin });
@@ -27343,17 +27343,17 @@ function sanitizeGitleaksReport(text3, keep) {
   const groups = /* @__PURE__ */ new Map();
   const unplaceable = /* @__PURE__ */ new Set();
   items.forEach((item, n) => {
-    const key = `${stringField(item, "File") ?? ""}\0${stringField(item, "Commit") ?? ""}`;
+    const key2 = `${stringField(item, "File") ?? ""}\0${stringField(item, "Commit") ?? ""}`;
     if (spanOf(item) === null) {
-      unplaceable.add(key);
+      unplaceable.add(key2);
       return;
     }
-    const list2 = groups.get(key);
-    if (list2 === void 0) groups.set(key, [n]);
+    const list2 = groups.get(key2);
+    if (list2 === void 0) groups.set(key2, [n]);
     else list2.push(n);
   });
-  for (const [key, members2] of groups) {
-    if (unplaceable.has(key)) continue;
+  for (const [key2, members2] of groups) {
+    if (unplaceable.has(key2)) continue;
     const placed = members2.flatMap((n) => {
       const span2 = spanOf(items[n]);
       return span2 === null ? [] : [{ n, span: span2 }];
@@ -27399,11 +27399,11 @@ function sanitizeGitleaksReport(text3, keep) {
     if (!isRecord2(item)) return item;
     const c = { ...item };
     const value = own2[n] ?? null;
-    const key = `${stringField(item, "File") ?? ""}\0${stringField(item, "Commit") ?? ""}`;
+    const key2 = `${stringField(item, "File") ?? ""}\0${stringField(item, "Commit") ?? ""}`;
     if ("Secret" in c) c["Secret"] = REDACTED;
     if (typeof c["Match"] === "string") {
       const scrubbed = scrubbedMatch[n] ?? null;
-      c["Match"] = value === null || unplaceable.has(key) || spanOf(item) === null || scrubbed === null ? REDACTED : scrubbed;
+      c["Match"] = value === null || unplaceable.has(key2) || spanOf(item) === null || scrubbed === null ? REDACTED : scrubbed;
     }
     if (typeof c["Message"] === "string" && c["Message"].length > 0) {
       c["Message"] = cleanMessage(stringField(item, "Commit") ?? "", c["Message"]);
@@ -27551,14 +27551,14 @@ function endsLater(a, b) {
 function isRecord2(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
-function stringField(v, key) {
+function stringField(v, key2) {
   if (!isRecord2(v)) return null;
-  const x = v[key];
+  const x = v[key2];
   return typeof x === "string" ? x : null;
 }
-function numberField(v, key) {
+function numberField(v, key2) {
   if (!isRecord2(v)) return null;
-  const x = v[key];
+  const x = v[key2];
   return typeof x === "number" && Number.isFinite(x) ? x : null;
 }
 var REDACTED, STALE_AFTER_MS, PREFIX, POSIX, EDGE;
@@ -28271,11 +28271,11 @@ function urlsSaidIn(text3) {
   return found2 ? out + t.slice(copied) : text3;
 }
 function gitKeysSaid(keys) {
-  const said = keys.map((key) => {
-    const first = key.indexOf(".");
-    const last = key.lastIndexOf(".");
-    if (first < 0 || last <= first || !URL_SECTIONS.includes(key.slice(0, first).toLowerCase())) return key;
-    return `${key.slice(0, first + 1)}${urlSaid(key.slice(first + 1, last), { form: "whole" })}${key.slice(last)}`;
+  const said = keys.map((key2) => {
+    const first = key2.indexOf(".");
+    const last = key2.lastIndexOf(".");
+    if (first < 0 || last <= first || !URL_SECTIONS.includes(key2.slice(0, first).toLowerCase())) return key2;
+    return `${key2.slice(0, first + 1)}${urlSaid(key2.slice(first + 1, last), { form: "whole" })}${key2.slice(last)}`;
   });
   return [...new Set(said)];
 }
@@ -30910,7 +30910,7 @@ var init_mcpToolPinsRepo = __esm({
         const at = nowIso();
         const tx = this.db.transaction(() => {
           this.deletePinsStmt.run(projectPath, serverKey);
-          for (const [key, hash2] of unique4) this.insertPinStmt.run(projectPath, serverKey, key, hash2, at);
+          for (const [key2, hash2] of unique4) this.insertPinStmt.run(projectPath, serverKey, key2, hash2, at);
           this.upsertServerStmt.run(projectPath, serverKey, [...unique4.values()].filter((h) => !h.startsWith("-")).length, at);
         });
         tx();
@@ -30939,18 +30939,18 @@ var init_runtimeMetaRepo = __esm({
         );
         this.deleteStmt = db.prepare(`DELETE FROM runtime_meta WHERE key = ?`);
       }
-      set(key, value) {
-        this.upsertStmt.run(key, value, nowIso());
+      set(key2, value) {
+        this.upsertStmt.run(key2, value, nowIso());
       }
-      setJson(key, value) {
-        this.set(key, JSON.stringify(value));
+      setJson(key2, value) {
+        this.set(key2, JSON.stringify(value));
       }
-      get(key) {
-        const row = this.getStmt.get(key);
+      get(key2) {
+        const row = this.getStmt.get(key2);
         return row?.value ?? null;
       }
-      getJson(key) {
-        const raw = this.get(key);
+      getJson(key2) {
+        const raw = this.get(key2);
         if (raw === null) return null;
         try {
           return JSON.parse(raw);
@@ -30958,8 +30958,8 @@ var init_runtimeMetaRepo = __esm({
           return null;
         }
       }
-      delete(key) {
-        this.deleteStmt.run(key);
+      delete(key2) {
+        this.deleteStmt.run(key2);
       }
     };
   }
@@ -31708,9 +31708,9 @@ function floatSafeRemainder(val, step2) {
     return 0;
   return ratio - roundedRatio;
 }
-function defineLazy(object3, key, getter) {
+function defineLazy(object3, key2, getter) {
   let value = void 0;
-  Object.defineProperty(object3, key, {
+  Object.defineProperty(object3, key2, {
     get() {
       if (value === EVALUATING) {
         return void 0;
@@ -31722,7 +31722,7 @@ function defineLazy(object3, key, getter) {
       return value;
     },
     set(v) {
-      Object.defineProperty(object3, key, {
+      Object.defineProperty(object3, key2, {
         value: v
         // configurable: true,
       });
@@ -31748,47 +31748,47 @@ function rawShape(def) {
 function sourceShape(schema) {
   return rawShape(schema._zod.def) ?? schema._zod.def.shape;
 }
-function deferProp(target, key, getter) {
-  Object.defineProperty(target, key, {
+function deferProp(target, key2, getter) {
+  Object.defineProperty(target, key2, {
     get() {
       const value = getter();
-      assignProp(this, key, value);
+      assignProp(this, key2, value);
       return value;
     },
     enumerable: true,
     configurable: true
   });
 }
-function putProp(target, key, value) {
-  if (key in target)
-    assignProp(target, key, value);
+function putProp(target, key2, value) {
+  if (key2 in target)
+    assignProp(target, key2, value);
   else
-    target[key] = value;
+    target[key2] = value;
 }
 function mirrorShape(target, source, keys, wrap) {
   const raw = sourceShape(source);
-  for (const key of keys) {
-    const desc = Object.getOwnPropertyDescriptor(raw, key);
+  for (const key2 of keys) {
+    const desc = Object.getOwnPropertyDescriptor(raw, key2);
     if (!desc.enumerable)
       continue;
     if (desc.get) {
-      deferProp(target, key, () => {
-        const value = source._zod.def.shape[key];
-        return wrap ? wrap(value, key) : value;
+      deferProp(target, key2, () => {
+        const value = source._zod.def.shape[key2];
+        return wrap ? wrap(value, key2) : value;
       });
     } else
-      putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+      putProp(target, key2, wrap ? wrap(desc.value, key2) : desc.value);
   }
 }
 function mirrorProps(target, source) {
-  for (const key of Reflect.ownKeys(source)) {
-    const desc = Object.getOwnPropertyDescriptor(source, key);
+  for (const key2 of Reflect.ownKeys(source)) {
+    const desc = Object.getOwnPropertyDescriptor(source, key2);
     if (!desc.enumerable)
       continue;
     if (desc.get)
-      deferProp(target, key, () => source[key]);
+      deferProp(target, key2, () => source[key2]);
     else
-      putProp(target, key, desc.value);
+      putProp(target, key2, desc.value);
   }
 }
 function mergeDefs(...defs) {
@@ -31805,11 +31805,11 @@ function cloneDef(schema) {
 function getElementAtPath(obj, path3) {
   if (!path3)
     return obj;
-  return path3.reduce((acc, key) => acc?.[key], obj);
+  return path3.reduce((acc, key2) => acc?.[key2], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
-  const promises = keys.map((key) => promisesObj[key]);
+  const promises = keys.map((key2) => promisesObj[key2]);
   return Promise.all(promises).then((results) => {
     const resolvedObj = {};
     for (let i = 0; i < keys.length; i++) {
@@ -31864,8 +31864,8 @@ function shallowClone(o) {
 }
 function numKeys(data) {
   let keyCount = 0;
-  for (const key in data) {
-    if (Object.prototype.hasOwnProperty.call(data, key)) {
+  for (const key2 in data) {
+    if (Object.prototype.hasOwnProperty.call(data, key2)) {
       keyCount++;
     }
   }
@@ -31955,12 +31955,12 @@ function pick(schema, mask) {
 function maskedKeys(schema, mask) {
   const raw = sourceShape(schema);
   const keys = [];
-  for (const key of Reflect.ownKeys(mask)) {
-    if (!Object.getOwnPropertyDescriptor(raw, key)?.enumerable) {
-      throw new Error(`Unrecognized key: "${String(key)}"`);
+  for (const key2 of Reflect.ownKeys(mask)) {
+    if (!Object.getOwnPropertyDescriptor(raw, key2)?.enumerable) {
+      throw new Error(`Unrecognized key: "${String(key2)}"`);
     }
-    if (mask[key])
-      keys.push(key);
+    if (mask[key2])
+      keys.push(key2);
   }
   return keys;
 }
@@ -31973,7 +31973,7 @@ function omit(schema, mask) {
   }
   const omitted2 = new Set(maskedKeys(schema, mask));
   const newShape = {};
-  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)).filter((key) => !omitted2.has(key)));
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)).filter((key2) => !omitted2.has(key2)));
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
@@ -31984,8 +31984,8 @@ function extend(schema, shape) {
   const hasChecks = checks && checks.length > 0;
   if (hasChecks) {
     const existingShape = sourceShape(schema);
-    for (const key of Reflect.ownKeys(shape)) {
-      if (Object.getOwnPropertyDescriptor(existingShape, key) !== void 0) {
+    for (const key2 of Reflect.ownKeys(shape)) {
+      if (Object.getOwnPropertyDescriptor(existingShape, key2) !== void 0) {
         throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
       }
     }
@@ -32032,15 +32032,15 @@ function partial2(Class2, schema, mask, name = "partial") {
   }
   const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
   const newShape = {};
-  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class2 && ((value, key) => selected && !selected.has(key) ? value : new Class2({ type: "optional", innerType: value })));
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class2 && ((value, key2) => selected && !selected.has(key2) ? value : new Class2({ type: "optional", innerType: value })));
   return clone(schema, mergeDefs(schema._zod.def, { shape: newShape, checks: [] }));
 }
 function required(Class2, schema, mask) {
   const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
   const newShape = {};
-  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value, key) => (
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value, key2) => (
     // overwrite with non-optional
-    selected && !selected.has(key) ? value : new Class2({ type: "nonoptional", innerType: value })
+    selected && !selected.has(key2) ? value : new Class2({ type: "nonoptional", innerType: value })
   ));
   return clone(schema, mergeDefs(schema._zod.def, { shape: newShape }));
 }
@@ -32222,46 +32222,46 @@ function uint8ArrayToHex(bytes) {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 function members(proto, table) {
-  for (const key in table) {
-    const desc = Object.getOwnPropertyDescriptor(table, key);
+  for (const key2 in table) {
+    const desc = Object.getOwnPropertyDescriptor(table, key2);
     if (desc.get)
-      Object.defineProperty(proto, key, { ...desc, enumerable: false });
+      Object.defineProperty(proto, key2, { ...desc, enumerable: false });
     else
-      defineBound(proto, key, desc.value);
+      defineBound(proto, key2, desc.value);
   }
 }
-function own(inst, key, value, enumerable = true) {
-  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
+function own(inst, key2, value, enumerable = true) {
+  Object.defineProperty(inst, key2, { configurable: true, writable: true, enumerable, value });
   return value;
 }
-function hide(inst, key, value) {
-  return own(inst, key, value, false);
+function hide(inst, key2, value) {
+  return own(inst, key2, value, false);
 }
 // @__NO_SIDE_EFFECTS__
 function derived(computes, table) {
-  for (const key in computes) {
-    const compute = computes[key];
-    Object.defineProperty(table, key, {
+  for (const key2 in computes) {
+    const compute = computes[key2];
+    Object.defineProperty(table, key2, {
       configurable: true,
       enumerable: true,
       get() {
-        return own(this, key, compute(this));
+        return own(this, key2, compute(this));
       },
       set(value) {
-        own(this, key, value);
+        own(this, key2, value);
       }
     });
   }
   return table;
 }
-function defineBound(proto, key, fn) {
-  Object.defineProperty(proto, key, {
+function defineBound(proto, key2, fn) {
+  Object.defineProperty(proto, key2, {
     configurable: true,
     get() {
-      return this == null ? fn : own(this, key, fn.bind(this));
+      return this == null ? fn : own(this, key2, fn.bind(this));
     },
     set(value) {
-      own(this, key, value);
+      own(this, key2, value);
     }
   });
 }
@@ -32269,53 +32269,53 @@ function claim(inst, sentinel) {
   const proto = Object.getPrototypeOf(inst);
   return sentinel in proto ? void 0 : proto;
 }
-function defineLazyInternal(inst, key, compute) {
+function defineLazyInternal(inst, key2, compute) {
   const proto = Object.getPrototypeOf(inst._zod);
-  if (key in proto && installing !== inst._zod) {
+  if (key2 in proto && installing !== inst._zod) {
     installing = void 0;
     return;
   }
   installing = inst._zod;
-  Object.defineProperty(proto, key, {
+  Object.defineProperty(proto, key2, {
     configurable: true,
     get() {
-      Object.defineProperty(this, key, breaker);
+      Object.defineProperty(this, key2, breaker);
       const outer = broke;
       broke = false;
       try {
         const value = compute(this);
         if (broke)
-          delete this[key];
+          delete this[key2];
         else
-          Object.defineProperty(this, key, { configurable: true, writable: true, value });
+          Object.defineProperty(this, key2, { configurable: true, writable: true, value });
         broke = broke || outer;
         return value;
       } catch (err) {
-        delete this[key];
+        delete this[key2];
         broke = broke || outer;
         throw err;
       }
     },
     set(value) {
-      Object.defineProperty(this, key, { configurable: true, writable: true, value });
+      Object.defineProperty(this, key2, { configurable: true, writable: true, value });
     }
   });
 }
-function installLazyProp(inst, key, make2, enumerable) {
-  const proto = claim(inst, key);
+function installLazyProp(inst, key2, make2, enumerable) {
+  const proto = claim(inst, key2);
   if (!proto)
     return;
-  Object.defineProperty(proto, key, {
+  Object.defineProperty(proto, key2, {
     configurable: true,
     get() {
       const desc = { configurable: true, writable: true, enumerable, value: void 0 };
-      Object.defineProperty(this, key, desc);
+      Object.defineProperty(this, key2, desc);
       desc.value = make2(this);
-      Object.defineProperty(this, key, desc);
+      Object.defineProperty(this, key2, desc);
       return desc.value;
     },
     set(value) {
-      Object.defineProperty(this, key, { configurable: true, writable: true, enumerable, value });
+      Object.defineProperty(this, key2, { configurable: true, writable: true, enumerable, value });
     }
   });
 }
@@ -32577,15 +32577,15 @@ function _getMessage() {
 function _setMessage(value) {
   this._zod.message = value;
 }
-function node(obj, key, make2) {
-  if (!Object.prototype.hasOwnProperty.call(obj, key)) {
-    if (key === "__proto__") {
-      Object.defineProperty(obj, key, { value: make2(), writable: true, enumerable: true, configurable: true });
+function node(obj, key2, make2) {
+  if (!Object.prototype.hasOwnProperty.call(obj, key2)) {
+    if (key2 === "__proto__") {
+      Object.defineProperty(obj, key2, { value: make2(), writable: true, enumerable: true, configurable: true });
     } else {
-      obj[key] = make2();
+      obj[key2] = make2();
     }
   }
-  return obj[key];
+  return obj[key2];
 }
 function flattenError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = {};
@@ -33556,16 +33556,16 @@ var init_checks = __esm({
           payload.issues.push({ expected: "object", code: "invalid_type", input: payload.value, inst });
           return void 0;
         }
-        entries3 ?? (entries3 = Reflect.ownKeys(def.shape).map((key) => [key, def.shape[key]]));
+        entries3 ?? (entries3 = Reflect.ownKeys(def.shape).map((key2) => [key2, def.shape[key2]]));
         const input2 = payload.value;
         let proms;
-        for (const [key, schema] of entries3) {
-          const result = schema._zod.run({ value: input2[key], issues: [] }, {});
+        for (const [key2, schema] of entries3) {
+          const result = schema._zod.run({ value: input2[key2], issues: [] }, {});
           if (result instanceof Promise) {
             proms ?? (proms = []);
-            proms.push(result.then((result2) => handleCheckPropertyResult(result2, payload, key)));
+            proms.push(result.then((result2) => handleCheckPropertyResult(result2, payload, key2)));
           } else {
-            handleCheckPropertyResult(result, payload, key);
+            handleCheckPropertyResult(result, payload, key2);
           }
         }
         if (proms)
@@ -33840,8 +33840,8 @@ function handleArrayResult(result, final, index) {
   }
   final.value[index] = result.value;
 }
-function handlePropertyResult(result, final, key, input2, optin, optout) {
-  const isPresent = key in input2;
+function handlePropertyResult(result, final, key2, input2, optin, optout) {
+  const isPresent = key2 in input2;
   const isOptionalOut = optout === "optional";
   if (!isPresent && isOptionalOut && optin === "optional") {
     return;
@@ -33850,7 +33850,7 @@ function handlePropertyResult(result, final, key, input2, optin, optout) {
     if (optin !== void 0 && isOptionalOut && !isPresent) {
       return;
     }
-    final.issues.push(...prefixIssues(key, result.issues));
+    final.issues.push(...prefixIssues(key2, result.issues));
   }
   if (!isPresent && optin === void 0) {
     if (!result.issues.length) {
@@ -33858,17 +33858,17 @@ function handlePropertyResult(result, final, key, input2, optin, optout) {
         code: "invalid_type",
         expected: "nonoptional",
         input: void 0,
-        path: [key]
+        path: [key2]
       });
     }
     return;
   }
   if (result.value === void 0) {
     if (isPresent || optin === "defaulted" && !isOptionalOut) {
-      final.value[key] = void 0;
+      final.value[key2] = void 0;
     }
   } else {
-    final.value[key] = result.value;
+    final.value[key2] = result.value;
   }
 }
 function normalizeDef(def) {
@@ -33900,28 +33900,28 @@ function handleCatchall(proms, input2, payload, ctx, def, inst, abortEarly) {
   const optin = _catchall.optin;
   const optout = _catchall.optout;
   let seen = 0;
-  for (const key in input2) {
+  for (const key2 in input2) {
     if (abortEarly && payload.issues.length !== seen) {
       if (aborted(payload, seen))
         break;
       seen = payload.issues.length;
     }
-    if (keySet.has(key))
+    if (keySet.has(key2))
       continue;
-    if (key === "__proto__") {
+    if (key2 === "__proto__") {
       if (t === "never")
-        unrecognized.push(key);
+        unrecognized.push(key2);
       continue;
     }
     if (t === "never") {
-      unrecognized.push(key);
+      unrecognized.push(key2);
       continue;
     }
-    const r = _catchall.run({ value: input2[key], issues: [] }, ctx);
+    const r = _catchall.run({ value: input2[key2], issues: [] }, ctx);
     if (r instanceof Promise) {
-      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key, input2, optin, optout)));
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key2, input2, optin, optout)));
     } else {
-      handlePropertyResult(r, payload, key, input2, optin, optout);
+      handlePropertyResult(r, payload, key2, input2, optin, optout);
     }
   }
   if (unrecognized.length) {
@@ -34028,21 +34028,21 @@ function mergeValues(a, b) {
   }
   if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
-    const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
+    const sharedKeys = Object.keys(a).filter((key2) => bKeys.indexOf(key2) !== -1);
     const newObj = { ...a, ...b };
     if (Object.prototype.hasOwnProperty.call(newObj, "__proto__"))
       delete newObj.__proto__;
-    for (const key of sharedKeys) {
-      if (key === "__proto__")
+    for (const key2 of sharedKeys) {
+      if (key2 === "__proto__")
         continue;
-      const sharedValue = mergeValues(a[key], b[key]);
+      const sharedValue = mergeValues(a[key2], b[key2]);
       if (!sharedValue.valid) {
         return {
           valid: false,
-          mergeErrorPath: [key, ...sharedValue.mergeErrorPath]
+          mergeErrorPath: [key2, ...sharedValue.mergeErrorPath]
         };
       }
-      newObj[key] = sharedValue.data;
+      newObj[key2] = sharedValue.data;
     }
     return { valid: true, data: newObj };
   }
@@ -34118,9 +34118,9 @@ function handleIntersectionResults(result, left, right) {
   result.value = merged2.data;
   return result;
 }
-function getTupleOptStart(items, key) {
+function getTupleOptStart(items, key2) {
   for (let i = items.length - 1; i >= 0; i--) {
-    const omittable = key === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional";
+    const omittable = key2 === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional";
     if (!omittable)
       return i + 1;
   }
@@ -34158,10 +34158,10 @@ function handleTupleResults(itemResults, final, items, input2, optoutStart) {
   }
   return final;
 }
-function handleMapResult(keyResult, valueResult, final, key, input2, inst, ctx) {
+function handleMapResult(keyResult, valueResult, final, key2, input2, inst, ctx) {
   if (keyResult.issues.length) {
-    if (propertyKeyTypes.has(typeof key)) {
-      final.issues.push(...prefixIssues(key, keyResult.issues));
+    if (propertyKeyTypes.has(typeof key2)) {
+      final.issues.push(...prefixIssues(key2, keyResult.issues));
     } else {
       final.issues.push({
         code: "invalid_key",
@@ -34173,15 +34173,15 @@ function handleMapResult(keyResult, valueResult, final, key, input2, inst, ctx) 
     }
   }
   if (valueResult.issues.length) {
-    if (propertyKeyTypes.has(typeof key)) {
-      final.issues.push(...prefixIssues(key, valueResult.issues));
+    if (propertyKeyTypes.has(typeof key2)) {
+      final.issues.push(...prefixIssues(key2, valueResult.issues));
     } else {
       final.issues.push({
         origin: "map",
         code: "invalid_element",
         input: input2,
         inst,
-        key,
+        key: key2,
         issues: valueResult.issues.map((iss) => finalizeIssue(iss, ctx, config()))
       });
     }
@@ -35002,16 +35002,16 @@ var init_schemas = __esm({
       defineLazyInternal(inst, "propValues", (zod) => {
         const shape = zod.def.shape;
         const propValues = {};
-        for (const key in shape) {
-          const field2 = shape[key]._zod;
+        for (const key2 in shape) {
+          const field2 = shape[key2]._zod;
           if (field2.values) {
-            if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
-              assignProp(propValues, key, /* @__PURE__ */ new Set());
+            if (!Object.prototype.hasOwnProperty.call(propValues, key2)) {
+              assignProp(propValues, key2, /* @__PURE__ */ new Set());
             }
             for (const v of field2.values)
-              propValues[key].add(v);
+              propValues[key2].add(v);
             if (field2.optin !== void 0)
-              propValues[key].add(void 0);
+              propValues[key2].add(void 0);
           }
         }
         return propValues;
@@ -35038,22 +35038,22 @@ var init_schemas = __esm({
         const shape = value.shape;
         const abortEarly = ctx?.abortEarly;
         let seen = payload.issues.length;
-        for (const key of value.allKeys) {
+        for (const key2 of value.allKeys) {
           if (abortEarly && payload.issues.length !== seen) {
             if (aborted(payload, seen))
               break;
             seen = payload.issues.length;
           }
-          if (key === "__proto__")
+          if (key2 === "__proto__")
             continue;
-          const el = shape[key];
+          const el = shape[key2];
           const optin = el._zod.optin;
           const optout = el._zod.optout;
-          const r = el._zod.run({ value: input2[key], issues: [] }, ctx);
+          const r = el._zod.run({ value: input2[key2], issues: [] }, ctx);
           if (r instanceof Promise) {
-            proms.push(r.then((r2) => handlePropertyResult(r2, payload, key, input2, optin, optout)));
+            proms.push(r.then((r2) => handlePropertyResult(r2, payload, key2, input2, optin, optout)));
           } else {
-            handlePropertyResult(r, payload, key, input2, optin, optout);
+            handlePropertyResult(r, payload, key2, input2, optin, optout);
           }
         }
         if (!catchall) {
@@ -35087,17 +35087,17 @@ var init_schemas = __esm({
         doc.write(`const input = payload.value;`);
         const ids2 = /* @__PURE__ */ Object.create(null);
         let counter = 0;
-        for (const key of normalized.allKeys) {
-          ids2[key] = `key_${counter++}`;
+        for (const key2 of normalized.allKeys) {
+          ids2[key2] = `key_${counter++}`;
         }
         doc.write(memo2 ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
-        for (const key of normalized.allKeys) {
-          if (key === "__proto__")
+        for (const key2 of normalized.allKeys) {
+          if (key2 === "__proto__")
             continue;
-          const id = ids2[key];
-          const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
+          const id = ids2[key2];
+          const k = typeof key2 === "symbol" ? `syms[${syms.indexOf(key2)}]` : esc(key2);
           const isPresent = `${k} in input`;
-          const schema = shape[key];
+          const schema = shape[key2];
           const optin = schema?._zod?.optin;
           const isOptionalIn = optin !== void 0;
           const isOptionalOut = schema?._zod?.optout === "optional";
@@ -35446,12 +35446,12 @@ var init_schemas = __esm({
         if (values2 && !def.partial) {
           payload.value = memo2 ? memo2.alloc(inst, payload, {}, ctx) : {};
           const recordKeys = /* @__PURE__ */ new Set();
-          for (const key of values2) {
-            if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
-              recordKeys.add(typeof key === "number" ? key.toString() : key);
-              if (key === "__proto__")
+          for (const key2 of values2) {
+            if (typeof key2 === "string" || typeof key2 === "number" || typeof key2 === "symbol") {
+              recordKeys.add(typeof key2 === "number" ? key2.toString() : key2);
+              if (key2 === "__proto__")
                 continue;
-              const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+              const keyResult = def.keyType._zod.run({ value: key2, issues: [] }, ctx);
               if (keyResult instanceof Promise) {
                 throw new Error("Async schemas not supported in object keys currently");
               }
@@ -35460,8 +35460,8 @@ var init_schemas = __esm({
                   code: "invalid_key",
                   origin: "record",
                   issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-                  input: key,
-                  path: [key],
+                  input: key2,
+                  path: [key2],
                   inst
                 });
                 continue;
@@ -35469,32 +35469,32 @@ var init_schemas = __esm({
               const outKey = keyResult.value;
               if (outKey === "__proto__")
                 continue;
-              const result = def.valueType._zod.run({ value: input2[key], issues: [] }, ctx);
+              const result = def.valueType._zod.run({ value: input2[key2], issues: [] }, ctx);
               if (result instanceof Promise) {
                 proms.push(result.then((result2) => {
                   if (result2.issues.length) {
-                    payload.issues.push(...prefixIssues(key, result2.issues));
+                    payload.issues.push(...prefixIssues(key2, result2.issues));
                   }
                   payload.value[outKey] = result2.value;
                 }));
               } else {
                 if (result.issues.length) {
-                  payload.issues.push(...prefixIssues(key, result.issues));
+                  payload.issues.push(...prefixIssues(key2, result.issues));
                 }
                 payload.value[outKey] = result.value;
               }
             }
           }
           let unrecognized;
-          for (const key in input2) {
-            if (!recordKeys.has(key)) {
+          for (const key2 in input2) {
+            if (!recordKeys.has(key2)) {
               if (def.mode === "loose") {
-                if (key === "__proto__")
+                if (key2 === "__proto__")
                   continue;
-                payload.value[key] = input2[key];
+                payload.value[key2] = input2[key2];
               } else {
                 unrecognized = unrecognized ?? [];
-                unrecognized.push(key);
+                unrecognized.push(key2);
               }
             }
           }
@@ -35510,18 +35510,18 @@ var init_schemas = __esm({
         } else {
           payload.value = memo2 ? memo2.alloc(inst, payload, {}, ctx) : {};
           let unrecognized;
-          for (const key of Reflect.ownKeys(input2)) {
-            if (key === "__proto__")
+          for (const key2 of Reflect.ownKeys(input2)) {
+            if (key2 === "__proto__")
               continue;
-            if (!Object.prototype.propertyIsEnumerable.call(input2, key))
+            if (!Object.prototype.propertyIsEnumerable.call(input2, key2))
               continue;
-            let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+            let keyResult = def.keyType._zod.run({ value: key2, issues: [] }, ctx);
             if (keyResult instanceof Promise) {
               throw new Error("Async schemas not supported in object keys currently");
             }
-            const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
+            const checkNumericKey = typeof key2 === "string" && number.test(key2) && keyResult.issues.length;
             if (checkNumericKey) {
-              const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
+              const retryResult = def.keyType._zod.run({ value: Number(key2), issues: [] }, ctx);
               if (retryResult instanceof Promise) {
                 throw new Error("Async schemas not supported in object keys currently");
               }
@@ -35531,17 +35531,17 @@ var init_schemas = __esm({
             }
             if (keyResult.issues.length) {
               if (def.mode === "loose") {
-                payload.value[key] = input2[key];
+                payload.value[key2] = input2[key2];
               } else if (values2) {
                 unrecognized = unrecognized ?? [];
-                unrecognized.push(key);
+                unrecognized.push(key2);
               } else {
                 payload.issues.push({
                   code: "invalid_key",
                   origin: "record",
                   issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-                  input: key,
-                  path: [key],
+                  input: key2,
+                  path: [key2],
                   inst
                 });
               }
@@ -35550,17 +35550,17 @@ var init_schemas = __esm({
             const outKey = keyResult.value;
             if (outKey === "__proto__")
               continue;
-            const result = def.valueType._zod.run({ value: input2[key], issues: [] }, ctx);
+            const result = def.valueType._zod.run({ value: input2[key2], issues: [] }, ctx);
             if (result instanceof Promise) {
               proms.push(result.then((result2) => {
                 if (result2.issues.length) {
-                  payload.issues.push(...prefixIssues(key, result2.issues));
+                  payload.issues.push(...prefixIssues(key2, result2.issues));
                 }
                 payload.value[outKey] = result2.value;
               }));
             } else {
               if (result.issues.length) {
-                payload.issues.push(...prefixIssues(key, result.issues));
+                payload.issues.push(...prefixIssues(key2, result.issues));
               }
               payload.value[outKey] = result.value;
             }
@@ -35600,20 +35600,20 @@ var init_schemas = __esm({
         payload.value = memo2 ? memo2.alloc(inst, payload, /* @__PURE__ */ new Map(), ctx) : /* @__PURE__ */ new Map();
         const abortEarly = ctx?.abortEarly;
         let seen = payload.issues.length;
-        for (const [key, value] of input2) {
+        for (const [key2, value] of input2) {
           if (abortEarly && payload.issues.length !== seen) {
             if (aborted(payload, seen))
               break;
             seen = payload.issues.length;
           }
-          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+          const keyResult = def.keyType._zod.run({ value: key2, issues: [] }, ctx);
           const valueResult = def.valueType._zod.run({ value, issues: [] }, ctx);
           if (keyResult instanceof Promise || valueResult instanceof Promise) {
             proms.push(Promise.all([keyResult, valueResult]).then(([keyResult2, valueResult2]) => {
-              handleMapResult(keyResult2, valueResult2, payload, key, input2, inst, ctx);
+              handleMapResult(keyResult2, valueResult2, payload, key2, input2, inst, ctx);
             }));
           } else {
-            handleMapResult(keyResult, valueResult, payload, key, input2, inst, ctx);
+            handleMapResult(keyResult, valueResult, payload, key2, input2, inst, ctx);
           }
         }
         if (proms.length)
@@ -36134,8 +36134,8 @@ function isRecursive(inst, stack, resolve39) {
   };
   const shape = (sh, spread) => {
     let answer = NONE;
-    for (const key of Reflect.ownKeys(sh)) {
-      const desc = Object.getOwnPropertyDescriptor(sh, key);
+    for (const key2 of Reflect.ownKeys(sh)) {
+      const desc = Object.getOwnPropertyDescriptor(sh, key2);
       if (spread && !desc.enumerable)
         continue;
       const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve39) : NONE;
@@ -36231,8 +36231,8 @@ function isRecursive(inst, stack, resolve39) {
       break;
     default: {
       kind;
-      for (const key in def) {
-        const desc = Object.getOwnPropertyDescriptor(def, key);
+      for (const key2 in def) {
+        const desc = Object.getOwnPropertyDescriptor(def, key2);
         if (!desc || desc.get)
           continue;
         const value = desc.value;
@@ -44806,11 +44806,11 @@ function generatePropertiesChecks(doc, ctx, def, accessor) {
   }
   doc.write(`if (${accessor} == null) return INVALID;`);
   const shape = def.shape;
-  for (const key of Reflect.ownKeys(shape)) {
-    const keyExpr = typeof key === "symbol" ? addConstant(ctx, key) : esc(key);
+  for (const key2 of Reflect.ownKeys(shape)) {
+    const keyExpr = typeof key2 === "symbol" ? addConstant(ctx, key2) : esc(key2);
     const inputVar = newVar(ctx);
     doc.write(`const ${inputVar} = ${accessor}[${keyExpr}];`);
-    compileChild(doc, ctx, shape[key], inputVar, false);
+    compileChild(doc, ctx, shape[key2], inputVar, false);
   }
 }
 function generatePropertyCheck(doc, ctx, def, accessor) {
@@ -45177,9 +45177,9 @@ function generateObjectCheck(doc, ctx, schema, accessor, buildsValue = true) {
     throw new ZodCompileUnsupportedError('object shape key "__proto__"');
   }
   const propOutputs = /* @__PURE__ */ new Map();
-  for (const key of allKeys) {
-    const propSchema = propShape[key];
-    const kx = keyExpr(key);
+  for (const key2 of allKeys) {
+    const propSchema = propShape[key2];
+    const kx = keyExpr(key2);
     const inputVar = newVar(ctx);
     doc.write(`const ${inputVar} = ${accessor}[${kx}];`);
     if (propSchema._zod.optin !== void 0) {
@@ -45200,14 +45200,14 @@ function generateObjectCheck(doc, ctx, schema, accessor, buildsValue = true) {
       } else {
         doc.write(`if (${outputVar2} === INVALID) return INVALID;`);
       }
-      propOutputs.set(key, outputVar2);
+      propOutputs.set(key2, outputVar2);
     } else {
       if (requiresPresenceCheck(propSchema)) {
         doc.write(`if (!(${kx} in ${accessor})) return INVALID;`);
       }
       const outputAccessor = compileChild(doc, ctx, propSchema, inputVar, buildsValue);
       if (outputAccessor !== null)
-        propOutputs.set(key, outputAccessor);
+        propOutputs.set(key2, outputAccessor);
     }
   }
   const catchall = def.catchall;
@@ -45628,9 +45628,9 @@ function generateTupleCheck(doc, ctx, schema, accessor) {
   }
   return outputVar;
 }
-function getTupleOptStart2(items, key) {
+function getTupleOptStart2(items, key2) {
   for (let i = items.length - 1; i >= 0; i--) {
-    const omittable = key === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional";
+    const omittable = key2 === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional";
     if (!omittable)
       return i + 1;
   }
@@ -45760,16 +45760,16 @@ function generateRecordCheck(doc, ctx, schema, accessor) {
   const keyValues = recordDef.partial ? void 0 : def.keyType._zod.values;
   if (keyValues) {
     const inputKeys = [];
-    for (const key of keyValues) {
-      if (!(typeof key === "string" || typeof key === "number" || typeof key === "symbol")) {
-        throw new ZodCompileUnsupportedError(`record key value ${String(key)}`);
+    for (const key2 of keyValues) {
+      if (!(typeof key2 === "string" || typeof key2 === "number" || typeof key2 === "symbol")) {
+        throw new ZodCompileUnsupportedError(`record key value ${String(key2)}`);
       }
-      const inputKey = typeof key === "number" ? key.toString() : key;
+      const inputKey = typeof key2 === "number" ? key2.toString() : key2;
       if (inputKey === "__proto__") {
         throw new ZodCompileUnsupportedError('record key "__proto__"');
       }
       inputKeys.push(inputKey);
-      const keyConst = addConstant(ctx, key);
+      const keyConst = addConstant(ctx, key2);
       const outKey = generateCheck(doc, ctx, def.keyType, keyConst);
       const valueVar = newVar(ctx);
       doc.write(`const ${valueVar} = ${accessor}[${literalPropertyKey(ctx, inputKey)}];`);
@@ -45847,10 +45847,10 @@ function emitOwnKeys(doc, ctx, accessor, kVar, body, onSymbol) {
   });
   doc.write(`}`);
 }
-function literalPropertyKey(ctx, key) {
-  if (typeof key === "string")
-    return esc(key);
-  return addConstant(ctx, key);
+function literalPropertyKey(ctx, key2) {
+  if (typeof key2 === "string")
+    return esc(key2);
+  return addConstant(ctx, key2);
 }
 function generateMapCheck(doc, ctx, schema, accessor) {
   const def = schema._zod.def;
@@ -47148,9 +47148,9 @@ var init_api = __esm({
 // node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source of sources) {
-    for (const key of Reflect.ownKeys(source)) {
-      if (Object.prototype.propertyIsEnumerable.call(source, key)) {
-        assignProp(target, key, source[key]);
+    for (const key2 of Reflect.ownKeys(source)) {
+      if (Object.prototype.propertyIsEnumerable.call(source, key2)) {
+        assignProp(target, key2, source[key2]);
       }
     }
   }
@@ -47296,8 +47296,8 @@ function extractDefs(ctx, schema) {
     if (defId)
       seen.defId = defId;
     const schema2 = seen.schema;
-    for (const key in schema2) {
-      delete schema2[key];
+    for (const key2 in schema2) {
+      delete schema2[key2];
     }
     schema2.$ref = ref;
   };
@@ -47376,8 +47376,8 @@ function foldObjects(members2) {
   for (const member of members2) {
     if (typeof member !== "object" || member.type !== "object")
       return null;
-    for (const key in member) {
-      if (!FOLDABLE_KEYS.has(key))
+    for (const key2 in member) {
+      if (!FOLDABLE_KEYS.has(key2))
         return null;
     }
     objects.push(member);
@@ -47385,22 +47385,22 @@ function foldObjects(members2) {
   const properties = {};
   const required2 = /* @__PURE__ */ new Set();
   for (const object3 of objects) {
-    for (const key in object3.properties) {
-      if (Object.prototype.hasOwnProperty.call(properties, key))
+    for (const key2 in object3.properties) {
+      if (Object.prototype.hasOwnProperty.call(properties, key2))
         continue;
       const parts = [];
       for (const other of objects) {
-        const part = other.properties?.[key] ?? undeclaredConstraint(other);
+        const part = other.properties?.[key2] ?? undeclaredConstraint(other);
         if (part === null || part === void 0)
           continue;
         if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part)))
           parts.push(part);
       }
       const merged2 = parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts };
-      assignProp(properties, key, merged2);
+      assignProp(properties, key2, merged2);
     }
-    for (const key of object3.required ?? [])
-      required2.add(key);
+    for (const key2 of object3.required ?? [])
+      required2.add(key2);
   }
   const folded2 = { type: "object", properties };
   if (required2.size)
@@ -47425,8 +47425,8 @@ function foldIntersection(json2) {
   const allOf = json2.allOf;
   if (!Array.isArray(allOf) || allOf.length < 2)
     return;
-  for (const key of FOLDABLE_KEYS)
-    if (key in json2)
+  for (const key2 of FOLDABLE_KEYS)
+    if (key2 in json2)
       return;
   const unions = allOf.filter((m) => UNION_KEYS.some((k) => Array.isArray(m[k])));
   let folded2 = null;
@@ -47473,20 +47473,20 @@ function finalize(ctx, schema) {
       assignProps(schema2, _cached);
       const isParentRef = zodSchema._zod.parent === ref;
       if (isParentRef) {
-        for (const key in schema2) {
-          if (key === "$ref" || key === "allOf")
+        for (const key2 in schema2) {
+          if (key2 === "$ref" || key2 === "allOf")
             continue;
-          if (!(key in _cached)) {
-            delete schema2[key];
+          if (!(key2 in _cached)) {
+            delete schema2[key2];
           }
         }
       }
       if (refSchema.$ref && refSeen.def) {
-        for (const key in schema2) {
-          if (key === "$ref" || key === "allOf")
+        for (const key2 in schema2) {
+          if (key2 === "$ref" || key2 === "allOf")
             continue;
-          if (key in refSeen.def && JSON.stringify(schema2[key]) === JSON.stringify(refSeen.def[key])) {
-            delete schema2[key];
+          if (key2 in refSeen.def && JSON.stringify(schema2[key2]) === JSON.stringify(refSeen.def[key2])) {
+            delete schema2[key2];
           }
         }
       }
@@ -47498,11 +47498,11 @@ function finalize(ctx, schema) {
       if (parentSeen?.schema.$ref) {
         schema2.$ref = parentSeen.schema.$ref;
         if (parentSeen.def) {
-          for (const key in schema2) {
-            if (key === "$ref" || key === "allOf")
+          for (const key2 in schema2) {
+            if (key2 === "$ref" || key2 === "allOf")
               continue;
-            if (key in parentSeen.def && JSON.stringify(schema2[key]) === JSON.stringify(parentSeen.def[key])) {
-              delete schema2[key];
+            if (key2 in parentSeen.def && JSON.stringify(schema2[key2]) === JSON.stringify(parentSeen.def[key2])) {
+              delete schema2[key2];
             }
           }
         }
@@ -47635,8 +47635,8 @@ function isTransforming(_schema, _ctx) {
     return isTransforming(def.in, ctx) || isTransforming(def.out, ctx);
   }
   if (def.type === "object") {
-    for (const key in def.shape) {
-      if (isTransforming(def.shape[key], ctx))
+    for (const key2 in def.shape) {
+      if (isTransforming(def.shape[key2], ctx))
         return true;
     }
     return false;
@@ -47813,9 +47813,9 @@ function toJSONSchema(input2, params) {
     };
     ctx2.external = external;
     for (const entry of registry2._idmap.entries()) {
-      const [key, schema] = entry;
+      const [key2, schema] = entry;
       extractDefs(ctx2, schema);
-      assignProp(schemas, key, finalize(ctx2, schema));
+      assignProp(schemas, key2, finalize(ctx2, schema));
     }
     if (Object.keys(defs).length > 0) {
       const defsSegment = ctx2.target === "draft-2020-12" ? "$defs" : "definitions";
@@ -47837,13 +47837,13 @@ var init_json_schema_processors = __esm({
     init_schemas();
     init_to_json_schema();
     init_util();
-    narrowMin = (agg, key, value) => {
-      if (agg[key] === void 0 || value > agg[key])
-        agg[key] = value;
+    narrowMin = (agg, key2, value) => {
+      if (agg[key2] === void 0 || value > agg[key2])
+        agg[key2] = value;
     };
-    narrowMax = (agg, key, value) => {
-      if (agg[key] === void 0 || value < agg[key])
-        agg[key] = value;
+    narrowMax = (agg, key2, value) => {
+      if (agg[key2] === void 0 || value < agg[key2])
+        agg[key2] = value;
     };
     narrowBoth = (agg, value) => {
       narrowMin(agg, "minimum", value);
@@ -48143,17 +48143,17 @@ var init_json_schema_processors = __esm({
       }
       json2.type = "object";
       json2.properties = {};
-      for (const key in shape) {
-        assignProp(json2.properties, key, processSchema(shape[key], ctx, {
+      for (const key2 in shape) {
+        assignProp(json2.properties, key2, processSchema(shape[key2], ctx, {
           ...params,
-          path: [...params.path, "properties", key]
+          path: [...params.path, "properties", key2]
         }));
       }
       const requiredKeys = [];
-      for (const key of Object.keys(shape)) {
-        const field2 = def.shape[key];
+      for (const key2 of Object.keys(shape)) {
+        const field2 = def.shape[key2];
         if (ctx.io === "input" ? inputOptin(field2) === void 0 : field2._zod.optout === void 0) {
-          requiredKeys.push(key);
+          requiredKeys.push(key2);
         }
       }
       if (requiredKeys.length > 0) {
@@ -49189,9 +49189,9 @@ var init_util2 = __esm({
       };
       util2.objectKeys = typeof Object.keys === "function" ? (obj) => Object.keys(obj) : (object3) => {
         const keys = [];
-        for (const key in object3) {
-          if (Object.prototype.hasOwnProperty.call(object3, key)) {
-            keys.push(key);
+        for (const key2 in object3) {
+          if (Object.prototype.hasOwnProperty.call(object3, key2)) {
+            keys.push(key2);
           }
         }
         return keys;
@@ -49623,10 +49623,10 @@ var init_parseUtil = __esm({
       static async mergeObjectAsync(status, pairs) {
         const syncPairs = [];
         for (const pair of pairs) {
-          const key = await pair.key;
+          const key2 = await pair.key;
           const value = await pair.value;
           syncPairs.push({
-            key,
+            key: key2,
             value
           });
         }
@@ -49635,17 +49635,17 @@ var init_parseUtil = __esm({
       static mergeObjectSync(status, pairs) {
         const finalObject = {};
         for (const pair of pairs) {
-          const { key, value } = pair;
-          if (key.status === "aborted")
+          const { key: key2, value } = pair;
+          if (key2.status === "aborted")
             return INVALID2;
           if (value.status === "aborted")
             return INVALID2;
-          if (key.status === "dirty")
+          if (key2.status === "dirty")
             status.dirty();
           if (value.status === "dirty")
             status.dirty();
-          if (key.value !== "__proto__" && (typeof value.value !== "undefined" || pair.alwaysSet)) {
-            finalObject[key.value] = value.value;
+          if (key2.value !== "__proto__" && (typeof value.value !== "undefined" || pair.alwaysSet)) {
+            finalObject[key2.value] = value.value;
           }
         }
         return { status: status.value, value: finalObject };
@@ -49777,9 +49777,9 @@ function floatSafeRemainder2(val, step2) {
 function deepPartialify(schema) {
   if (schema instanceof ZodObject) {
     const newShape = {};
-    for (const key in schema.shape) {
-      const fieldSchema = schema.shape[key];
-      newShape[key] = ZodOptional.create(deepPartialify(fieldSchema));
+    for (const key2 in schema.shape) {
+      const fieldSchema = schema.shape[key2];
+      newShape[key2] = ZodOptional.create(deepPartialify(fieldSchema));
     }
     return new ZodObject({
       ...schema._def,
@@ -49807,18 +49807,18 @@ function mergeValues2(a, b) {
     return { valid: true, data: a };
   } else if (aType === ZodParsedType.object && bType === ZodParsedType.object) {
     const bKeys = util.objectKeys(b);
-    const sharedKeys = util.objectKeys(a).filter((key) => bKeys.indexOf(key) !== -1);
+    const sharedKeys = util.objectKeys(a).filter((key2) => bKeys.indexOf(key2) !== -1);
     const newObj = { ...a, ...b };
     if (Object.prototype.hasOwnProperty.call(newObj, "__proto__"))
       delete newObj.__proto__;
-    for (const key of sharedKeys) {
-      if (key === "__proto__")
+    for (const key2 of sharedKeys) {
+      if (key2 === "__proto__")
         continue;
-      const sharedValue = mergeValues2(a[key], b[key]);
+      const sharedValue = mergeValues2(a[key2], b[key2]);
       if (!sharedValue.valid) {
         return { valid: false };
       }
-      newObj[key] = sharedValue.data;
+      newObj[key2] = sharedValue.data;
     }
     return { valid: true, data: newObj };
   } else if (aType === ZodParsedType.array && bType === ZodParsedType.array) {
@@ -49858,12 +49858,12 @@ var init_types3 = __esm({
     init_parseUtil();
     init_util2();
     ParseInputLazyPath = class {
-      constructor(parent, value, path3, key) {
+      constructor(parent, value, path3, key2) {
         this._cachedPath = [];
         this.parent = parent;
         this.data = value;
         this._path = path3;
-        this._key = key;
+        this._key = key2;
       }
       get path() {
         if (!this._cachedPath.length) {
@@ -51541,29 +51541,29 @@ var init_types3 = __esm({
         const { shape, keys: shapeKeys } = this._getCached();
         const extraKeys = [];
         if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
-          for (const key in ctx.data) {
-            if (!shapeKeys.includes(key)) {
-              extraKeys.push(key);
+          for (const key2 in ctx.data) {
+            if (!shapeKeys.includes(key2)) {
+              extraKeys.push(key2);
             }
           }
         }
         const pairs = [];
-        for (const key of shapeKeys) {
-          const keyValidator = shape[key];
-          const value = ctx.data[key];
+        for (const key2 of shapeKeys) {
+          const keyValidator = shape[key2];
+          const value = ctx.data[key2];
           pairs.push({
-            key: { status: "valid", value: key },
-            value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
-            alwaysSet: key in ctx.data
+            key: { status: "valid", value: key2 },
+            value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key2)),
+            alwaysSet: key2 in ctx.data
           });
         }
         if (this._def.catchall instanceof ZodNever) {
           const unknownKeys2 = this._def.unknownKeys;
           if (unknownKeys2 === "passthrough") {
-            for (const key of extraKeys) {
+            for (const key2 of extraKeys) {
               pairs.push({
-                key: { status: "valid", value: key },
-                value: { status: "valid", value: ctx.data[key] }
+                key: { status: "valid", value: key2 },
+                value: { status: "valid", value: ctx.data[key2] }
               });
             }
           } else if (unknownKeys2 === "strict") {
@@ -51580,15 +51580,15 @@ var init_types3 = __esm({
           }
         } else {
           const catchall = this._def.catchall;
-          for (const key of extraKeys) {
-            const value = ctx.data[key];
+          for (const key2 of extraKeys) {
+            const value = ctx.data[key2];
             pairs.push({
-              key: { status: "valid", value: key },
+              key: { status: "valid", value: key2 },
               value: catchall._parse(
-                new ParseInputLazyPath(ctx, value, ctx.path, key)
+                new ParseInputLazyPath(ctx, value, ctx.path, key2)
                 //, ctx.child(key), value, getParsedType(value)
               ),
-              alwaysSet: key in ctx.data
+              alwaysSet: key2 in ctx.data
             });
           }
         }
@@ -51596,10 +51596,10 @@ var init_types3 = __esm({
           return Promise.resolve().then(async () => {
             const syncPairs = [];
             for (const pair of pairs) {
-              const key = await pair.key;
+              const key2 = await pair.key;
               const value = await pair.value;
               syncPairs.push({
-                key,
+                key: key2,
                 value,
                 alwaysSet: pair.alwaysSet
               });
@@ -51724,8 +51724,8 @@ var init_types3 = __esm({
       //   }) as any;
       //   return merged;
       // }
-      setKey(key, schema) {
-        return this.augment({ [key]: schema });
+      setKey(key2, schema) {
+        return this.augment({ [key2]: schema });
       }
       // merge<Incoming extends AnyZodObject>(
       //   merging: Incoming
@@ -51756,9 +51756,9 @@ var init_types3 = __esm({
       }
       pick(mask) {
         const shape = {};
-        for (const key of util.objectKeys(mask)) {
-          if (mask[key] && this.shape[key]) {
-            shape[key] = this.shape[key];
+        for (const key2 of util.objectKeys(mask)) {
+          if (mask[key2] && this.shape[key2]) {
+            shape[key2] = this.shape[key2];
           }
         }
         return new _ZodObject({
@@ -51768,9 +51768,9 @@ var init_types3 = __esm({
       }
       omit(mask) {
         const shape = {};
-        for (const key of util.objectKeys(this.shape)) {
-          if (!mask[key]) {
-            shape[key] = this.shape[key];
+        for (const key2 of util.objectKeys(this.shape)) {
+          if (!mask[key2]) {
+            shape[key2] = this.shape[key2];
           }
         }
         return new _ZodObject({
@@ -51786,12 +51786,12 @@ var init_types3 = __esm({
       }
       partial(mask) {
         const newShape = {};
-        for (const key of util.objectKeys(this.shape)) {
-          const fieldSchema = this.shape[key];
-          if (mask && !mask[key]) {
-            newShape[key] = fieldSchema;
+        for (const key2 of util.objectKeys(this.shape)) {
+          const fieldSchema = this.shape[key2];
+          if (mask && !mask[key2]) {
+            newShape[key2] = fieldSchema;
           } else {
-            newShape[key] = fieldSchema.optional();
+            newShape[key2] = fieldSchema.optional();
           }
         }
         return new _ZodObject({
@@ -51801,16 +51801,16 @@ var init_types3 = __esm({
       }
       required(mask) {
         const newShape = {};
-        for (const key of util.objectKeys(this.shape)) {
-          if (mask && !mask[key]) {
-            newShape[key] = this.shape[key];
+        for (const key2 of util.objectKeys(this.shape)) {
+          if (mask && !mask[key2]) {
+            newShape[key2] = this.shape[key2];
           } else {
-            const fieldSchema = this.shape[key];
+            const fieldSchema = this.shape[key2];
             let newField = fieldSchema;
             while (newField instanceof ZodOptional) {
               newField = newField._def.innerType;
             }
-            newShape[key] = newField;
+            newShape[key2] = newField;
           }
         }
         return new _ZodObject({
@@ -52187,11 +52187,11 @@ var init_types3 = __esm({
         const pairs = [];
         const keyType = this._def.keyType;
         const valueType = this._def.valueType;
-        for (const key in ctx.data) {
+        for (const key2 in ctx.data) {
           pairs.push({
-            key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
-            value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),
-            alwaysSet: key in ctx.data
+            key: keyType._parse(new ParseInputLazyPath(ctx, key2, ctx.path, key2)),
+            value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key2], ctx.path, key2)),
+            alwaysSet: key2 in ctx.data
           });
         }
         if (ctx.common.async) {
@@ -52239,9 +52239,9 @@ var init_types3 = __esm({
         }
         const keyType = this._def.keyType;
         const valueType = this._def.valueType;
-        const pairs = [...ctx.data.entries()].map(([key, value], index) => {
+        const pairs = [...ctx.data.entries()].map(([key2, value], index) => {
           return {
-            key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, [index, "key"])),
+            key: keyType._parse(new ParseInputLazyPath(ctx, key2, ctx.path, [index, "key"])),
             value: valueType._parse(new ParseInputLazyPath(ctx, value, ctx.path, [index, "value"]))
           };
         });
@@ -52249,30 +52249,30 @@ var init_types3 = __esm({
           const finalMap = /* @__PURE__ */ new Map();
           return Promise.resolve().then(async () => {
             for (const pair of pairs) {
-              const key = await pair.key;
+              const key2 = await pair.key;
               const value = await pair.value;
-              if (key.status === "aborted" || value.status === "aborted") {
+              if (key2.status === "aborted" || value.status === "aborted") {
                 return INVALID2;
               }
-              if (key.status === "dirty" || value.status === "dirty") {
+              if (key2.status === "dirty" || value.status === "dirty") {
                 status.dirty();
               }
-              finalMap.set(key.value, value.value);
+              finalMap.set(key2.value, value.value);
             }
             return { status: status.value, value: finalMap };
           });
         } else {
           const finalMap = /* @__PURE__ */ new Map();
           for (const pair of pairs) {
-            const key = pair.key;
+            const key2 = pair.key;
             const value = pair.value;
-            if (key.status === "aborted" || value.status === "aborted") {
+            if (key2.status === "aborted" || value.status === "aborted") {
               return INVALID2;
             }
-            if (key.status === "dirty" || value.status === "dirty") {
+            if (key2.status === "dirty" || value.status === "dirty") {
               status.dirty();
             }
-            finalMap.set(key.value, value.value);
+            finalMap.set(key2.value, value.value);
           }
           return { status: status.value, value: finalMap };
         }
@@ -53347,19 +53347,19 @@ var init_Refs = __esm({
 });
 
 // node_modules/zod-to-json-schema/dist/esm/errorMessages.js
-function addErrorMessage(res, key, errorMessage5, refs) {
+function addErrorMessage(res, key2, errorMessage5, refs) {
   if (!refs?.errorMessages)
     return;
   if (errorMessage5) {
     res.errorMessage = {
       ...res.errorMessage,
-      [key]: errorMessage5
+      [key2]: errorMessage5
     };
   }
 }
-function setResponseValueAndErrors(res, key, value, errorMessage5, refs) {
-  res[key] = value;
-  addErrorMessage(res, key, errorMessage5, refs);
+function setResponseValueAndErrors(res, key2, value, errorMessage5, refs) {
+  res[key2] = value;
+  addErrorMessage(res, key2, errorMessage5, refs);
 }
 var init_errorMessages = __esm({
   "node_modules/zod-to-json-schema/dist/esm/errorMessages.js"() {
@@ -54029,11 +54029,11 @@ function parseRecordDef(def, refs) {
     return {
       type: "object",
       required: def.keyType._def.values,
-      properties: def.keyType._def.values.reduce((acc, key) => ({
+      properties: def.keyType._def.values.reduce((acc, key2) => ({
         ...acc,
-        [key]: parseDef(def.valueType._def, {
+        [key2]: parseDef(def.valueType._def, {
           ...refs,
-          currentPath: [...refs.currentPath, "properties", key]
+          currentPath: [...refs.currentPath, "properties", key2]
         }) ?? parseAnyDef(refs)
       }), {}),
       additionalProperties: refs.rejectedAdditionalProperties
@@ -54116,10 +54116,10 @@ var init_map = __esm({
 // node_modules/zod-to-json-schema/dist/esm/parsers/nativeEnum.js
 function parseNativeEnumDef(def) {
   const object3 = def.values;
-  const actualKeys = Object.keys(def.values).filter((key) => {
-    return typeof object3[object3[key]] !== "number";
+  const actualKeys = Object.keys(def.values).filter((key2) => {
+    return typeof object3[object3[key2]] !== "number";
   });
-  const actualValues = actualKeys.map((key) => object3[key]);
+  const actualValues = actualKeys.map((key2) => object3[key2]);
   const parsedTypes = Array.from(new Set(actualValues.map((values2) => typeof values2)));
   return {
     type: parsedTypes.length === 1 ? parsedTypes[0] === "string" ? "string" : "number" : ["string", "number"],
@@ -54943,17 +54943,17 @@ var init_checks3 = __esm({
 });
 
 // node_modules/zod/v4/classic/errors.js
-function _lazyMethod(proto, key, make2) {
-  Object.defineProperty(proto, key, {
+function _lazyMethod(proto, key2, make2) {
+  Object.defineProperty(proto, key2, {
     configurable: true,
     enumerable: false,
     get() {
       const value = make2(this);
-      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+      Object.defineProperty(this, key2, { value, configurable: true, writable: true });
       return value;
     },
     set(value) {
-      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+      Object.defineProperty(this, key2, { value, configurable: true, writable: true });
     }
   });
 }
@@ -56768,11 +56768,11 @@ function resolveRef(ref, ctx) {
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
   if (path3[0] === defsKey) {
-    const key = path3[1] === void 0 ? void 0 : decodeJSONPointerSegment(path3[1]);
-    if (!key || !ctx.defs[key]) {
+    const key2 = path3[1] === void 0 ? void 0 : decodeJSONPointerSegment(path3[1]);
+    if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
-    return ctx.defs[key];
+    return ctx.defs[key2];
   }
   throw new Error(`Reference not found: ${ref}`);
 }
@@ -56807,16 +56807,16 @@ function checkObjectGuards(objectSchema, guards) {
       });
     }
     if (guards.keySchema) {
-      for (const key of keys) {
-        const result = guards.keySchema.safeParse(key);
+      for (const key2 of keys) {
+        const result = guards.keySchema.safeParse(key2);
         if (result.success)
           continue;
         payload.issues.push({
           code: "invalid_key",
           origin: "record",
           issues: result.error.issues,
-          input: key,
-          path: [key],
+          input: key2,
+          path: [key2],
           continue: true
         });
       }
@@ -56841,20 +56841,20 @@ function canonicalKey(value, seen) {
     if (Array.isArray(value)) {
       const parts2 = [];
       for (const item of value) {
-        const key = canonicalKey(item, seen);
-        if (key === null)
+        const key2 = canonicalKey(item, seen);
+        if (key2 === null)
           return null;
-        parts2.push(key);
+        parts2.push(key2);
       }
       return `a${parts2.length}:[${parts2.join(",")}]`;
     }
     const keys = Object.keys(value).sort();
     const parts = [];
     for (const k of keys) {
-      const key = canonicalKey(value[k], seen);
-      if (key === null)
+      const key2 = canonicalKey(value[k], seen);
+      if (key2 === null)
         return null;
-      parts.push(`${k.length}:${k}=${key}`);
+      parts.push(`${k.length}:${k}=${key2}`);
     }
     return `o${parts.length}:{${parts.join(",")}}`;
   } finally {
@@ -56868,10 +56868,10 @@ function containsRef(value) {
     return value.some(containsRef);
   if (typeof value.$ref === "string")
     return true;
-  return Object.entries(value).some(([key, sub]) => {
-    if (SCHEMA_KEYWORDS.has(key))
+  return Object.entries(value).some(([key2, sub]) => {
+    if (SCHEMA_KEYWORDS.has(key2))
       return containsRef(sub);
-    if (!SCHEMA_MAP_KEYWORDS.has(key) || typeof sub !== "object" || sub === null)
+    if (!SCHEMA_MAP_KEYWORDS.has(key2) || typeof sub !== "object" || sub === null)
       return false;
     return Object.values(sub).some(containsRef);
   });
@@ -56887,12 +56887,12 @@ function checkArrayGuards(arraySchema, guards) {
     if (guards.uniqueItems === true) {
       const firstSeen = /* @__PURE__ */ new Map();
       for (let i = 0; i < items.length; i++) {
-        const key = canonicalKey(items[i], /* @__PURE__ */ new Set());
-        if (key === null)
+        const key2 = canonicalKey(items[i], /* @__PURE__ */ new Set());
+        if (key2 === null)
           continue;
-        const first = firstSeen.get(key);
+        const first = firstSeen.get(key2);
         if (first === void 0) {
-          firstSeen.set(key, i);
+          firstSeen.set(key2, i);
           continue;
         }
         payload.issues.push({
@@ -57130,9 +57130,9 @@ function convertBaseSchema(schema, ctx) {
       const properties = schema.properties || {};
       const requiredSet = new Set(schema.required || []);
       const additionalSchema = typeof schema.additionalProperties === "object" ? convertSchema(schema.additionalProperties, ctx) : void 0;
-      for (const [key, propSchema] of Object.entries(properties)) {
+      for (const [key2, propSchema] of Object.entries(properties)) {
         const propZodSchema = convertSchema(propSchema, ctx);
-        assignProp(shape, key, requiredSet.has(key) ? propZodSchema : propZodSchema.optional());
+        assignProp(shape, key2, requiredSet.has(key2) ? propZodSchema : propZodSchema.optional());
       }
       if (schema.patternProperties) {
         const patternProps = schema.patternProperties;
@@ -57167,12 +57167,12 @@ function convertBaseSchema(schema, ctx) {
             if (!isPlainObject2(payload.value))
               return;
             const unrecognized = [];
-            for (const key of Object.keys(payload.value)) {
-              if (propertyKeys.includes(key))
+            for (const key2 of Object.keys(payload.value)) {
+              if (propertyKeys.includes(key2))
                 continue;
-              if (patterns.some((regex) => regex.test(key)))
+              if (patterns.some((regex) => regex.test(key2)))
                 continue;
-              unrecognized.push(key);
+              unrecognized.push(key2);
             }
             if (unrecognized.length) {
               payload.issues.push({
@@ -57303,38 +57303,38 @@ function convertSchema(schema, ctx) {
   }
   const extraMeta = {};
   const coreMetadataKeys = ["$id", "id", "$comment", "$anchor", "$vocabulary", "$dynamicRef", "$dynamicAnchor"];
-  for (const key of coreMetadataKeys) {
-    if (key in schema) {
-      extraMeta[key] = schema[key];
+  for (const key2 of coreMetadataKeys) {
+    if (key2 in schema) {
+      extraMeta[key2] = schema[key2];
     }
   }
   const contentMetadataKeys = ["contentEncoding", "contentMediaType", "contentSchema"];
-  for (const key of contentMetadataKeys) {
-    if (key in schema) {
-      extraMeta[key] = schema[key];
+  for (const key2 of contentMetadataKeys) {
+    if (key2 in schema) {
+      extraMeta[key2] = schema[key2];
     }
   }
   if (schema.type === "object" && schema.$ref === void 0) {
     if (schema.propertyNames !== void 0 && !containsRef(schema.propertyNames)) {
       extraMeta.propertyNames = schema.propertyNames;
     }
-    for (const key of ["minProperties", "maxProperties"]) {
-      if (schema[key] !== void 0)
-        extraMeta[key] = schema[key];
+    for (const key2 of ["minProperties", "maxProperties"]) {
+      if (schema[key2] !== void 0)
+        extraMeta[key2] = schema[key2];
     }
   }
   if (schema.type === "array" && schema.$ref === void 0) {
     if (schema.contains !== void 0 && !containsRef(schema.contains)) {
       extraMeta.contains = schema.contains;
     }
-    for (const key of ["uniqueItems", "minContains", "maxContains"]) {
-      if (schema[key] !== void 0)
-        extraMeta[key] = schema[key];
+    for (const key2 of ["uniqueItems", "minContains", "maxContains"]) {
+      if (schema[key2] !== void 0)
+        extraMeta[key2] = schema[key2];
     }
   }
-  for (const key of Object.keys(schema)) {
-    if (!RECOGNIZED_KEYS.has(key)) {
-      assignProp(extraMeta, key, schema[key]);
+  for (const key2 of Object.keys(schema)) {
+    if (!RECOGNIZED_KEYS.has(key2)) {
+      assignProp(extraMeta, key2, schema[key2]);
     }
   }
   if (Object.keys(extraMeta).length > 0) {
@@ -59855,9 +59855,9 @@ function inspectProjectSemgrepConfigs(projectPath) {
   const seen = /* @__PURE__ */ new Set();
   for (const candidate of candidates(projectPath)) {
     const absolute2 = join40(projectPath, candidate.target);
-    const key = absolute2.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = absolute2.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     if (!presentInProject(projectPath, candidate.target)) continue;
     const verdict = classifyText(readProjectText(projectPath, candidate.target, MAX_SEMGREP_CONFIG_BYTES));
     if (verdict.ok) {
@@ -60819,10 +60819,10 @@ async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap =
   return { changes, asUtf8, asUtf8Lines, skipped: Math.max(0, relevant.length - cap), notes, unread, gaps, flagsUnread };
 }
 function beyond(first, second) {
-  const key = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
-  const held = new Set(first.map(key));
+  const key2 = (f) => [f.rule_id, f.subcategory, f.file_path, f.line_start].map((v) => String(v)).join("\0");
+  const held = new Set(first.map(key2));
   return second.filter((f) => {
-    const k = key(f);
+    const k = key2(f);
     if (held.has(k)) return false;
     held.add(k);
     return true;
@@ -60837,17 +60837,17 @@ function lineChanges(before, after2) {
   const right = /* @__PURE__ */ new Map();
   const added = [];
   for (const l of numbered(after2)) {
-    const key = l.text.trim();
-    right.set(key, (right.get(key) ?? 0) + 1);
-    const n = left.get(key) ?? 0;
-    if (n > 0) left.set(key, n - 1);
+    const key2 = l.text.trim();
+    right.set(key2, (right.get(key2) ?? 0) + 1);
+    const n = left.get(key2) ?? 0;
+    if (n > 0) left.set(key2, n - 1);
     else added.push(l);
   }
   const removed = [];
   for (const l of numbered(before)) {
-    const key = l.text.trim();
-    const n = right.get(key) ?? 0;
-    if (n > 0) right.set(key, n - 1);
+    const key2 = l.text.trim();
+    const n = right.get(key2) ?? 0;
+    if (n > 0) right.set(key2, n - 1);
     else removed.push({ line: 1, text: l.text });
   }
   return { added, removed };
@@ -61212,7 +61212,7 @@ async function readTokenChanges(cwd, from, target, member, pg, cap, pass2) {
 function mergedCounts(first, others) {
   const loudest = /* @__PURE__ */ new Map();
   for (const r of [first, ...others]) {
-    for (const [key, o] of r.outcomes) loudest.set(key, louderOutcome(loudest.get(key), o));
+    for (const [key2, o] of r.outcomes) loudest.set(key2, louderOutcome(loudest.get(key2), o));
   }
   const count2 = (o) => [...loudest.values()].filter((v) => v === o).length;
   const reported = count2("reported");
@@ -61641,10 +61641,10 @@ function pathExists(p) {
 function resolveCustomSemgrepConfigs(ctx, projectPath) {
   return inspectCustomSemgrepConfigs(ctx, projectPath).usable;
 }
-function readList(ctx, key) {
+function readList(ctx, key2) {
   let raw;
   try {
-    raw = ctx.storage.runtimeMeta.getJson(key);
+    raw = ctx.storage.runtimeMeta.getJson(key2);
   } catch {
     return [];
   }
@@ -62467,9 +62467,9 @@ function loadBudgets(projectPath) {
     return { kind: "invalid", path: path3, error: "the document must be a mapping with perf: and/or quality: keys" };
   }
   const knownTopLevel = /* @__PURE__ */ new Set(["perf", "quality"]);
-  for (const key of Object.keys(doc)) {
-    if (!knownTopLevel.has(key)) {
-      return { kind: "invalid", path: path3, error: `unrecognised top-level key "${key}" (only perf, quality)` };
+  for (const key2 of Object.keys(doc)) {
+    if (!knownTopLevel.has(key2)) {
+      return { kind: "invalid", path: path3, error: `unrecognised top-level key "${key2}" (only perf, quality)` };
     }
   }
   const budgets = {};
@@ -62489,34 +62489,34 @@ function parseSection(raw, fields, sectionName) {
   if (!isRecord4(raw)) return `"${sectionName}:" must be a mapping of budget name to number`;
   const known = new Set(fields);
   const out = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (!known.has(key)) return `unrecognised ${sectionName} budget "${key}" (known: ${fields.join(", ")})`;
+  for (const [key2, value] of Object.entries(raw)) {
+    if (!known.has(key2)) return `unrecognised ${sectionName} budget "${key2}" (known: ${fields.join(", ")})`;
     if (typeof value !== "number" || !Number.isFinite(value)) {
-      return `${sectionName}.${key} must be a number, got ${JSON.stringify(value)}`;
+      return `${sectionName}.${key2} must be a number, got ${JSON.stringify(value)}`;
     }
-    out[key] = value;
+    out[key2] = value;
   }
   return out;
 }
 function evaluatePerfBudgets(measured, budgets) {
   if (!budgets) return [];
   const violations = [];
-  for (const key of PERF_FIELDS) {
-    const limit = budgets[key];
-    const value = measured[key];
+  for (const key2 of PERF_FIELDS) {
+    const limit = budgets[key2];
+    const value = measured[key2];
     if (limit === void 0 || value === void 0 || value === null) continue;
-    if (value > limit) violations.push({ budget: `perf.${key}`, measured: value, limit, unit: PERF_UNITS[key] });
+    if (value > limit) violations.push({ budget: `perf.${key2}`, measured: value, limit, unit: PERF_UNITS[key2] });
   }
   return violations;
 }
 function evaluateQualityBudgets(measured, budgets) {
   if (!budgets) return [];
   const violations = [];
-  for (const key of QUALITY_FIELDS) {
-    const limit = budgets[key];
-    const value = measured[key];
+  for (const key2 of QUALITY_FIELDS) {
+    const limit = budgets[key2];
+    const value = measured[key2];
     if (limit === void 0 || value === void 0 || value === null) continue;
-    if (value > limit) violations.push({ budget: `quality.${key}`, measured: value, limit, unit: QUALITY_UNITS[key] });
+    if (value > limit) violations.push({ budget: `quality.${key2}`, measured: value, limit, unit: QUALITY_UNITS[key2] });
   }
   return violations;
 }
@@ -63192,8 +63192,8 @@ function cvesStillFound(cves, kept, dropped) {
   const keptKeys = keys(kept);
   const droppedKeys = keys(dropped);
   return cves.filter((c) => {
-    const key = `${c.cve_id}\0${c.package_name}`;
-    return keptKeys.has(key) || !droppedKeys.has(key);
+    const key2 = `${c.cve_id}\0${c.package_name}`;
+    return keptKeys.has(key2) || !droppedKeys.has(key2);
   });
 }
 async function runScanBody(args) {
@@ -63441,9 +63441,9 @@ function normaliseInput(config2, input2) {
   const source = parsed2.success ? parsed2.data : { ...input2 };
   const excluded = /* @__PURE__ */ new Set([...KEYLESS_INPUTS, ...config2.responseOnlyInputs ?? []]);
   const out = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (excluded.has(key) || value === void 0) continue;
-    out[key] = value;
+  for (const [key2, value] of Object.entries(source)) {
+    if (excluded.has(key2) || value === void 0) continue;
+    out[key2] = value;
   }
   return out;
 }
@@ -63496,8 +63496,8 @@ function cachedResult(config2, input2, plugin, scanId, warnings) {
   if (view.warning) allWarnings.push(view.warning);
   if (floor?.warning) allWarnings.push(floor.warning);
   const extras = {};
-  for (const [key, value] of Object.entries(meta3 ?? {})) {
-    if (!FACTORY_META_KEYS.has(key)) extras[key] = value;
+  for (const [key2, value] of Object.entries(meta3 ?? {})) {
+    if (!FACTORY_META_KEYS.has(key2)) extras[key2] = value;
   }
   const result = {
     ...row,
@@ -63873,13 +63873,13 @@ function checkRequirements(projectDir, starts, checkoutRoot = projectDir, opts =
   };
   for (let item = queue.shift(); item !== void 0; item = queue.shift()) {
     const abs = item.abs;
-    const key = process.platform === "win32" ? abs.toLowerCase() : abs;
-    if (seen.has(key)) continue;
+    const key2 = process.platform === "win32" ? abs.toLowerCase() : abs;
+    if (seen.has(key2)) continue;
     if (seen.size >= MAX_REQUIREMENT_FILES) {
       if (refuseFile(item, "too many files", `more than ${MAX_REQUIREMENT_FILES} requirements files`)) break;
       continue;
     }
-    seen.add(key);
+    seen.add(key2);
     if (!isWithinDir(checkoutRoot, abs)) {
       if (refuseFile(item, "include out of the checkout")) break;
       continue;
@@ -64105,8 +64105,8 @@ function parseNugetConfig(raw) {
         continue;
       }
       const attrs = attributes(m[2] ?? "");
-      const key = attrs.get("key")?.trim();
-      if (key !== void 0 && key !== "") adds.push({ key, value: (attrs.get("value") ?? "").trim() });
+      const key2 = attrs.get("key")?.trim();
+      if (key2 !== void 0 && key2 !== "") adds.push({ key: key2, value: (attrs.get("value") ?? "").trim() });
     }
   }
   const credentialNames = [];
@@ -64381,9 +64381,9 @@ function projectsForTarget(target) {
   const seen = /* @__PURE__ */ new Set();
   const queue = [...start];
   for (let next = queue.shift(); next !== void 0; next = queue.shift()) {
-    const key = process.platform === "win32" ? next.toLowerCase() : next;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = process.platform === "win32" ? next.toLowerCase() : next;
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     out.push(next);
     if (present3(next)) queue.push(...projectReferences(next));
   }
@@ -64752,20 +64752,20 @@ function checkGosecReport(args) {
   const add2 = (file2, type, message3) => {
     if (!partial3.some((p) => p.file === file2 && p.type === type)) partial3.push({ file: file2, type, message: message3.split(/\r?\n/)[0] ?? message3 });
   };
-  const fileKeys = entries3.map(([key]) => toPosixPath(key)).filter((k) => k.endsWith(".go"));
-  for (const [key, list2] of entries3) {
+  const fileKeys = entries3.map(([key2]) => toPosixPath(key2)).filter((k) => k.endsWith(".go"));
+  for (const [key2, list2] of entries3) {
     const messages = asArray(list2).map((e) => getString(e, "error") ?? "").filter((m) => m !== "");
-    if (key === "") continue;
+    if (key2 === "") continue;
     const first = messages[0] ?? "error";
-    if (toPosixPath(key).endsWith(".go")) {
-      add2(key, messages.some(isSyntaxMessage) ? GOSEC_SYNTAX_ERROR : GOSEC_TYPE_ERROR, first);
+    if (toPosixPath(key2).endsWith(".go")) {
+      add2(key2, messages.some(isSyntaxMessage) ? GOSEC_SYNTAX_ERROR : GOSEC_TYPE_ERROR, first);
     } else {
-      add2(key, GOSEC_PACKAGE_NOT_LOADED, first.replace(/^loading files from package "[^"]*": err: /, ""));
+      add2(key2, GOSEC_PACKAGE_NOT_LOADED, first.replace(/^loading files from package "[^"]*": err: /, ""));
     }
   }
   const unattributed = [];
-  for (const [key, list2] of entries3) {
-    if (key !== "") continue;
+  for (const [key2, list2] of entries3) {
+    if (key2 !== "") continue;
     for (const e of asArray(list2)) {
       const lines = (getString(e, "error") ?? "").split(/\r?\n/).filter((l) => l.trim() !== "" && !l.startsWith("#"));
       for (const line of lines) {
@@ -64896,7 +64896,8 @@ function gosecIssuesIn(raw, cwd, keep) {
   if (root === null || typeof root !== "object") return raw;
   const issues = asArray(getProp(root, "Issues")).filter((issue2) => {
     const file2 = getString(issue2, "file");
-    return file2 !== void 0 && keep(toRelativeIfPossible(file2, cwd));
+    const line = /^\d+/.exec(getString(issue2, "line") ?? "")?.[0];
+    return file2 !== void 0 && keep(toRelativeIfPossible(file2, cwd), line === void 0 ? void 0 : Number(line));
   });
   return JSON.stringify({ ...root, Issues: issues });
 }
@@ -64914,6 +64915,189 @@ var init_gosecRun = __esm({
     GOSEC_PACKAGE_NOT_LOADED = "Package not loaded";
     NOT_PACKAGES = /* @__PURE__ */ new Set(["vendor", "testdata"]);
     SUMMARY_LINE = /^(.+?\.go):(\d+):(\d+): (.*)$/;
+  }
+});
+
+// src/runners/lineDirectives.ts
+import { posix as posix5 } from "node:path";
+function plainLine(text3) {
+  return /^\d{1,9}$/.test(text3) ? Number(text3) : null;
+}
+function key(name) {
+  const slashed = toPosixPath(name).replace(/\/{2,}/g, "/");
+  return posix5.normalize(slashed).toLowerCase();
+}
+function goSaid(text3) {
+  const said = [];
+  for (const m of text3.matchAll(/^\/\/line ([^\r\n]*)/gm)) said.push(m[1] ?? "");
+  const open2 = "/*line ";
+  for (let at = text3.indexOf(open2); at >= 0; ) {
+    const close = text3.indexOf("*/", at);
+    for (const one of text3.slice(at + open2.length, close < 0 ? void 0 : close).split(open2)) said.push(one);
+    at = close < 0 ? -1 : text3.indexOf(open2, close);
+  }
+  if (said.length === 0) return null;
+  const names = said.map((s) => {
+    const m = /^([^]*?):(\d+)(?::\d+)?$/.exec(s.trim().slice(-MAX_AFTER_HASH));
+    return m === null ? { name: s.trim(), line: null } : { name: m[1] ?? "", line: plainLine(m[2] ?? "") };
+  });
+  return { unread: false, names: names.filter((n) => n.name !== "") };
+}
+function hashSaid(text3) {
+  if (!text3.includes("#")) return null;
+  const names = [];
+  let found2 = false;
+  let unread = false;
+  for (const line of text3.replace(/\\[ \t]*\r?\n/g, "").split(/\r\n|\r|\n/)) {
+    let tried = 0;
+    for (let at = line.indexOf("#"); at >= 0; at = line.indexOf("#", at + 1)) {
+      let before = at;
+      while (before > 0 && /\s/.test(line.charAt(before - 1))) before -= 1;
+      if (before > 0 && !line.startsWith("*/", before - 2)) continue;
+      tried += 1;
+      if (tried > MAX_HASHES) {
+        found2 = unread = true;
+        break;
+      }
+      const rest = line.slice(at + 1, at + 1 + MAX_AFTER_HASH).replace(/\/\*.*?\*\//g, " ").trimStart();
+      const cut = line.length > at + 1 + MAX_AFTER_HASH;
+      if (rest.startsWith("/*") || rest === "" && cut) {
+        found2 = unread = true;
+      } else if (HASH_WORD.test(rest)) {
+        found2 = true;
+        if (cut) unread = true;
+        const line2 = plainLine(/^(?:line\s*)?(\d+)\s*(?="|$)/i.exec(rest)?.[1] ?? "");
+        for (const m of rest.matchAll(/"([^"]*)"/g)) names.push({ name: m[1] ?? "", line: line2 });
+      }
+    }
+  }
+  return found2 ? { names, unread } : null;
+}
+function refingerprinted(f) {
+  return { ...f, fingerprint: computeFingerprint(f) };
+}
+function lineDirectivesOf(projectPath, files, family) {
+  const sources = files.map((f) => f.replace(/\\/g, "/")).filter((f) => SOURCES2[family].test(f)).sort();
+  const holders = [];
+  for (const file2 of sources) {
+    const read5 = readProjectText(projectPath, file2, MAX_SOURCE_BYTES2);
+    if (read5.status === "absent") continue;
+    const said = read5.status !== "ok" ? { names: [], unread: true } : family === "go" ? goSaid(read5.text) : hashSaid(read5.text);
+    if (said === null) continue;
+    const dir = posix5.dirname(file2);
+    const names = /* @__PURE__ */ new Map();
+    const add2 = (k, line) => {
+      const known = names.get(k);
+      if (known === "any") return;
+      if (line === null || known !== void 0 && known.length >= MAX_STARTS) names.set(k, "any");
+      else if (known === void 0) names.set(k, [line]);
+      else known.push(line);
+    };
+    for (const { name, line } of said.names) {
+      const asWritten = key(toRelativeIfPossible(name, projectPath));
+      add2(asWritten, line);
+      if (!asWritten.startsWith("/")) add2(key(posix5.join(dir, toPosixPath(name))), line);
+    }
+    holders.push({ file: file2, names, lines: read5.status === "ok" ? read5.text.split("\n").length : 0, unread: said.unread });
+  }
+  return holders.length === 0 ? null : new LineDirectives(projectPath, holders, sources);
+}
+function placedBy(parser4, directives) {
+  if (directives === null) return parser4;
+  return {
+    name: parser4.name,
+    parse(input2, ctx = {}) {
+      const out = parser4.parse(input2, { ...ctx, keep_outside: true });
+      return { ...out, findings: directives.place(out.findings) };
+    }
+  };
+}
+var SOURCES2, MAX_SOURCE_BYTES2, HASH_WORD, MAX_AFTER_HASH, MAX_HASHES, MAX_STARTS, LineDirectives;
+var init_lineDirectives = __esm({
+  "src/runners/lineDirectives.ts"() {
+    "use strict";
+    init_findingFingerprint();
+    init_projectFs();
+    init_scannerParsers();
+    SOURCES2 = {
+      go: /\.go$/i,
+      c: /\.(?:c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|h\+\+|inc|inl|ipp|tpp|tcc|def)$/i,
+      dotnet: /\.(?:cs|csx|vb|fs|fsi|fsx)$/i
+    };
+    MAX_SOURCE_BYTES2 = 32 * 1024 * 1024;
+    HASH_WORD = /^(?:line\b|file\b|ExternalSource\b|\d)/i;
+    MAX_AFTER_HASH = 4096;
+    MAX_HASHES = 32;
+    MAX_STARTS = 2e3;
+    LineDirectives = class {
+      constructor(projectPath, holders, scanned) {
+        this.projectPath = projectPath;
+        this.holders = holders;
+        this.scanned = new Set(scanned.map(key));
+      }
+      projectPath;
+      holders;
+      scanned;
+      /**
+       * The file whose instruction may have placed a finding at `line` of `file`
+       * (as the scanner wrote it), or null. A path outside the project is one no
+       * scanned file has: where it is no name read here (an escape, a macro), the
+       * first file holding an instruction stands for it.
+       */
+      holderOf(file2, line) {
+        const k = key(toRelativeIfPossible(file2, this.projectPath));
+        const reaches = (h) => {
+          const starts = h.names.get(k);
+          if (starts === void 0) return false;
+          return starts === "any" || line === void 0 || starts.some((from) => line >= from - 1 && line <= from + h.lines);
+        };
+        const named3 = this.holders.find(reaches) ?? this.holders.find((h) => h.unread);
+        if (named3 !== void 0) return named3.file;
+        return k.startsWith("/") || k.startsWith("../") ? this.holders[0]?.file ?? null : null;
+      }
+      holds(file2) {
+        const k = key(toRelativeIfPossible(file2, this.projectPath));
+        return this.holders.some((h) => key(h.file) === k);
+      }
+      /** `findings`, each one an instruction may have placed reported where the instruction is (see the module comment). */
+      place(findings) {
+        const out = [];
+        const seen = /* @__PURE__ */ new Map();
+        const nth = (what) => {
+          const n = (seen.get(what) ?? 0) + 1;
+          seen.set(what, n);
+          return n === 1 ? "" : ` (${String(n)})`;
+        };
+        for (const f of findings) {
+          const file2 = f.file_path;
+          if (file2 === void 0 || file2 === "") {
+            out.push(f);
+            continue;
+          }
+          const at = `${file2}${f.line_start === void 0 ? "" : `:${String(f.line_start)}`}`;
+          const holder = this.holderOf(file2, f.line_start);
+          const own2 = this.holds(file2);
+          if (holder !== null && !(own2 && key(holder) === key(toRelativeIfPossible(file2, this.projectPath)))) {
+            if (this.scanned.has(key(toRelativeIfPossible(file2, this.projectPath)))) out.push(f);
+            const said = `${at}${nth(`${f.rule_id ?? ""}|${holder}|${at}`)}`;
+            const { line_start: _start, line_end: _end, ...rest } = f;
+            const moved2 = {
+              ...rest,
+              file_path: holder,
+              snippet: said,
+              message: `${f.message ?? f.title} \u2014 the scanner places it at ${at}, a name a line directive gives (\`//line\`, \`#line\`): the defect may be in ${holder}, below that directive`
+            };
+            out.push(refingerprinted(moved2));
+          } else if (own2) {
+            const again = nth(`${f.rule_id ?? ""}|${at}`);
+            out.push(again === "" ? f : refingerprinted({ ...f, snippet: `${f.snippet ?? at}${again}` }));
+          } else {
+            out.push(f);
+          }
+        }
+        return out;
+      }
+    };
   }
 });
 
@@ -65225,7 +65409,7 @@ function mapError(e, ctx) {
   const at = e.locations[0];
   if (at === void 0 || at.file === "") return null;
   const file2 = toRelativeIfPossible(at.file, ctx.project_path);
-  if (file2.startsWith("/") || file2.startsWith("../") || /^[A-Za-z]:/.test(file2)) return null;
+  if (ctx.keep_outside !== true && (file2.startsWith("/") || file2.startsWith("../") || /^[A-Za-z]:/.test(file2))) return null;
   const base2 = e.severity === "error" ? "high" : e.severity === "warning" ? "medium" : "low";
   const trace = e.locations.slice(1).filter((l) => l.info !== void 0 && l.line !== void 0).map((l) => `${toRelativeIfPossible(l.file, ctx.project_path)}:${String(l.line)}: ${l.info ?? ""}`);
   const input2 = {
@@ -65687,9 +65871,9 @@ var init_psalm = __esm({
           const type = getString(raw, "type");
           const file2 = getString(raw, "file_path");
           if (type === void 0 || file2 === void 0 || !type.startsWith("Tainted")) continue;
-          const key = `${type}\0${file2}\0${String(getNumber(raw, "line_from"))}\0${String(getNumber(raw, "column_from"))}`;
-          const before = kept.get(key);
-          if (before === void 0 || fromWhoRunsIt(before.raw) && !fromWhoRunsIt(raw)) kept.set(key, { raw, type, file: file2 });
+          const key2 = `${type}\0${file2}\0${String(getNumber(raw, "line_from"))}\0${String(getNumber(raw, "column_from"))}`;
+          const before = kept.get(key2);
+          if (before === void 0 || fromWhoRunsIt(before.raw) && !fromWhoRunsIt(raw)) kept.set(key2, { raw, type, file: file2 });
         }
         const findings = [...kept.values()].map(({ raw, type, file: file2 }) => mapIssue(raw, type, file2, ctx)).filter((f) => f !== null);
         return { findings, cves: [] };
@@ -65853,8 +66037,8 @@ function uriPath(uri) {
   }
 }
 function keepListed(report, projectPath, listed2, platform = process.platform) {
-  const key = (p) => platform === "win32" ? p.toLowerCase() : p;
-  const keep = new Set(listed2.map(key));
+  const key2 = (p) => platform === "win32" ? p.toLowerCase() : p;
+  const keep = new Set(listed2.map(key2));
   let root;
   try {
     root = JSON.parse(report);
@@ -65868,7 +66052,7 @@ function keepListed(report, projectPath, listed2, platform = process.platform) {
     run2["results"] = results.filter((r) => {
       const uri = getString(getProp(getProp(asArray(getProp(r, "locations"))[0], "physicalLocation"), "artifactLocation"), "uri");
       const rel2 = uri === void 0 ? "" : toPosixPath(toRelativeIfPossible(uriPath(uri), projectPath));
-      const kept = keep.has(key(rel2));
+      const kept = keep.has(key2(rel2));
       if (!kept) left += 1;
       return kept;
     });
@@ -66786,9 +66970,9 @@ var init_dotnetSarif = __esm({
           for (const run2 of asArray(getProp(root, "runs"))) {
             const categories = ruleCategories(run2);
             for (const result of asArray(getProp(run2, "results"))) {
-              const key = resultKey(result);
-              if (seen.has(key)) continue;
-              seen.add(key);
+              const key2 = resultKey(result);
+              if (seen.has(key2)) continue;
+              seen.add(key2);
               const finding8 = mapResult4(result, categories, ctx);
               if (finding8) findings.push(finding8);
             }
@@ -68038,7 +68222,8 @@ async function runCppcheck(args) {
     signal: ctx.signal,
     ...ctx.onLog ? { onLog: ctx.onLog } : {}
   });
-  for (const report of pass2.reports) parser_inputs.push({ parser: cppcheckParser, input: report });
+  const parser4 = placedBy(cppcheckParser, pass2.reports.length > 0 ? lineDirectivesOf(ctx.projectPath, args.listed ?? files, "c") : null);
+  for (const report of pass2.reports) parser_inputs.push({ parser: parser4, input: report });
   if (pass2.toolRun !== null) tools_run.push(pass2.toolRun);
   for (const name of pass2.missing) markMissing(missing_tools, name);
 }
@@ -68086,7 +68271,8 @@ async function runGosec(args) {
     signal: ctx.signal,
     ...ctx.onLog ? { onLog: ctx.onLog } : {}
   });
-  for (const raw of pass2.reports) parser_inputs.push({ parser: gosecParser, input: raw });
+  const parser4 = placedBy(gosecParser, pass2.reports.length > 0 ? lineDirectivesOf(ctx.projectPath, files, "go") : null);
+  for (const raw of pass2.reports) parser_inputs.push({ parser: parser4, input: raw });
   if (pass2.toolRun !== null) tools_run.push(pass2.toolRun);
   for (const name of pass2.missing) markMissing(missing_tools, name);
 }
@@ -68262,7 +68448,9 @@ async function runDotnetAnalyzers(args) {
   } finally {
     rmSync13(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
-  if (sarifs.length > 0) parser_inputs.push({ parser: dotnetSarifParser, input: sarifs });
+  if (sarifs.length > 0) {
+    parser_inputs.push({ parser: placedBy(dotnetSarifParser, lineDirectivesOf(ctx.projectPath, await args.files(), "dotnet")), input: sarifs });
+  }
   if (failures.length === 0 && reports === 0) failures.push("the build wrote no analyzer report (SARIF)");
   const run2 = failures.length === 0 ? { name: "dotnet-analyzers", status: "ok", reason: `${reports} SARIF report(s) read (one per project and target framework)` } : { name: "dotnet-analyzers", status: "failed", reason: failures.join("; ") };
   const ownTargets = customAfterTargetsSetters(ctx.projectPath);
@@ -68348,6 +68536,7 @@ var init_scanSast = __esm({
     init_scope();
     init_fileBatchScan();
     init_gosecRun();
+    init_lineDirectives();
     init_cppcheckRun();
     init_cppcheck();
     init_psalmRun();
@@ -68473,7 +68662,7 @@ var init_scanSast = __esm({
                 })
               },
               { name: "gosec", after: afterSemgrep, run: (c) => runGosec({ ctx, reportDir, files: files.filter(isGoSource), ...c }) },
-              { name: "cppcheck", after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), scoped: true, ...c }) },
+              { name: "cppcheck", after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), listed: files, scoped: true, ...c }) },
               // Psalm reads the whole project's PHP for a scope's (a taint flow crosses files); the factory keeps the scope's findings.
               {
                 name: PSALM,
@@ -68536,7 +68725,7 @@ var init_scanSast = __esm({
                 }
               },
               { name: SPOTBUGS, after: afterSemgrep, run: async (c) => runSpotbugs({ ctx, reportDir, files: await scanned(), ...c }) },
-              { name: "dotnet-analyzers", after: ["semgrep"], run: (c) => runDotnetAnalyzers({ ctx, ...c }) },
+              { name: "dotnet-analyzers", after: ["semgrep"], run: (c) => runDotnetAnalyzers({ ctx, files: scanned, ...c }) },
               { name: CLIENT_TRUST_TOOL, run: (c) => runClientTrust({ ctx, ...c }) }
             ];
           }
@@ -68565,8 +68754,8 @@ var init_scanSast = __esm({
     RESTORE_PASS = "semgrep-restore";
     NO_LOCAL_RULES = "local_only=true but this project has no local Semgrep rules \u2014 no .semgrep.yml, nothing registered with register_custom_rules in this database (the CLI's runs never read a registration: each uses a fresh database)";
     analysedIn = (analysed, rel2) => {
-      const key = rel2.toLowerCase();
-      return analysed.some((a) => a === key || a.endsWith(`/${key}`));
+      const key2 = rel2.toLowerCase();
+      return analysed.some((a) => a === key2 || a.endsWith(`/${key2}`));
     };
     NO_LONG_FILES = { reports: [], read: 0, partial: [], tooLong: [] };
     NEUTRAL_BANDIT_INI = "bandit-neutral.ini";
@@ -68635,8 +68824,8 @@ function hostOf2(endpoint) {
 function isRecord5(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
-function field(body, key) {
-  return isRecord5(body) ? body[key] : void 0;
+function field(body, key2) {
+  return isRecord5(body) ? body[key2] : void 0;
 }
 function live(host, status, note = "") {
   return { verdict: "live", reason: `${host} accepted it (HTTP ${status}${note})` };
@@ -68910,11 +69099,11 @@ async function verifySecrets(candidates2, opts = {}) {
       results[i] = skipped(provider, `${provider.name}: this token type has no read-only identity check`);
       return;
     }
-    const key = `${provider.name}\0${c.secret}`;
-    let slot = byKey.get(key);
+    const key2 = `${provider.name}\0${c.secret}`;
+    let slot = byKey.get(key2);
     if (slot === void 0) {
       slot = distinct.length;
-      byKey.set(key, slot);
+      byKey.set(key2, slot);
       distinct.push({ provider, secret: c.secret, holders: [] });
     }
     distinct[slot]?.holders.push(i);
@@ -69554,8 +69743,8 @@ function primaryLocation(locations) {
   return locations[0];
 }
 function localVerbatimPath(loc) {
-  const key = getProp(getProp(loc, "symbolic"), "key");
-  const local = getProp(key, "Local");
+  const key2 = getProp(getProp(loc, "symbolic"), "key");
+  const local = getProp(key2, "Local");
   return getString(local, "verbatim_path");
 }
 function stripDotSlash(p) {
@@ -69587,10 +69776,10 @@ import { join as join61 } from "node:path";
 function logFields(text3) {
   const out = /* @__PURE__ */ new Map();
   for (const m of text3.matchAll(/([A-Za-z_]+)=(?:"((?:[^"\\]|\\.)*)"|(\S+))/g)) {
-    const key = m[1];
-    if (key === void 0) continue;
+    const key2 = m[1];
+    if (key2 === void 0) continue;
     const quoted = m[2];
-    out.set(key, quoted !== void 0 ? quoted.replace(/\\(.)/g, (_, c) => "ntr".includes(c) ? " " : c) : m[3] ?? "");
+    out.set(key2, quoted !== void 0 ? quoted.replace(/\\(.)/g, (_, c) => "ntr".includes(c) ? " " : c) : m[3] ?? "");
   }
   return out;
 }
@@ -69618,9 +69807,9 @@ function parseTrivyConfigLog(stderr) {
       checksFallback = err ?? "";
       continue;
     }
-    const key = file2 ?? `?${what}${err ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = file2 ?? `?${what}${err ?? ""}`;
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     parseErrors.push({ file: file2, message: err !== void 0 ? `${what}: ${err}` : what });
   }
   return { detected, parseErrors, ...checksFallback !== void 0 ? { checksFallback } : {} };
@@ -70104,9 +70293,9 @@ function stringArray(value) {
 function uniqueRuns(runs) {
   const seen = /* @__PURE__ */ new Set();
   return runs.filter((r) => {
-    const key = JSON.stringify([r.name, r.status, r.reason ?? ""]);
-    if (seen.has(key)) return false;
-    seen.add(key);
+    const key2 = JSON.stringify([r.name, r.status, r.reason ?? ""]);
+    if (seen.has(key2)) return false;
+    seen.add(key2);
     return true;
   });
 }
@@ -70212,10 +70401,10 @@ function environmentOf(service) {
       if (at !== 0) out.set((at < 0 ? entry : entry.slice(0, at)).trim().slice(0, MAX_KEY), at < 0 ? UNKNOWN : interpolated(entry.slice(at + 1).trim()));
     }
   } else if (isRecord6(env)) {
-    for (const [key, value] of Object.entries(merged(env))) {
-      if (value === null) out.set(key.slice(0, MAX_KEY), UNKNOWN);
+    for (const [key2, value] of Object.entries(merged(env))) {
+      if (value === null) out.set(key2.slice(0, MAX_KEY), UNKNOWN);
       else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-        out.set(key.slice(0, MAX_KEY), interpolated(String(value).trim()));
+        out.set(key2.slice(0, MAX_KEY), interpolated(String(value).trim()));
       }
     }
   }
@@ -70261,9 +70450,9 @@ function mayHaveLogin(service, env) {
   const { env_file: envFile, extends: parent } = merged(service);
   if ((envFile ?? parent ?? null) !== null) return true;
   if (LOGIN_IN_COMMAND.test(commandText(service))) return true;
-  for (const [key, value] of env) {
+  for (const [key2, value] of env) {
     if (LOGIN_IN_COMMAND.test(value)) return true;
-    if (LOGIN_KEY.test(key) && !ANYONE_KEY.test(key) && !OFF.test(value)) return true;
+    if (LOGIN_KEY.test(key2) && !ANYONE_KEY.test(key2) && !OFF.test(value)) return true;
   }
   return false;
 }
@@ -70275,10 +70464,10 @@ function loginSwitchedOff(service, env) {
   return acceptsAnyone(env) !== null;
 }
 function acceptsAnyone(env) {
-  for (const [key, value] of env) {
-    if (key === "POSTGRES_HOST_AUTH_METHOD" && value === "trust") return key;
-    if (key === "NEO4J_AUTH" && value.toLowerCase() === "none") return key;
-    if (ANYONE_KEY.test(key) && !OFF.test(value) && !value.includes(UNKNOWN)) return key;
+  for (const [key2, value] of env) {
+    if (key2 === "POSTGRES_HOST_AUTH_METHOD" && value === "trust") return key2;
+    if (key2 === "NEO4J_AUTH" && value.toLowerCase() === "none") return key2;
+    if (ANYONE_KEY.test(key2) && !OFF.test(value) && !value.includes(UNKNOWN)) return key2;
   }
   return null;
 }
@@ -70300,16 +70489,16 @@ function defaultLogin(service) {
   if (anyone !== null) return { key: anyone, why: "none" };
   const image = imageName(merged(service)["image"]);
   const store2 = OPEN_BY_DEFAULT.has(image) || STORES.has(image);
-  const createsAccount = (key) => {
-    if (store2) return PASSWORD_KEY.test(key);
-    if (!PANELS.has(image)) return FIRST_ACCOUNT_KEY.test(key);
-    return PANEL_LOGIN_KEY.test(key) || FIRST_ACCOUNT_KEY.test(key) && !DATABASE_KEY.test(key);
+  const createsAccount = (key2) => {
+    if (store2) return PASSWORD_KEY.test(key2);
+    if (!PANELS.has(image)) return FIRST_ACCOUNT_KEY.test(key2);
+    return PANEL_LOGIN_KEY.test(key2) || FIRST_ACCOUNT_KEY.test(key2) && !DATABASE_KEY.test(key2);
   };
-  const users = new Set([...env].filter(([key, value]) => USER_KEY.test(key) && value !== "").map(([, value]) => value.toLowerCase()));
-  for (const [key, value] of env) {
-    if (!createsAccount(key)) continue;
+  const users = new Set([...env].filter(([key2, value]) => USER_KEY.test(key2) && value !== "").map(([, value]) => value.toLowerCase()));
+  for (const [key2, value] of env) {
+    if (!createsAccount(key2)) continue;
     if (value === "" || value.includes(UNKNOWN)) continue;
-    if (OBVIOUS_PASSWORD.test(value) || users.has(value.toLowerCase())) return { key, why: "obvious" };
+    if (OBVIOUS_PASSWORD.test(value) || users.has(value.toLowerCase())) return { key: key2, why: "obvious" };
   }
   const neo4j = /^neo4j\/(.+)$/.exec(env.get("NEO4J_AUTH") ?? "")?.[1];
   if (neo4j !== void 0 && OBVIOUS_PASSWORD.test(neo4j)) return { key: "NEO4J_AUTH", why: "obvious" };
@@ -70762,11 +70951,11 @@ function readIndex(body, fromTag) {
 }
 function goField(obj, name) {
   let value;
-  for (const key of Object.keys(obj)) if (goFold(key) === name) value = obj[key];
+  for (const key2 of Object.keys(obj)) if (goFold(key2) === name) value = obj[key2];
   return value;
 }
-function goFold(key) {
-  return key.split(LONG_S2).join("s").split(KELVIN).join("k").toLowerCase();
+function goFold(key2) {
+  return key2.split(LONG_S2).join("s").split(KELVIN).join("k").toLowerCase();
 }
 function layersOf(body) {
   const manifest = body === null ? void 0 : firstJsonObject(body);
@@ -71984,8 +72173,8 @@ function categoriesView(categories, findings, scanId) {
     if (f.subcategory !== void 0 && categories.includes(f.subcategory)) {
       visible.push(f);
     } else {
-      const key = f.subcategory ?? "(none)";
-      withheldBySubcategory[key] = (withheldBySubcategory[key] ?? 0) + 1;
+      const key2 = f.subcategory ?? "(none)";
+      withheldBySubcategory[key2] = (withheldBySubcategory[key2] ?? 0) + 1;
     }
   }
   const withheld2 = findings.length - visible.length;
@@ -72588,9 +72777,9 @@ function mapBlock(raw, file2, ctx, seen) {
   const className = getString(raw, "classname");
   const qualified3 = className ? `${className}.${name}` : name;
   const line = getNumber(raw, "lineno");
-  const key = `${qualified3}:${String(line)}`;
-  if (seen.has(key)) return null;
-  seen.add(key);
+  const key2 = `${qualified3}:${String(line)}`;
+  if (seen.has(key2)) return null;
+  seen.add(key2);
   const complexity = getNumber(raw, "complexity");
   const title = `Cyclomatic complexity ${String(complexity ?? "?")} (rank ${rank2}) in ${type} ${qualified3}`;
   const input2 = {
@@ -74173,8 +74362,10 @@ async function runGosec2(ctx, out, args) {
     ...ctx.onLog ? { onLog: ctx.onLog } : {}
   });
   const reviewed = new Set(args.files);
+  const directives = pass2.reports.length > 0 ? lineDirectivesOf(args.scanRoot, args.files, "go") : null;
   for (const raw of pass2.reports) {
-    out.parser_inputs.push({ parser: gosecParser, input: gosecIssuesIn(raw, args.scanRoot, (f) => reviewed.has(f)) });
+    const theirs = gosecIssuesIn(raw, args.scanRoot, (f, line) => reviewed.has(f) || (directives?.holderOf(f, line) ?? null) !== null);
+    out.parser_inputs.push({ parser: placedBy(gosecParser, directives), input: theirs });
   }
   if (pass2.toolRun !== null) out.tools_run.push(pass2.toolRun);
   for (const name of pass2.missing) if (!out.missing_tools.includes(name)) out.missing_tools.push(name);
@@ -74191,7 +74382,8 @@ async function runCppcheck2(ctx, out, args) {
     signal: ctx.signal,
     ...ctx.onLog ? { onLog: ctx.onLog } : {}
   });
-  for (const report of pass2.reports) out.parser_inputs.push({ parser: cppcheckParser, input: report });
+  const parser4 = placedBy(cppcheckParser, pass2.reports.length > 0 ? lineDirectivesOf(args.scanRoot, args.present, "c") : null);
+  for (const report of pass2.reports) out.parser_inputs.push({ parser: parser4, input: report });
   if (pass2.toolRun !== null) out.tools_run.push(pass2.toolRun);
   for (const name of pass2.missing) if (!out.missing_tools.includes(name)) out.missing_tools.push(name);
   out.cancelled ||= pass2.cancelled;
@@ -74350,6 +74542,7 @@ var init_reviewPr = __esm({
     init_trivyRun();
     init_cppcheckRun();
     init_gosecRun();
+    init_lineDirectives();
     init_bandit();
     init_cppcheck();
     init_gosec();
@@ -74440,7 +74633,7 @@ var init_reviewPr = __esm({
             semgrepTrace = await runSemgrep3(ctx, input2, out, { scanRoot, reportDir, changed, present: present5, where, submodules });
             if (!out.cancelled) banditTrace = await runBandit2(ctx, out, { scanRoot, reportDir, files: present5.filter(isPython2) });
             if (!out.cancelled) await runGosec2(ctx, out, { scanRoot, reportDir, files: present5.filter(isGoSource) });
-            if (!out.cancelled) await runCppcheck2(ctx, out, { scanRoot, reportDir, files: cppSources(present5) });
+            if (!out.cancelled) await runCppcheck2(ctx, out, { scanRoot, reportDir, files: cppSources(present5), present: present5 });
             if (!out.cancelled && touched.some(isManifest)) await runTrivy2(ctx, out, { scanRoot, reportDir, touched });
             if (!out.cancelled) await runClientTrust2(out, { scanRoot, files: present5 });
             if (!out.cancelled) await runSquawk(ctx, out, { scanRoot, files: present5.filter(isSqlFile) });
@@ -74613,8 +74806,8 @@ var init_reviewPr = __esm({
 
 // src/deps/pythonProject.ts
 import { join as join69 } from "node:path";
-function normalise2(key) {
-  return key.replace(/["'\s]/g, "");
+function normalise2(key2) {
+  return key2.replace(/["'\s]/g, "");
 }
 function arrayStrings(text3) {
   const out = [];
@@ -74711,15 +74904,15 @@ function checkPyproject(projectDir, checkoutRoot, pipAuditBuildsProject) {
   let pending = null;
   let skipUntil = null;
   let n = 0;
-  const judgeArray = (key, line, text3) => {
+  const judgeArray = (key2, line, text3) => {
     const items = arrayStrings(text3);
     if (items === null) {
-      refusals.push({ file: file2, line, kind: "unparsed manifest", detail: key });
+      refusals.push({ file: file2, line, kind: "unparsed manifest", detail: key2 });
       return;
     }
     for (const item of items) {
       const bad = judgeRequirement(item);
-      if (bad !== null) refusals.push({ file: file2, line, ...bad, detail: key });
+      if (bad !== null) refusals.push({ file: file2, line, ...bad, detail: key2 });
     }
   };
   for (const raw of textLines(read5.text)) {
@@ -74758,9 +74951,9 @@ ${raw}`;
     }
     const kv = /^((?:"[^"]*"|'[^']*'|[A-Za-z0-9_.-]+)(?:\s*\.\s*(?:"[^"]*"|'[^']*'|[A-Za-z0-9_.-]+))*)\s*=\s*(.*)$/.exec(line);
     if (kv?.[1] === void 0 || kv[2] === void 0) continue;
-    const key = normalise2(kv[1]);
+    const key2 = normalise2(kv[1]);
     const value = kv[2];
-    const path3 = table === "" ? key : `${table}.${key}`;
+    const path3 = table === "" ? key2 : `${table}.${key2}`;
     for (const q of ['"""', "'''"]) {
       const at = value.indexOf(q);
       if (at >= 0 && value.indexOf(q, at + 3) < 0) skipUntil = q;
@@ -74772,10 +74965,10 @@ ${raw}`;
       continue;
     }
     if (POETRY_DEP_TABLE.test(table) && POETRY_SOURCE_KEY.test(value)) {
-      refusals.push({ file: file2, line: n, kind: "source table", detail: `${table}.${key}` });
+      refusals.push({ file: file2, line: n, kind: "source table", detail: `${table}.${key2}` });
       continue;
     }
-    if (/^tool\.poetry\.(dependencies|dev-dependencies|group\.[^.]+\.dependencies)\.[^.]+$/.test(table) && /^(git|url|path|source|develop)$/.test(key)) {
+    if (/^tool\.poetry\.(dependencies|dev-dependencies|group\.[^.]+\.dependencies)\.[^.]+$/.test(table) && /^(git|url|path|source|develop)$/.test(key2)) {
       refusals.push({ file: file2, line: n, kind: "source table", detail: path3 });
       continue;
     }
@@ -74818,17 +75011,17 @@ function checkSetupCfg(projectDir, checkoutRoot) {
     }
     const kv = /^([A-Za-z0-9_.-]+)\s*[=:]\s*(.*)$/.exec(line);
     if (kv?.[1] !== void 0 && !/^\s/.test(line)) {
-      const key = kv[1].toLowerCase();
-      if (key === "dependency_links") {
+      const key2 = kv[1].toLowerCase();
+      if (key2 === "dependency_links") {
         refusals.push({ file: file2, line: n, kind: "source table", detail: "dependency_links" });
         inRequires = false;
         continue;
       }
-      inRequires = ["install_requires", "setup_requires", "tests_require"].includes(key) || section === "options.extras_require";
+      inRequires = ["install_requires", "setup_requires", "tests_require"].includes(key2) || section === "options.extras_require";
       const first = (kv[2] ?? "").trim();
       if (inRequires && first !== "") {
         const bad = judgeRequirement(first, cutOff);
-        if (bad !== null) refusals.push({ file: file2, line: n, ...bad, detail: key });
+        if (bad !== null) refusals.push({ file: file2, line: n, ...bad, detail: key2 });
       }
       continue;
     }
@@ -74987,8 +75180,8 @@ function scanNetwork(file2, value, prefix, out) {
       continue;
     }
     frame.next += 1;
-    const [key, v] = entry;
-    const path3 = frame.path === "" ? key : key.startsWith("[") ? `${frame.path}${key}` : `${frame.path}.${key}`;
+    const [key2, v] = entry;
+    const path3 = frame.path === "" ? key2 : key2.startsWith("[") ? `${frame.path}${key2}` : `${frame.path}.${key2}`;
     if (typeof v === "string") {
       const host = npmSpecNetworkHost(v);
       if (host !== null) out.push(`${file2}: ${urlsSaidIn(path3) || "(root)"} (${host})`);
@@ -75435,9 +75628,9 @@ var init_govulncheck = __esm({
           const line = getNumber(getProp(site, "position"), "line");
           if (file2 === void 0) continue;
           const path3 = moduleDir === "." ? toPosixPath(file2) : `${moduleDir}/${toPosixPath(file2)}`;
-          const key = `${id}|${path3}|${String(line)}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
+          const key2 = `${id}|${path3}|${String(line)}`;
+          if (seen.has(key2)) continue;
+          seen.add(key2);
           findings.push(mapFinding2(id, osv.get(id), finding8, symbol2, site, path3, line));
         }
         return { findings, cves: [] };
@@ -75505,9 +75698,9 @@ function mapV2Advisory(via, fixAvailable, seen, _ctx) {
   const pkg = getString(via, "name") ?? getString(via, "dependency");
   const title = getString(via, "title");
   if (source === void 0 && !url2 && !title) return null;
-  const key = `v2:${source ?? url2 ?? `${pkg}:${title}`}`;
-  if (seen.has(key)) return null;
-  seen.add(key);
+  const key2 = `v2:${source ?? url2 ?? `${pkg}:${title}`}`;
+  if (seen.has(key2)) return null;
+  seen.add(key2);
   const range = getString(via, "range");
   const input2 = {
     tool: NPM_AUDIT_TOOL_NAME,
@@ -75532,9 +75725,9 @@ function mapV1Advisory(adv, seen) {
   const pkg = getString(adv, "module_name");
   const title = getString(adv, "title");
   if (!pkg && !title) return null;
-  const key = `v1:${id ?? title}`;
-  if (seen.has(key)) return null;
-  seen.add(key);
+  const key2 = `v1:${id ?? title}`;
+  if (seen.has(key2)) return null;
+  seen.add(key2);
   const severity = normalizeSeverity(getString(adv, "severity"));
   const range = getString(adv, "vulnerable_versions");
   const url2 = getString(adv, "url");
@@ -75915,10 +76108,10 @@ function pipSourcesNamed(projectPath, requirementsFiles, buildsProject) {
   const groups = /* @__PURE__ */ new Map();
   for (const r of refusals) {
     const category = INDEX_KINDS.has(r.kind) ? "index" : SOURCE_KINDS.has(r.kind) ? "source" : "unchecked";
-    const key = `${r.file}\0${category}`;
-    const g = groups.get(key) ?? { category, items: [] };
+    const key2 = `${r.file}\0${category}`;
+    const g = groups.get(key2) ?? { category, items: [] };
     g.items.push(r);
-    groups.set(key, g);
+    groups.set(key2, g);
   }
   const lineOf = (r) => {
     const at = r.line > 0 ? `line ${r.line}` : "the file";
@@ -75926,8 +76119,8 @@ function pipSourcesNamed(projectPath, requirementsFiles, buildsProject) {
     return `${at}${extra.length > 0 ? ` (${extra.join(", ")})` : ""}`;
   };
   const out = [];
-  for (const [key, g] of groups) {
-    const file2 = key.slice(0, key.indexOf("\0"));
+  for (const [key2, g] of groups) {
+    const file2 = key2.slice(0, key2.indexOf("\0"));
     const shown = g.items.slice(0, MAX_LINES_NAMED);
     const more = g.items.length > shown.length ? ` and ${g.items.length - shown.length} more` : "";
     if (g.category === "index") {
@@ -76202,7 +76395,7 @@ var init_classes = __esm({
 });
 
 // src/llmscan/submission.ts
-import { posix as posix5 } from "node:path";
+import { posix as posix6 } from "node:path";
 function serializedBytes(payload) {
   try {
     const text3 = JSON.stringify(payload);
@@ -76221,21 +76414,21 @@ function sizeGate(payload) {
 }
 function unknownKeys(obj, allowed, prefix, errors) {
   let index = 0;
-  for (const key of Object.keys(obj)) {
-    if (allowed.includes(key)) continue;
-    const named3 = key.length <= MAX_ECHOED_KEY_CHARS && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
-    errors.push({ path: `${prefix}[unknown field #${index}]`, problem: named3 ? `unknown field ${key}` : "unknown field" });
+  for (const key2 of Object.keys(obj)) {
+    if (allowed.includes(key2)) continue;
+    const named3 = key2.length <= MAX_ECHOED_KEY_CHARS && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key2);
+    errors.push({ path: `${prefix}[unknown field #${index}]`, problem: named3 ? `unknown field ${key2}` : "unknown field" });
     index += 1;
   }
 }
-function textField(obj, key, prefix, errors) {
-  const v = obj[key];
+function textField(obj, key2, prefix, errors) {
+  const v = obj[key2];
   if (v === void 0) {
-    errors.push({ path: `${prefix}${key}`, problem: "missing field" });
+    errors.push({ path: `${prefix}${key2}`, problem: "missing field" });
     return null;
   }
   if (typeof v !== "string" || v.trim() === "") {
-    errors.push({ path: `${prefix}${key}`, problem: "must be a non-empty string" });
+    errors.push({ path: `${prefix}${key2}`, problem: "must be a non-empty string" });
     return null;
   }
   return v;
@@ -76245,7 +76438,7 @@ function containedPath(raw) {
   const slashed = raw.replace(/\\/g, "/");
   if (slashed.startsWith("/") || /^[A-Za-z]:/.test(slashed)) return null;
   if (slashed.includes(":")) return null;
-  const normal = posix5.normalize(slashed);
+  const normal = posix6.normalize(slashed);
   if (normal === ".." || normal.startsWith("../") || normal === ".") return null;
   if (normal.split("/").some((seg) => WINDOWS_DEVICE.test(seg))) return null;
   return normal;
@@ -76498,10 +76691,10 @@ function findingKey(f) {
   if (f.tool === SKILL_TOOL && f.rule_id === SKILL_OSV_RULE) return SKILL_OSV;
   return f.tool;
 }
-function toolsOfKey(key) {
-  if (key.startsWith("trivy:")) return ["trivy"];
-  if (key === SKILL_OSV) return [SKILL_TOOL];
-  return [key];
+function toolsOfKey(key2) {
+  if (key2.startsWith("trivy:")) return ["trivy"];
+  if (key2 === SKILL_OSV) return [SKILL_TOOL];
+  return [key2];
 }
 function runNameEntry(name) {
   const listed2 = BY_NAME.get(name);
@@ -76789,14 +76982,14 @@ function auditBookkeeping(storage, audit) {
 function bookkeepingOf(storage, scan2) {
   return scan2.scan_type === "audit" ? auditBookkeeping(storage, scan2) : scan2;
 }
-function keyVerdict(book, key) {
+function keyVerdict(book, key2) {
   let named3 = false;
   let anyOk = false;
   let anyFailed = false;
   const okNames = /* @__PURE__ */ new Set();
   for (const run2 of book.tools_run) {
     const ok = run2.status === "ok";
-    if (!(keysOfRun(run2.name, ok)?.includes(key) ?? false)) continue;
+    if (!(keysOfRun(run2.name, ok)?.includes(key2) ?? false)) continue;
     named3 = true;
     if (ok) {
       anyOk = true;
@@ -76807,7 +77000,7 @@ function keyVerdict(book, key) {
   }
   let missing = false;
   for (const name of book.missing_tools) {
-    if (!(keysOfRun(name, false)?.includes(key) ?? false)) continue;
+    if (!(keysOfRun(name, false)?.includes(key2) ?? false)) continue;
     named3 = true;
     if (!okNames.has(name)) missing = true;
   }
@@ -76815,7 +77008,7 @@ function keyVerdict(book, key) {
     if (anyFailed || missing) return "unmeasured";
     return anyOk ? "measured" : "not_run";
   }
-  if (KNOWN_FINDING_KEYS.has(key)) return "not_run";
+  if (KNOWN_FINDING_KEYS.has(key2)) return "not_run";
   return computeCoverage(book.tools_run, book.missing_tools) === "full" ? "measured" : "unmeasured";
 }
 function isEmptyBook(book) {
@@ -76824,8 +77017,8 @@ function isEmptyBook(book) {
 function fileOf3(f) {
   return f.file_path === void 0 ? void 0 : f.file_path.replace(/\\/g, "/");
 }
-function measuresKeyOk(run2, key) {
-  return run2.status === "ok" && (keysOfRun(run2.name, true)?.includes(key) ?? false);
+function measuresKeyOk(run2, key2) {
+  return run2.status === "ok" && (keysOfRun(run2.name, true)?.includes(key2) ?? false);
 }
 function isPluginPackGap(pp) {
   return pp.type === FIXPOINT_TIMEOUT_PACK_TYPE;
@@ -76833,12 +77026,12 @@ function isPluginPackGap(pp) {
 function isPluginPackRule(ruleId) {
   return ruleId !== void 0 && pluginPackRuleIds().has(ruleId);
 }
-function narrowGapsOf(book, key) {
+function narrowGapsOf(book, key2) {
   const files = /* @__PURE__ */ new Set();
   const rules2 = /* @__PURE__ */ new Set();
   const pairs = /* @__PURE__ */ new Map();
   for (const run2 of book.tools_run) {
-    if (!measuresKeyOk(run2, key)) continue;
+    if (!measuresKeyOk(run2, key2)) continue;
     for (const pp of run2.partially_parsed ?? []) {
       if (isPluginPackGap(pp)) pairs.set(pp.file, pluginPackRuleIds());
       else files.add(pp.file);
@@ -76849,10 +77042,10 @@ function narrowGapsOf(book, key) {
   return { files, rules: rules2, pairs };
 }
 function narrowGapOf(book, f) {
-  const key = findingKey(f);
+  const key2 = findingKey(f);
   const file2 = fileOf3(f);
   for (const run2 of book.tools_run) {
-    if (!measuresKeyOk(run2, key)) continue;
+    if (!measuresKeyOk(run2, key2)) continue;
     const entries3 = file2 === void 0 ? [] : (run2.partially_parsed ?? []).filter((pp) => pp.file === file2);
     if (entries3.some((pp) => !isPluginPackGap(pp))) {
       return { run: run2, label: `${run2.name} (partly parsed: ${file2})` };
@@ -76871,22 +77064,22 @@ function bookkeepingVerdict(book, f) {
   const verdict = keyVerdict(book, findingKey(f));
   return verdict === "measured" && narrowGapOf(book, f) !== null ? "unmeasured" : verdict;
 }
-function gapNamesFor(book, key) {
+function gapNamesFor(book, key2) {
   const okNames = new Set(book.tools_run.filter((r) => r.status === "ok").map((r) => r.name));
   const names = [];
   const add2 = (name) => {
     if (!names.includes(name)) names.push(name);
   };
   for (const run2 of book.tools_run) {
-    if (run2.status === "failed" && (keysOfRun(run2.name, false)?.includes(key) ?? false)) add2(run2.name);
+    if (run2.status === "failed" && (keysOfRun(run2.name, false)?.includes(key2) ?? false)) add2(run2.name);
   }
   for (const name of book.missing_tools) {
-    if (!okNames.has(name) && (keysOfRun(name, false)?.includes(key) ?? false)) add2(name);
+    if (!okNames.has(name) && (keysOfRun(name, false)?.includes(key2) ?? false)) add2(name);
   }
   return names;
 }
-function onRequestPassOf(holder, key) {
-  const run2 = holder.tools_run.find((r) => measuresKeyOk(r, key) && runNameEntry(r.name)?.onRequest === true);
+function onRequestPassOf(holder, key2) {
+  const run2 = holder.tools_run.find((r) => measuresKeyOk(r, key2) && runNameEntry(r.name)?.onRequest === true);
   return run2 === void 0 ? null : passLabel(run2, targetOf(run2));
 }
 function openGapFor(holder, asked, f) {
@@ -76895,9 +77088,9 @@ function openGapFor(holder, asked, f) {
   if (answer.verdict === "unmeasured") {
     const narrow = narrowGapOf(asked, f);
     if (narrow !== null) return narrow.label;
-    const key = findingKey(f);
-    const names = gapNamesFor(asked, key);
-    return names.length > 0 ? names.join(", ") : key;
+    const key2 = findingKey(f);
+    const names = gapNamesFor(asked, key2);
+    return names.length > 0 ? names.join(", ") : key2;
   }
   if (answer.byTarget) return answer.notRun;
   return onRequestPassOf(holder, findingKey(f));
@@ -76970,9 +77163,9 @@ function admitLookup(admit) {
   }
   return { files: [...files], rules: [...rules2] };
 }
-function pushTo(map2, key, i) {
-  const list2 = map2.get(key);
-  if (list2 === void 0) map2.set(key, [i]);
+function pushTo(map2, key2, i) {
+  const list2 = map2.get(key2);
+  if (list2 === void 0) map2.set(key2, [i]);
   else list2.push(i);
 }
 function coversTarget(c, t) {
@@ -76983,14 +77176,14 @@ function coversTarget(c, t) {
 function producedKeys(holder) {
   const keys = /* @__PURE__ */ new Set();
   if (isEmptyBook(holder)) {
-    for (const key of KNOWN_FINDING_KEYS) keys.add(key);
+    for (const key2 of KNOWN_FINDING_KEYS) keys.add(key2);
     keys.add(UNKNOWN_FINDING_KEY);
   }
   for (const run2 of holder.tools_run) {
     if (run2.status === "skipped") continue;
     const k = keysOfRun(run2.name, run2.status === "ok");
     if (k === null) keys.add(UNKNOWN_FINDING_KEY);
-    else for (const key of k) keys.add(key);
+    else for (const key2 of k) keys.add(key2);
   }
   return [...keys];
 }
@@ -77083,12 +77276,12 @@ function passLabel(run2, target) {
 function targetNotRun(holder, asked, f) {
   return holder === null ? null : targetNotRunForKey(holder, asked, findingKey(f));
 }
-function targetNotRunForKey(holder, asked, key) {
+function targetNotRunForKey(holder, asked, key2) {
   if (isEmptyBook(asked)) return null;
   for (const run2 of holder.tools_run) {
-    if (!measuresKeyOk(run2, key)) continue;
+    if (!measuresKeyOk(run2, key2)) continue;
     const target = targetOf(run2);
-    if (!asked.tools_run.some((r) => measuresKeyOk(r, key) && sameTarget(targetOf(r), target))) return passLabel(run2, target);
+    if (!asked.tools_run.some((r) => measuresKeyOk(r, key2) && sameTarget(targetOf(r), target))) return passLabel(run2, target);
   }
   return null;
 }
@@ -77284,11 +77477,11 @@ var init_runCompare = __esm({
         return this.chain[i];
       }
       /** `holder` for one key, as {@link scopeOfClass} takes it. */
-      classOf(holder, key) {
-        const onRequest = onRequestPassOf(holder, key) !== null;
+      classOf(holder, key2) {
+        const onRequest = onRequestPassOf(holder, key2) !== null;
         const seen = /* @__PURE__ */ new Map();
         for (const run2 of holder.tools_run) {
-          if (!measuresKeyOk(run2, key)) continue;
+          if (!measuresKeyOk(run2, key2)) continue;
           const t = targetOf(run2);
           seen.set(`${t.pass}\0${t.ref ?? ""}\0${t.ref === void 0 ? "legacy" : "ref"}`, t);
         }
@@ -77297,11 +77490,11 @@ var init_runCompare = __esm({
         return { signature, onRequest, targets };
       }
       /** {@link ChainScope} of `holder`'s findings under `key`, over the chain as it is now. */
-      scope(holder, key) {
-        return this.scopeOfClass(this.classOf(holder, key), key);
+      scope(holder, key2) {
+        return this.scopeOfClass(this.classOf(holder, key2), key2);
       }
-      scopeOfClass(cls, key) {
-        const idx = this.indexed(key);
+      scopeOfClass(cls, key2) {
+        const idx = this.indexed(key2);
         const L = this.chain.length;
         if (idx.firstEmpty < L || !cls.onRequest && idx.firstNotRun < L) return NEVER_SCOPE;
         let state = idx.classes.get(cls.signature);
@@ -77350,8 +77543,8 @@ var init_runCompare = __esm({
         }
       }
       /** The key's index, caught up with the chain. */
-      indexed(key) {
-        let idx = this.byKey.get(key);
+      indexed(key2) {
+        let idx = this.byKey.get(key2);
         if (idx === void 0) {
           idx = {
             len: 0,
@@ -77365,7 +77558,7 @@ var init_runCompare = __esm({
             anyOf: /* @__PURE__ */ new Map(),
             classes: /* @__PURE__ */ new Map()
           };
-          this.byKey.set(key, idx);
+          this.byKey.set(key2, idx);
         }
         for (; idx.len < this.chain.length; idx.len += 1) {
           const i = idx.len;
@@ -77375,7 +77568,7 @@ var init_runCompare = __esm({
             idx.firstEmpty = Math.min(idx.firstEmpty, i);
             continue;
           }
-          const verdict = keyVerdict(asked, key);
+          const verdict = keyVerdict(asked, key2);
           if (verdict === "unmeasured") continue;
           if (verdict === "not_run") {
             idx.firstNotRun = Math.min(idx.firstNotRun, i);
@@ -77383,7 +77576,7 @@ var init_runCompare = __esm({
           }
           const c = { project: false, images: /* @__PURE__ */ new Set(), legacy: /* @__PURE__ */ new Set(), any: /* @__PURE__ */ new Set(), narrow: null, narrowSig: "" };
           for (const run2 of asked.tools_run) {
-            if (!measuresKeyOk(run2, key)) continue;
+            if (!measuresKeyOk(run2, key2)) continue;
             const t = targetOf(run2);
             if (t.pass === PROJECT_FILES) {
               c.project = true;
@@ -77393,7 +77586,7 @@ var init_runCompare = __esm({
             if (t.ref === void 0) c.legacy.add(t.pass);
             else c.images.add(`${t.pass}\0${t.ref}`);
           }
-          const narrow = narrowGapsOf(asked, key);
+          const narrow = narrowGapsOf(asked, key2);
           if (narrow.files.size > 0 || narrow.rules.size > 0 || narrow.pairs.size > 0) {
             c.narrow = narrow;
             c.narrowSig = JSON.stringify([[...narrow.files].sort(), [...narrow.rules].sort(), [...narrow.pairs.keys()].sort()]);
@@ -77418,10 +77611,10 @@ var init_runCompare = __esm({
         };
         const keys = new Set(producedKeys(widest));
         if (anyEmpty) {
-          for (const key of KNOWN_FINDING_KEYS) keys.add(key);
+          for (const key2 of KNOWN_FINDING_KEYS) keys.add(key2);
           keys.add(UNKNOWN_FINDING_KEY);
         }
-        this.classes = [...keys].map((key) => ({ key, cls: index.classOf(widest, key) }));
+        this.classes = [...keys].map((key2) => ({ key: key2, cls: index.classOf(widest, key2) }));
       }
       index;
       classes;
@@ -77435,7 +77628,7 @@ var init_runCompare = __esm({
           if (book !== void 0 && isEmptyBook(book)) this.sawEmpty = true;
         }
         if (this.sawEmpty) return false;
-        return this.classes.some(({ key, cls }) => this.index.scopeOfClass(cls, key).kind !== "never");
+        return this.classes.some(({ key: key2, cls }) => this.index.scopeOfClass(cls, key2).kind !== "never");
       }
     };
     NARROW_GAP_FILES_NAMED = 5;
@@ -77584,14 +77777,14 @@ function unsuppressedCves(storage, projectPath, scanId, now = Date.now()) {
   const shown = keys(visible);
   const hidden = keys(suppressed);
   return cves.filter((c) => {
-    const key = `${c.cve_id}\0${c.package_name}`;
-    return shown.has(key) || !hidden.has(key);
+    const key2 = `${c.cve_id}\0${c.package_name}`;
+    return shown.has(key2) || !hidden.has(key2);
   });
 }
 function suppressedOfEither(current, reference) {
-  const key = (f) => f.identity !== void 0 ? `i:${f.identity}` : `f:${f.fingerprint}`;
-  const seen = new Set(current.map(key));
-  return [...current, ...reference.filter((f) => !seen.has(key(f)))];
+  const key2 = (f) => f.identity !== void 0 ? `i:${f.identity}` : `f:${f.fingerprint}`;
+  const seen = new Set(current.map(key2));
+  return [...current, ...reference.filter((f) => !seen.has(key2(f)))];
 }
 function slotSources(storage, projectPath, slot) {
   const pick2 = (r) => r.scan !== null && r.coverage !== null ? [{ scan: r.scan, coverage: r.coverage }] : [];
@@ -77659,11 +77852,11 @@ function carryForward(storage, projectPath, slot, source, sourceRows, isSuppress
 function carriedFrom(args) {
   const { storage, scan: scan2, slot, holder, index, isSuppressed, known } = args;
   const scopes = /* @__PURE__ */ new Map();
-  const scopeOf = (key) => {
-    let scope = scopes.get(key);
+  const scopeOf = (key2) => {
+    let scope = scopes.get(key2);
     if (scope === void 0) {
-      scope = index.scope(holder, key);
-      scopes.set(key, scope);
+      scope = index.scope(holder, key2);
+      scopes.set(key2, scope);
     }
     return scope;
   };
@@ -77672,16 +77865,16 @@ function carriedFrom(args) {
   const files = /* @__PURE__ */ new Set();
   const rules2 = /* @__PURE__ */ new Set();
   let anyOpen = false;
-  for (const key of producedKeys(holder)) {
-    const scope = scopeOf(key);
+  for (const key2 of producedKeys(holder)) {
+    const scope = scopeOf(key2);
     if (scope.kind === "never") continue;
     anyOpen = true;
     if (scope.admit.all) {
-      if (key === UNKNOWN_FINDING_KEY) {
+      if (key2 === UNKNOWN_FINDING_KEY) {
         everything = true;
         break;
       }
-      for (const tool54 of toolsOfKey(key)) tools.add(tool54);
+      for (const tool54 of toolsOfKey(key2)) tools.add(tool54);
       continue;
     }
     const lookup2 = admitLookup(scope.admit);
@@ -77699,10 +77892,10 @@ function carriedFrom(args) {
   const carried = [];
   for (const finding8 of rows2) {
     if (!findingInSlot(scan2, finding8, slot) || isSuppressed(finding8)) continue;
-    const key = findingKey(finding8);
+    const key2 = findingKey(finding8);
     const file2 = finding8.file_path === void 0 ? void 0 : finding8.file_path.replace(/\\/g, "/");
-    if (!scopeAdmits(scopeOf(key), file2, finding8.rule_id)) continue;
-    const memo2 = JSON.stringify([key, file2 ?? null, finding8.rule_id ?? null]);
+    if (!scopeAdmits(scopeOf(key2), file2, finding8.rule_id)) continue;
+    const memo2 = JSON.stringify([key2, file2 ?? null, finding8.rule_id ?? null]);
     let gap = labels.get(memo2);
     if (gap === void 0) {
       gap = newest2 === void 0 ? null : openGapFor(holder, newest2, finding8);
@@ -78082,12 +78275,12 @@ function describeFailure2(f) {
 function readDependencyEvidence(projectPath) {
   const out = /* @__PURE__ */ new Map();
   const entry = (name, ecosystem) => {
-    const key = name.trim().toLowerCase();
-    if (!key) return void 0;
-    const existing = out.get(key);
+    const key2 = name.trim().toLowerCase();
+    if (!key2) return void 0;
+    const existing = out.get(key2);
     if (existing) return existing.ecosystem === ecosystem ? existing : void 0;
     const created = { ecosystem, versions: /* @__PURE__ */ new Set() };
-    out.set(key, created);
+    out.set(key2, created);
     return created;
   };
   const declare = (name, ecosystem, file2, version2) => {
@@ -78127,8 +78320,8 @@ function readDependencyEvidence(projectPath) {
       inDeps = /(?:^|\.)(?:dev-|build-)?dependencies$/.test(table);
       continue;
     }
-    const key = inDeps ? /^\s*([A-Za-z0-9_-]+)\s*=/.exec(line) : null;
-    if (key?.[1]) declare(key[1], "cargo", "Cargo.toml");
+    const key2 = inDeps ? /^\s*([A-Za-z0-9_-]+)\s*=/.exec(line) : null;
+    if (key2?.[1]) declare(key2[1], "cargo", "Cargo.toml");
   }
   let inRequire = false;
   for (const line of readText7("go.mod").split(/\r?\n/)) {
@@ -78198,8 +78391,8 @@ function listActiveCves(ctx, projectPath, extra) {
   const out = /* @__PURE__ */ new Map();
   if (!latest) return out;
   for (const cve of ctx.storage.cves.listActive(latest.scan_id)) {
-    const key = cve.package_name.toLowerCase();
-    const existing = out.get(key);
+    const key2 = cve.package_name.toLowerCase();
+    const existing = out.get(key2);
     const installedForThisCve = cve.installed_version;
     const candidate = minCleanVersionAbove(installedForThisCve, [cve.fixed_version]);
     if (existing) {
@@ -78209,7 +78402,7 @@ function listActiveCves(ctx, projectPath, extra) {
         existing.fixedVersion = candidate;
       }
     } else {
-      out.set(key, {
+      out.set(key2, {
         cveIds: [cve.cve_id],
         fixedVersion: candidate,
         installedVersion: installedForThisCve,
@@ -78556,11 +78749,11 @@ function readNpmDirectDependencies(projectPath) {
 function readNpmResolvedPackages(projectPath, manager, lockDir = projectPath) {
   const out = /* @__PURE__ */ new Map();
   const add2 = (name, version2, topLevel = false) => {
-    const key = name.toLowerCase();
-    let entry = out.get(key);
+    const key2 = name.toLowerCase();
+    let entry = out.get(key2);
     if (!entry) {
       entry = { name, versions: /* @__PURE__ */ new Set() };
-      out.set(key, entry);
+      out.set(key2, entry);
     }
     if (version2) {
       entry.versions.add(version2);
@@ -78575,11 +78768,11 @@ function readNpmResolvedPackages(projectPath, manager, lockDir = projectPath) {
         const lock = JSON.parse(raw);
         const packages = lock["packages"];
         if (packages && typeof packages === "object") {
-          for (const [key, val] of Object.entries(packages)) {
-            const m = /node_modules\/(@[^/]+\/[^/]+|[^/]+)$/.exec(key);
+          for (const [key2, val] of Object.entries(packages)) {
+            const m = /node_modules\/(@[^/]+\/[^/]+|[^/]+)$/.exec(key2);
             if (!m?.[1]) continue;
             const version2 = val && typeof val === "object" ? val["version"] : void 0;
-            add2(m[1], typeof version2 === "string" ? version2 : void 0, key === `node_modules/${m[1]}`);
+            add2(m[1], typeof version2 === "string" ? version2 : void 0, key2 === `node_modules/${m[1]}`);
           }
         }
         const deps = lock["dependencies"];
@@ -79035,9 +79228,9 @@ async function runDotnetOutdated(projectPath, cves) {
   }
   const seen = /* @__PURE__ */ new Set();
   const unique4 = steps.filter((s) => {
-    const key = `${s.package_name.toLowerCase()}@${s.installed_version}->${s.latest_version}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
+    const key2 = `${s.package_name.toLowerCase()}@${s.installed_version}->${s.latest_version}`;
+    if (seen.has(key2)) return false;
+    seen.add(key2);
     return true;
   });
   return { steps: unique4, unplanned: [], failures };
@@ -80740,9 +80933,9 @@ function lighthouseSamples(summary2) {
 }
 function k6Samples(summary2) {
   const out = [];
-  for (const key of ["latency_avg_ms", "latency_p95_ms", "latency_p99_ms"]) {
-    const v = summary2[key];
-    if (finite(v)) out.push({ name: `k6.${key}`, value: v, unit: "ms" });
+  for (const key2 of ["latency_avg_ms", "latency_p95_ms", "latency_p99_ms"]) {
+    const v = summary2[key2];
+    if (finite(v)) out.push({ name: `k6.${key2}`, value: v, unit: "ms" });
   }
   const rate = summary2["error_rate"];
   const exact = finite(rate) ? decimalOfNumber(rate) : null;
@@ -81498,7 +81691,7 @@ function evaluateLighthouseBudgets(projectPath, cwv) {
   const violations = evaluatePerfBudgets(measured, loaded.budgets.perf);
   const findings = budgetViolationFindings(violations, relPath);
   const perf = loaded.budgets.perf;
-  const unmeasured2 = Object.keys(perf).filter((key) => perf[key] !== void 0 && (measured[key] === void 0 || measured[key] === null)).map((key) => `perf.${key}`);
+  const unmeasured2 = Object.keys(perf).filter((key2) => perf[key2] !== void 0 && (measured[key2] === void 0 || measured[key2] === null)).map((key2) => `perf.${key2}`);
   if (unmeasured2.length > 0) {
     return {
       findings,
@@ -81514,15 +81707,15 @@ function summariseLighthouse(root) {
   const categories = getProp(root, "categories");
   const scores = {};
   if (categories && typeof categories === "object") {
-    for (const key of ["performance", "accessibility", "best-practices", "seo", "pwa"]) {
-      const cat = getProp(categories, key);
+    for (const key2 of ["performance", "accessibility", "best-practices", "seo", "pwa"]) {
+      const cat = getProp(categories, key2);
       const score = getNumber(cat, "score");
-      scores[key] = score === void 0 ? null : Math.round(score * 100);
+      scores[key2] = score === void 0 ? null : Math.round(score * 100);
     }
   }
   const audits = getProp(root, "audits");
   const cwv = {};
-  for (const key of [
+  for (const key2 of [
     "largest-contentful-paint",
     "cumulative-layout-shift",
     "interaction-to-next-paint",
@@ -81535,9 +81728,9 @@ function summariseLighthouse(root) {
     // evaluateLighthouseBudgets, which converts it to bundle_size_kb.
     "total-byte-weight"
   ]) {
-    const audit = getProp(audits, key);
+    const audit = getProp(audits, key2);
     const numeric = getNumber(audit, "numericValue");
-    cwv[key] = numeric === void 0 ? null : Math.round(numeric * 100) / 100;
+    cwv[key2] = numeric === void 0 ? null : Math.round(numeric * 100) / 100;
   }
   return { scores, core_web_vitals: cwv };
 }
@@ -81862,11 +82055,11 @@ function scopeKey(file2, framework) {
 function indexScopes(facts) {
   const index = /* @__PURE__ */ new Map();
   for (const fact of facts) {
-    const key = scopeKey(fact.file, fact.framework);
-    let scopes = index.get(key);
+    const key2 = scopeKey(fact.file, fact.framework);
+    let scopes = index.get(key2);
     if (scopes === void 0) {
       scopes = { types: [], handlers: [], inherits: [], prefixes: [], classNames: [], methods: [], methodNames: [], unsure: false };
-      index.set(key, scopes);
+      index.set(key2, scopes);
     }
     if (fact.start === void 0 || fact.end === void 0) {
       if (fact.role !== "method" && fact.role !== "method-name") scopes.unsure = true;
@@ -82212,16 +82405,16 @@ function normalizeConfidence(raw) {
   if (raw === "high" || raw === "medium" || raw === "low") return raw;
   return "low";
 }
-function prop(value, key) {
+function prop(value, key2) {
   if (value === null || typeof value !== "object") return void 0;
-  return value[key];
+  return value[key2];
 }
-function str(value, key) {
-  const v = prop(value, key);
+function str(value, key2) {
+  const v = prop(value, key2);
   return typeof v === "string" ? v : void 0;
 }
-function num(value, key) {
-  const v = prop(value, key);
+function num(value, key2) {
+  const v = prop(value, key2);
   return typeof v === "number" ? v : void 0;
 }
 function asArray2(value) {
@@ -82303,12 +82496,12 @@ function buildSpecifier(language, module, symbol2) {
   if (language !== "rust" || symbol2 === void 0) return module;
   return `${module.replace(/ /g, "::")}::${symbol2}`;
 }
-function prop2(value, key) {
+function prop2(value, key2) {
   if (value === null || typeof value !== "object") return void 0;
-  return value[key];
+  return value[key2];
 }
-function str2(value, key) {
-  const v = prop2(value, key);
+function str2(value, key2) {
+  const v = prop2(value, key2);
   return typeof v === "string" ? v : void 0;
 }
 function metavar2(metavars, name) {
@@ -82341,10 +82534,10 @@ function externalImports(unresolved) {
   const byPackage = /* @__PURE__ */ new Map();
   for (const edge2 of unresolved) {
     if (!namesAPackage(edge2)) continue;
-    const key = `${edge2.specifier}\0${edge2.language}`;
-    const entry = byPackage.get(key) ?? { specifier: edge2.specifier, language: edge2.language, files: /* @__PURE__ */ new Set() };
+    const key2 = `${edge2.specifier}\0${edge2.language}`;
+    const entry = byPackage.get(key2) ?? { specifier: edge2.specifier, language: edge2.language, files: /* @__PURE__ */ new Set() };
     entry.files.add(edge2.file);
-    byPackage.set(key, entry);
+    byPackage.set(key2, entry);
   }
   const packages = [...byPackage.values()].sort((a, b) => codeUnitOrder(a.specifier, b.specifier) || codeUnitOrder(a.language, b.language)).map((p) => ({ ...p, kept: [...p.files].sort(codeUnitOrder).slice(0, MAX_FILES_PER_PACKAGE) }));
   const files = [...new Set(packages.flatMap((p) => p.kept))].sort(codeUnitOrder);
@@ -82454,10 +82647,10 @@ function buildResolutionIndex(projectFiles) {
   const byPosixPath = /* @__PURE__ */ new Map();
   const goPackages = /* @__PURE__ */ new Map();
   for (const file2 of projectFiles) {
-    const posix8 = toPosix2(file2);
-    byPosixPath.set(posix8, file2);
-    if (!posix8.endsWith(".go")) continue;
-    const dir = dirOf5(posix8);
+    const posix9 = toPosix2(file2);
+    byPosixPath.set(posix9, file2);
+    if (!posix9.endsWith(".go")) continue;
+    const dir = dirOf5(posix9);
     if (dir === "" || dir === "/") continue;
     const existing = goPackages.get(dir);
     if (existing === void 0) goPackages.set(dir, [file2]);
@@ -82476,11 +82669,11 @@ function toPosix2(path3) {
   return path3.replace(/\\/g, "/");
 }
 function dirOf5(file2) {
-  const posix8 = toPosix2(file2);
-  const parts = posix8.split("/");
+  const posix9 = toPosix2(file2);
+  const parts = posix9.split("/");
   parts.pop();
   const dir = parts.join("/");
-  return dir === "" && posix8.startsWith("/") ? "/" : dir;
+  return dir === "" && posix9.startsWith("/") ? "/" : dir;
 }
 function joinAndNormalize(dir, tail2) {
   const absolute2 = dir.startsWith("/");
@@ -83016,9 +83209,9 @@ function unique2(values2) {
   return [...new Set(values2)].sort();
 }
 function dirOf6(path3) {
-  const posix8 = path3.replace(/\\/g, "/");
-  const at = posix8.lastIndexOf("/");
-  return at === -1 ? "" : posix8.slice(0, at);
+  const posix9 = path3.replace(/\\/g, "/");
+  const at = posix9.lastIndexOf("/");
+  return at === -1 ? "" : posix9.slice(0, at);
 }
 function isUnder(file2, dir) {
   return dir === "" || file2.startsWith(`${dir}/`);
@@ -83100,11 +83293,11 @@ function ecosystemOf(finding8) {
   return finding8.file_path === void 0 ? null : ecosystemOfManifest(finding8.file_path);
 }
 function ecosystemOfManifest(path3) {
-  const posix8 = path3.replace(/\\/g, "/").toLowerCase();
-  const base2 = posix8.split("/").pop() ?? "";
+  const posix9 = path3.replace(/\\/g, "/").toLowerCase();
+  const base2 = posix9.split("/").pop() ?? "";
   const exact = MANIFEST_ECOSYSTEMS2[base2];
   if (exact !== void 0) return exact;
-  if (/(^|\/)requirements\/[^/]+\.txt$/.test(posix8)) return "pypi";
+  if (/(^|\/)requirements\/[^/]+\.txt$/.test(posix9)) return "pypi";
   for (const [pattern, ecosystem] of MANIFEST_PATTERNS) {
     if (pattern.test(base2)) return ecosystem;
   }
@@ -83428,12 +83621,12 @@ function memberOfFinding(finding8) {
     finding: finding8
   };
 }
-function isMemberOf(member, key) {
-  return member.pkg === key.pkg && (member.version === null || key.version === null || member.version === key.version) && member.keys.has(vulnIdKey(key.name));
+function isMemberOf(member, key2) {
+  return member.pkg === key2.pkg && (member.version === null || key2.version === null || member.version === key2.version) && member.keys.has(vulnIdKey(key2.name));
 }
-function isVexCopyIn(finding8, key) {
+function isVexCopyIn(finding8, key2) {
   const member = memberOfFinding(finding8);
-  return member !== null && isMemberOf(member, key);
+  return member !== null && isMemberOf(member, key2);
 }
 function vexStatementKeys(scan2) {
   return statementKeysOf(membersOf(scan2.cves, scan2.findings));
@@ -83462,7 +83655,7 @@ function statementKeysOf(members2) {
   return keys.sort((a, b) => a.first - b.first).map(({ name, pkg, version: version2 }) => ({ name, pkg, version: version2 }));
 }
 function groupMembers(members2) {
-  return statementKeysOf(members2).map((key) => ({ ...key, members: members2.filter((m) => isMemberOf(m, key)) }));
+  return statementKeysOf(members2).map((key2) => ({ ...key2, members: members2.filter((m) => isMemberOf(m, key2)) }));
 }
 function statementFor(group, names, inputs, active) {
   const rows2 = group.members.flatMap((m) => m.row === void 0 ? [] : [m.row]);
@@ -83587,8 +83780,8 @@ function mergeSameSubcomponent(drafts) {
   const byKey = /* @__PURE__ */ new Map();
   for (const draft of drafts) {
     const subcomponent = draft.subcomponent_purls.length > 0 ? [...draft.subcomponent_purls].sort().join(",") : `no-purl:${draft.package_name.toLowerCase()}`;
-    const key = `${vulnIdKey(draft.vulnerability)}|${subcomponent}`;
-    byKey.set(key, [...byKey.get(key) ?? [], draft]);
+    const key2 = `${vulnIdKey(draft.vulnerability)}|${subcomponent}`;
+    byKey.set(key2, [...byKey.get(key2) ?? [], draft]);
   }
   return [...byKey.values()].map(mergeOne);
 }
@@ -83761,9 +83954,9 @@ function otherOpenCopies(ctx, projectPath, scope) {
   const keys = vexStatementKeys({
     cves: ctx.storage.cves.listActive(scanId),
     findings: scanFindings
-  }).filter((key) => isVexCopyIn(copy, key));
+  }).filter((key2) => isVexCopyIn(copy, key2));
   if (keys.length === 0) return { statements: [], others: [] };
-  const others = partitionSuppressed(ctx.storage, projectPath, scanFindings).visible.filter((f) => f.fingerprint !== copy.fingerprint && keys.some((key) => isVexCopyIn(f, key))).map((f) => {
+  const others = partitionSuppressed(ctx.storage, projectPath, scanFindings).visible.filter((f) => f.fingerprint !== copy.fingerprint && keys.some((key2) => isVexCopyIn(f, key2))).map((f) => {
     const coordinates = dependencyCoordinates(f);
     return {
       fingerprint: f.fingerprint,
@@ -84065,22 +84258,22 @@ function registerFold(spec) {
     [spec.modeKey]: (spec.defaultMode !== void 0 ? modeField.optional() : modeField).describe(spec.modeDescription)
   };
   for (const member of members2.values()) {
-    for (const [key, field2] of Object.entries(member.inputSchema)) {
-      if (key === spec.modeKey) throw new Error(`fold ${spec.name}: member ${member.name} already takes '${key}'`);
-      const seen = shape[key];
+    for (const [key2, field2] of Object.entries(member.inputSchema)) {
+      if (key2 === spec.modeKey) throw new Error(`fold ${spec.name}: member ${member.name} already takes '${key2}'`);
+      const seen = shape[key2];
       if (seen !== void 0) {
         const [a, b] = [base(seen), base(field2)];
         const sameEnum = !(a instanceof external_exports.ZodEnum) || !(b instanceof external_exports.ZodEnum) || JSON.stringify(a.options) === JSON.stringify(b.options);
         if (a.def.type !== b.def.type || !sameEnum) {
-          throw new Error(`fold ${spec.name}: '${key}' has different types in its members`);
+          throw new Error(`fold ${spec.name}: '${key2}' has different types in its members`);
         }
         continue;
       }
-      shape[key] = asFoldParam(field2, spec.params?.[key] ?? field2.description);
+      shape[key2] = asFoldParam(field2, spec.params?.[key2] ?? field2.description);
     }
   }
-  for (const key of Object.keys(spec.params ?? {})) {
-    if (shape[key] === void 0) throw new Error(`fold ${spec.name}: no member takes '${key}'`);
+  for (const key2 of Object.keys(spec.params ?? {})) {
+    if (shape[key2] === void 0) throw new Error(`fold ${spec.name}: no member takes '${key2}'`);
   }
   const pick2 = (input2) => {
     const mode = input2[spec.modeKey] ?? spec.defaultMode;
@@ -84099,10 +84292,10 @@ function registerFold(spec) {
         return invalid(`${spec.name} needs ${spec.modeKey}: one of ${modeValues.map((v) => `"${v}"`).join(", ")}`);
       }
       const rest = Object.fromEntries(
-        Object.entries(input2).filter(([key, value]) => key !== spec.modeKey && value !== void 0)
+        Object.entries(input2).filter(([key2, value]) => key2 !== spec.modeKey && value !== void 0)
       );
       const takes = Object.keys(member.inputSchema);
-      const foreign = Object.keys(rest).filter((key) => !takes.includes(key));
+      const foreign = Object.keys(rest).filter((key2) => !takes.includes(key2));
       if (foreign.length > 0) {
         return invalid(
           `${spec.name} {${spec.modeKey}: "${mode}"} does not take ${foreign.join(", ")}; ` + (takes.length > 0 ? `it takes ${takes.join(", ")}` : "it takes no other parameter")
@@ -87184,8 +87377,8 @@ async function handler14(inp, ctx) {
   if (latestCompliance?.meta) {
     const m = latestCompliance.meta;
     const docs = m.policy_documents_found ?? {};
-    for (const key of ["privacy_policy", "terms_of_service", "security_policy"]) {
-      if (docs[key] === false) policiesMissing += 1;
+    for (const key2 of ["privacy_policy", "terms_of_service", "security_policy"]) {
+      if (docs[key2] === false) policiesMissing += 1;
     }
   }
   let dependencyBotConfigured = true;
@@ -87332,9 +87525,9 @@ async function handler15(inp, ctx) {
   const removed = [];
   const changed = [];
   let unchangedCount = 0;
-  for (const key of allKeys) {
-    const fromEntry = fromGrouped.get(key);
-    const toEntry = toGrouped.get(key);
+  for (const key2 of allKeys) {
+    const fromEntry = fromGrouped.get(key2);
+    const toEntry = toGrouped.get(key2);
     const fromVersions = fromEntry?.versions ?? /* @__PURE__ */ new Set();
     const toVersions = toEntry?.versions ?? /* @__PURE__ */ new Set();
     const meta3 = toEntry ?? fromEntry;
@@ -87377,11 +87570,11 @@ async function handler15(inp, ctx) {
 function groupByKey(components) {
   const out = /* @__PURE__ */ new Map();
   for (const c of components) {
-    const key = `${c.ecosystem}:${c.name}`;
-    let entry = out.get(key);
+    const key2 = `${c.ecosystem}:${c.name}`;
+    let entry = out.get(key2);
     if (!entry) {
       entry = { name: c.name, ecosystem: c.ecosystem, versions: /* @__PURE__ */ new Set() };
-      out.set(key, entry);
+      out.set(key2, entry);
     }
     entry.versions.add(c.version ?? "");
   }
@@ -88333,8 +88526,8 @@ function isPlainObject3(value) {
 }
 function mergeCapabilities(base2, additional) {
   const result = { ...base2 };
-  for (const key in additional) {
-    const k = key;
+  for (const key2 in additional) {
+    const k = key2;
     const addValue = additional[k];
     if (addValue === void 0)
       continue;
@@ -89449,15 +89642,15 @@ var require_code = __commonJS({
       return JSON.stringify(x).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
     }
     exports.safeStringify = safeStringify;
-    function getProperty(key) {
-      return typeof key == "string" && exports.IDENTIFIER.test(key) ? new _Code(`.${key}`) : _`[${key}]`;
+    function getProperty(key2) {
+      return typeof key2 == "string" && exports.IDENTIFIER.test(key2) ? new _Code(`.${key2}`) : _`[${key2}]`;
     }
     exports.getProperty = getProperty;
-    function getEsmExportName(key) {
-      if (typeof key == "string" && exports.IDENTIFIER.test(key)) {
-        return new _Code(`${key}`);
+    function getEsmExportName(key2) {
+      if (typeof key2 == "string" && exports.IDENTIFIER.test(key2)) {
+        return new _Code(`${key2}`);
       }
-      throw new Error(`CodeGen: invalid export name: ${key}, use explicit $id name mapping`);
+      throw new Error(`CodeGen: invalid export name: ${key2}, use explicit $id name mapping`);
     }
     exports.getEsmExportName = getEsmExportName;
     function regexpCode(rx) {
@@ -90084,11 +90277,11 @@ var require_codegen = __commonJS({
       // returns code for object literal for the passed argument list of key-value pairs
       object(...keyValues) {
         const code = ["{"];
-        for (const [key, value] of keyValues) {
+        for (const [key2, value] of keyValues) {
           if (code.length > 1)
             code.push(",");
-          code.push(key);
-          if (key !== value || this.opts.es5) {
+          code.push(key2);
+          if (key2 !== value || this.opts.es5) {
             code.push(":");
             (0, code_1.addCodeArg)(code, value);
           }
@@ -90363,17 +90556,17 @@ var require_util = __commonJS({
       if (typeof schema === "boolean")
         return;
       const rules2 = self.RULES.keywords;
-      for (const key in schema) {
-        if (!rules2[key])
-          checkStrictMode(it, `unknown keyword: "${key}"`);
+      for (const key2 in schema) {
+        if (!rules2[key2])
+          checkStrictMode(it, `unknown keyword: "${key2}"`);
       }
     }
     exports.checkUnknownRules = checkUnknownRules;
     function schemaHasRules(schema, rules2) {
       if (typeof schema == "boolean")
         return !schema;
-      for (const key in schema)
-        if (rules2[key])
+      for (const key2 in schema)
+        if (rules2[key2])
           return true;
       return false;
     }
@@ -90381,8 +90574,8 @@ var require_util = __commonJS({
     function schemaHasRulesButRef(schema, RULES2) {
       if (typeof schema == "boolean")
         return !schema;
-      for (const key in schema)
-        if (key !== "$ref" && RULES2.all[key])
+      for (const key2 in schema)
+        if (key2 !== "$ref" && RULES2.all[key2])
           return true;
       return false;
     }
@@ -90960,8 +91153,8 @@ var require_defaults = __commonJS({
     function assignDefaults(it, ty) {
       const { properties, items } = it.schema;
       if (ty === "object" && properties) {
-        for (const key in properties) {
-          assignDefault(it, key, properties[key].default);
+        for (const key2 in properties) {
+          assignDefault(it, key2, properties[key2].default);
         }
       } else if (ty === "array" && Array.isArray(items)) {
         items.forEach((sch, i) => assignDefault(it, i, sch.default));
@@ -91345,8 +91538,8 @@ var require_fast_deep_equal = __commonJS({
         for (i = length; i-- !== 0; )
           if (!Object.prototype.hasOwnProperty.call(b, keys[i])) return false;
         for (i = length; i-- !== 0; ) {
-          var key = keys[i];
-          if (!equal(a[key], b[key])) return false;
+          var key2 = keys[i];
+          if (!equal(a[key2], b[key2])) return false;
         }
         return true;
       }
@@ -91418,20 +91611,20 @@ var require_json_schema_traverse = __commonJS({
     function _traverse(opts, pre, post, schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex) {
       if (schema && typeof schema == "object" && !Array.isArray(schema)) {
         pre(schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex);
-        for (var key in schema) {
-          var sch = schema[key];
+        for (var key2 in schema) {
+          var sch = schema[key2];
           if (Array.isArray(sch)) {
-            if (key in traverse.arrayKeywords) {
+            if (key2 in traverse.arrayKeywords) {
               for (var i = 0; i < sch.length; i++)
-                _traverse(opts, pre, post, sch[i], jsonPtr + "/" + key + "/" + i, rootSchema, jsonPtr, key, schema, i);
+                _traverse(opts, pre, post, sch[i], jsonPtr + "/" + key2 + "/" + i, rootSchema, jsonPtr, key2, schema, i);
             }
-          } else if (key in traverse.propsKeywords) {
+          } else if (key2 in traverse.propsKeywords) {
             if (sch && typeof sch == "object") {
               for (var prop6 in sch)
-                _traverse(opts, pre, post, sch[prop6], jsonPtr + "/" + key + "/" + escapeJsonPtr(prop6), rootSchema, jsonPtr, key, schema, prop6);
+                _traverse(opts, pre, post, sch[prop6], jsonPtr + "/" + key2 + "/" + escapeJsonPtr(prop6), rootSchema, jsonPtr, key2, schema, prop6);
             }
-          } else if (key in traverse.keywords || opts.allKeys && !(key in traverse.skipKeywords)) {
-            _traverse(opts, pre, post, sch, jsonPtr + "/" + key, rootSchema, jsonPtr, key, schema);
+          } else if (key2 in traverse.keywords || opts.allKeys && !(key2 in traverse.skipKeywords)) {
+            _traverse(opts, pre, post, sch, jsonPtr + "/" + key2, rootSchema, jsonPtr, key2, schema);
           }
         }
         post(schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex);
@@ -91488,10 +91681,10 @@ var require_resolve = __commonJS({
       "$dynamicAnchor"
     ]);
     function hasRef(schema) {
-      for (const key in schema) {
-        if (REF_KEYWORDS.has(key))
+      for (const key2 in schema) {
+        if (REF_KEYWORDS.has(key2))
           return true;
-        const sch = schema[key];
+        const sch = schema[key2];
         if (Array.isArray(sch) && sch.some(hasRef))
           return true;
         if (typeof sch == "object" && hasRef(sch))
@@ -91501,14 +91694,14 @@ var require_resolve = __commonJS({
     }
     function countKeys(schema) {
       let count2 = 0;
-      for (const key in schema) {
-        if (key === "$ref")
+      for (const key2 in schema) {
+        if (key2 === "$ref")
           return Infinity;
         count2++;
-        if (SIMPLE_INLINED.has(key))
+        if (SIMPLE_INLINED.has(key2))
           continue;
-        if (typeof schema[key] == "object") {
-          (0, util_1.eachItem)(schema[key], (sch) => count2 += countKeys(sch));
+        if (typeof schema[key2] == "object") {
+          (0, util_1.eachItem)(schema[key2], (sch) => count2 += countKeys(sch));
         }
         if (count2 === Infinity)
           return Infinity;
@@ -91697,8 +91890,8 @@ var require_validate = __commonJS({
     function schemaCxtHasRules({ schema, self }) {
       if (typeof schema == "boolean")
         return !schema;
-      for (const key in schema)
-        if (self.RULES.all[key])
+      for (const key2 in schema)
+        if (self.RULES.all[key2])
           return true;
       return false;
     }
@@ -93793,7 +93986,7 @@ var require_core = __commonJS({
         }
       }
       // Adds schema to the instance
-      addSchema(schema, key, _meta, _validateSchema = this.opts.validateSchema) {
+      addSchema(schema, key2, _meta, _validateSchema = this.opts.validateSchema) {
         if (Array.isArray(schema)) {
           for (const sch of schema)
             this.addSchema(sch, void 0, _meta, _validateSchema);
@@ -93807,15 +94000,15 @@ var require_core = __commonJS({
             throw new Error(`schema ${schemaId} must be string`);
           }
         }
-        key = (0, resolve_1.normalizeId)(key || id);
-        this._checkUnique(key);
-        this.schemas[key] = this._addSchema(schema, _meta, key, _validateSchema, true);
+        key2 = (0, resolve_1.normalizeId)(key2 || id);
+        this._checkUnique(key2);
+        this.schemas[key2] = this._addSchema(schema, _meta, key2, _validateSchema, true);
         return this;
       }
       // Add schema that will be used to validate other schemas
       // options in META_IGNORE_OPTIONS are alway set to false
-      addMetaSchema(schema, key, _validateSchema = this.opts.validateSchema) {
-        this.addSchema(schema, key, true, _validateSchema);
+      addMetaSchema(schema, key2, _validateSchema = this.opts.validateSchema) {
+        this.addSchema(schema, key2, true, _validateSchema);
         return this;
       }
       //  Validate schema against its meta-schema
@@ -93971,14 +94164,14 @@ var require_core = __commonJS({
           let keywords = metaSchema;
           for (const seg of segments)
             keywords = keywords[seg];
-          for (const key in rules2) {
-            const rule = rules2[key];
+          for (const key2 in rules2) {
+            const rule = rules2[key2];
             if (typeof rule != "object")
               continue;
             const { $data } = rule.definition;
-            const schema = keywords[key];
+            const schema = keywords[key2];
             if ($data && schema)
-              keywords[key] = schemaOrData(schema);
+              keywords[key2] = schemaOrData(schema);
           }
         }
         return metaSchema;
@@ -94051,10 +94244,10 @@ var require_core = __commonJS({
     Ajv2.MissingRefError = ref_error_1.default;
     exports.default = Ajv2;
     function checkOptions(checkOpts, options, msg, log = "error") {
-      for (const key in checkOpts) {
-        const opt = key;
+      for (const key2 in checkOpts) {
+        const opt = key2;
         if (opt in options)
-          this.logger[log](`${msg}: option ${key}. ${checkOpts[opt]}`);
+          this.logger[log](`${msg}: option ${key2}. ${checkOpts[opt]}`);
       }
     }
     function getSchEnv(keyRef) {
@@ -94068,8 +94261,8 @@ var require_core = __commonJS({
       if (Array.isArray(optsSchemas))
         this.addSchema(optsSchemas);
       else
-        for (const key in optsSchemas)
-          this.addSchema(optsSchemas[key], key);
+        for (const key2 in optsSchemas)
+          this.addSchema(optsSchemas[key2], key2);
     }
     function addInitialFormats() {
       for (const name in this.opts.formats) {
@@ -95117,11 +95310,11 @@ var require_dependencies = __commonJS({
     function splitDependencies({ schema }) {
       const propertyDeps = {};
       const schemaDeps = {};
-      for (const key in schema) {
-        if (key === "__proto__")
+      for (const key2 in schema) {
+        if (key2 === "__proto__")
           continue;
-        const deps = Array.isArray(schema[key]) ? propertyDeps : schemaDeps;
-        deps[key] = schema[key];
+        const deps = Array.isArray(schema[key2]) ? propertyDeps : schemaDeps;
+        deps[key2] = schema[key2];
       }
       return [propertyDeps, schemaDeps];
     }
@@ -95198,13 +95391,13 @@ var require_propertyNames = __commonJS({
         if ((0, util_1.alwaysValidSchema)(it, schema))
           return;
         const valid = gen.name("valid");
-        gen.forIn("key", data, (key) => {
-          cxt.setParams({ propertyName: key });
+        gen.forIn("key", data, (key2) => {
+          cxt.setParams({ propertyName: key2 });
           cxt.subschema({
             keyword: "propertyNames",
-            data: key,
+            data: key2,
             dataTypes: ["string"],
-            propertyName: key,
+            propertyName: key2,
             compositeRule: true
           }, valid);
           gen.if((0, codegen_1.not)(valid), () => {
@@ -95253,38 +95446,38 @@ var require_additionalProperties = __commonJS({
         checkAdditionalProperties();
         cxt.ok((0, codegen_1._)`${errsCount} === ${names_1.default.errors}`);
         function checkAdditionalProperties() {
-          gen.forIn("key", data, (key) => {
+          gen.forIn("key", data, (key2) => {
             if (!props.length && !patProps.length)
-              additionalPropertyCode(key);
+              additionalPropertyCode(key2);
             else
-              gen.if(isAdditional(key), () => additionalPropertyCode(key));
+              gen.if(isAdditional(key2), () => additionalPropertyCode(key2));
           });
         }
-        function isAdditional(key) {
+        function isAdditional(key2) {
           let definedProp;
           if (props.length > 8) {
             const propsSchema = (0, util_1.schemaRefOrVal)(it, parentSchema.properties, "properties");
-            definedProp = (0, code_1.isOwnProperty)(gen, propsSchema, key);
+            definedProp = (0, code_1.isOwnProperty)(gen, propsSchema, key2);
           } else if (props.length) {
-            definedProp = (0, codegen_1.or)(...props.map((p) => (0, codegen_1._)`${key} === ${p}`));
+            definedProp = (0, codegen_1.or)(...props.map((p) => (0, codegen_1._)`${key2} === ${p}`));
           } else {
             definedProp = codegen_1.nil;
           }
           if (patProps.length) {
-            definedProp = (0, codegen_1.or)(definedProp, ...patProps.map((p) => (0, codegen_1._)`${(0, code_1.usePattern)(cxt, p)}.test(${key})`));
+            definedProp = (0, codegen_1.or)(definedProp, ...patProps.map((p) => (0, codegen_1._)`${(0, code_1.usePattern)(cxt, p)}.test(${key2})`));
           }
           return (0, codegen_1.not)(definedProp);
         }
-        function deleteAdditional(key) {
-          gen.code((0, codegen_1._)`delete ${data}[${key}]`);
+        function deleteAdditional(key2) {
+          gen.code((0, codegen_1._)`delete ${data}[${key2}]`);
         }
-        function additionalPropertyCode(key) {
+        function additionalPropertyCode(key2) {
           if (opts.removeAdditional === "all" || opts.removeAdditional && schema === false) {
-            deleteAdditional(key);
+            deleteAdditional(key2);
             return;
           }
           if (schema === false) {
-            cxt.setParams({ additionalProperty: key });
+            cxt.setParams({ additionalProperty: key2 });
             cxt.error();
             if (!allErrors)
               gen.break();
@@ -95293,22 +95486,22 @@ var require_additionalProperties = __commonJS({
           if (typeof schema == "object" && !(0, util_1.alwaysValidSchema)(it, schema)) {
             const valid = gen.name("valid");
             if (opts.removeAdditional === "failing") {
-              applyAdditionalSchema(key, valid, false);
+              applyAdditionalSchema(key2, valid, false);
               gen.if((0, codegen_1.not)(valid), () => {
                 cxt.reset();
-                deleteAdditional(key);
+                deleteAdditional(key2);
               });
             } else {
-              applyAdditionalSchema(key, valid);
+              applyAdditionalSchema(key2, valid);
               if (!allErrors)
                 gen.if((0, codegen_1.not)(valid), () => gen.break());
             }
           }
         }
-        function applyAdditionalSchema(key, valid, errors) {
+        function applyAdditionalSchema(key2, valid, errors) {
           const subschema = {
             keyword: "additionalProperties",
-            dataProp: key,
+            dataProp: key2,
             dataPropType: util_1.Type.Str
           };
           if (errors === false) {
@@ -95433,19 +95626,19 @@ var require_patternProperties = __commonJS({
           }
         }
         function validateProperties(pat) {
-          gen.forIn("key", data, (key) => {
-            gen.if((0, codegen_1._)`${(0, code_1.usePattern)(cxt, pat)}.test(${key})`, () => {
+          gen.forIn("key", data, (key2) => {
+            gen.if((0, codegen_1._)`${(0, code_1.usePattern)(cxt, pat)}.test(${key2})`, () => {
               const alwaysValid = alwaysValidPatterns.includes(pat);
               if (!alwaysValid) {
                 cxt.subschema({
                   keyword: "patternProperties",
                   schemaProp: pat,
-                  dataProp: key,
+                  dataProp: key2,
                   dataPropType: util_2.Type.Str
                 }, valid);
               }
               if (it.opts.unevaluated && props !== true) {
-                gen.assign((0, codegen_1._)`${props}[${key}]`, true);
+                gen.assign((0, codegen_1._)`${props}[${key2}]`, true);
               } else if (!alwaysValid && !it.allErrors) {
                 gen.if((0, codegen_1.not)(valid), () => gen.break());
               }
@@ -97592,12 +97785,12 @@ function toolInputElementCount(value, max) {
           stack.push(child);
       }
     } else {
-      for (const key in node2) {
-        if (!Object.prototype.hasOwnProperty.call(node2, key))
+      for (const key2 in node2) {
+        if (!Object.prototype.hasOwnProperty.call(node2, key2))
           continue;
         if (++count2 > max)
           return count2;
-        const child = node2[key];
+        const child = node2[key2];
         if (child !== null && typeof child === "object")
           stack.push(child);
       }
@@ -99781,10 +99974,10 @@ function identityOf(result, tool54, ruleId) {
   const partial3 = getProp(result, "partialFingerprints");
   const own2 = getString(partial3, "devGuardianIdentity");
   if (own2 !== void 0 && /^[0-9a-f]{64}$/.test(own2)) return own2;
-  let key = usableFingerprints(partial3);
-  if (key.length === 0) key = usableFingerprints(getProp(result, "fingerprints"));
-  if (key.length === 0) return void 0;
-  return createHash18("sha256").update(JSON.stringify(["sarif-v1", tool54, ruleId ?? "", key])).digest("hex");
+  let key2 = usableFingerprints(partial3);
+  if (key2.length === 0) key2 = usableFingerprints(getProp(result, "fingerprints"));
+  if (key2.length === 0) return void 0;
+  return createHash18("sha256").update(JSON.stringify(["sarif-v1", tool54, ruleId ?? "", key2])).digest("hex");
 }
 function locate5(result, rc) {
   const physical = getProp(asArray(getProp(result, "locations"))[0], "physicalLocation");
@@ -101660,13 +101853,13 @@ function namesOneInstall(raw) {
   return isAbsolute21(raw) || existsSync20(raw);
 }
 function wpSiteKeys(url2) {
-  const key = wpSiteKey(url2);
-  return unique3([key, `${key}/`, url2]);
+  const key2 = wpSiteKey(url2);
+  return unique3([key2, `${key2}/`, url2]);
 }
 function latestUnderKeys(storage, keys, types, opts = {}) {
   let newest2 = null;
-  for (const key of unique3(keys)) {
-    const found2 = findLatestUsable(storage, key, types, opts).scan;
+  for (const key2 of unique3(keys)) {
+    const found2 = findLatestUsable(storage, key2, types, opts).scan;
     if (found2 === null) continue;
     if (newest2 === null || storage.scans.sortNewestFirst([newest2.scan_id, found2.scan_id])[0] === found2.scan_id) {
       newest2 = found2;
@@ -102122,13 +102315,13 @@ async function scanWithDatabase(scan2, reportDir) {
   return { attempt, failure: failure2, dbNote };
 }
 function urlReportsDir(url2) {
-  const key = wpSiteKey(url2);
+  const key2 = wpSiteKey(url2);
   let host = "site";
   try {
-    host = new URL(key).host.replace(/[^A-Za-z0-9.-]/g, "_") || "site";
+    host = new URL(key2).host.replace(/[^A-Za-z0-9.-]/g, "_") || "site";
   } catch {
   }
-  const hash2 = createHash19("sha256").update(key).digest("hex").slice(0, 12);
+  const hash2 = createHash19("sha256").update(key2).digest("hex").slice(0, 12);
   return join93(defaultWordfenceCacheDir(), "wp-vuln-check", `${host}-${hash2}`);
 }
 function pruneUrlReports(siteDir, current) {
@@ -102617,9 +102810,9 @@ async function fetchWpOrgPluginInfo(slug, opts) {
     clearTimeout(timeout);
   }
 }
-function getStringProp(obj, key) {
+function getStringProp(obj, key2) {
   if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return void 0;
-  const v = obj[key];
+  const v = obj[key2];
   return typeof v === "string" ? v : void 0;
 }
 function parseWpOrgDate(raw) {
@@ -103655,9 +103848,9 @@ function findLatest(ctx, keys, type, opts) {
 }
 function openFindings2(ctx, keys) {
   const out = [];
-  for (const key of new Set(keys)) {
+  for (const key2 of new Set(keys)) {
     const seen = indexFindings(out);
-    for (const f of openSetForProject(ctx.storage, key).findings) if (!seen.has(f)) out.push(f);
+    for (const f of openSetForProject(ctx.storage, key2).findings) if (!seen.has(f)) out.push(f);
   }
   return out;
 }
@@ -103695,12 +103888,12 @@ var init_wpDescribeSetup = __esm({
 // src/tools/scanDotnetSecrets.ts
 import { randomUUID as randomUUID14 } from "node:crypto";
 import { join as join95, relative as relative32 } from "node:path";
-function connectionString(key, then) {
+function connectionString(key2, then) {
   return (_line, pieces) => {
     let opened = false;
     for (const p of pieces) {
       if (opened && then.test(p.text)) return true;
-      if (!opened && p.end === ";" && key.test(p.text)) opened = true;
+      if (!opened && p.end === ";" && key2.test(p.text)) opened = true;
     }
     return false;
   };
@@ -104292,7 +104485,7 @@ function assessSsvc(points) {
       mission_wellbeing: points.mission_wellbeing.value
     }),
     ...points,
-    assumed: order.filter((key) => points[key].assumed)
+    assumed: order.filter((key2) => points[key2].assumed)
   };
 }
 function exploitationPoint(cveIds, intel) {
@@ -104463,10 +104656,10 @@ function readLock(projectPath, rootDir) {
     const versions = /* @__PURE__ */ new Map();
     const packages = record6(parsed2.value["packages"]);
     if (packages !== null) {
-      for (const [key, value] of Object.entries(packages)) {
+      for (const [key2, value] of Object.entries(packages)) {
         const entry = record6(value);
-        if (key === "" || entry === null || entry["link"] === true) continue;
-        if (typeof entry["version"] === "string") versions.set(key, entry["version"]);
+        if (key2 === "" || entry === null || entry["link"] === true) continue;
+        if (typeof entry["version"] === "string") versions.set(key2, entry["version"]);
       }
     } else if (!walkV1(record6(parsed2.value["dependencies"]), versions)) {
       return { kind: "unreadable", file: file2, why: `nests its dependencies deeper than ${MAX_V1_DEPTH} levels, and was not read` };
@@ -104483,10 +104676,10 @@ function walkV1(top, out) {
     for (const [name, value] of Object.entries(level.deps)) {
       const entry = record6(value);
       if (entry === null) continue;
-      const key = `${level.prefix}node_modules/${name}`;
-      if (typeof entry["version"] === "string") out.set(key, entry["version"]);
+      const key2 = `${level.prefix}node_modules/${name}`;
+      if (typeof entry["version"] === "string") out.set(key2, entry["version"]);
       const nested = record6(entry["dependencies"]);
-      if (nested !== null) stack.push({ deps: nested, prefix: `${key}/`, depth: level.depth + 1 });
+      if (nested !== null) stack.push({ deps: nested, prefix: `${key2}/`, depth: level.depth + 1 });
     }
   }
   return true;
@@ -104745,7 +104938,7 @@ function ssvcSummary(ranked, assessor) {
       continue;
     }
     decisions[row.ssvc.decision] += 1;
-    for (const key of row.ssvc.assumed) assumedInputs[key] = (assumedInputs[key] ?? 0) + 1;
+    for (const key2 of row.ssvc.assumed) assumedInputs[key2] = (assumedInputs[key2] ?? 0) + 1;
   }
   return {
     decisions,
@@ -105139,8 +105332,8 @@ function fromPackageJson(content) {
   const out = [];
   try {
     const json2 = JSON.parse(content);
-    for (const key of ["dependencies", "devDependencies", "optionalDependencies"]) {
-      const deps = json2[key];
+    for (const key2 of ["dependencies", "devDependencies", "optionalDependencies"]) {
+      const deps = json2[key2];
       if (deps && typeof deps === "object") {
         for (const [name, ver] of Object.entries(deps)) {
           if (typeof ver === "string" && /^(git|http|file|link|workspace)/.test(ver)) continue;
@@ -105200,8 +105393,8 @@ function fromComposerJson(content) {
   const out = [];
   try {
     const json2 = JSON.parse(content);
-    for (const key of ["require", "require-dev"]) {
-      const deps = json2[key];
+    for (const key2 of ["require", "require-dev"]) {
+      const deps = json2[key2];
       if (deps && typeof deps === "object") {
         for (const [name, ver] of Object.entries(deps)) {
           if (!name.includes("/")) continue;
@@ -105233,9 +105426,9 @@ function dedupe(queries) {
   const seen = /* @__PURE__ */ new Set();
   const out = [];
   for (const q of queries) {
-    const key = `${q.ecosystem}:${q.name}@${q.version ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key2 = `${q.ecosystem}:${q.name}@${q.version ?? ""}`;
+    if (seen.has(key2)) continue;
+    seen.add(key2);
     out.push(q);
   }
   return out;
@@ -105830,9 +106023,9 @@ function frontmatterDescription(lines) {
   for (let i = 1; i < Math.min(lines.length, 200); i += 1) {
     const text3 = lines[i] ?? "";
     if (text3.trim() === "---") break;
-    const key = /^description\s*:\s*(.*)$/i.exec(text3);
-    if (!key) continue;
-    const parts = [/^[>|][+-]?\s*$/.test(key[1] ?? "") ? "" : key[1] ?? ""];
+    const key2 = /^description\s*:\s*(.*)$/i.exec(text3);
+    if (!key2) continue;
+    const parts = [/^[>|][+-]?\s*$/.test(key2[1] ?? "") ? "" : key2[1] ?? ""];
     for (let j = i + 1; j < lines.length; j += 1) {
       const next = lines[j] ?? "";
       if (!/^\s+\S/.test(next)) break;
@@ -106281,10 +106474,10 @@ function downloadThenRun(units, instructionFile) {
 function finalize2(matches3) {
   const best = /* @__PURE__ */ new Map();
   for (const m of matches3) {
-    const key = `${m.rule.id.replace(/-prose$/, "")}:${m.line}`;
-    const seen = best.get(key);
+    const key2 = `${m.rule.id.replace(/-prose$/, "")}:${m.line}`;
+    const seen = best.get(key2);
     if (seen === void 0 || SEVERITY_RANK[m.severity] > SEVERITY_RANK[seen.severity] || m.severity === seen.severity && seen.source === "prose" && m.source !== "prose") {
-      best.set(key, m);
+      best.set(key2, m);
     }
   }
   return [...best.values()];
@@ -106967,7 +107160,7 @@ var init_score = __esm({
 // src/skillaudit/taint.ts
 function detectTaint(content) {
   const lines = content.split(/\r?\n/);
-  const source = locateFirst(lines, SOURCES2);
+  const source = locateFirst(lines, SOURCES3);
   if (!source) return null;
   const sink = locateFirst(lines, SINKS);
   if (!sink) return null;
@@ -106992,11 +107185,11 @@ function locateFirst(lines, defs) {
   }
   return null;
 }
-var SOURCES2, SINKS;
+var SOURCES3, SINKS;
 var init_taint = __esm({
   "src/skillaudit/taint.ts"() {
     "use strict";
-    SOURCES2 = [
+    SOURCES3 = [
       { id: "env", re: /\b(process\.env|os\.environ|getenv|ENV\[|System\.getenv)/i },
       { id: "ssh_key", re: /(id_rsa|id_ed25519|\.ssh\/|PRIVATE KEY-----)/ },
       { id: "cloud_creds", re: /(\.aws\/credentials|AWS_SECRET|GCP_|AZURE_|\.npmrc|\.netrc)/i },
@@ -107439,8 +107632,8 @@ function findHiddenUnicode(content) {
 function grantsWildcard(content) {
   const nextWildcard = forwardSearch(content, WILDCARD);
   const nextClose = forwardSearch(content, /\]/g);
-  for (const key of content.matchAll(PERMISSION_KEY)) {
-    const at = key.index + key[0].length;
+  for (const key2 of content.matchAll(PERMISSION_KEY)) {
+    const at = key2.index + key2[0].length;
     const wildcard = nextWildcard(at);
     if (wildcard === null) return false;
     if (wildcard.index === at) return true;
@@ -107501,8 +107694,8 @@ function collectDescriptions(json2) {
       for (const item of node2) stack.push(item);
       continue;
     }
-    for (const [key, value] of Object.entries(node2)) {
-      if ((key === "description" || key === "name" || key === "instructions") && typeof value === "string") acc.push(value);
+    for (const [key2, value] of Object.entries(node2)) {
+      if ((key2 === "description" || key2 === "name" || key2 === "instructions") && typeof value === "string") acc.push(value);
       else if (value !== null && typeof value === "object") stack.push(value);
     }
   }
@@ -108446,16 +108639,16 @@ function collectEnvVars(semgrepJson) {
   }
   return out;
 }
-function prop3(value, key) {
+function prop3(value, key2) {
   if (value === null || typeof value !== "object") return void 0;
-  return value[key];
+  return value[key2];
 }
-function str4(value, key) {
-  const v = prop3(value, key);
+function str4(value, key2) {
+  const v = prop3(value, key2);
   return typeof v === "string" ? v : void 0;
 }
-function numProp(value, key) {
-  const v = prop3(value, key);
+function numProp(value, key2) {
+  const v = prop3(value, key2);
   return typeof v === "number" ? v : void 0;
 }
 var init_envVars = __esm({
@@ -108472,9 +108665,9 @@ function collectPorts(projectPath) {
   const seen = /* @__PURE__ */ new Set();
   const push = (port, source) => {
     if (!Number.isInteger(port) || port <= 0 || port > 65535) return;
-    const key = `${port}:${source}`;
-    if (seen.has(key)) return;
-    seen.add(key);
+    const key2 = `${port}:${source}`;
+    if (seen.has(key2)) return;
+    seen.add(key2);
     out.push({ port, source });
   };
   const seenDockerfiles = /* @__PURE__ */ new Set();
@@ -109284,16 +109477,16 @@ function stripQuotes4(value) {
 function isRecord11(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function prop4(value, key) {
+function prop4(value, key2) {
   if (value === null || typeof value !== "object") return void 0;
-  return value[key];
+  return value[key2];
 }
-function str5(value, key) {
-  const v = prop4(value, key);
+function str5(value, key2) {
+  const v = prop4(value, key2);
   return typeof v === "string" ? v : void 0;
 }
-function num2(value, key) {
-  const v = prop4(value, key);
+function num2(value, key2) {
+  const v = prop4(value, key2);
   return typeof v === "number" ? v : void 0;
 }
 function hasMetavars(extra) {
@@ -109898,11 +110091,11 @@ function parseRoot(text3) {
   const pathsNode = doc.get("paths", true);
   if ((0, import_yaml2.isMap)(pathsNode)) {
     for (const item of pathsNode.items) {
-      const key = item.key;
-      if (!(0, import_yaml2.isScalar)(key) || typeof key.value !== "string") continue;
-      const range = key.range;
+      const key2 = item.key;
+      if (!(0, import_yaml2.isScalar)(key2) || typeof key2.value !== "string") continue;
+      const range = key2.range;
       if (range == null) continue;
-      lineByPath.set(key.value, lineAt(range[0]));
+      lineByPath.set(key2.value, lineAt(range[0]));
     }
   }
   try {
@@ -109948,8 +110141,8 @@ function swaggerBasePath(root) {
 function stripTrailingSlash(value) {
   return value.endsWith("/") ? value.slice(0, -1) : value;
 }
-function operationMethod(key) {
-  return key.toUpperCase();
+function operationMethod(key2) {
+  return key2.toUpperCase();
 }
 function authHint(rawOperationSecurity, docSecurityNonEmpty) {
   if (Array.isArray(rawOperationSecurity)) {
@@ -109986,12 +110179,12 @@ function resolveRef2(root, ref) {
   }
   return current;
 }
-function prop5(value, key) {
+function prop5(value, key2) {
   if (value === null || typeof value !== "object") return void 0;
-  return value[key];
+  return value[key2];
 }
-function str6(value, key) {
-  const v = prop5(value, key);
+function str6(value, key2) {
+  const v = prop5(value, key2);
   return typeof v === "string" ? v : void 0;
 }
 function asArray3(value) {
@@ -110990,9 +111183,9 @@ function checkDifferentialAuthz(input2, findings) {
     if (r.request.variant === "anonymous") anonByKey.set(`${r.request.method} ${r.request.path}`, r);
     if (r.request.variant === "authenticated") authedByKey.set(`${r.request.method} ${r.request.path}`, r);
   }
-  const credentialProvenLive = [...authedByKey.entries()].some(([key, authed]) => {
+  const credentialProvenLive = [...authedByKey.entries()].some(([key2, authed]) => {
     if (authed.outcome !== "completed" || authed.status === null) return false;
-    const anon = anonByKey.get(key);
+    const anon = anonByKey.get(key2);
     if (anon === void 0 || anon.outcome !== "completed" || anon.status === null) return false;
     return anon.status !== authed.status || anon.body_hash !== authed.body_hash;
   });
@@ -111167,9 +111360,9 @@ function checkInfoDisclosure(input2, findings) {
     }
     const banner = versionBanner(r.headers);
     if (banner !== null) {
-      const key = `${banner.header}:${banner.value}`;
-      if (!reportedBanners.has(key)) {
-        reportedBanners.add(key);
+      const key2 = `${banner.header}:${banner.value}`;
+      if (!reportedBanners.has(key2)) {
+        reportedBanners.add(key2);
         findings.push(buildFinding2({
           check: "info_disclosure",
           severity: "low",
@@ -111973,8 +112166,8 @@ async function executeProbe(req, opts) {
     const res = await fetch(req.url, init);
     const { text: text3, truncated } = await readCapped(res);
     const headers = {};
-    res.headers.forEach((value, key) => {
-      headers[key.toLowerCase()] = value;
+    res.headers.forEach((value, key2) => {
+      headers[key2.toLowerCase()] = value;
     });
     return {
       request: req,
@@ -113678,14 +113871,14 @@ function buildSemgrepGroup(findings) {
   }));
   return candidates2.length === 0 ? null : makeGroup("semgrep", "semgrep", candidates2);
 }
-function makeGroup(source, key, candidates2) {
+function makeGroup(source, key2, candidates2) {
   let severity = "info";
   for (const candidate of candidates2) {
     if (SEVERITY_ORDER[candidate.severity] > SEVERITY_ORDER[severity]) severity = candidate.severity;
   }
   const fingerprints = candidates2.flatMap((candidate) => candidate.fingerprints);
   const hash2 = createHash22("sha256").update([...fingerprints].sort().join("\n")).digest("hex").slice(0, 12);
-  return { source, key, candidates: candidates2, severity, hash: hash2 };
+  return { source, key: key2, candidates: candidates2, severity, hash: hash2 };
 }
 function countFingerprints(group) {
   return group.candidates.reduce((total, candidate) => total + candidate.fingerprints.length, 0);
@@ -113812,8 +114005,8 @@ function changedPaths(stdout) {
   }
   return [...new Set(out)];
 }
-function branchName(_source, key, hash2) {
-  return `${BRANCH_PREFIX}${key}-${hash2}`;
+function branchName(_source, key2, hash2) {
+  return `${BRANCH_PREFIX}${key2}-${hash2}`;
 }
 function existsOutcome(branch) {
   return {
@@ -114041,8 +114234,8 @@ async function repositoryRewrite(worktreePath, run2, effective) {
     const hit = raw.find((u) => u.startsWith(prefix));
     if (hit !== void 0) {
       const said = (url2) => urlSaid(url2, { form: "whole" });
-      const key = `url.${said(rewrite[1] ?? "")}.${rewrite[2] ?? ""}`;
-      return `the repository's own git configuration rewrites where origin is pushed \u2014 ${key} = ${said(prefix)} turns ${said(hit)} into ${effective.map(said).join(", ")} \u2014 and a push carries your credentials, so dev-guardian does not push there`;
+      const key2 = `url.${said(rewrite[1] ?? "")}.${rewrite[2] ?? ""}`;
+      return `the repository's own git configuration rewrites where origin is pushed \u2014 ${key2} = ${said(prefix)} turns ${said(hit)} into ${effective.map(said).join(", ")} \u2014 and a push carries your credentials, so dev-guardian does not push there`;
     }
   }
   return null;
@@ -114489,8 +114682,8 @@ function decideRaise(opts) {
     const advisory = finding8.rule_id ?? finding8.title;
     const at = `${coordinates.name}@${coordinates.version}`;
     const ecosystem = findingEcosystem(finding8);
-    const key = ecosystem === null ? null : `${ecosystem}::${normalisePackageName(ecosystem, coordinates.name)}`;
-    const ofPackage = targets.filter((t) => t.key === key);
+    const key2 = ecosystem === null ? null : `${ecosystem}::${normalisePackageName(ecosystem, coordinates.name)}`;
+    const ofPackage = targets.filter((t) => t.key === key2);
     if (ofPackage.length === 0) {
       reasons.push(`${advisory} is on ${at}, a package that is not one this fix upgraded`);
       continue;
@@ -114526,10 +114719,10 @@ function decideRaise(opts) {
 }
 function raisedIn(group, tried) {
   const targets = stepTargets(group);
-  return [...tried.entries()].map(([key, t]) => ({
+  return [...tried.entries()].map(([key2, t]) => ({
     package_name: t.package_name,
     planned_version: t.planned_version,
-    applied_version: targets.find((s) => s.key === key)?.step.latest_version ?? t.planned_version,
+    applied_version: targets.find((s) => s.key === key2)?.step.latest_version ?? t.planned_version,
     advisories: [...t.advisories]
   }));
 }
@@ -114586,12 +114779,12 @@ async function verifyWithRaises(opts) {
     const keys = new Map(stepTargets(group).map((t) => [`${t.step.package_name}
 ${t.step.latest_version}`, t.key]));
     for (const raise of decision.raises) {
-      const key = keys.get(`${raise.package_name}
+      const key2 = keys.get(`${raise.package_name}
 ${raise.planned_version}`);
-      if (key === void 0) continue;
-      const seen = tried.get(key) ?? { package_name: raise.package_name, planned_version: raise.planned_version, advisories: [] };
+      if (key2 === void 0) continue;
+      const seen = tried.get(key2) ?? { package_name: raise.package_name, planned_version: raise.planned_version, advisories: [] };
       for (const a of raise.advisories) if (!seen.advisories.includes(a)) seen.advisories.push(a);
-      tried.set(key, seen);
+      tried.set(key2, seen);
     }
     raises += 1;
     group = next;
@@ -114670,15 +114863,15 @@ function judgeScan(targets, before, after2) {
   const afterFingerprints = new Set(after2.findings.map((finding8) => finding8.fingerprint));
   const afterKeys = /* @__PURE__ */ new Set();
   for (const finding8 of after2.findings) {
-    const key = resolutionKey(finding8);
-    if (key !== null) afterKeys.add(key);
+    const key2 = resolutionKey(finding8);
+    if (key2 !== null) afterKeys.add(key2);
   }
   const resolved = [];
   const still_present = [];
   for (const target of targets) {
     const targetFinding = beforeByFingerprint.get(target);
-    const key = targetFinding === void 0 ? null : resolutionKey(targetFinding);
-    const present5 = afterFingerprints.has(target) || key !== null && afterKeys.has(key);
+    const key2 = targetFinding === void 0 ? null : resolutionKey(targetFinding);
+    const present5 = afterFingerprints.has(target) || key2 !== null && afterKeys.has(key2);
     if (present5) still_present.push(target);
     else resolved.push(target);
   }
@@ -114700,10 +114893,10 @@ function newByRuleAndFile(before, after2) {
   const seenNew = /* @__PURE__ */ new Set();
   const result = [];
   for (const finding8 of after2) {
-    const key = ruleFileKey(finding8);
-    if (beforeKeys.has(key)) continue;
-    if (seenNew.has(key)) continue;
-    seenNew.add(key);
+    const key2 = ruleFileKey(finding8);
+    if (beforeKeys.has(key2)) continue;
+    if (seenNew.has(key2)) continue;
+    seenNew.add(key2);
     result.push(finding8);
   }
   return result;
@@ -114918,8 +115111,8 @@ function samePathKey(path3) {
   } catch {
     real = resolve35(path3);
   }
-  const posix8 = real.replace(/\\/g, "/");
-  return process.platform === "win32" ? posix8.toLowerCase() : posix8;
+  const posix9 = real.replace(/\\/g, "/");
+  return process.platform === "win32" ? posix9.toLowerCase() : posix9;
 }
 function parseWorktreeList(porcelain) {
   const entries3 = [];
@@ -116042,9 +116235,9 @@ function stableStringify2(value) {
       parts.push("{");
       stack.push(new Literal("}"));
       for (let i = keys.length - 1; i >= 0; i -= 1) {
-        const key = keys[i] ?? "";
-        stack.push(record8[key]);
-        stack.push(new Literal(`${JSON.stringify(key)}:`));
+        const key2 = keys[i] ?? "";
+        stack.push(record8[key2]);
+        stack.push(new Literal(`${JSON.stringify(key2)}:`));
         if (i > 0) stack.push(new Literal(","));
       }
       continue;
@@ -116117,9 +116310,9 @@ function extractMcpServers(source) {
   }
   return out;
 }
-function getObject(json2, key) {
+function getObject(json2, key2) {
   if (json2 === null || typeof json2 !== "object" || Array.isArray(json2)) return void 0;
-  const value = json2[key];
+  const value = json2[key2];
   if (value === null || typeof value !== "object" || Array.isArray(value)) return void 0;
   return value;
 }
@@ -116282,12 +116475,12 @@ function checkPlainHttpRemotes(entries3) {
 }
 function secretPlaces(entry) {
   const places = [];
-  for (const [key, value] of Object.entries(entry.env ?? {})) {
-    if (typeof value === "string") places.push({ where: `env.${key}`, text: `${key}=${value}`, value });
+  for (const [key2, value] of Object.entries(entry.env ?? {})) {
+    if (typeof value === "string") places.push({ where: `env.${key2}`, text: `${key2}=${value}`, value });
   }
   const headers = asObject(entry.raw["headers"]);
-  for (const [key, value] of Object.entries(headers ?? {})) {
-    if (typeof value === "string") places.push({ where: `headers.${key}`, text: `${key}: ${value}`, value });
+  for (const [key2, value] of Object.entries(headers ?? {})) {
+    if (typeof value === "string") places.push({ where: `headers.${key2}`, text: `${key2}: ${value}`, value });
   }
   const args = entry.args ?? [];
   args.forEach((arg, i) => {
@@ -116695,10 +116888,10 @@ function analyzeAgentConfig(sources, previousHashes) {
   const entryHashes = [];
   let entriesChanged = 0;
   for (const entry of entries3) {
-    const key = entryKey2(entry);
+    const key2 = entryKey2(entry);
     const hash2 = hashConfigValue(entry.raw);
-    entryHashes.push({ entry_key: key, hash: hash2 });
-    const previous = previousHashes.get(key);
+    entryHashes.push({ entry_key: key2, hash: hash2 });
+    const previous = previousHashes.get(key2);
     if (previous !== void 0 && previous !== hash2) {
       entriesChanged += 1;
       findings.push(
@@ -116864,8 +117057,8 @@ function capList(values2, maxEntries = MAX_LIST_ENTRIES, entryBytes = MAX_LIST_E
   if (values2.length > maxEntries) out.push(`${ELLIPSIS} and ${values2.length - maxEntries} more`);
   return out;
 }
-function capSegment(key) {
-  return key.length <= MAX_PATH_SEGMENT_CHARS ? key : `${key.slice(0, MAX_PATH_SEGMENT_CHARS - 1)}${ELLIPSIS}`;
+function capSegment(key2) {
+  return key2.length <= MAX_PATH_SEGMENT_CHARS ? key2 : `${key2.slice(0, MAX_PATH_SEGMENT_CHARS - 1)}${ELLIPSIS}`;
 }
 function capPath(path3, max = MAX_PATH_CHARS) {
   return path3.length <= max ? path3 : `${path3.slice(0, max - 1)}${ELLIPSIS}`;
@@ -117230,9 +117423,9 @@ function* walkStrings(value, root, item, onTooDeep) {
     for (let i = entries3.length - 1; i >= 0; i -= 1) {
       const entry = entries3[i];
       if (entry === void 0) continue;
-      const [key, child] = entry;
-      const childPath = `${path3}.${capSegment(key)}`;
-      yield { item, path: `${capPath(childPath, MAX_PATH_CHARS - KEY_SUFFIX.length)}${KEY_SUFFIX}`, text: key };
+      const [key2, child] = entry;
+      const childPath = `${path3}.${capSegment(key2)}`;
+      yield { item, path: `${capPath(childPath, MAX_PATH_CHARS - KEY_SUFFIX.length)}${KEY_SUFFIX}`, text: key2 };
       stack.push({ v: child, path: capPath(childPath), depth: depth + 1 });
     }
   }
@@ -117247,9 +117440,9 @@ function schemaParams(schema) {
   const props = schema["properties"];
   if (props === null || typeof props !== "object" || Array.isArray(props)) return NO_PARAMS;
   const out = /* @__PURE__ */ new Set();
-  for (const key in props) {
+  for (const key2 in props) {
     if (out.size >= MAX_PARAMS) break;
-    if (Object.hasOwn(props, key)) out.add(key.toLowerCase());
+    if (Object.hasOwn(props, key2)) out.add(key2.toLowerCase());
   }
   return out;
 }
@@ -117595,9 +117788,9 @@ function startRun(listing, bounds) {
 }
 function addHit(run2, hit) {
   if (hit === null) return;
-  const key = itemKey(hit);
-  const group = run2.groups.get(key);
-  if (group === void 0) run2.groups.set(key, [hit]);
+  const key2 = itemKey(hit);
+  const group = run2.groups.get(key2);
+  if (group === void 0) run2.groups.set(key2, [hit]);
   else group.push(hit);
 }
 function formatChars(n) {
@@ -117786,12 +117979,12 @@ function pinKey(kind, id) {
   if (kind !== "tool") return `${kind}:${id}`;
   return RESERVED_PREFIX.test(id) ? `tool:${id}` : id;
 }
-function parsePinKey(key) {
-  if (key.startsWith(TOOL_KEY_PREFIX)) return { kind: "tool", id: key.slice(TOOL_KEY_PREFIX.length) };
+function parsePinKey(key2) {
+  if (key2.startsWith(TOOL_KEY_PREFIX)) return { kind: "tool", id: key2.slice(TOOL_KEY_PREFIX.length) };
   for (const kind of NON_TOOL_KINDS) {
-    if (key.startsWith(`${kind}:`)) return { kind, id: key.slice(kind.length + 1) };
+    if (key2.startsWith(`${kind}:`)) return { kind, id: key2.slice(kind.length + 1) };
   }
-  return { kind: "tool", id: key };
+  return { kind: "tool", id: key2 };
 }
 function versioned(value) {
   return `v${PIN_SCHEME}:${hashConfigValue(value)}`;
@@ -117820,9 +118013,9 @@ function pinScheme(stored) {
 function pinnedItems(listing) {
   const byKey = /* @__PURE__ */ new Map();
   const add2 = (kind, id, label2, hash2) => {
-    const key = pinKey(kind, id);
-    const slot = byKey.get(key);
-    if (slot === void 0) byKey.set(key, { kind, label: label2, hashes: [hash2] });
+    const key2 = pinKey(kind, id);
+    const slot = byKey.get(key2);
+    if (slot === void 0) byKey.set(key2, { kind, label: label2, hashes: [hash2] });
     else slot.hashes.push(hash2);
   };
   for (const t of listing.tools) add2("tool", t.name, t.name, toolDefinitionHash(t));
@@ -117834,8 +118027,8 @@ function pinnedItems(listing) {
   if (listing.instructions !== void 0) {
     add2("instructions", "", "instructions", versioned({ instructions: listing.instructions }));
   }
-  return [...byKey].map(([key, { kind, label: label2, hashes }]) => ({
-    key,
+  return [...byKey].map(([key2, { kind, label: label2, hashes }]) => ({
+    key: key2,
     kind,
     label: label2,
     // One definition: its own hash. Several: every one of them, order-free.
@@ -117848,9 +118041,9 @@ function readableName(name) {
 function duplicateToolNames(tools) {
   const groups = /* @__PURE__ */ new Map();
   for (const t of tools) {
-    const key = readableName(t.name);
-    const group = groups.get(key);
-    if (group === void 0) groups.set(key, [t.name]);
+    const key2 = readableName(t.name);
+    const group = groups.get(key2);
+    if (group === void 0) groups.set(key2, [t.name]);
     else group.push(t.name);
   }
   return [...groups.values()].filter((g) => g.length > 1);
@@ -117917,14 +118110,14 @@ function comparePins(listing, previous, auditedBefore, options = {}) {
   const removed = [];
   const tombstones = [];
   if (complete) {
-    for (const [key, stored] of previous) {
-      if (items.has(key)) continue;
-      if (parsePinKey(key).kind === "resource") continue;
+    for (const [key2, stored] of previous) {
+      if (items.has(key2)) continue;
+      if (parsePinKey(key2).kind === "resource") continue;
       if (stored.startsWith(TOMBSTONE)) {
-        tombstones.push({ key, hash: stored });
+        tombstones.push({ key: key2, hash: stored });
       } else {
-        removed.push(key);
-        tombstones.push({ key, hash: `${TOMBSTONE}${stored}` });
+        removed.push(key2);
+        tombstones.push({ key: key2, hash: `${TOMBSTONE}${stored}` });
       }
     }
     removed.sort();
@@ -117988,8 +118181,8 @@ function comparePins(listing, previous, auditedBefore, options = {}) {
       )
     );
   }
-  for (const key of removed) {
-    const { kind, id } = parsePinKey(key);
+  for (const key2 of removed) {
+    const { kind, id } = parsePinKey(key2);
     if (kind === "instructions") {
       findings.push(
         finding8(
@@ -118220,13 +118413,13 @@ function applyElicitationDefaults(schema, data) {
   if (schema.type === "object" && schema.properties && typeof schema.properties === "object") {
     const obj = data;
     const props = schema.properties;
-    for (const key of Object.keys(props)) {
-      const propSchema = props[key];
-      if (obj[key] === void 0 && Object.prototype.hasOwnProperty.call(propSchema, "default")) {
-        obj[key] = propSchema.default;
+    for (const key2 of Object.keys(props)) {
+      const propSchema = props[key2];
+      if (obj[key2] === void 0 && Object.prototype.hasOwnProperty.call(propSchema, "default")) {
+        obj[key2] = propSchema.default;
       }
-      if (obj[key] !== void 0) {
-        applyElicitationDefaults(propSchema, obj[key]);
+      if (obj[key2] !== void 0) {
+        applyElicitationDefaults(propSchema, obj[key2]);
       }
     }
   }
@@ -120488,7 +120681,7 @@ var require_content_type = __commonJS({
       }
       var obj = new ContentType(type.toLowerCase());
       if (index !== -1) {
-        var key;
+        var key2;
         var match;
         var value;
         PARAM_REGEXP.lastIndex = index;
@@ -120497,7 +120690,7 @@ var require_content_type = __commonJS({
             throw new TypeError("invalid parameter format");
           }
           index += match[0].length;
-          key = match[1].toLowerCase();
+          key2 = match[1].toLowerCase();
           value = match[2];
           if (value.charCodeAt(0) === 34) {
             value = value.slice(1, -1);
@@ -120505,7 +120698,7 @@ var require_content_type = __commonJS({
               value = value.replace(QESC_REGEXP, "$1");
             }
           }
-          obj.parameters[key] = value;
+          obj.parameters[key2] = value;
         }
         if (index !== header.length) {
           throw new TypeError("invalid parameter format");
@@ -121110,10 +121303,10 @@ function remoteEngine(tokens, env) {
     }
   }
   if (seen === null) return null;
-  for (const key of ["DOCKER_CONTEXT", "CONTAINER_CONNECTION"]) {
-    const value = env[key];
+  for (const key2 of ["DOCKER_CONTEXT", "CONTAINER_CONNECTION"]) {
+    const value = env[key2];
     if (typeof value === "string" && value !== "" && value !== "default") {
-      return `${seen} is told to use the ${key === "DOCKER_CONTEXT" ? "context" : "connection"} '${value}' (${key})`;
+      return `${seen} is told to use the ${key2 === "DOCKER_CONTEXT" ? "context" : "connection"} '${value}' (${key2})`;
     }
   }
   return null;
@@ -121148,8 +121341,8 @@ function remoteReasonOf(entry) {
   return null;
 }
 function envValue5(env, name) {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
-  return key === void 0 ? void 0 : env[key];
+  const key2 = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return key2 === void 0 ? void 0 : env[key2];
 }
 async function isFile2(path3) {
   try {
@@ -121286,15 +121479,15 @@ var init_stdio = __esm({
 import process3 from "node:process";
 function getDefaultEnvironment() {
   const env = {};
-  for (const key of DEFAULT_INHERITED_ENV_VARS) {
-    const value = process3.env[key];
+  for (const key2 of DEFAULT_INHERITED_ENV_VARS) {
+    const value = process3.env[key2];
     if (value === void 0) {
       continue;
     }
     if (value.startsWith("()")) {
       continue;
     }
-    env[key] = value;
+    env[key2] = value;
   }
   return env;
 }
@@ -121575,13 +121768,13 @@ async function probeServer(entry, opts) {
   let advertised = { tools: false, prompts: false, resources: false };
   let phase = "start";
   const sessionDead = (e) => signal.aborted || (stdio?.closeReason ?? null) !== null || (stdio?.exit ?? null) !== null || e instanceof McpError && (e.code === ErrorCode.ConnectionClosed || e.code === ErrorCode.RequestTimeout);
-  const list2 = async (key) => {
-    phase = LIST_METHOD[key];
-    const method = LIST_METHOD[key];
+  const list2 = async (key2) => {
+    phase = LIST_METHOD[key2];
+    const method = LIST_METHOD[key2];
     let pages = 0;
     try {
       const result = await listAll(
-        key,
+        key2,
         (cursor) => {
           const params = cursor === void 0 ? {} : { cursor };
           return client.request({ method, params }, PAGE3, requestOptions()).then((page) => {
@@ -121590,7 +121783,7 @@ async function probeServer(entry, opts) {
             return page;
           });
         },
-        listing[key]
+        listing[key2]
       );
       if (result !== null) stops.push(result);
     } catch (e) {
@@ -121659,14 +121852,14 @@ async function probeServer(entry, opts) {
     });
   }
 }
-async function listAll(key, page, into) {
+async function listAll(key2, page, into) {
   const seen = /* @__PURE__ */ new Set();
   let cursor;
-  const what = LIST_METHOD[key];
+  const what = LIST_METHOD[key2];
   for (let i = 0; i < MAX_PAGES; i += 1) {
     const result = await page(cursor);
-    const items = result[key];
-    if (!Array.isArray(items)) throw new Error(`${what} answered without a '${key}' array`);
+    const items = result[key2];
+    if (!Array.isArray(items)) throw new Error(`${what} answered without a '${key2}' array`);
     for (const item of items) {
       if (into.length >= MAX_ITEMS) {
         return `${what} returned more than ${MAX_ITEMS} items; only the first ${MAX_ITEMS} were read`;
@@ -121766,13 +121959,13 @@ function qualifiedName(e) {
 function serverPinKey(e) {
   return JSON.stringify([e.sourceLabel, e.name]);
 }
-function serverNameOfPinKey(key) {
+function serverNameOfPinKey(key2) {
   try {
-    const parsed2 = JSON.parse(key);
+    const parsed2 = JSON.parse(key2);
     if (Array.isArray(parsed2) && parsed2.length === 2 && typeof parsed2[1] === "string") return parsed2[1];
   } catch {
   }
-  return key;
+  return key2;
 }
 function launchIdentity(e) {
   return hashConfigValue({
@@ -124047,11 +124240,11 @@ function read4(path3, ctx, under, what = "configuration") {
 }
 function readRaw(path3, ctx, under) {
   const root = walkRoot2(path3, ctx, under);
-  const key = `${path3}\0${root ?? ""}`;
-  let r = ctx.cache?.reads.get(key);
+  const key2 = `${path3}\0${root ?? ""}`;
+  let r = ctx.cache?.reads.get(key2);
   if (r === void 0) {
     r = readSmallText(path3, MAX_REGISTRY_CONFIG_BYTES, root);
-    ctx.cache?.reads.set(key, r);
+    ctx.cache?.reads.set(key2, r);
   }
   return r;
 }
@@ -124233,8 +124426,8 @@ function fromBunfig(text3, scope, all) {
     }
     if (section === "install.scopes" && /^["']?@?[^"'=\s]+["']?\s*=/.test(line)) all?.push(url2);
     if (section === "install.scopes" && scope !== void 0) {
-      const key = /^["']?@?([^"'=\s]+)["']?\s*=/.exec(line)?.[1];
-      if (key !== void 0 && key.toLowerCase() === scope.toLowerCase()) return url2;
+      const key2 = /^["']?@?([^"'=\s]+)["']?\s*=/.exec(line)?.[1];
+      if (key2 !== void 0 && key2.toLowerCase() === scope.toLowerCase()) return url2;
     }
   }
   return found2;
@@ -124278,8 +124471,8 @@ function bunfigFound(text3, scope) {
       else if (exact === "install.registry" && /^url\s*=/.test(line)) found2 = found2 ?? newForm(bunfigValue(line));
       else if (wanted !== void 0) {
         if (section === "install.scopes") {
-          const key = /^["']?@?([^"'=\s]+)["']?\s*=/.exec(line)?.[1];
-          if (key !== void 0 && key.toLowerCase() === wanted) return { url: bunfigValue(line), explains: true };
+          const key2 = /^["']?@?([^"'=\s]+)["']?\s*=/.exec(line)?.[1];
+          if (key2 !== void 0 && key2.toLowerCase() === wanted) return { url: bunfigValue(line), explains: true };
         } else if (/^url\s*=/.test(line) && scopeOfSubtable(exact) === wanted) return newForm(bunfigValue(line));
       }
     }
@@ -124435,15 +124628,15 @@ function npmConfigFiles(ctx) {
   return files;
 }
 function envRegistry(ecosystem, ctx) {
-  for (const [key, raw] of Object.entries(envOf(ctx))) {
-    if (raw === void 0 || raw.trim() === "" || !ENV_REGISTRY[ecosystem].test(key)) continue;
+  for (const [key2, raw] of Object.entries(envOf(ctx))) {
+    if (raw === void 0 || raw.trim() === "" || !ENV_REGISTRY[ecosystem].test(key2)) continue;
     const value = raw.trim();
-    if (/NO_INDEX/i.test(key)) {
-      if (/^(?:1|true|yes|on)$/i.test(value)) return { kind: "registry", source: key, from: "user" };
+    if (/NO_INDEX/i.test(key2)) {
+      if (/^(?:1|true|yes|on)$/i.test(value)) return { kind: "registry", source: key2, from: "user" };
       continue;
     }
     if (value.split(/\s+/).some((u) => !isPublic(ecosystem, u.replace(/^[^=]+=(?=https?:)/, "")))) {
-      return { kind: "registry", source: key, url: value, from: "user" };
+      return { kind: "registry", source: key2, url: value, from: "user" };
     }
   }
   return null;
@@ -124514,8 +124707,8 @@ function npmRegistry(name, ctx) {
   return local === void 0 ? null : { kind: "workspace", source: local, from: "project" };
 }
 function workspaceIndex(root, file2, nameOf2, ctx) {
-  const key = `${file2}\0${root}`;
-  const cached2 = ctx.cache?.workspaces.get(key);
+  const key2 = `${file2}\0${root}`;
+  const cached2 = ctx.cache?.workspaces.get(key2);
   if (cached2 !== void 0) return cached2;
   const index = { names: /* @__PURE__ */ new Map() };
   const queue = [{ dir: root, depth: 0 }];
@@ -124546,7 +124739,7 @@ function workspaceIndex(root, file2, nameOf2, ctx) {
     }
     for (const e of entries3) queue.push({ dir: join116(next.dir, e), depth: next.depth + 1 });
   }
-  ctx.cache?.workspaces.set(key, index);
+  ctx.cache?.workspaces.set(key2, index);
   return index;
 }
 function findManifest(root, file2, nameOf2, wanted, ctx) {
@@ -124619,10 +124812,10 @@ function arrayUrl(body) {
 function indexKeyValue(line, onlyIndexUrl = false) {
   const m = /^\s*(index-url|extra-index-url|find-links)\s*=\s*(\[?)\s*["']?([^"'\s\]]*)/.exec(line);
   if (m === null || onlyIndexUrl && m[1] !== "index-url") return void 0;
-  const key = m[1] ?? "";
+  const key2 = m[1] ?? "";
   const url2 = m[3] ?? "";
-  if (url2 === "") return m[2] === "[" ? { key, url: UNREADABLE_VALUE } : void 0;
-  return isPublic("pypi", url2) ? void 0 : { key, url: url2 };
+  if (url2 === "") return m[2] === "[" ? { key: key2, url: UNREADABLE_VALUE } : void 0;
+  return isPublic("pypi", url2) ? void 0 : { key: key2, url: url2 };
 }
 function indexEntries(text3, arrays, keys, top) {
   const out = [];
@@ -125468,18 +125661,18 @@ async function networkRounds(work, http, signal, deadline, now, explain) {
   const halfBudgetMs = Math.max(0, (deadline - Date.now()) / 2);
   const lookups = /* @__PURE__ */ new Map();
   const pending = work.map((w) => {
-    const key = `${w.spec.ecosystem}\0${w.spec.name.toLowerCase()}`;
-    let p = lookups.get(key);
+    const key2 = `${w.spec.ecosystem}\0${w.spec.name.toLowerCase()}`;
+    let p = lookups.get(key2);
     if (p === void 0) {
       p = lookupRegistry(w.spec.ecosystem, w.spec.name, http);
-      lookups.set(key, p);
+      lookups.set(key2, p);
     }
     return p;
   });
   const canonical2 = /* @__PURE__ */ new Map();
   for (const w of work) {
-    const key = w.spec.name.toLowerCase();
-    if (w.spec.ecosystem === "nuget" && !canonical2.has(key)) canonical2.set(key, nugetCanonicalId(w.spec.name, http));
+    const key2 = w.spec.name.toLowerCase();
+    if (w.spec.ecosystem === "nuget" && !canonical2.has(key2)) canonical2.set(key2, nugetCanonicalId(w.spec.name, http));
   }
   const extras = [];
   const allSettled = Promise.all(
@@ -125825,7 +126018,7 @@ var init_render = __esm({
 // src/tools/exportVex.ts
 import { randomUUID as randomUUID21 } from "node:crypto";
 import { existsSync as existsSync24, readFileSync as readFileSync16, writeFileSync as writeFileSync32 } from "node:fs";
-import { basename as basename16, join as join117, posix as posix6, win32 as win325 } from "node:path";
+import { basename as basename16, join as join117, posix as posix7, win32 as win325 } from "node:path";
 async function handler47(inp, ctx) {
   const format = inp.format ?? "openvex";
   const projectPath = toolProjectPath(inp.project_path);
@@ -126030,7 +126223,7 @@ function sbomTrust(sbom, deps) {
   return { trusted: true, note: null };
 }
 function isAbsolutePath2(name) {
-  return posix6.isAbsolute(name) || win325.isAbsolute(name);
+  return posix7.isAbsolute(name) || win325.isAbsolute(name);
 }
 var SAMPLE_SIZE2, DEFAULT_AUTHOR, inputSchema49, tool50, NO_STATEMENTS, EMPTY_CONTEXT;
 var init_exportVex = __esm({
@@ -126097,9 +126290,9 @@ var init_types8 = __esm({
 import { isAbsolute as isAbsolute29, relative as relative41 } from "node:path";
 function relativize(file2, projectPath) {
   const rel2 = isAbsolute29(file2) ? relative41(projectPath, file2) : file2;
-  const posix8 = rel2.replace(/\\/g, "/");
-  if (posix8 === "" || posix8 === ".." || posix8.startsWith("../") || isAbsolute29(posix8) || /^[A-Za-z]:/.test(posix8)) return null;
-  return posix8.replace(/^\.\//, "");
+  const posix9 = rel2.replace(/\\/g, "/");
+  if (posix9 === "" || posix9 === ".." || posix9.startsWith("../") || isAbsolute29(posix9) || /^[A-Za-z]:/.test(posix9)) return null;
+  return posix9.replace(/^\.\//, "");
 }
 function entryPointId(route, projectPath) {
   const where = relativize(route.file, projectPath) ?? route.file.replace(/\\/g, "/");
@@ -126231,14 +126424,14 @@ function responseSchema(kind) {
   return JSON.parse(kind === "verify" ? VERIFY_SCHEMA : HUNT_SCHEMA);
 }
 function loadTemplate(version2, name) {
-  const key = `${version2}/${name}`;
-  const cached2 = templateCache.get(key);
+  const key2 = `${version2}/${name}`;
+  const cached2 = templateCache.get(key2);
   if (cached2 !== void 0) return cached2;
   if (!/^v[0-9]+$/.test(version2)) throw new Error("llm-scan prompt version is not of the form vN");
   const read5 = readSmallText(join118(resolveConfigsDir(), "llm-scan", "prompts", version2, `${name}.md`), 256 * 1024);
-  if (read5.status !== "ok") throw new Error(`llm-scan prompt template ${key}.md is not available (${read5.status}); the plugin install is incomplete`);
+  if (read5.status !== "ok") throw new Error(`llm-scan prompt template ${key2}.md is not available (${read5.status}); the plugin install is incomplete`);
   const text3 = read5.text.replace(/^<!--[^\n]*-->\r?\n+/, "");
-  templateCache.set(key, text3);
+  templateCache.set(key2, text3);
   return text3;
 }
 function startsFunction(line) {
@@ -126386,7 +126579,7 @@ function renderBrief(task, ctx) {
   const limit = ctx.max_tokens ?? MAX_BRIEF_TOKENS;
   let text3 = fill();
   if (estimateTokens(text3) > limit) {
-    for (const key of ["entry_points", "scanner_findings"]) if (values2[key] !== void 0) values2[key] = "(omitted: the brief size limit)";
+    for (const key2 of ["entry_points", "scanner_findings"]) if (values2[key2] !== void 0) values2[key2] = "(omitted: the brief size limit)";
     text3 = fill();
   }
   for (let cap = MAX_EXCERPT_CHARS >> 1; excerptWithin !== void 0 && estimateTokens(text3) > limit && cap >= 1; cap >>= 1) {
@@ -126626,7 +126819,7 @@ var init_planRecord = __esm({
 
 // src/llmscan/service.ts
 import { createHash as createHash24, randomUUID as randomUUID22 } from "node:crypto";
-import { posix as posix7, relative as relative42, isAbsolute as isAbsolute30 } from "node:path";
+import { posix as posix8, relative as relative42, isAbsolute as isAbsolute30 } from "node:path";
 function listed(items) {
   return { items: items.slice(0, MAX_LISTED2), total: items.length };
 }
@@ -127056,7 +127249,7 @@ function huntFindingRow(f) {
     category: "security",
     title: f.title,
     message: `Attacker: ${f.attacker} Evidence: ${f.evidence}`,
-    file_path: posix7.normalize(f.file.replace(/\\/g, "/")),
+    file_path: posix8.normalize(f.file.replace(/\\/g, "/")),
     line_start: f.line
   });
 }
@@ -127235,7 +127428,7 @@ async function handler48(input2, ctx) {
   const inp = parsed2.data;
   if (inp.plan_id !== void 0) {
     const given = new Map(Object.entries(inp));
-    const refused2 = Object.keys(inputSchema50).filter((key) => !PLAN_ID_KEYS.includes(key) && given.get(key) !== void 0);
+    const refused2 = Object.keys(inputSchema50).filter((key2) => !PLAN_ID_KEYS.includes(key2) && given.get(key2) !== void 0);
     if (refused2.length > 0) {
       return fail5(
         "invalid_input",
@@ -128447,9 +128640,9 @@ async function restoreStep(projectPath, ctx, handOff, reportDir, collected, step
   for (const name of gaps) if (!step2.missing_tools.includes(name)) step2.missing_tools.push(name);
   const partial3 = partialParsesOf(step2.tool, {}, step2.tools_run, step2.missing_tools);
   if (partial3 !== null) step2.partial_parses = partial3;
-  const key = (f) => `${f.tool}\0${(f.file_path ?? "").replace(/\\/g, "/")}`;
-  const touched = new Set(restored.map(key));
-  const peers = collected.filter((f) => touched.has(key(f)));
+  const key2 = (f) => `${f.tool}\0${(f.file_path ?? "").replace(/\\/g, "/")}`;
+  const touched = new Set(restored.map(key2));
+  const peers = collected.filter((f) => touched.has(key2(f)));
   const batch = assignIdentities([...peers, ...restored], { projectPath, readSource: makeSourceReader(projectPath) });
   const rekeyed = /* @__PURE__ */ new Map();
   peers.forEach((p, i) => {
@@ -128541,12 +128734,12 @@ function partialFiles(value) {
 }
 function partialParsesOf(name, result, toolsRun, missingTools) {
   const out = nameTable();
-  const add2 = (key, refs) => {
-    const list2 = out[key] ?? [];
+  const add2 = (key2, refs) => {
+    const list2 = out[key2] ?? [];
     for (const ref of refs) {
       if (!list2.some((r) => r.file === ref.file && r.type === ref.type)) list2.push(ref);
     }
-    if (list2.length > 0) out[key] = list2;
+    if (list2.length > 0) out[key2] = list2;
   };
   for (const run2 of toolsRun) {
     if (run2.status !== "ok" || !missingTools.includes(run2.name)) continue;
@@ -128968,8 +129161,8 @@ var init_delta = __esm({
 function rankFiles(findings, limit) {
   const counts = /* @__PURE__ */ new Map();
   for (const finding8 of findings) {
-    const key = finding8.file_path || NO_FILE;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const key2 = finding8.file_path || NO_FILE;
+    counts.set(key2, (counts.get(key2) ?? 0) + 1);
   }
   const ranked = [...counts.entries()].map(([file_path, count2]) => ({ file_path, count: count2 })).sort((a, b) => {
     if (a.count !== b.count) return b.count - a.count;
@@ -129160,8 +129353,8 @@ function resolveComplianceSignals(storage, projectPath) {
   if (latestCompliance?.meta) {
     const m = latestCompliance.meta;
     const docs = m.policy_documents_found ?? {};
-    for (const key of ["privacy_policy", "terms_of_service", "security_policy"]) {
-      if (docs[key] === false) policiesMissing += 1;
+    for (const key2 of ["privacy_policy", "terms_of_service", "security_policy"]) {
+      if (docs[key2] === false) policiesMissing += 1;
     }
   }
   let dependencyBotConfigured = true;
@@ -129265,8 +129458,8 @@ function noScanRisk() {
 function groupBy(findings, keyOf4) {
   const out = nameTable();
   for (const f of findings) {
-    const key = keyOf4(f);
-    out[key] = (out[key] ?? 0) + 1;
+    const key2 = keyOf4(f);
+    out[key2] = (out[key2] ?? 0) + 1;
   }
   return out;
 }
@@ -130538,8 +130731,8 @@ function scrubberFor(paths, env) {
   for (const [label2, path3] of paths) {
     if (path3.length >= 4) swaps.push({ what: path3, label: label2, isPath: true });
   }
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== void 0 && value.length >= ENV_VALUE_MIN) swaps.push({ what: value, label: `$${key}`, isPath: false });
+  for (const [key2, value] of Object.entries(env)) {
+    if (value !== void 0 && value.length >= ENV_VALUE_MIN) swaps.push({ what: value, label: `$${key2}`, isPath: false });
   }
   swaps.sort((a, b) => Number(b.label === "<canary>") - Number(a.label === "<canary>") || b.what.length - a.what.length);
   const swap = (text3, what, label2, isPath) => {
@@ -130973,9 +131166,9 @@ import { tmpdir as tmpdir21 } from "node:os";
 import { basename as basename19, join as join124 } from "node:path";
 function scannerEnv(env) {
   const win = process.platform === "win32";
-  const isPath = (key) => win ? key.toUpperCase() === "PATH" : key === "PATH";
+  const isPath = (key2) => win ? key2.toUpperCase() === "PATH" : key2 === "PATH";
   const spelled = Object.keys(env).filter(isPath).sort()[0];
-  const out = Object.fromEntries(Object.entries(env).filter(([key]) => !isPath(key)));
+  const out = Object.fromEntries(Object.entries(env).filter(([key2]) => !isPath(key2)));
   out["PATH"] = spelled !== void 0 ? env[spelled] : process.env["PATH"];
   ensureUserBinOnPath(out);
   return out;
@@ -132687,18 +132880,18 @@ function targetKey(raw, fold) {
 function homeDirFor(home, platform) {
   if (home === void 0) return void 0;
   const fold = platform === "win32";
-  const key = targetKey(home, fold);
-  return key === "" || /^[a-z]:$/i.test(key) ? void 0 : { key, fold };
+  const key2 = targetKey(home, fold);
+  return key2 === "" || /^[a-z]:$/i.test(key2) ? void 0 : { key: key2, fold };
 }
 function isHomeTarget(raw, home) {
   if (home === void 0) return false;
-  const key = targetKey(raw, home.fold);
-  if (key === home.key) return true;
+  const key2 = targetKey(raw, home.fold);
+  if (key2 === home.key) return true;
   if (!home.fold) return false;
-  const cut = key.lastIndexOf("/");
+  const cut = key2.lastIndexOf("/");
   const homeCut = home.key.lastIndexOf("/");
-  if (cut < 0 || key.slice(0, cut) !== home.key.slice(0, homeCut)) return false;
-  const short2 = /^([^~/]{1,6})~\d+$/.exec(key.slice(cut + 1));
+  if (cut < 0 || key2.slice(0, cut) !== home.key.slice(0, homeCut)) return false;
+  const short2 = /^([^~/]{1,6})~\d+$/.exec(key2.slice(cut + 1));
   return short2 !== null && home.key.slice(homeCut + 1).replace(/[\s.]/g, "").startsWith(short2[1] ?? "");
 }
 var PWD_PREFIX = /^(?:\$\(\s*pwd\s*\)|`\s*pwd\s*`|\$\{?PWD\}?|\$env:PWD)(?=[\\/]|$)/i;
@@ -133327,8 +133520,8 @@ function worst(placements) {
   if (placements.includes("inside")) return "inside";
   return placements.includes("outside") ? "outside" : null;
 }
-function keyAtOrBelow(dir, key) {
-  return dir !== void 0 && dir !== "" && (key === dir || key.startsWith(`${dir}/`));
+function keyAtOrBelow(dir, key2) {
+  return dir !== void 0 && dir !== "" && (key2 === dir || key2.startsWith(`${dir}/`));
 }
 function locate2(paths, pred, scope) {
   let found2 = null;
@@ -133353,16 +133546,16 @@ function placeOf(raw, scope) {
     return "inside";
   }
   if (GLOB.test(t)) return "inside";
-  const key = targetKey(t, places.fold);
-  if (/(?:^|\/)\.config\/dev-guardian(?:\/|$)/i.test(key)) {
+  const key2 = targetKey(t, places.fold);
+  if (/(?:^|\/)\.config\/dev-guardian(?:\/|$)/i.test(key2)) {
     if (places.home === void 0) return "inside";
-    return keyAtOrBelow(`${places.home}/.config/dev-guardian`, key) ? "inside" : "outside";
+    return keyAtOrBelow(`${places.home}/.config/dev-guardian`, key2) ? "inside" : "outside";
   }
-  if (MANAGED_SETTINGS_PATH.test(key) || MANAGED_SETTINGS_DIR.test(key)) return "inside";
-  if (isSettingsPath(key, scope.configDirName) || isSettingsDir(key, scope.configDirName)) {
-    return [places.project, places.cwd, places.home, places.configDir].some((d) => keyAtOrBelow(d, key)) ? "inside" : "outside";
+  if (MANAGED_SETTINGS_PATH.test(key2) || MANAGED_SETTINGS_DIR.test(key2)) return "inside";
+  if (isSettingsPath(key2, scope.configDirName) || isSettingsDir(key2, scope.configDirName)) {
+    return [places.project, places.cwd, places.home, places.configDir].some((d) => keyAtOrBelow(d, key2)) ? "inside" : "outside";
   }
-  return [places.project, places.cwd].some((d) => keyAtOrBelow(d, key)) ? "inside" : "outside";
+  return [places.project, places.cwd].some((d) => keyAtOrBelow(d, key2)) ? "inside" : "outside";
 }
 var RULE_ELSEWHERE = {
   id: "guard-config-elsewhere",
@@ -133432,9 +133625,9 @@ function throughLinks(effects, scope) {
     const out = [...paths];
     for (const p of paths) {
       if (notes.aliases.length > 0) {
-        const key = aliasKey(p, scope);
+        const key2 = aliasKey(p, scope);
         for (const [link, target] of notes.aliases) {
-          if (lookup2 !== "parent" && key === link || key.startsWith(`${link}/`)) out.push(`${target}${key.slice(link.length)}`);
+          if (lookup2 !== "parent" && key2 === link || key2.startsWith(`${link}/`)) out.push(`${target}${key2.slice(link.length)}`);
         }
       }
       const real = realPathOf(p, scope, lookup2);
@@ -133529,8 +133722,8 @@ function settingsDirsBelow(resolved, dirs, scope) {
   if (resolved === "" || HOME_SPELLED.test(resolved)) return [".claude"];
   const abs = absoluteOf(resolved, scope);
   if (abs === void 0) return [];
-  const key = targetKey(abs, scope.windows === true);
-  return dirs.filter((d) => d.startsWith(`${key}/`)).map((d) => d.slice(key.length + 1));
+  const key2 = targetKey(abs, scope.windows === true);
+  return dirs.filter((d) => d.startsWith(`${key2}/`)).map((d) => d.slice(key2.length + 1));
 }
 function findTakesSettings(words, start, scope) {
   const head = words[start];
@@ -134919,22 +135112,22 @@ function integrityCheckOf(statement, heads, cwd) {
   const words = statement.commands[last];
   const at = heads[last] ?? 0;
   if (words === void 0 || !isIntegrityCheck(words, at)) return void 0;
-  const key = (token) => runKey(resolveFrom(cwd, token));
+  const key2 = (token) => runKey(resolveFrom(cwd, token));
   const names = [];
   statement.commands.forEach((member, c) => {
     for (const w of member.slice((heads[c] ?? 0) + 1)) {
-      for (const token of w.value.split(/\s+/)) if (token !== "" && !token.startsWith("-")) names.push(key(token));
+      for (const token of w.value.split(/\s+/)) if (token !== "" && !token.startsWith("-")) names.push(key2(token));
     }
   });
   const tool54 = commandName(words[at]?.value ?? "");
   const args = withoutRedirections(words.slice(at + 1));
   const sumTool = /^(?:sha(?:1|224|256|384|512)sum|b2sum|shasum)$/.test(tool54);
-  const lists = sumTool ? args.filter((v) => !v.startsWith("-") && !/^\d+$/.test(v)).map(key) : [];
+  const lists = sumTool ? args.filter((v) => !v.startsWith("-") && !/^\d+$/.test(v)).map(key2) : [];
   const implying = sumTool ? names.slice() : [];
   if (tool54 === "gpg" || tool54 === "gpg2" || tool54 === "gpgv") {
     const operands2 = gpgOperands(args, tool54 === "gpgv");
     const signature = operands2[0];
-    if (operands2.length === 1 && signature !== void 0) implying.push(key(signature));
+    if (operands2.length === 1 && signature !== void 0) implying.push(key2(signature));
   }
   const implied = implying.flatMap((name) => SIDECAR.exec(name)?.[1] ?? []);
   return { names, lists, implied };
@@ -135086,17 +135279,17 @@ function downloadsThenRuns(text3, statements, bareRunsCwd) {
     let fromArchive;
     const downloadedArchive = (archive) => {
       if (archive === void 0 || archive === "-") return streaming;
-      const key = runKey(resolveFrom(cwd, archive));
-      const d = downloads2.get(key);
-      return d !== void 0 && !((verified.get(key) ?? -3) > d.at) && !(listAt > d.at) ? d.kind : void 0;
+      const key2 = runKey(resolveFrom(cwd, archive));
+      const d = downloads2.get(key2);
+      return d !== void 0 && !((verified.get(key2) ?? -3) > d.at) && !(listAt > d.at) ? d.kind : void 0;
     };
     statement.commands.forEach((words, c) => {
       const at = heads[c] ?? 0;
       const head = words[at]?.value ?? "";
       const name = commandName(head);
-      const posix8 = posixSaves(name, words, at);
+      const posix9 = posixSaves(name, words, at);
       const ps = powershellSaves(name, words, at);
-      for (const dest of posix8) saved.push({ key: runKey(resolveFrom(cwd, dest)), kind: "posix" });
+      for (const dest of posix9) saved.push({ key: runKey(resolveFrom(cwd, dest)), kind: "posix" });
       for (const dest of ps) saved.push({ key: runKey(resolveFrom(cwd, dest)), kind: "powershell" });
       if (streaming !== void 0) {
         const kind = streaming;
@@ -135108,7 +135301,7 @@ function downloadsThenRuns(text3, statements, bareRunsCwd) {
         const kind = downloadedArchive(extraction.archive);
         if (kind !== void 0 && PATH_DIRS.test(dir) && !extracted.has(dir)) extracted.set(dir, { at: k, kind });
       }
-      if (DOWNLOADERS.has(name) && posix8.length === 0 && ps.length === 0) {
+      if (DOWNLOADERS.has(name) && posix9.length === 0 && ps.length === 0) {
         streaming = name === "curl" || name === "wget" ? "posix" : "powershell";
       }
       if (reading) {
@@ -135131,12 +135324,12 @@ function downloadsThenRuns(text3, statements, bareRunsCwd) {
           const mark = downloads2.get(src);
           if (mark === void 0) continue;
           for (const dest of to) {
-            const key = runKey(resolveFrom(cwd, dest));
-            downloads2.set(key, mark);
+            const key2 = runKey(resolveFrom(cwd, dest));
+            downloads2.set(key2, mark);
             const check3 = verified.get(src);
-            if (check3 !== void 0) verified.set(key, check3);
-            const bin = lastSegment(key);
-            if (PATH_DIRS.test(dirOf(key)) && bin !== "") pathBins.set(bin, key);
+            if (check3 !== void 0) verified.set(key2, check3);
+            const bin = lastSegment(key2);
+            if (PATH_DIRS.test(dirOf(key2)) && bin !== "") pathBins.set(bin, key2);
           }
         }
       }
@@ -135155,11 +135348,11 @@ function downloadsThenRuns(text3, statements, bareRunsCwd) {
       if (e !== void 0 && e.at < k) return e.kind;
     }
     if (fromArchive !== void 0) return fromArchive;
-    for (const { key, kind } of saved) {
-      downloads2.set(key, { at: k, kind });
-      verified.delete(key);
-      const bin = lastSegment(key);
-      if (PATH_DIRS.test(dirOf(key)) && bin !== "") pathBins.set(bin, key);
+    for (const { key: key2, kind } of saved) {
+      downloads2.set(key2, { at: k, kind });
+      verified.delete(key2);
+      const bin = lastSegment(key2);
+      if (PATH_DIRS.test(dirOf(key2)) && bin !== "") pathBins.set(bin, key2);
     }
     const lead = /^\s*(\S+)/.exec(statement.masked)?.[1] ?? "";
     if (COMPOUND_WORDS.has(lead) || statement.end === "(" || statement.end === ")" || statement.end === "`") errexitHolds = false;
@@ -135365,8 +135558,8 @@ function dirAfter(start, steps, ctx) {
 function targetVariables(env) {
   const get = (...names) => {
     for (const name of names) {
-      const key = Object.keys(env).find((k) => k.toUpperCase() === name);
-      const value = key === void 0 ? void 0 : env[key]?.trim();
+      const key2 = Object.keys(env).find((k) => k.toUpperCase() === name);
+      const value = key2 === void 0 ? void 0 : env[key2]?.trim();
       if (value !== void 0 && value !== "") return value;
     }
     return void 0;
@@ -135652,8 +135845,8 @@ function noteScript(scope, text3, powershell) {
   const shell = powershell ? "powershell" : "bash";
   const t = text3.trim();
   if (t === "" || scripts.size >= MAX_NOTED_SCRIPTS) return;
-  const key = `${shell}\0${t}`;
-  if (!scripts.has(key)) scripts.set(key, { text: t, shell });
+  const key2 = `${shell}\0${t}`;
+  if (!scripts.has(key2)) scripts.set(key2, { text: t, shell });
 }
 function capText(text3, notes) {
   if (text3.length <= MAX_STATEMENT_LENGTH) return text3;
@@ -135868,13 +136061,13 @@ function readCandidate(rest) {
   for (const token of tokens.slice(at)) {
     const k = token.indexOf("=");
     if (k < 0) return malformed("token");
-    const key = token.slice(0, k);
+    const key2 = token.slice(0, k);
     const val = token.slice(k + 1);
-    if (key === "better") {
+    if (key2 === "better") {
       if (sawBetter || val !== "lower" && val !== "higher") return malformed("better");
       sawBetter = true;
       better = val;
-    } else if (key === "tolerance") {
+    } else if (key2 === "tolerance") {
       const t = TOLERANCE.exec(val);
       if (sawTolerance || t === null || !Number.isFinite(Number(t[1]))) return malformed("tolerance");
       sawTolerance = true;

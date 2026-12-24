@@ -235,7 +235,7 @@ jobs:
           # .slnx) still made the `ls` form print "found=false". `find` never
           # errors on an extension nothing matches, and `-iname` matches
           # case-insensitively, like hasRootDotnetSignal's own `/i` regex.
-          if find . -maxdepth 1 \( -iname '*.csproj' -o -iname '*.fsproj' -o -iname '*.sln' -o -iname '*.slnx' \) | grep -q .; then
+          if [ -n "$(find . -maxdepth 1 \( -iname '*.csproj' -o -iname '*.fsproj' -o -iname '*.sln' -o -iname '*.slnx' \) -print -quit)" ]; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -266,7 +266,7 @@ jobs:
       - name: Detect C or C++ sources (scan_sast runs cppcheck on them)
         id: cpp_probe
         run: |
-          if find . -path './.*' -prune -o -type f \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' \) -print -quit | grep -q .; then
+          if [ -n "$(find . -path './.*' -prune -o -type f \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' \) -print -quit)" ]; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -279,7 +279,7 @@ jobs:
       - name: Detect PHP sources (scan_sast runs Psalm's taint analysis on them)
         id: php_probe
         run: |
-          if find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \( -iname '*.php' -o -iname '*.phtml' \) -print -quit | grep -q .; then
+          if [ -n "$(find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \( -iname '*.php' -o -iname '*.phtml' \) -print -quit)" ]; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"

@@ -42,6 +42,11 @@ export interface ParserContext {
    * (`runners/semgrepRuleIds.ts`). Set by `semgrepParserFor`.
    */
   semgrep_rule_id?: (checkId: string) => string;
+  /**
+   * cppcheck only: a result outside the project is returned, not dropped. Set by
+   * `runners/lineDirectives.ts#placedBy`, which gives each one a file of the scan.
+   */
+  keep_outside?: boolean;
 }
 
 export interface ParserCveInput {

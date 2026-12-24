@@ -117,6 +117,16 @@ describe('scan_sast: gosec over the Go packages (real gosec, gated)', () => {
     expect(gosecFindings(p, out.scan_id).map((f) => `${f.rule_id} ${f.file_path ?? ''}`)).toEqual(['G101 creds/creds.go']);
   });
 
+  it.skipIf(!TOOLCHAIN)('a //line that names another file takes no finding out of a scope', async () => {
+    // Since 2.31.0 gosec reports the issue at the name the directive gives; before it, at the right file.
+    const dir = project({
+      'creds/moved.go': 'package creds\n\nimport "os/exec"\n\nfunc Moved(name string) error {\n//line ../main.go:19\n\treturn exec.Command("sh", "-c", name).Run()\n}\n',
+    });
+    const p = context(dir);
+    const out = await call('scan_sast', { project_path: dir, force: true, local_only: true, scope: { paths: ['creds/moved.go'] } }, p);
+    expect(gosecFindings(p, out.scan_id).map((f) => `${f.rule_id} ${f.file_path ?? ''}`)).toEqual(['G204 creds/moved.go']);
+  });
+
   it.skipIf(!TOOLCHAIN)('.guardianignore keeps a directory from gosec', async () => {
     const dir = project({ '.guardianignore': 'vendored/\nbroken/\nsyntaxerr/\n' });
     const p = context(dir);
