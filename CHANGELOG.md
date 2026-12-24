@@ -46,6 +46,10 @@ framework classes. No tool, resource, skill or command is added.
 
 ### Fixed
 
+- **dev-spec-driven's own state is no leaked key.** Its `.state.json` keeps the sha1 of each file a finished feature
+  touched, and where the path said `auth` or `api`, gitleaks took the sha1 for a key: 16 high findings in two projects'
+  history, more with every feature. dev-guardian reads the line back from the commit and leaves the finding out only when
+  the value is exactly such a sha1 under a path, or the time of an event. Anything else in that file is still reported.
 - **Two routes in twelve were missing from a WordPress plugin's surface.** An apostrophe in a comment inside the
   `register_rest_route()` call read as a string that never closed. Comments are now blank before a matched call is read,
   in every language the surface covers.

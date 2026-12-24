@@ -261,9 +261,11 @@ const ALLOWED: Record<string, Allowed> = {
       'the report directory ensureReportDir verified',
   },
   'src/runners/psalmRun.ts': {
-    apis: { writeFileSync: 1, readFileSync: 1 },
+    apis: { writeFileSync: 2, readFileSync: 1 },
     kind: 'own',
-    reason: "Psalm's configuration into the temp directory mkdtemp just made, and its JSON report back from the verified report directory",
+    reason:
+      "Psalm's configuration and the list of files its class finder reads, into the temp directory mkdtemp just made, " +
+      'and its JSON report back from the verified report directory',
   },
   'src/runners/semgrepLongDirs.ts': {
     apis: { stat: 1, readdir: 1 },

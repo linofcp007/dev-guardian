@@ -152,6 +152,7 @@ import { describeNotApplied } from '../platform/gitSafety.js';
 import { runProcess, type ProcessRunResult } from './processRunner.js';
 import { SCANNED_WALK_EXCLUDE } from './projectFiles.js';
 import { gitleaksParser } from './scannerParsers/gitleaks.js';
+import { withoutSpecStateHashes } from './specStateHashes.js';
 import { gitKeysSaid } from '../redaction/urlSaid.js';
 import { parseInputAsJson, type ScannerParser } from './scannerParsers/index.js';
 
@@ -1468,7 +1469,7 @@ function locatedParser(location: SecretLocation, projectPrefix: string, declared
     name: gitleaksParser.name,
     parse(input, ctx) {
       const out = gitleaksParser.parse(input, ctx);
-      return { findings: out.findings.filter(inProject).map((f) => locate(f, location, projectPrefix, declared)), cves: out.cves };
+      return { findings: withoutSpecStateHashes(out.findings.filter(inProject), ctx?.project_path).map((f) => locate(f, location, projectPrefix, declared)), cves: out.cves };
     },
   };
   LOCATED.set(parser, location);

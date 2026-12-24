@@ -27765,6 +27765,50 @@ var init_gitleaks = __esm({
   }
 });
 
+// src/runners/specStateHashes.ts
+function isStateLine(line) {
+  const path3 = CONTENT_HASH.exec(line)?.[1];
+  return path3 !== void 0 ? /[./]/.test(path3) : EVENT_TIME.test(line);
+}
+function withoutSpecStateHashes(findings, projectPath) {
+  const read5 = /* @__PURE__ */ new Map();
+  const linesOf2 = (root, file2, commit) => {
+    const at = `${commit ?? ""}:${file2}`;
+    const known = read5.get(at);
+    if (known !== void 0) return known;
+    if (read5.size >= MAX_READS) return null;
+    let text3;
+    if (commit === void 0) text3 = readProjectTextOrUndefined(root, file2, MAX_STATE_BYTES);
+    else {
+      const blob = execGitSync(root, ["cat-file", "blob", at], { timeoutMs: 3e4, maxBuffer: MAX_STATE_BYTES });
+      text3 = blob.failure === null && blob.status === 0 ? blob.stdout : void 0;
+    }
+    const lines = text3 === void 0 ? null : text3.split("\n").map((l) => l.replace(/\r$/, ""));
+    read5.set(at, lines);
+    return lines;
+  };
+  return findings.filter((f) => {
+    const file2 = (f.file_path ?? "").replace(/\\/g, "/");
+    if (projectPath === void 0 || f.line_start === void 0 || !GENERIC_RULES.has(f.rule_id ?? "") || !SPEC_STATE.test(file2)) return true;
+    const lines = linesOf2(projectPath, file2, /;commit=([0-9a-f]+)/.exec(f.snippet ?? "")?.[1])?.slice(f.line_start - 1, f.line_end ?? f.line_start);
+    return lines === void 0 || lines.length === 0 || !lines.every(isStateLine);
+  });
+}
+var SPEC_STATE, GENERIC_RULES, CONTENT_HASH, EVENT_TIME, MAX_READS, MAX_STATE_BYTES;
+var init_specStateHashes = __esm({
+  "src/runners/specStateHashes.ts"() {
+    "use strict";
+    init_gitSafety();
+    init_projectFs();
+    SPEC_STATE = /(?:^|\/)\.specs\/(?:[^/]+\/){1,3}\.state\.json$/;
+    GENERIC_RULES = /* @__PURE__ */ new Set(["generic-api-key", "generic-api-key-strict"]);
+    CONTENT_HASH = /^\s*("(?:[^"\\]|\\.)*")\s*:\s*"[0-9a-f]{40}",?\s*$/;
+    EVENT_TIME = /^\s*"[\w-]+"\s*:\s*"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z",?\s*$/;
+    MAX_READS = 200;
+    MAX_STATE_BYTES = 16 * 1024 * 1024;
+  }
+});
+
 // src/pkgvet/versions.ts
 function parse8(version2) {
   let s = version2.trim().replace(/^[vV=]+/, "");
@@ -29026,7 +29070,7 @@ function locatedParser(location, projectPrefix, declared = /* @__PURE__ */ new S
     name: gitleaksParser.name,
     parse(input2, ctx) {
       const out = gitleaksParser.parse(input2, ctx);
-      return { findings: out.findings.filter(inProject2).map((f) => locate4(f, location, projectPrefix, declared)), cves: out.cves };
+      return { findings: withoutSpecStateHashes(out.findings.filter(inProject2), ctx?.project_path).map((f) => locate4(f, location, projectPrefix, declared)), cves: out.cves };
     }
   };
   LOCATED.set(parser4, location);
@@ -29097,6 +29141,7 @@ var init_gitleaksScan = __esm({
     init_processRunner();
     init_projectFiles();
     init_gitleaks();
+    init_specStateHashes();
     init_urlSaid();
     init_scannerParsers();
     GITLEAKS_HISTORY = "gitleaks";
