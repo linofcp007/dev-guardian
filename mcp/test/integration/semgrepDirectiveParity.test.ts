@@ -164,7 +164,11 @@ describe.skipIf(!RUN)("M1 (3.22.0): the pass's reading of Semgrep's directive ag
     const config = join(makeTempDir('semgrep-parity-'), 'r.yml');
     writeFileSync(config, RULES);
     const out = join(makeTempDir('semgrep-parity-out-'), 'report.sarif');
-    const run = runSemgrep(['scan', '--config', config, '--sarif', '--output', out, '--metrics=off', '--disable-version-check', '--quiet', 'src'], { cwd: dir });
+    // UTF-8 mode, as every run of dev-guardian's: the report holds the shapes' own letters, and Windows' code page cannot write U+017F.
+    const run = runSemgrep(['scan', '--config', config, '--sarif', '--output', out, '--metrics=off', '--disable-version-check', '--quiet', 'src'], {
+      cwd: dir,
+      env: { PYTHONUTF8: '1' },
+    });
     expect(run.status, run.stderr.slice(-2000)).toBe(0);
     const sarif = JSON.parse(readFileSync(out, 'utf8')) as { runs: Array<{ results: SarifResult[] }> };
     const results = sarif.runs.flatMap((r) => r.results);
