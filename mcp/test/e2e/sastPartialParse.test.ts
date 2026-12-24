@@ -9,8 +9,10 @@
  * with syntax errors made Bandit `failed`, and scan_sast reported coverage
  * `none` — "no scanner ran" — over 969 files read and 68 real results. The
  * workflow and the rule below reproduce the Semgrep half locally (no
- * registry): 10 lines, exit 0, one result, one warn-level PartialParsing on
- * the workflow.
+ * registry): exit 0, a result, one warn-level PartialParsing on the
+ * workflow. The result is the second step's: up to 1.182 Semgrep still
+ * matched inside the block it could not read whole, since 1.183 it does not
+ * (3.27.0) — what is held here is that the rest of the file is kept.
  *
  * Gated on Semgrep and Bandit being on PATH.
  */
@@ -41,7 +43,8 @@ const TOOLCHAIN = (await isInstalled('semgrep')) && (await isInstalled('bandit')
 
 const WORKFLOW =
   'name: ci\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - name: tools\n        run: |\n' +
-  '          npm install -g typescript@${{ env.TYPESCRIPT_VERSION }}\n          npm install -g archiver\n';
+  '          npm install -g typescript@${{ env.TYPESCRIPT_VERSION }}\n          npm install -g archiver\n' +
+  '      - name: more\n        run: npm install -g serve\n';
 const RULES =
   'rules:\n  - id: run-npm-global\n    languages: [yaml]\n    severity: INFO\n    message: global npm install in a workflow\n' +
   '    patterns:\n      - pattern: "run: $SHELL"\n      - metavariable-pattern:\n          metavariable: $SHELL\n' +

@@ -25920,6 +25920,90 @@ var init_dockerScanner = __esm({
   }
 });
 
+// src/runners/localProgram.ts
+import { isBuiltin } from "node:module";
+import { extname as extname2 } from "node:path";
+function notLocalProgram(root) {
+  const files = (gitListSync(root) ?? listProjectFiles(root, NOT_WALKED)).filter((f) => !TEST_PATH.test(f));
+  if (files.length > MAX_FILES) return `over ${MAX_FILES} files`;
+  let packages = 0;
+  let read5 = 0;
+  for (const file2 of files) {
+    const name = file2.slice(file2.lastIndexOf("/") + 1);
+    if (DEPLOYED.test(file2)) return `${file2} deploys it`;
+    if (name === ".gitmodules") return "it holds submodules, listed without their files";
+    if (name === "package.json") {
+      const why2 = packageServesOthers(readProjectTextOrUndefined(root, file2));
+      if (why2 !== null) return `${file2} ${why2}`;
+      packages += 1;
+      continue;
+    }
+    const extension = extname2(name).toLowerCase();
+    if (PAGE_EXTENSIONS.has(extension)) return `${file2} is a page`;
+    if (!SCRIPT_EXTENSIONS.has(extension)) {
+      if (languageOfFile(file2) !== null) return `${file2} is in another language`;
+      continue;
+    }
+    const text3 = readProjectTextOrUndefined(root, file2);
+    if (text3 === void 0) return `${file2} was not read`;
+    read5 += text3.length;
+    if (read5 > MAX_SCRIPT_BYTES) return `over ${MAX_SCRIPT_BYTES / 1024 / 1024} MiB of code`;
+    const why = codeServesOthers(text3);
+    if (why !== null) return `${file2} ${why}`;
+  }
+  return packages === 0 ? "it has no package.json" : null;
+}
+function packageServesOthers(text3) {
+  let manifest;
+  try {
+    manifest = JSON.parse(text3 ?? "");
+  } catch {
+    return "was not read";
+  }
+  if (typeof manifest !== "object" || manifest === null) return "was not read";
+  const fields = manifest;
+  if (fields["private"] !== true) return "is not private: others may call it";
+  for (const key of ["dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies"]) {
+    const declared = fields[key];
+    if (declared !== void 0 && (typeof declared !== "object" || declared === null || Object.keys(declared).length > 0)) {
+      return "declares runtime dependencies";
+    }
+  }
+  return null;
+}
+function codeServesOthers(source) {
+  const text3 = source.replace(/^[ \t]*\/\/.*$/gm, "");
+  for (const [, , specifier = ""] of IMPORTED.flatMap((re) => [...text3.matchAll(re)])) {
+    if (specifier.startsWith(".")) continue;
+    const module = specifier.replace(/^node:/, "").split("/")[0] ?? "";
+    if (LISTENERS.has(module) || !isBuiltin(specifier)) return `imports ${specifier.slice(0, 60)}`;
+  }
+  return REQUEST.test(text3) ? "reads a request" : null;
+}
+var MAX_FILES, MAX_SCRIPT_BYTES, NOT_WALKED, TEST_PATH, LISTENERS, SCRIPT_EXTENSIONS, PAGE_EXTENSIONS, DEPLOYED, IMPORTED, REQUEST;
+var init_localProgram = __esm({
+  "src/runners/localProgram.ts"() {
+    "use strict";
+    init_languages();
+    init_projectLanguages();
+    init_projectFs();
+    init_projectFiles();
+    MAX_FILES = 2e4;
+    MAX_SCRIPT_BYTES = 64 * 1024 * 1024;
+    NOT_WALKED = /* @__PURE__ */ new Set(["node_modules", ".git", ".guardian"]);
+    TEST_PATH = /(?:^|\/)(?:tests?|__tests__|fixtures)\/|\.(?:test|spec)\.[cm]?[jt]s$/;
+    LISTENERS = /* @__PURE__ */ new Set(["http", "http2", "https", "net", "tls", "dgram", "quic", "inspector", "cluster"]);
+    SCRIPT_EXTENSIONS = /* @__PURE__ */ new Set([".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"]);
+    PAGE_EXTENSIONS = /* @__PURE__ */ new Set([".jsx", ".tsx", ".vue", ".svelte", ".astro", ".ejs", ".hbs", ".pug"]);
+    DEPLOYED = /(?:^|\/)(?:wrangler\.(?:toml|jsonc?)|vercel\.json|netlify\.toml|serverless\.(?:ya?ml|json|[jt]s)|firebase\.json|app\.ya?ml|fly\.toml|procfile|(?:.*\.)?dockerfile(?:\..*)?|(?:docker-)?compose[\w.-]*\.ya?ml)$/i;
+    IMPORTED = [
+      /^[ \t]*(?:import|export)\b(?:[^;'"`()=]*?\bfrom)?\s*(['"])([^'"\s]{1,200})\1/gm,
+      /\b(?:require|import|getBuiltinModule)\s*\(\s*(['"`])([^'"`\s]{1,200})\1\s*[,)]/g
+    ];
+    REQUEST = /\b(?:req|request|event)\.(?:query|params|body|url|path|headers|rawPath|queryStringParameters|pathParameters)\b|\bexports\.handler\b|\b(?:Deno|Bun)\.(?:serve|listen)\b|\baddEventListener\s*\(\s*['"]fetch['"]|\bexport\s+default\s*\{\s*(?:async\s+)?fetch\b/;
+  }
+});
+
 // src/runners/scannerParsers/semgrep.ts
 function semgrepParserFor(configs, rules2 = {}) {
   return {
@@ -25930,9 +26014,15 @@ function semgrepParserFor(configs, rules2 = {}) {
         ...rules2,
         ...projectPath !== void 0 ? { projectPath } : {}
       });
-      return semgrepParser.parse(input2, { ...ctx, semgrep_rule_id: normalize2 });
+      const out = semgrepParser.parse(input2, { ...ctx, semgrep_rule_id: normalize2 });
+      return { ...out, findings: inLocalProgram(out.findings, ctx.project_path) };
     }
   };
+}
+function inLocalProgram(findings, projectPath) {
+  const aboveInfo = (f) => f.severity !== "info" && f.rule_id !== void 0 && ANY_PARAMETER_RULE.test(f.rule_id);
+  if (projectPath === void 0 || !findings.some(aboveInfo) || notLocalProgram(projectPath) !== null) return findings;
+  return findings.map((f) => aboveInfo(f) ? { ...f, severity: "info", message: f.message === void 0 ? IN_LOCAL_PROGRAM : `${f.message} ${IN_LOCAL_PROGRAM}` } : f);
 }
 function mapResult(raw, ctx) {
   const extra = getProp(raw, "extra");
@@ -26016,13 +26106,14 @@ function shortenTitle(message3, checkId) {
   }
   return checkId;
 }
-var SEMGREP_TOOL_NAME, semgrepParser;
+var SEMGREP_TOOL_NAME, semgrepParser, ANY_PARAMETER_RULE, IN_LOCAL_PROGRAM;
 var init_semgrep = __esm({
   "src/runners/scannerParsers/semgrep.ts"() {
     "use strict";
     init_types2();
     init_dockerScanner();
     init_secretFindingRedaction();
+    init_localProgram();
     init_semgrepRuleIds();
     init_scannerParsers();
     SEMGREP_TOOL_NAME = "semgrep";
@@ -26039,6 +26130,8 @@ var init_semgrep = __esm({
         return { findings, cves: [] };
       }
     };
+    ANY_PARAMETER_RULE = /^javascript\.(?:[\w-]+\.)*path-join-resolve-traversal$/;
+    IN_LOCAL_PROGRAM = "Only info here: this rule takes any function parameter for an attacker's text, and the project is a local program \u2014 private, no runtime dependencies, and no code of it takes a request. It is medium again as soon as one of those changes.";
   }
 });
 
@@ -60588,7 +60681,7 @@ function named(paths, one, more) {
   const rest = paths.length - UNREAD_NAMED;
   return [...paths.slice(0, UNREAD_NAMED).map(one), ...rest > 0 ? [more(rest)] : []];
 }
-async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap = MAX_FILES) {
+async function readChangeSet(cwd, base2, target, member, pg = passGit({}), cap = MAX_FILES2) {
   const run2 = pg.run;
   const r = await run2(cwd, ["diff", "-z", "--name-status", "-M", "--relative", "--no-ext-diff", ...diffRange(base2, target), "--"]);
   if (r.exitCode !== 0) {
@@ -60770,8 +60863,8 @@ function pairMoves(oldTexts, fresh) {
   return { pairs, capped: cut.size };
 }
 async function pairUntrackedMoves(cwd, base2, listed2, run2) {
-  const deleted = listed2.filter((l) => l.status === "deleted" && isRelevantPath(l.path)).slice(0, MAX_FILES);
-  const fresh = listed2.filter((l) => l.untracked === true && isRelevantPath(l.path)).slice(0, MAX_FILES);
+  const deleted = listed2.filter((l) => l.status === "deleted" && isRelevantPath(l.path)).slice(0, MAX_FILES2);
+  const fresh = listed2.filter((l) => l.untracked === true && isRelevantPath(l.path)).slice(0, MAX_FILES2);
   if (deleted.length === 0 || fresh.length === 0) return null;
   const oldTexts = /* @__PURE__ */ new Map();
   for (const d of deleted) {
@@ -60799,7 +60892,7 @@ async function pairUntrackedMoves(cwd, base2, listed2, run2) {
 }
 async function runTestIntegrityCheck(cwd, opts) {
   const pg = passGit(opts);
-  const cap = opts.maxFiles ?? MAX_FILES;
+  const cap = opts.maxFiles ?? MAX_FILES2;
   const fail6 = (reason) => ({
     toolRun: { name: TEST_INTEGRITY_TOOL, status: "failed", reason },
     missing: [TEST_INTEGRITY_TOOL],
@@ -61102,7 +61195,7 @@ async function runSuppressionCheck(cwd, opts) {
     const why = await resolveCommit(cwd, opts.base) === null ? `${label2} names no commit` : `no merge base of ${label2} and ${head} in this clone`;
     return skipped2(`${why}: the change was not read for suppressions`, []);
   }
-  const read5 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, SUPPRESSIONS_PASS);
+  const read5 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES2, SUPPRESSIONS_PASS);
   if ("error" in read5) {
     const note = `the change could not be listed for suppressions (${read5.error}): no file was read for them`;
     return skipped2(note, [note]);
@@ -61181,7 +61274,7 @@ async function runDeferralCheck(cwd, opts) {
   const pg = passGit(opts);
   const from = await tokenPassFrom(cwd, opts, pg.run, DEFERRALS_TOOL, DEFERRAL_PASS.forPass);
   if (typeof from !== "string") return { ...from, notes: [from.toolRun.reason ?? ""] };
-  const cap = opts.maxFiles ?? MAX_FILES;
+  const cap = opts.maxFiles ?? MAX_FILES2;
   const listingFailed = (error62) => {
     const note = `the change could not be listed${DEFERRAL_PASS.forPass} (${error62}): no file was read for them`;
     return { toolRun: { name: DEFERRALS_TOOL, status: "skipped", reason: note }, findings: [], notes: [note] };
@@ -61304,7 +61397,7 @@ async function personalDataCheck(cwd, opts) {
   if (typeof from !== "string") return { ...from, toolRun: { ...from.toolRun, reason: [clean(from.toolRun.reason ?? ""), ...listNotes].join("; ") }, notes: listNotes };
   const rules2 = personalRules({ ...values2, terms: pick2.terms });
   const pass2 = { ere: pick2.ere, holds: (text3) => holdsPersonal(rules2, text3), reads: () => true, forPass, tokenName: "a value of your personal data" };
-  const read5 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES, pass2);
+  const read5 = await readTokenChanges(cwd, from, opts.target, opts.member, pg, opts.maxFiles ?? MAX_FILES2, pass2);
   if ("error" in read5) {
     const notes2 = [clean(`the change could not be listed${forPass} (${read5.error}): no file was read for it`), ...listNotes];
     return { toolRun: { name: PERSONAL_DATA_TOOL, status: "skipped", reason: notes2.join("; ") }, findings: [], notes: notes2 };
@@ -61324,7 +61417,7 @@ async function personalDataCheck(cwd, opts) {
     notes
   };
 }
-var MAX_FILES, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2, COMMAND_ROOM, SUPPRESSIONS_PASS, PRIVATE_LIST, PRIVATE_LIST_MAX_BYTES, NOT_DECODED, PERSONAL_DATA_FAILED;
+var MAX_FILES2, MAX_TEXT_BYTES, NO_CHARACTER, gitBytes, textOfRead, utf8OfRead, isUtf16, LOSSY_ATTRIBUTES, IDENT_SPAN, SMUDGED, flagsErrorLine, flagsUnreadNote, UNREAD_NAMED, MAX_PAIR_COMPARISONS, baseName, BATCH2, COMMAND_ROOM, SUPPRESSIONS_PASS, PRIVATE_LIST, PRIVATE_LIST_MAX_BYTES, NOT_DECODED, PERSONAL_DATA_FAILED;
 var init_gitChanges = __esm({
   "src/testintegrity/gitChanges.ts"() {
     "use strict";
@@ -61341,7 +61434,7 @@ var init_gitChanges = __esm({
     init_detect();
     init_personalData();
     init_suppressions();
-    MAX_FILES = 500;
+    MAX_FILES2 = 500;
     MAX_TEXT_BYTES = 2 * 1024 * 1024;
     NO_CHARACTER = String.fromCharCode(65533);
     gitBytes = async (cwd, args) => {
@@ -64173,7 +64266,7 @@ var init_nugetCredentials = __esm({
 
 // src/deps/dotnetRestore.ts
 import { unlinkSync as unlinkSync4 } from "node:fs";
-import { basename as basename7, dirname as dirname21, extname as extname2, isAbsolute as isAbsolute15, join as join52, relative as relative18, resolve as resolve20 } from "node:path";
+import { basename as basename7, dirname as dirname21, extname as extname3, isAbsolute as isAbsolute15, join as join52, relative as relative18, resolve as resolve20 } from "node:path";
 function findDotnetTargets(projectPath) {
   const rootEntries = listProjectDir(projectPath, projectPath).filter((e) => e.kind === "file").map((e) => e.name).sort();
   const sln = rootEntries.find((n) => n.toLowerCase().endsWith(".sln")) ?? rootEntries.find((n) => n.toLowerCase().endsWith(".slnx"));
@@ -64189,7 +64282,7 @@ function findProjectFiles(projectPath) {
       if (SKIP_DIRS2.has(entry.name)) continue;
       const abs = join52(dir, entry.name);
       if (entry.kind === "directory") walk6(abs, depth + 1);
-      else if (entry.kind === "file" && PROJECT_EXTENSIONS.has(extname2(entry.name).toLowerCase())) out.push(abs);
+      else if (entry.kind === "file" && PROJECT_EXTENSIONS.has(extname3(entry.name).toLowerCase())) out.push(abs);
     }
   };
   walk6(projectPath, 0);
@@ -64211,7 +64304,7 @@ function solutionProjects(solution) {
   const text3 = readText4(solution);
   const out = [];
   const add2 = (written) => {
-    if (PROJECT_EXTENSIONS.has(extname2(written.trim()).toLowerCase())) out.push(resolveFromFile(solution, written));
+    if (PROJECT_EXTENSIONS.has(extname3(written.trim()).toLowerCase())) out.push(resolveFromFile(solution, written));
   };
   if (solution.toLowerCase().endsWith(".slnx")) {
     for (const m of text3.matchAll(/<Project\b[^>]*\bPath\s*=\s*"([^"]+)"/gi)) if (m[1]) add2(m[1]);
@@ -64245,7 +64338,7 @@ function projectsForTarget(target) {
 }
 function lockFileCandidates(project) {
   const dir = dirname21(project);
-  const name = basename7(project, extname2(project));
+  const name = basename7(project, extname3(project));
   const names = /* @__PURE__ */ new Set(["packages.lock.json", `packages.${name}.lock.json`, `packages.${name.replace(/ /g, "_")}.lock.json`]);
   return [...names].map((n) => join52(dir, n));
 }
@@ -71188,7 +71281,7 @@ var init_cosignCheck = __esm({
     LONG_S2 = String.fromCharCode(383);
     KELVIN = String.fromCharCode(8490);
     IDENTITY_MISMATCH = /none of the expected identities matched|no matching CertificateIdentity found|expected (?:SAN|issuer) value/;
-    NO_KEY_MATERIAL = /no certificate found on signature|empty key/;
+    NO_KEY_MATERIAL = /no certificate found on signature|empty key|unsupported public key type: <nil>/;
     BAD_REGEXP = /error parsing regexp/;
     NETWORK = new RegExp(
       [
@@ -73763,8 +73856,10 @@ function judgeSquawk(run2) {
   const partial3 = [];
   for (const v of asArray(parsed2)) {
     if (getString(v, "rule_name") !== SQUAWK_SYNTAX_ERROR_RULE) continue;
-    const file2 = getString(v, "file");
-    if (file2 !== void 0 && !partial3.some((p) => p.file === file2)) {
+    const named3 = getString(v, "file");
+    if (named3 === void 0) continue;
+    const file2 = toPosixPath(named3);
+    if (!partial3.some((p) => p.file === file2)) {
       partial3.push({ file: file2, type: "Syntax error", message: getString(v, "message") ?? "could not parse" });
     }
   }
@@ -82596,7 +82691,7 @@ var init_staticProvider = __esm({
 });
 
 // src/validate/dependencyProvider.ts
-import { isBuiltin } from "node:module";
+import { isBuiltin as isBuiltin2 } from "node:module";
 function prepareDependencyIndex(input2) {
   const routesByFile = groupRoutesByRelFile(input2.snapshot.routes, input2.projectPath);
   return {
@@ -82820,7 +82915,7 @@ function matcherFor(subject) {
   }
 }
 function npmSpecifierMatches(specifier, name) {
-  if (specifier.startsWith("node:") || isBuiltin(specifier)) return false;
+  if (specifier.startsWith("node:") || isBuiltin2(specifier)) return false;
   return specifier === name || specifier.startsWith(`${name}/`);
 }
 function normalizePypiName(name) {
@@ -84567,25 +84662,25 @@ var init_installCatalog = __esm({
     init_userBin();
     init_semgrepRun();
     init_nameTable();
-    TRIVY_INSTALL_TAG = "v0.76.2";
-    COSIGN_VERSION = "3.1.4";
+    TRIVY_INSTALL_TAG = "v0.77.0";
+    COSIGN_VERSION = "3.1.7";
     COSIGN_RELEASE_SHA256 = {
-      "linux-amd64": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa",
-      "linux-arm64": "ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2",
-      "darwin-amd64": "9d1e4abe2b6be279ed0d2ff706fde1ccd738747c834e3e6d44039c238867334f",
-      "darwin-arm64": "9f9b8cd557cf2e5b3df3373a00baa005a86b02391e3e06dd0ce37b3a1533d3a4"
+      "linux-amd64": "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe",
+      "linux-arm64": "c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977",
+      "darwin-amd64": "95e7b4de8ede9874d7e3550e80ba792341490fa6ad33b8dd704dec9fa86943b6",
+      "darwin-arm64": "b631fe3891235e5359c0564b789b958862b36cb16ef476954caac7e57c150522"
     };
-    SYFT_VERSION = "1.57.1";
+    SYFT_VERSION = "1.58.0";
     TRIVY_VERSION = TRIVY_INSTALL_TAG.slice(1);
     GITLEAKS_VERSION = "8.30.1";
-    CPPCHECK_VERSION = "2.22.0";
-    PSALM_VERSION = "6.20.10";
-    PSALM_PHAR_SHA256 = "4cebb4d62910800e8ee55153a39c60002e46fe036d13ba897eeea9c848b4e6b3";
+    CPPCHECK_VERSION = "2.23.0";
+    PSALM_VERSION = "6.21.5";
+    PSALM_PHAR_SHA256 = "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549";
     PSALM_PHAR_URL = `https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar`;
     GOSEC_VERSION = "2.30.0";
-    SHELLCHECK_VERSION = "0.11.0";
+    SHELLCHECK_VERSION = "0.12.0";
     K6_VERSION = "2.4.0";
-    SQUAWK_VERSION = "2.71.0";
+    SQUAWK_VERSION = "2.75.0";
     DETEKT_VERSION = "1.23.8";
     DETEKT_JAR_URL = `https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/${DETEKT_VERSION}/detekt-cli-${DETEKT_VERSION}-all.jar`;
     DETEKT_JAR_SHA256 = "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245";
@@ -84597,7 +84692,7 @@ var init_installCatalog = __esm({
     FINDSECBUGS_VERSION = "1.14.0";
     FINDSECBUGS_JAR_URL = `https://repo1.maven.org/maven2/com/h3xstream/findsecbugs/findsecbugs-plugin/${FINDSECBUGS_VERSION}/findsecbugs-plugin-${FINDSECBUGS_VERSION}.jar`;
     FINDSECBUGS_JAR_SHA256 = "6fa340344fa433ff46c2985dab1010e8bc739f9395c983594a5240095e92abc8";
-    RUBOCOP_VERSION = "1.92.2";
+    RUBOCOP_VERSION = "1.93.0";
     WP_CLI_VERSION = "2.12.0";
     WP_CLI_PHAR_SHA256 = "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c";
     ACTIONLINT_VERSION = "1.7.12";
@@ -84629,28 +84724,28 @@ var init_installCatalog = __esm({
       "$tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())",
       "New-Item -ItemType Directory -Path $tmp | Out-Null"
     ];
-    GOVULNCHECK_MODULE = "golang.org/x/vuln/cmd/govulncheck@v1.9.0";
+    GOVULNCHECK_MODULE = "golang.org/x/vuln/cmd/govulncheck@v1.11.0";
     PINNED_RELEASES = {
       syft: {
         version: SYFT_VERSION,
         base: `https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}`,
         assets: {
-          "linux-amd64": { file: `syft_${SYFT_VERSION}_linux_amd64.tar.gz`, sha256: "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c" },
-          "linux-arm64": { file: `syft_${SYFT_VERSION}_linux_arm64.tar.gz`, sha256: "aa3d3e07344f590bcce8d31043b752daa76c8a56c2aa34ceeee63c6168152582" },
-          "darwin-amd64": { file: `syft_${SYFT_VERSION}_darwin_amd64.tar.gz`, sha256: "2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc" },
-          "darwin-arm64": { file: `syft_${SYFT_VERSION}_darwin_arm64.tar.gz`, sha256: "e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96" },
-          "windows-amd64": { file: `syft_${SYFT_VERSION}_windows_amd64.zip`, sha256: "3a01fe865076bb548352195b77e88fa4649277861ea458efe165c3a810b6dcc7" }
+          "linux-amd64": { file: `syft_${SYFT_VERSION}_linux_amd64.tar.gz`, sha256: "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8" },
+          "linux-arm64": { file: `syft_${SYFT_VERSION}_linux_arm64.tar.gz`, sha256: "3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2" },
+          "darwin-amd64": { file: `syft_${SYFT_VERSION}_darwin_amd64.tar.gz`, sha256: "2c9a9b71cc4437e3cf32a4f1ff05867cb4afc8a8f7fa93ee1dc4dcd6de632cc4" },
+          "darwin-arm64": { file: `syft_${SYFT_VERSION}_darwin_arm64.tar.gz`, sha256: "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053" },
+          "windows-amd64": { file: `syft_${SYFT_VERSION}_windows_amd64.zip`, sha256: "ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f" }
         }
       },
       trivy: {
         version: TRIVY_VERSION,
         base: `https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}`,
         assets: {
-          "linux-amd64": { file: `trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz`, sha256: "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf" },
-          "linux-arm64": { file: `trivy_${TRIVY_VERSION}_Linux-ARM64.tar.gz`, sha256: "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3" },
-          "darwin-amd64": { file: `trivy_${TRIVY_VERSION}_macOS-64bit.tar.gz`, sha256: "e08bb9ea449ecf66c6bfb03cbb8697c503ff33d35fc585c9747e3eaeb7ed4c7b" },
-          "darwin-arm64": { file: `trivy_${TRIVY_VERSION}_macOS-ARM64.tar.gz`, sha256: "ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8" },
-          "windows-amd64": { file: `trivy_${TRIVY_VERSION}_windows-64bit.zip`, sha256: "691f737a7e5566a673c3a74dab9160552ec32101e953b659e5c77443d16dddb6" }
+          "linux-amd64": { file: `trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz`, sha256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" },
+          "linux-arm64": { file: `trivy_${TRIVY_VERSION}_Linux-ARM64.tar.gz`, sha256: "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595" },
+          "darwin-amd64": { file: `trivy_${TRIVY_VERSION}_macOS-64bit.tar.gz`, sha256: "80418b41b3371b2013a28d438f6051e0d430ba6619a71efb4bcb423b367fdfd7" },
+          "darwin-arm64": { file: `trivy_${TRIVY_VERSION}_macOS-ARM64.tar.gz`, sha256: "83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5" },
+          "windows-amd64": { file: `trivy_${TRIVY_VERSION}_windows-64bit.zip`, sha256: "a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb" }
         }
       },
       gitleaks: {
@@ -84681,25 +84776,25 @@ var init_installCatalog = __esm({
         assets: {
           "linux-amd64": {
             file: `shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz`,
-            sha256: "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
+            sha256: "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e",
             member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`
           },
           "linux-arm64": {
             file: `shellcheck-v${SHELLCHECK_VERSION}.linux.aarch64.tar.gz`,
-            sha256: "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc",
+            sha256: "67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed",
             member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`
           },
           "darwin-amd64": {
             file: `shellcheck-v${SHELLCHECK_VERSION}.darwin.x86_64.tar.gz`,
-            sha256: "c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51",
+            sha256: "5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65",
             member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`
           },
           "darwin-arm64": {
             file: `shellcheck-v${SHELLCHECK_VERSION}.darwin.aarch64.tar.gz`,
-            sha256: "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
+            sha256: "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307",
             member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`
           },
-          "windows-amd64": { file: `shellcheck-v${SHELLCHECK_VERSION}.zip`, sha256: "8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e" }
+          "windows-amd64": { file: `shellcheck-v${SHELLCHECK_VERSION}.zip`, sha256: "42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507" }
         }
       },
       k6: {
@@ -85175,8 +85270,8 @@ var init_installCatalog = __esm({
         probe: { command: "cosign", args: ["version"] },
         required_by: ["scan_containers"],
         install: {
-          // Verified 2026-10-24: microsoft/winget-pkgs carries Sigstore.Cosign
-          // 3.1.4 and ScoopInstaller/Main carries cosign 3.1.4, both pointing
+          // Verified 2026-12-24: microsoft/winget-pkgs carries Sigstore.Cosign
+          // 3.1.7 and ScoopInstaller/Main carries cosign 3.1.7, both pointing
           // at the official cosign-windows-amd64.exe with the release's sha256.
           // Both take an exact version, so both are pinned.
           win32: {
@@ -120709,7 +120804,7 @@ var init_streamableHttp = __esm({
 // src/mcpaudit/launch.ts
 import { spawn as spawn3 } from "node:child_process";
 import { stat as stat3 } from "node:fs/promises";
-import { delimiter as delimiter4, extname as extname3, isAbsolute as isAbsolute27, resolve as resolve36 } from "node:path";
+import { delimiter as delimiter4, extname as extname4, isAbsolute as isAbsolute27, resolve as resolve36 } from "node:path";
 function urlAt(text3, start) {
   const rest = text3.slice(start);
   const end = rest.search(URL_END);
@@ -120888,7 +120983,7 @@ async function resolveCommand2(command, env, cwd, deadline) {
   }
   if (process.platform !== "win32") return { ok: true, command };
   const exts = (envValue5(env, "PATHEXT") ?? process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => e !== "");
-  const withExts = (base2) => extname3(base2) !== "" ? [base2, ...exts.map((e) => base2 + e)] : exts.map((e) => base2 + e);
+  const withExts = (base2) => extname4(base2) !== "" ? [base2, ...exts.map((e) => base2 + e)] : exts.map((e) => base2 + e);
   let candidates2;
   const skipped2 = [];
   if (/[\\/]/.test(command) || isAbsolute27(command)) {

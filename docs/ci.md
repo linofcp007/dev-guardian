@@ -101,6 +101,15 @@ node dev-guardian.mjs scan --project . --accept-partial-parse wp/rest-controller
 - With `--base-url`, the DAST step's `guardian-dast:partial-surface` gap is accepted with the same files, unless the surface has another gap (its route recovery failed). Accepting it means accepting that **routes in the unparsed spans were never in the inventory, so DAST never probed them** — not only that their static findings may be missing.
 - The findings an earlier scan reported inside an accepted file stay in the open set (`findings/open`, `risk_score`, the dashboard) marked `not_remeasured`: no scan has looked at them again, so none is ever read as fixed.
 
+### A path rule that asks about every parameter
+
+Semgrep's `path-join-resolve-traversal` reports each `path.join` / `path.resolve` of a function's parameter. In a program that serves nobody but the person who runs it, that parameter is the program's own, and the finding is `info` (3.27.0): listed, never gating at the default `--fail-on high`, with the reason at the end of its message and the fingerprint it always had. dev-guardian tells such a program by all of these, and anything it cannot tell keeps the rule's own severity:
+
+- every `package.json` is `"private": true` and declares no runtime dependency;
+- the code is JavaScript or TypeScript alone, tests left out, with no page or component file;
+- it imports its own files and Node's modules, and none that takes a connection (`http`, `net`, `tls`…);
+- it reads no request, and no file deploys it (a Dockerfile, a compose file, a `vercel.json`…).
+
 ### Scan settings: `.guardian/scan.yml`
 
 How Semgrep runs, and which of its per-file timeouts the gate accepts, is the project's own, committed file — reviewed like code, and read from the `--rules-ref` commit when that flag is given, so a pull request cannot accept the timeout its own change causes:
@@ -164,7 +173,7 @@ A gap's `kind` says what it is, so a reader can say the right thing about it —
 | `no_merge_base` | `scan --diff-base <ref>` in a clone that is not shallow, on a change that shares no commit with `<ref>` (3.22.0, [below](#a-diff-cannot-gate-itself)) | base the change on `<ref>`, or name the commit it was made from |
 | `other` | everything else — a shallow clone, files over Semgrep's size limit, a submodule, a step that did not run | the remedy names it |
 
-A Trivy run that does not complete is a `scanner_failed` gap whose detail quotes Trivy's own error: its `FATAL` line, else Go's crash header (`panic: …`, its first line only), else its first `ERROR` line (3.20.0; a crash outranks an `ERROR`, which Trivy logs and goes on — offline it logs the checks download's). Trivy 0.74.0 and the pinned 0.76.2 panic on a Kubernetes or CloudFormation YAML file that holds a lone carriage return (a CR not followed by LF) above a flagged line: no report, so the IaC step reads `failed (exit 2): panic: runtime error: index out of range …` and none of the project's IaC findings are there until that file's line endings are fixed (a CRLF or LF file is read).
+A Trivy run that does not complete is a `scanner_failed` gap whose detail quotes Trivy's own error: its `FATAL` line, else Go's crash header (`panic: …`, its first line only), else its first `ERROR` line (3.20.0; a crash outranks an `ERROR`, which Trivy logs and goes on — offline it logs the checks download's). Trivy 0.74.0, 0.76.2 and the pinned 0.77.0 panic on a Kubernetes or CloudFormation YAML file that holds a lone carriage return (a CR not followed by LF) above a flagged line: no report, so the IaC step reads `failed (exit 2): panic: runtime error: index out of range …` and none of the project's IaC findings are there until that file's line endings are fixed (a CRLF or LF file is read).
 
 ### Windows: paths too long
 

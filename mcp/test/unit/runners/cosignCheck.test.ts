@@ -219,6 +219,7 @@ describe('classifyVerify — only a network or registry failure withholds the ve
 
   it.each([
     ['a junk signature with no certificate or key (measured: "empty key")', 12, 'Error: no matching signatures: empty key\n', 'no_certificate'],
+    ['the same signature, as cosign 3.1.7 says it (measured)', 12, 'Error: no matching signatures: x509: unsupported public key type: <nil>\n', 'no_certificate'],
     ['a key-signed signature (no certificate)', 12, 'Error: no matching signatures: no certificate found on signature\n', 'no_certificate'],
     ['exit 13', 13, 'Error: no certificate found on signature\n', 'no_certificate'],
     ['an invalid signature', 12, 'Error: no matching signatures: invalid signature when validating ASN.1 encoded signature\n', 'invalid_signature'],

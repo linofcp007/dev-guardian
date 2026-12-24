@@ -430,7 +430,7 @@ const SOURCE_QUOTE_FIELD = /\s*\bcause="(?:[^"\\]|\\.)*(?:"|\\?$)/g;
  * (measured 2026-10-25).
  *
  * A FATAL and a panic each end the process, so either is the run's terminal
- * cause; an ERROR is logged and the run goes on. Offline, the pinned 0.76.2
+ * cause; an ERROR is logged and the run goes on. Offline, 0.76.2
  * logs "Falling back to embedded checks" as an ERROR, then panics on a YAML
  * manifest holding a lone CR (measured 2026-12-01): the panic outranks it. One
  * line, never what follows: the runtime prints a multi-line panic value's later

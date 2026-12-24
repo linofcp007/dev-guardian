@@ -87,35 +87,37 @@ interface ToolMeta {
  * the version winget, scoop and choco are asked for. Pinned because the
  * installer used to be piped from the `main` branch into `sh` and then
  * install "latest": on 2026-03-19 "latest" WAS the malicious v0.69.4 (see
- * `compromised` on the trivy entry). v0.76.2 was published 2026-11-05 as an
+ * `compromised` on the trivy entry). v0.77.0 was published 2026-12-01 as an
  * immutable release (enabled on aquasecurity/trivy since 2026-03-03), built
- * with Go 1.27.3 (the eMudhra CA distrust, GO-2026-6809; read from the binary
+ * with Go 1.27.4 (the eMudhra CA distrust, GO-2026-6809; read from the binary
  * with `go version`). Bump it and its sums together, deliberately.
  */
-export const TRIVY_INSTALL_TAG = 'v0.76.2';
+export const TRIVY_INSTALL_TAG = 'v0.77.0';
 
 /**
  * The cosign release every pinned installer below fetches (winget, scoop and
- * the release-binary download). v3.1.4 was published 2026-10-20 as an
- * immutable release, built with Go 1.27.3; bump it and
+ * the release-binary download). v3.1.7 was published 2026-12-17 as an
+ * immutable release, built with Go 1.27.3; 3.1.6 before it fixed four
+ * advisories of cosign's own (GHSA-2x42-5f92-cm4x, GHSA-vv3j-mww7-7h5p,
+ * GHSA-m887-h3mp-ww97, GHSA-8984-84r5-8mvx). Bump it and
  * {@link COSIGN_RELEASE_SHA256} together, deliberately.
  */
-export const COSIGN_VERSION = '3.1.4';
+export const COSIGN_VERSION = '3.1.7';
 
 /**
  * sha256 of each POSIX release binary of {@link COSIGN_VERSION}. Each value
- * was checked three ways on 2026-10-24 and all three agreed: the binary
+ * was checked three ways on 2026-12-24 and all three agreed: the binary
  * downloaded and hashed independently (`curl … | sha256sum`), the release's
  * own `cosign_checksums.txt`, and the digest GitHub records for the release
  * asset. The Windows binary is not listed: winget and scoop verify it against
  * their own manifests, which carry the same hash
- * (cbe95378…1f2a, checked against both manifests the same day).
+ * (be12bfd0…1695, checked against both manifests the same day).
  */
 export const COSIGN_RELEASE_SHA256 = {
-  'linux-amd64': '424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa',
-  'linux-arm64': 'ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2',
-  'darwin-amd64': '9d1e4abe2b6be279ed0d2ff706fde1ccd738747c834e3e6d44039c238867334f',
-  'darwin-arm64': '9f9b8cd557cf2e5b3df3373a00baa005a86b02391e3e06dd0ce37b3a1533d3a4',
+  'linux-amd64': '51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe',
+  'linux-arm64': 'c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977',
+  'darwin-amd64': '95e7b4de8ede9874d7e3550e80ba792341490fa6ad33b8dd704dec9fa86943b6',
+  'darwin-arm64': 'b631fe3891235e5359c0564b789b958862b36cb16ef476954caac7e57c150522',
 } as const;
 
 /** A platform a pinned release archive is published for. */
@@ -133,16 +135,16 @@ interface PinnedRelease {
   assets: Readonly<Record<ReleasePlatform, { file: string; sha256: string; member?: string }>>;
 }
 
-const SYFT_VERSION = '1.57.1';
+const SYFT_VERSION = '1.58.0';
 const TRIVY_VERSION = TRIVY_INSTALL_TAG.slice(1);
 const GITLEAKS_VERSION = '8.30.1';
 
-/** The cppcheck release scoop and winget are asked for (2026-09-19). */
-const CPPCHECK_VERSION = '2.22.0';
+/** The cppcheck release scoop and winget are asked for (2026-12-11); cppcheckSast.test.ts passes on it (2026-12-24, Windows). */
+const CPPCHECK_VERSION = '2.23.0';
 
 /**
- * The Psalm release PHAR every Psalm install fetches. 6.20.10 was published
- * 2026-11-07; checked on 2026-11-13: the sum matches GitHub's asset digest
+ * The Psalm release PHAR every Psalm install fetches. 6.21.5 was published
+ * 2026-12-12; checked on 2026-12-24: the sum matches GitHub's asset digest
  * and the psalm/phar repository's copy of the same tag, and `psalm.phar.asc`
  * verifies with the ed25519 key `bin/ci/build-phar.sh` signs with at that tag
  * (54F5DF0E979A94C40DEDE5E599BF4D9A33D65E1E). Assets of older releases were
@@ -150,27 +152,27 @@ const CPPCHECK_VERSION = '2.22.0';
  * version and the sum together, deliberately.
  *
  * Not 7.x yet: a new major whose first release is of 2026-11-05 and which
- * has had one almost every day since (7.4.0 is of 2026-11-13, under 72 hours
- * old when this was written). The taint pass was measured on 6.20.1
- * (`runners/psalmRun.ts`); its real-Psalm tests (`psalmSast.test.ts`) pass on
- * 6.20.10 too, run with PHP 8.4.4 on Windows.
+ * still has one almost every day (7.49.0 by 2026-12-24); 6.22.0 is of
+ * 2026-12-23, under 72 hours old when this was written. The taint pass was
+ * measured on 6.20.1 (`runners/psalmRun.ts`); its real-Psalm tests
+ * (`psalmSast.test.ts`) pass on 6.21.5 too, run with PHP 8.4.4 on Windows.
  */
-export const PSALM_VERSION = '6.20.10';
-export const PSALM_PHAR_SHA256 = '4cebb4d62910800e8ee55153a39c60002e46fe036d13ba897eeea9c848b4e6b3';
+export const PSALM_VERSION = '6.21.5';
+export const PSALM_PHAR_SHA256 = 'ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549';
 const PSALM_PHAR_URL = `https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar`;
 const GOSEC_VERSION = '2.30.0';
-const SHELLCHECK_VERSION = '0.11.0';
+const SHELLCHECK_VERSION = '0.12.0';
 /** The k6 release a Linux install fetches ({@link PINNED_RELEASES}); `npm run pins` reports a newer one. */
 const K6_VERSION = '2.4.0';
 /**
  * The squawk release every install asks PyPI for (`squawk-cli`, the Rust binary in a wheel per platform). Pinned
- * by VERSION, not by hash: PyPI refuses a second upload of a file name, but can take a new file for 2.71.0 (another
- * platform or build tag, `squawk_cli-2.71.0-1-….whl`), which pip may prefer — whoever can upload squawk-cli can
+ * by VERSION, not by hash: PyPI refuses a second upload of a file name, but can take a new file for 2.75.0 (another
+ * platform or build tag, `squawk_cli-2.75.0-1-….whl`), which pip may prefer — whoever can upload squawk-cli can
  * change what is installed. squawk's GitHub release assets can be replaced too (not immutable) and come with no
- * checksums file. 2.71.0 (2026-10-29) is the newest on PyPI at least two weeks old on 2026-11-27: 2.72.0 and
- * 2.73.0 were never uploaded there.
+ * checksums file. 2.75.0 (2026-12-07) is the newest on PyPI at least two weeks old on 2026-12-24 (2.76.0 is of
+ * 2026-12-22); run beside 2.71.0 on Windows, it printed the same report byte for byte.
  */
-export const SQUAWK_VERSION = '2.71.0';
+export const SQUAWK_VERSION = '2.75.0';
 
 /**
  * detekt's command-line jar, from Maven Central — not the GitHub release's:
@@ -205,14 +207,15 @@ const FINDSECBUGS_JAR_SHA256 = '6fa340344fa433ff46c2985dab1010e8bc739f9395c98359
 
 /**
  * RuboCop. quality_check's Ruby pass was measured on 1.92.1 (2026-10-22's);
- * 1.92.2 (2026-10-29) was run beside it on 2026-11-13 — Ruby 3.3.8, the same
+ * 1.92.2 (2026-10-29) was run beside it on 2026-11-13, and 1.93.0
+ * (2026-11-25) beside 1.92.2 on 2026-12-24 — Ruby 3.3.8, the same
  * seeded project, the runner's own arguments — and answered the same on
  * everything the pass relies on: no project `.rubocop.yml` or `.rubocop` read
  * from the report directory with `--config`, the same JSON keys, cops and
  * severities, exit 1 for offenses and 2 for a missing file or an unknown
  * target Ruby.
  */
-const RUBOCOP_VERSION = '1.92.2';
+const RUBOCOP_VERSION = '1.93.0';
 
 /**
  * WP-CLI's release PHAR on Linux. The entry used to be wp-cli.org's
@@ -294,10 +297,10 @@ const PS_PROLOGUE = [
 /**
  * govulncheck publishes no binaries: it is installed with `go install` at
  * this exact tag (Go's checksum database verifies the module), into the
- * per-user tools directory ({@link goInstallToUserBin}). v1.9.0 was published
- * 2026-10-11 (proxy.golang.org).
+ * per-user tools directory ({@link goInstallToUserBin}). v1.11.0 was published
+ * 2026-12-10 (proxy.golang.org).
  */
-const GOVULNCHECK_MODULE = 'golang.org/x/vuln/cmd/govulncheck@v1.9.0';
+const GOVULNCHECK_MODULE = 'golang.org/x/vuln/cmd/govulncheck@v1.11.0';
 
 /**
  * The Syft, Trivy and gitleaks releases every install of them fetches — the
@@ -315,13 +318,14 @@ const GOVULNCHECK_MODULE = 'golang.org/x/vuln/cmd/govulncheck@v1.9.0';
  * `<tool>_<version>_checksums.txt` (itself matching its GitHub asset
  * digest); and the digest GitHub records for the asset. The Windows ZIPs
  * also match scoop's Main bucket (all three) and winget-pkgs (Trivy,
- * gitleaks). Syft 1.57.1 (2026-11-09) and Trivy 0.76.2 (2026-11-05) are
- * immutable releases, their sums checked the same three ways on 2026-11-13
+ * gitleaks). Syft 1.58.0 (2026-12-16) and Trivy 0.77.0 (2026-12-01) are
+ * immutable releases, their sums checked the same three ways on 2026-12-24
  * (scoop's Main bucket carries the same Windows ZIPs, winget-pkgs Trivy's,
- * and Chocolatey has both versions); gitleaks 8.30.1 (2026-03-21)
- * is not — its assets could be replaced, which the pinned sums catch.
+ * and Chocolatey has both versions); gitleaks 8.30.1 (2026-03-21) is not —
+ * its assets could be replaced, which the pinned sums catch.
  *
- * gosec 2.30.0 (2026-10-23) was checked on 2026-10-24: each archive hashed
+ * gosec 2.30.0 (2026-10-23; 2.31.0 is of 2026-12-21, under 72 hours old when
+ * the others were bumped) was checked on 2026-10-24: each archive hashed
  * independently and matched against the release's
  * `gosec_2.30.0_checksums.txt`, and that file and the archives verified with
  * `cosign verify-blob` against the project's own key (`cosign.pub` in
@@ -330,11 +334,11 @@ const GOVULNCHECK_MODULE = 'golang.org/x/vuln/cmd/govulncheck@v1.9.0';
  * the root, which {@link windowsReleaseInstaller} unpacks with Windows' own
  * `tar.exe`.
  *
- * shellcheck 0.11.0 (2025-08-04) publishes no checksums file: each archive was
- * hashed independently on 2026-10-24 and matched the digest GitHub records for
- * the asset. Its POSIX archives hold the binary at
- * `shellcheck-v0.11.0/shellcheck` (`tar -tzf`, the `member` below); the
- * Windows ZIP holds `shellcheck.exe` at the root.
+ * shellcheck 0.12.0 (2026-12-03) publishes no checksums file: each archive was
+ * hashed independently on 2026-12-24 and matched the digest GitHub records for
+ * the asset (scoop's Main bucket carries the same Windows ZIP). Its POSIX
+ * archives hold the binary at `shellcheck-v0.12.0/shellcheck` (`tar -tzf`, the
+ * `member` below); the Windows ZIP holds `shellcheck.exe` at the root.
  *
  * k6 2.4.0 (2026-11-12) is not an immutable release, so the sums are the
  * guard: each was checked on 2026-11-27 three ways, and they agreed — the
@@ -353,22 +357,22 @@ export const PINNED_RELEASES: Readonly<Record<'syft' | 'trivy' | 'gitleaks' | 'g
     version: SYFT_VERSION,
     base: `https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}`,
     assets: {
-      'linux-amd64': { file: `syft_${SYFT_VERSION}_linux_amd64.tar.gz`, sha256: 'bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c' },
-      'linux-arm64': { file: `syft_${SYFT_VERSION}_linux_arm64.tar.gz`, sha256: 'aa3d3e07344f590bcce8d31043b752daa76c8a56c2aa34ceeee63c6168152582' },
-      'darwin-amd64': { file: `syft_${SYFT_VERSION}_darwin_amd64.tar.gz`, sha256: '2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc' },
-      'darwin-arm64': { file: `syft_${SYFT_VERSION}_darwin_arm64.tar.gz`, sha256: 'e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96' },
-      'windows-amd64': { file: `syft_${SYFT_VERSION}_windows_amd64.zip`, sha256: '3a01fe865076bb548352195b77e88fa4649277861ea458efe165c3a810b6dcc7' },
+      'linux-amd64': { file: `syft_${SYFT_VERSION}_linux_amd64.tar.gz`, sha256: '8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8' },
+      'linux-arm64': { file: `syft_${SYFT_VERSION}_linux_arm64.tar.gz`, sha256: '3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2' },
+      'darwin-amd64': { file: `syft_${SYFT_VERSION}_darwin_amd64.tar.gz`, sha256: '2c9a9b71cc4437e3cf32a4f1ff05867cb4afc8a8f7fa93ee1dc4dcd6de632cc4' },
+      'darwin-arm64': { file: `syft_${SYFT_VERSION}_darwin_arm64.tar.gz`, sha256: '24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053' },
+      'windows-amd64': { file: `syft_${SYFT_VERSION}_windows_amd64.zip`, sha256: 'ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f' },
     },
   },
   trivy: {
     version: TRIVY_VERSION,
     base: `https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}`,
     assets: {
-      'linux-amd64': { file: `trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz`, sha256: 'bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf' },
-      'linux-arm64': { file: `trivy_${TRIVY_VERSION}_Linux-ARM64.tar.gz`, sha256: 'ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3' },
-      'darwin-amd64': { file: `trivy_${TRIVY_VERSION}_macOS-64bit.tar.gz`, sha256: 'e08bb9ea449ecf66c6bfb03cbb8697c503ff33d35fc585c9747e3eaeb7ed4c7b' },
-      'darwin-arm64': { file: `trivy_${TRIVY_VERSION}_macOS-ARM64.tar.gz`, sha256: 'ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8' },
-      'windows-amd64': { file: `trivy_${TRIVY_VERSION}_windows-64bit.zip`, sha256: '691f737a7e5566a673c3a74dab9160552ec32101e953b659e5c77443d16dddb6' },
+      'linux-amd64': { file: `trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz`, sha256: 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6' },
+      'linux-arm64': { file: `trivy_${TRIVY_VERSION}_Linux-ARM64.tar.gz`, sha256: 'fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595' },
+      'darwin-amd64': { file: `trivy_${TRIVY_VERSION}_macOS-64bit.tar.gz`, sha256: '80418b41b3371b2013a28d438f6051e0d430ba6619a71efb4bcb423b367fdfd7' },
+      'darwin-arm64': { file: `trivy_${TRIVY_VERSION}_macOS-ARM64.tar.gz`, sha256: '83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5' },
+      'windows-amd64': { file: `trivy_${TRIVY_VERSION}_windows-64bit.zip`, sha256: 'a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb' },
     },
   },
   gitleaks: {
@@ -399,25 +403,25 @@ export const PINNED_RELEASES: Readonly<Record<'syft' | 'trivy' | 'gitleaks' | 'g
     assets: {
       'linux-amd64': {
         file: `shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz`,
-        sha256: 'b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6',
+        sha256: '11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e',
         member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`,
       },
       'linux-arm64': {
         file: `shellcheck-v${SHELLCHECK_VERSION}.linux.aarch64.tar.gz`,
-        sha256: '68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc',
+        sha256: '67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed',
         member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`,
       },
       'darwin-amd64': {
         file: `shellcheck-v${SHELLCHECK_VERSION}.darwin.x86_64.tar.gz`,
-        sha256: 'c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51',
+        sha256: '5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65',
         member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`,
       },
       'darwin-arm64': {
         file: `shellcheck-v${SHELLCHECK_VERSION}.darwin.aarch64.tar.gz`,
-        sha256: '339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f',
+        sha256: 'c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307',
         member: `shellcheck-v${SHELLCHECK_VERSION}/shellcheck`,
       },
-      'windows-amd64': { file: `shellcheck-v${SHELLCHECK_VERSION}.zip`, sha256: '8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e' },
+      'windows-amd64': { file: `shellcheck-v${SHELLCHECK_VERSION}.zip`, sha256: '42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507' },
     },
   },
   k6: {
@@ -883,8 +887,8 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = nameTable({
     probe: { command: 'cosign', args: ['version'] },
     required_by: ['scan_containers'],
     install: {
-      // Verified 2026-10-24: microsoft/winget-pkgs carries Sigstore.Cosign
-      // 3.1.4 and ScoopInstaller/Main carries cosign 3.1.4, both pointing
+      // Verified 2026-12-24: microsoft/winget-pkgs carries Sigstore.Cosign
+      // 3.1.7 and ScoopInstaller/Main carries cosign 3.1.7, both pointing
       // at the official cosign-windows-amd64.exe with the release's sha256.
       // Both take an exact version, so both are pinned.
       win32: {

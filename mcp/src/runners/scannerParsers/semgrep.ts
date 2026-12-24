@@ -23,6 +23,7 @@
 import { SEVERITIES, type Category, type Finding, type Severity } from '../../types.js';
 import { CONTAINER_PROJECT_ROOT } from '../dockerScanner.js';
 import { redactCredentialSnippet } from '../../redaction/secretFindingRedaction.js';
+import { notLocalProgram } from '../localProgram.js';
 import { localRuleIdNormalizer, type RuleIdContext } from '../semgrepRuleIds.js';
 import {
   asArray,
@@ -76,9 +77,27 @@ export function semgrepParserFor(configs: readonly string[], rules: RuleIdContex
         ...rules,
         ...(projectPath !== undefined ? { projectPath } : {}),
       });
-      return semgrepParser.parse(input, { ...ctx, semgrep_rule_id: normalize });
+      const out = semgrepParser.parse(input, { ...ctx, semgrep_rule_id: normalize });
+      return { ...out, findings: inLocalProgram(out.findings, ctx.project_path) };
     },
   };
+}
+
+/**
+ * Semgrep's registry rule that takes every parameter of a function for an
+ * attacker's text (its own metadata: confidence LOW). In a program with nobody
+ * else's input — `runners/localProgram.ts` — it is `info`, and says so.
+ */
+const ANY_PARAMETER_RULE = /^javascript\.(?:[\w-]+\.)*path-join-resolve-traversal$/;
+const IN_LOCAL_PROGRAM =
+  'Only info here: this rule takes any function parameter for an attacker\'s text, and the project is a local program — ' +
+  'private, no runtime dependencies, and no code of it takes a request. It is medium again as soon as one of those changes.';
+
+function inLocalProgram(findings: Finding[], projectPath: string | undefined): Finding[] {
+  const aboveInfo = (f: Finding): boolean => f.severity !== 'info' && f.rule_id !== undefined && ANY_PARAMETER_RULE.test(f.rule_id);
+  // Asked once, and only when the rule fired: the answer reads the project's code.
+  if (projectPath === undefined || !findings.some(aboveInfo) || notLocalProgram(projectPath) !== null) return findings;
+  return findings.map((f) => (aboveInfo(f) ? { ...f, severity: 'info', message: f.message === undefined ? IN_LOCAL_PROGRAM : `${f.message} ${IN_LOCAL_PROGRAM}` } : f));
 }
 
 function mapResult(raw: unknown, ctx: ParserContext): Finding | null {

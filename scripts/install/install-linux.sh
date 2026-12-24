@@ -120,10 +120,10 @@ has semgrep && g "✓ Semgrep $(SEMGREP_ENABLE_VERSION_CHECK=0 semgrep --version
 # repositório apt da Aqua serve sempre a mais recente.
 b "=== Trivy ==="
 if ! has trivy; then
-  instala_fixado trivy "https://github.com/aquasecurity/trivy/releases/download/v0.76.2" \
-    trivy_0.76.2_Linux-64bit.tar.gz bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf \
-    trivy_0.76.2_Linux-ARM64.tar.gz ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3 \
-    || r "Falhou Trivy — instala a v0.76.2 à mão (https://github.com/aquasecurity/trivy/releases/tag/v0.76.2)"
+  instala_fixado trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0" \
+    trivy_0.77.0_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 \
+    trivy_0.77.0_Linux-ARM64.tar.gz fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 \
+    || r "Falhou Trivy — instala a v0.77.0 à mão (https://github.com/aquasecurity/trivy/releases/tag/v0.77.0)"
 fi
 has trivy && g "✓ Trivy $(TRIVY_SKIP_VERSION_CHECK=true TRIVY_DISABLE_TELEMETRY=true trivy --version 2>/dev/null | head -1)"
 
@@ -160,10 +160,10 @@ has bandit && g "✓ bandit"
 # Syft (SBOM) — a release fixada, nunca o install.sh do ramo principal.
 b "=== Syft (SBOM) ==="
 if ! has syft; then
-  instala_fixado syft "https://github.com/anchore/syft/releases/download/v1.57.1" \
-    syft_1.57.1_linux_amd64.tar.gz bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c \
-    syft_1.57.1_linux_arm64.tar.gz aa3d3e07344f590bcce8d31043b752daa76c8a56c2aa34ceeee63c6168152582 \
-    || r "Falhou Syft — instala a v1.57.1 à mão (https://github.com/anchore/syft/releases/tag/v1.57.1)"
+  instala_fixado syft "https://github.com/anchore/syft/releases/download/v1.58.0" \
+    syft_1.58.0_linux_amd64.tar.gz 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8 \
+    syft_1.58.0_linux_arm64.tar.gz 3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2 \
+    || r "Falhou Syft — instala a v1.58.0 à mão (https://github.com/anchore/syft/releases/tag/v1.58.0)"
 fi
 has syft && g "✓ Syft"
 

@@ -627,7 +627,7 @@ describe('squawk: the pinned PyPI wheel through pipx on every OS', () => {
     expect(checked.toLowerCase()).not.toContain('squawk');
     expect(row).toMatch(/squawk is pinned by version, not by hash \(`pipx install squawk-cli==[\d.]+`: PyPI refuses a second upload of a file name, but can take a new file for that version/);
     const source = readFileSync(fileURLToPath(new URL('../../../src/runners/installCatalog.ts', import.meta.url)), 'utf8');
-    expect(source.replace(/\n\s*\*\s*/g, ' ')).toMatch(/Pinned by VERSION, not by hash: PyPI refuses a second upload of a file name, but can take a new file for 2\.71\.0/);
+    expect(source.replace(/\n\s*\*\s*/g, ' ')).toMatch(/Pinned by VERSION, not by hash: PyPI refuses a second upload of a file name, but can take a new file for 2\.75\.0/);
   });
 });
 
@@ -636,7 +636,7 @@ describe('govulncheck: go install of a pinned tag into the per-user tools direct
     for (const os of ['linux', 'darwin'] as const) {
       const spec = TOOL_CATALOG['govulncheck']?.install[os].go;
       expect(spec?.command).toBe('bash');
-      expect(spec?.args[1]).toContain(`GOBIN="$HOME/.local/bin" go install 'golang.org/x/vuln/cmd/govulncheck@v1.9.0'`);
+      expect(spec?.args[1]).toContain(`GOBIN="$HOME/.local/bin" go install 'golang.org/x/vuln/cmd/govulncheck@v1.11.0'`);
       expect(spec?.user_bin).toBe('govulncheck');
       expect(spec?.args[1]).not.toMatch(/@latest/);
     }
@@ -647,7 +647,7 @@ describe('govulncheck: go install of a pinned tag into the per-user tools direct
     const script = spec?.args.at(-1) ?? '';
     expect(spec?.command).toBe('powershell');
     expect(script).toContain("$env:GOBIN = Join-Path $env:USERPROFILE '.local\\bin'");
-    expect(script).toContain("go install 'golang.org/x/vuln/cmd/govulncheck@v1.9.0'");
+    expect(script).toContain("go install 'golang.org/x/vuln/cmd/govulncheck@v1.11.0'");
     expect(script).toContain('if ($LASTEXITCODE -ne 0) { throw');
     expect(script).not.toContain('"');
     expect(spec?.user_bin).toBe('govulncheck.exe');
@@ -657,8 +657,8 @@ describe('govulncheck: go install of a pinned tag into the per-user tools direct
 describe('cppcheck: scoop first on Windows, the release pinned, the floor the runner enforces', () => {
   it('scoop (per user) is picked before winget, whose MSI installs per machine and so needs elevation', () => {
     const win = TOOL_CATALOG['cppcheck']?.install.win32;
-    expect(win?.scoop?.args).toEqual(['install', 'cppcheck@2.22.0']);
-    expect(win?.winget?.args).toEqual(expect.arrayContaining(['Cppcheck.Cppcheck', '--exact', '--version', '2.22.0']));
+    expect(win?.scoop?.args).toEqual(['install', 'cppcheck@2.23.0']);
+    expect(win?.winget?.args).toEqual(expect.arrayContaining(['Cppcheck.Cppcheck', '--exact', '--version', '2.23.0']));
     expect(win?.winget?.needs_elevation).toBe(true);
     expect(pickInstallSpec('cppcheck', 'win32', [{ name: 'release' }, { name: 'winget' }, { name: 'scoop' }])?.manager).toBe('scoop');
     expect(pickInstallSpec('cppcheck', 'win32', [{ name: 'release' }, { name: 'winget' }])?.manager).toBe('winget');
@@ -737,7 +737,7 @@ describe('detekt, SpotBugs and RuboCop: pinned, checked before installed; Java a
     for (const os of ['win32', 'linux', 'darwin'] as const) {
       const spec = TOOL_CATALOG['rubocop']?.install[os].gem;
       expect(spec?.command).toBe('ruby');
-      expect(spec?.args.slice(0, 10)).toEqual(['-S', 'gem', 'install', 'rubocop', '-v', '1.92.2', '--user-install', '--conservative', '--no-document', '--bindir']);
+      expect(spec?.args.slice(0, 10)).toEqual(['-S', 'gem', 'install', 'rubocop', '-v', '1.93.0', '--user-install', '--conservative', '--no-document', '--bindir']);
       expect(spec?.user_bin).toBe('rubocop');
     }
     expect(TOOL_CATALOG['rubocop']?.probe).toEqual({ command: 'rubocop', args: ['--version'], interpreter: 'ruby' });

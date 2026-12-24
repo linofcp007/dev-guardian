@@ -380,7 +380,8 @@ function parseGitList(stdout: string): string[] {
 }
 
 /** Hardened (`platform/gitSafety.ts`); refused or failed, the caller walks the directory instead. */
-function gitListSync(root: string): string[] | null {
+/** What git lists of the project — tracked, and untracked but not ignored — as Semgrep reads it; null outside a work tree. */
+export function gitListSync(root: string): string[] | null {
   const r = execGitSync(root, GIT_LIST_ARGS, { timeoutMs: 30_000, maxBuffer: 512 * 1024 * 1024 });
   return r.failure === null && r.status === 0 ? parseGitList(r.stdout) : null;
 }

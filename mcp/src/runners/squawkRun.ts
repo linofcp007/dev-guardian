@@ -5,7 +5,8 @@
  * read every `.sql` file as Postgres, and a generated migration (Prisma's, drizzle's) is what squawk's style rules
  * flag first. Without the file, no squawk entry anywhere: a review is what it was.
  *
- * Read from squawk 2.71.0's own source (crates/squawk/src: main.rs, cmd.rs, file_finding.rs, reporter.rs):
+ * Read from squawk 2.71.0's own source (crates/squawk/src: main.rs, cmd.rs, file_finding.rs, reporter.rs), and again
+ * from 2.75.0's, whose report over the same files is the same byte for byte:
  *
  *   - `--reporter json` writes ONE JSON array of violations to stdout — `{ file, line, column, level, message, note,
  *     help, rule_name, column_end, line_end }`, `line` counted from 0 (`scannerParsers/squawk.ts`).
@@ -32,7 +33,7 @@ import { batchArgs } from './argBatches.js';
 import { git, parseNameStatus } from './git.js';
 import { runProcess } from './processRunner.js';
 import { nameRepoConfig } from './repoConfig.js';
-import { asArray, getString, parseInputAsJson } from './scannerParsers/index.js';
+import { asArray, getString, parseInputAsJson, toPosixPath } from './scannerParsers/index.js';
 import { SQUAWK_SYNTAX_ERROR_RULE } from './scannerParsers/squawk.js';
 
 /** The `tools_run` name of the squawk pass. */
@@ -150,8 +151,11 @@ function judgeSquawk(run: { exitCode: number | null; stdout: string; stderr: str
   const partial: PartialParse[] = [];
   for (const v of asArray(parsed)) {
     if (getString(v, 'rule_name') !== SQUAWK_SYNTAX_ERROR_RULE) continue;
-    const file = getString(v, 'file');
-    if (file !== undefined && !partial.some((p) => p.file === file)) {
+    const named = getString(v, 'file');
+    if (named === undefined) continue;
+    // squawk prints `db\x.sql` on Windows; every other gap names a file with `/`, and an accept is matched on that.
+    const file = toPosixPath(named);
+    if (!partial.some((p) => p.file === file)) {
       partial.push({ file, type: 'Syntax error', message: getString(v, 'message') ?? 'could not parse' });
     }
   }

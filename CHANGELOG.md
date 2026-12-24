@@ -8,6 +8,43 @@ version bump.
 
 ## [Unreleased]
 
+## [3.27.0] - 2026-12-24
+
+One noisy rule tells what matters where it matters, and the scanners the plugin installs are this month's. No tool,
+resource, skill or command is added.
+
+### Changed
+
+- **`path-join-resolve-traversal` is information in a program that serves nobody.** Semgrep's rule reports every
+  `path.join` / `path.resolve` of a function's parameter, as if each caller were an attacker: 800 of the 854 findings one
+  command-line project had accepted by hand were this rule. Where nobody else's input can reach the code, the finding is
+  now `info`, and its message says why; it stays listed, with the same fingerprint, so a baseline that holds it still
+  does. dev-guardian decides this by what the project is, and anything it does not know keeps the severity: every
+  `package.json` is private and has no runtime dependency, the code is JavaScript or TypeScript alone, it imports nothing
+  but its own files and Node's modules — none that listens on a port —, reads no request, and no file deploys it
+  (`docs/ci.md`).
+- **Newer scanners.** Semgrep 1.189.0, Trivy 0.77.0, Syft 1.58.0, cosign 3.1.7, ShellCheck 0.12.0, cppcheck 2.23.0,
+  Psalm 6.21.5, squawk 2.75.0, RuboCop 1.93.0, govulncheck 1.11.0 and zizmor 1.33.1; in the pipelines `ci-init` writes,
+  setup-node v7.2.0, codeql-action v4.39.7 and setup-go v7.1.0. Each was at least 72 hours old, the Python ones two
+  weeks, and its sum was compared with a second source. The rule packs' tests pass with the new Semgrep on Windows and on
+  Linux. Psalm 7 and WP-CLI 3 are new major versions and wait for a release of their own.
+  - **What the new Semgrep reads less of** (since its 1.183): in a GitHub Actions `run:` block that holds an unquoted
+    `${{ … }}`, a rule that reads the block as shell finds nothing any more. Two rules of the public registry do that, both
+    about `curl … | bash`: with the expression on another line of the block, `gha-curl-pipe-shell` misses what 1.182
+    found. The scan still says so: the file is listed among those read only in part, and the coverage is `partial`.
+
+### Security
+
+- **cosign 3.1.7** fixes four advisories of cosign itself, and **Semgrep 1.189.0** brings an `opentelemetry-api` without
+  CVE-2026-126360, which the repository's `.trivyignore` accepted until now; that entry is gone.
+
+### Fixed
+
+- **A signature without key material was not recognised as one with cosign 3.1.7**, which words it another way: the
+  image's signature read as a check that failed to run.
+- **`review_pr` named a migration squawk could not parse with a backslash on Windows**, so the finding's path matched no
+  file of the change.
+
 ## [3.26.0] - 2026-12-23
 
 What a full review of the plugin on its own maintainers' projects found. No tool, resource, skill or command is added.
