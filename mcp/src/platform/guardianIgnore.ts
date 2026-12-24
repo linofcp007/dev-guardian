@@ -895,11 +895,15 @@ export function trivySkipArgs(ex: ProjectExclusions | null, target: string): str
  * walks, so an entry that is a prefix of a kept file's path, or holds a comma
  * (the list separator), is left to the result filter. Empty when nothing is
  * excluded — Bandit's own defaults then stay in force.
+ *
+ * `ignoredDirs` (3.28.0): the directories git ignores, holding nothing tracked
+ * ({@link gitIgnoredDirs}). Bandit walks them — Semgrep does not — and a
+ * virtual environment in one took its whole time: 14 000 files for a project
+ * with 8 of its own, and a run that never finished.
  */
-export function banditExcludeArgs(ex: ProjectExclusions | null, projectPath: string): string[] {
-  if (ex === null) return [];
-  const keptAbs = ex.keptFiles.map((k) => join(projectPath, ...k.split('/')));
-  const entries = nativeEntries(ex)
+export function banditExcludeArgs(ex: ProjectExclusions | null, projectPath: string, ignoredDirs: readonly string[] = []): string[] {
+  const keptAbs = (ex?.keptFiles ?? []).map((k) => join(projectPath, ...k.split('/')));
+  const entries = [...(ex !== null ? nativeEntries(ex) : []), ...ignoredDirs.map((rel) => ({ rel, dir: true }))]
     .filter((e) => !e.rel.includes(','))
     .map((e) => {
       const abs = join(projectPath, ...e.rel.split('/'));

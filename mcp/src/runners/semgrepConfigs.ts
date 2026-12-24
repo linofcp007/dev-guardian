@@ -22,7 +22,10 @@
  * privilege the client writes, uploads under the client's name), the
  * mobile pack (`configs/semgrep/mobile.yml`: the Android manifest, its
  * network security config and the iOS Info.plist, read as text — `generic`
- * rules limited to those files by `paths.include`), the WordPress pack
+ * rules limited to those files by `paths.include`), the workflows pack
+ * (`configs/semgrep/workflows.yml`: a downloaded script run at once in a
+ * GitHub Actions step, which Semgrep's own shell parser stopped reading beside
+ * an unquoted `${{ … }}`), the WordPress pack
  * (`configs/semgrep/wordpress.yml`: an `esc_sql` value put outside quotes,
  * which the Psalm pass's WordPress stub counts as escaped) and the
  * LLM-application pack (`configs/semgrep/llm.yml`:
@@ -73,6 +76,9 @@ export const MOBILE_RULES_FILE = 'mobile.yml';
 /** The plugin's WordPress pack (an `esc_sql` value outside quotes); scan_wordpress passes it too. */
 export const WORDPRESS_RULES_FILE = 'wordpress.yml';
 
+/** The plugin's GitHub Actions pack (a downloaded script run at once in a step). */
+export const WORKFLOWS_RULES_FILE = 'workflows.yml';
+
 /** The plugin's own packs every Semgrep run passes, in argv order. */
 export const PLUGIN_PACK_FILES: readonly string[] = [
   LLM_RULES_FILE,
@@ -81,6 +87,7 @@ export const PLUGIN_PACK_FILES: readonly string[] = [
   SERVER_ABUSE_RULES_FILE,
   MOBILE_RULES_FILE,
   WORDPRESS_RULES_FILE,
+  WORKFLOWS_RULES_FILE,
 ];
 
 let packRuleIds: ReadonlySet<string> | undefined;

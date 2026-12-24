@@ -337,7 +337,8 @@ jobs:
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # `--no-deps`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done

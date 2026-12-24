@@ -1,0 +1,67 @@
+# dev-guardian Semgrep config workflows.
+# Um script descarregado e corrido sem ser verificado (`curl ... | bash`) num
+# passo `run:` do GitHub Actions. O registo da Semgrep tem duas regras para isto
+# (`gha-curl-pipe-shell` e `curl-eval`), que leem o bloco como shell, e desde a
+# Semgrep 1.183 uma expressão `${{ ... }}` fora de aspas estraga essa leitura:
+#
+#     - run: |
+#         npm i -g ferramenta@${{ env.VERSAO }}
+#         curl -sSL https://example.com/install.sh | bash
+#
+# A 1.182 encontrava este; a 1.189 diz só que leu o ficheiro em parte. Este pack
+# lê o texto do bloco, por isso não depende da shell, e vê também o que nenhuma
+# das duas via: `sudo` antes, um filtro pelo meio, `bash <(curl ...)`,
+# `source <(curl ...)`, `sh -c "$(curl ...)"`. Corre dentro do `scan_sast` como
+# o `llm.yml` (ficheiro do plugin, também no `local_only`).
+#
+# SEM REPETIR: quando uma regra do registo dá a mesma linha, fica a do registo e
+# esta sai do relatório (`runners/scannerParsers/semgrep.ts`,
+# `withoutRegistryTwins`): quem já a aceitou ou corrigiu não a vê duas vezes.
+#
+# O QUE NÃO VÊ (lacunas conhecidas, desenhadas):
+#   - Só os ficheiros de `paths.include`: os workflows e o `action.yml` de uma
+#     ação composta. Um `yaml` sem esse limite faria a Semgrep analisar todos os
+#     `.yml` do projeto, e um que ela não consiga ler é cobertura parcial.
+#   - Um script guardado num ficheiro e corrido depois (`curl -o i.sh`; `bash
+#     i.sh`): é também a forma correta, com a soma verificada pelo meio.
+#   - O `curl` só conta onde começa um comando: `echo "curl ... | bash"` e uma
+#     linha de comentário não disparam. Um PowerShell (`irm ... | iex`) não é
+#     visto.
+#
+rules:
+  - id: workflow-remote-script-run
+    metadata:
+      category: security
+      subcategory: workflows
+      guardian_severity: high
+      cwe:
+        - "CWE-494: Download of Code Without Integrity Check"
+      owasp:
+        - "A08:2025 - Software or Data Integrity Failures"
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Um passo `run:` descarrega um script e corre-o logo (`curl ... | bash`,
+      `bash <(curl ...)`, `eval "$(curl ...)"`): quem controlar o servidor ou o
+      endereço corre o que quiser no runner, com os segredos do workflow
+      (CWE-494). Descarregar para um ficheiro, comparar o sha256 com um valor
+      fixo no workflow e só depois correr; ou usar uma action fixada por commit.
+    paths:
+      include:
+        - "**/.github/workflows/*.yml"
+        - "**/.github/workflows/*.yaml"
+        - "**/action.yml"
+        - "**/action.yaml"
+    patterns:
+      - pattern-inside: "steps: [...]"
+      - pattern: "run: $SCRIPT"
+      - metavariable-pattern:
+          metavariable: $SCRIPT
+          language: generic
+          pattern-either:
+            # `curl ... | bash`, também com filtros pelo meio, `sudo` e `\` no
+            # fim da linha. O `curl` está onde começa um comando.
+            - pattern-regex: '(?m)^(?!\s*#)(?:[^\n]*?(?:[;&|({!]|\b(?:then|do|else|time|exec|sudo(?:\s+-\S+(?:\s+[\w-]+)??)*)))?\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:curl|wget)\b(?:[^\n|;&"''\x5c]|\x5c(?:\r?\n|.)|"(?:[^"\x5c]|\x5c.)*"|''[^'']*''|>&|&>)*(?:\|(?!\|)&?(?:[^\n|;&"''\x5c]|\x5c(?:\r?\n|.)|"(?:[^"\x5c]|\x5c.)*"|''[^'']*''|>&|&>)*)*?\|(?!\|)&?(?:\s|\x5c\r?\n)*(?:(?:sudo|env|-\S+(?:\s+\w+)??|\w+=(?:\$\{\{[^\n}]*\}\}|\S)*)\s+)*(?:/(?:usr/)?(?:local/)?bin/)?(?:(?:ba|z|da|k)?sh|python3?|ruby|perl|node)\b(?!\s+(?:-n|-m|-c|-e|-p[ie]*|[\w./-]+\.\w+)\b)'
+            # `bash <(curl ...)`, `source <(curl ...)`, `bash -c "$(curl ...)"`,
+            # `eval "$(curl ...)"`.
+            - pattern-regex: '(?m)^(?!\s*#)(?:[^\n]*?(?:[;&|({!]|\b(?:then|do|else|time|exec|sudo(?:\s+-\S+(?:\s+[\w-]+)??)*)))?\s*(?:/(?:usr/)?(?:local/)?bin/)?(?:(?:ba|z|da|k)?sh\s+(?:-(?!c\b)\S+\s+)*(?:-c\s+)?|source\s+|\.\s+|eval\s+)(?:<\(|"?\$\(|"?`)\s*(?:sudo\s+)?(?:curl|wget)\b'

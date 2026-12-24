@@ -1,0 +1,62 @@
+# configs/semgrep/workflows.yml: every step marked BUG is one finding, on the line of its `run:`.
+name: hits
+description: A downloaded script run at once
+runs:
+  using: composite
+  steps:
+    - run: | # BUG
+        npm i -g tool@${{ env.VERSION }}
+        curl -sSL https://example.com/install.sh | bash
+      shell: bash
+    - run: | # BUG
+        curl -fsSL "https://example.com/a?x=1&y=2" 2>&1 | sudo -E bash -s -- --yes
+        npm i -g tool@${{ env.VERSION }}
+      shell: bash
+    - name: The name first, a stage in between, wget
+      shell: bash
+      run: | # BUG
+        set -e
+        if [ ${{ matrix.os }} = x ]; then wget -qO- https://example.com/i.tgz | gunzip | sh; fi
+    - run: | # BUG
+        echo "quoted" ${{ inputs.v }}
+        curl -s https://example.com/i.sh \
+          | /usr/bin/env -S python3 -
+        curl -s https://example.com/i.py \
+          | python3 - --yes
+      shell: bash
+    - run: | # BUG
+        V=${{ inputs.v }}
+        eval "$(curl -sSL https://example.com/install.sh)"
+      shell: bash
+    - run: | # BUG
+        V=${{ inputs.v }}
+        bash <(curl -s https://example.com/i.sh) --version $V
+      shell: bash
+    - run: | # BUG
+        V=${{ inputs.v }}
+        cd /tmp && sh -c "$(wget -qO- https://example.com/i.sh)"
+      shell: bash
+    - run: | # BUG
+        V=${{ inputs.v }}
+        source <(curl -s https://example.com/env.sh)
+      shell: bash
+    # The registry's rule reads these three too; without it (`local_only`) they are this pack's.
+    - run: curl -sSL https://example.com/install.sh | bash # BUG
+      shell: bash
+    - run: | # BUG
+        echo "${{ github.ref }}"
+        curl -sSL https://example.com/install.sh | bash
+      shell: bash
+    - run: | # BUG
+        npm i x@${{ env.V }} && curl -sSL https://example.com/install.sh?v=${{ env.V }} | bash
+      shell: bash
+    # Not these: the expression inside the address, `sudo` first.
+    - run: | # BUG
+        curl -sL https://example.com/${{ env.V }}/i.sh | bash -s -- ${{ inputs.x }}
+      shell: bash
+    - run: | # BUG
+        sudo -E curl -sL https://example.com/i.sh | sudo bash
+      shell: bash
+    - run: | # BUG
+        curl -sL https://example.com/i.sh | V=${{ inputs.x }} sudo -u root bash
+      shell: bash

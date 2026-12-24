@@ -82,9 +82,12 @@ function esc_textarea($text) {}
 function esc_js($text) {}
 
 /**
+ * A scheme that runs code (`javascript:`) is refused: Psalm 7's url_scheme, a name 6 has no use for.
+ *
  * @psalm-flow ($url) -> return
  * @psalm-taint-escape html
  * @psalm-taint-escape has_quotes
+ * @psalm-taint-escape url_scheme
  * @return string
  */
 function esc_url($url, $protocols = null, $_context = 'display') {}

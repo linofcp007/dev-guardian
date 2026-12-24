@@ -3,6 +3,7 @@
  * PHP 8.2 or newer (Psalm 6's PHAR refuses 8.1), each a named gap — and the
  * run itself never given the project as its root or working directory.
  */
+import { writeFileSync } from 'node:fs';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../src/platform/binaryPath.js', async (importOriginal) => {
@@ -67,11 +68,39 @@ describe('psalmTaint: the gates', () => {
     expect(vi.mocked(runProcess)).toHaveBeenCalledTimes(versions.length);
   });
 
-  it('the run: php runs the PHAR, taint mode, counts on stdout, never the project as root or working directory, never --shepherd', async () => {
-    answers('8.4.4', 'Psalm 6.20.1@376425b8');
+  // 3.28.0: without the declarations 7 would stop at the first WordPress class of nearly every function.
+  it('the missing classes could not be declared: Psalm 7 is not run and the pass fails; 6 goes on, and says what it cannot read', async () => {
+    vi.mocked(runProcess).mockResolvedValueOnce({ outcome: 'completed', exitCode: 0, stdout: '8.4.4', stderr: '', truncated: false });
+    vi.mocked(runProcess).mockResolvedValueOnce({ outcome: 'completed', exitCode: 0, stdout: 'Psalm 7.46.0@6985055', stderr: '', truncated: false });
+    vi.mocked(runProcess).mockResolvedValue({ outcome: 'failed', exitCode: 1, stdout: '', stderr: "Psalm's own stubs were not found beside x\n", truncated: false });
     const r = await pass();
     expect(vi.mocked(runProcess)).toHaveBeenCalledTimes(3);
-    const run = vi.mocked(runProcess).mock.calls[2]?.[0];
+    expect(r.toolRun).toEqual({
+      name: 'psalm',
+      version: '7.46.0',
+      status: 'failed',
+      reason: "the classes the project does not define could not be declared: Psalm's own stubs were not found beside x",
+    });
+    vi.mocked(runProcess).mockReset();
+    vi.mocked(runProcess).mockResolvedValueOnce({ outcome: 'completed', exitCode: 0, stdout: '8.4.4', stderr: '', truncated: false });
+    vi.mocked(runProcess).mockResolvedValueOnce({ outcome: 'completed', exitCode: 0, stdout: 'Psalm 6.21.5@6985055', stderr: '', truncated: false });
+    vi.mocked(runProcess).mockResolvedValueOnce({ outcome: 'failed', exitCode: 1, stdout: '', stderr: 'x', truncated: false });
+    vi.mocked(runProcess).mockImplementation((o) => {
+      writeFileSync(o.args?.find((a) => a.startsWith('--report='))?.slice('--report='.length) ?? '', '[]');
+      return Promise.resolve({ outcome: 'completed', exitCode: 0, stdout: '', stderr: '', truncated: false });
+    });
+    expect((await pass()).toolRun).toMatchObject({ status: 'ok', reason: expect.stringMatching(/a class whose parent, interface or trait the project does not define was not read/) as string });
+  });
+
+  it('the run: php runs the PHAR, taint mode, counts on stdout, never the project as root or working directory, never --shepherd', async () => {
+    answers('8.4.4', 'Psalm 6.20.1@376425b8', '{"declared":2,"issues":["UndefinedClass"]}');
+    const r = await pass();
+    expect(vi.mocked(runProcess)).toHaveBeenCalledTimes(4);
+    const declaring = vi.mocked(runProcess).mock.calls[2]?.[0];
+    expect(declaring?.args?.[0]).toMatch(/configs[\\/]psalm[\\/]declare-missing\.php$/);
+    expect(declaring?.args?.[1]).toBe('/home/u/.local/bin/psalm.phar');
+    expect(declaring?.cwd).not.toBe(project);
+    const run = vi.mocked(runProcess).mock.calls[3]?.[0];
     expect(run?.command).toBe('php');
     expect(run?.args?.[0]).toBe('/home/u/.local/bin/psalm.phar');
     expect(run?.args).toEqual(expect.arrayContaining(['--no-cache', '--taint-analysis', '--output-format=count', '--no-progress']));

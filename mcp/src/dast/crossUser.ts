@@ -202,7 +202,7 @@ function routeOf(path: string, routes: readonly RouteRecord[]): RouteRecord | un
     if (route.path_partial || (route.method !== 'GET' && route.method !== 'ANY')) continue;
     const parts = `/${route.path_resolved.replace(/^\/+|\/+$/g, '')}`.split('/');
     if (parts.length !== wanted.length) continue;
-    const isParam = parts.map((part) => PARAM_SYNTAX.some((re) => new RegExp(re.source).test(part)));
+    const isParam = parts.map((part) => PARAM_SYNTAX.some((re) => part.search(re) !== -1));
     if (!parts.every((part, i) => isParam[i] === true || part === wanted[i])) continue;
     const params = isParam.filter(Boolean).length;
     if (params < bestParams) {

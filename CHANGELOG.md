@@ -8,6 +8,54 @@ version bump.
 
 ## [Unreleased]
 
+## [3.28.0] - 2026-12-24
+
+What 3.27.0 left behind: Psalm 7 and WP-CLI 3, the two packages the pipelines' Semgrep holds back, and the downloaded
+script the new Semgrep no longer sees. Taking Psalm 7 showed that the PHP analysis had never read most WordPress and
+framework classes. No tool, resource, skill or command is added.
+
+### Added
+
+- **A rule for a downloaded script run at once in a GitHub Actions step** (`curl … | bash`, `bash <(curl …)`,
+  `eval "$(curl …)"`), `workflow-remote-script-run`, high. The registry's own rule reads the step as shell, and since
+  Semgrep 1.183 an unquoted `${{ … }}` on another line of the step ends that reading. This one reads the text, so it
+  finds those, and shapes neither ever found (`sudo` first, a filter in between). Where the registry's rule reports the
+  same line, its finding stays and this one goes. On 588 workflows of ten large repositories: one finding, true.
+
+### Changed
+
+- **PHP: classes nobody defines no longer hide the code around them.** Psalm never read a class whose parent, interface
+  or trait is not in the project — every WordPress widget and REST controller, every controller of a framework in
+  `vendor/` — and said nothing. dev-guardian now declares each missing one, empty, for the run. So a PHP project may show
+  findings that were always there: a 995-file plugin went from 0 to 34, a 44-file one from 0 to 10, nearly all of them
+  command-line input (next point).
+- **Psalm 7.46.0** in place of 6.21.5, which still works when it is the one installed. Its eleven new kinds of taint
+  have a severity and a CWE. Psalm 7 also takes a program's arguments, its input and its environment for an attacker's
+  text: a flow from there is `info`, and its message says why, unless a request reaches the same place.
+- **PHP: a test suite's files are left out of the analysis**, and the run says how many. A suite declares its own
+  `get_option()` over one array, and through it Psalm joined every option written to every option read. A 1,480-file
+  plugin, half of it tests, went from 240 findings to 68, in 88 seconds and not 324. A script in a test folder that takes
+  a request itself is still analysed.
+- **WP-CLI 3.0.1** is what `install_toolchain` installs; version 2 still works.
+
+### Security
+
+- **The pipelines install the fixed `wcmatch` 13.0 and `mcp` 1.30.0**, which Semgrep 1.189.0's own requirements hold
+  back (six published vulnerabilities between them). `configs/ci/python/overrides.txt` names both and why; Semgrep gives
+  the same answers with them. `npm run pins` says when an override is no longer needed.
+
+### Fixed
+
+- **dev-spec-driven's own state is no leaked key.** Its `.state.json` keeps the sha1 of each file a finished feature
+  touched, and where the path said `auth` or `api`, gitleaks took the sha1 for a key: 16 high findings in two projects'
+  history, more with every feature. dev-guardian reads the line back from the commit and leaves the finding out only when
+  the value is exactly such a sha1 under a path, or the time of an event. Anything else in that file is still reported.
+- **Two routes in twelve were missing from a WordPress plugin's surface.** An apostrophe in a comment inside the
+  `register_rest_route()` call read as a string that never closed. Comments are now blank before a matched call is read,
+  in every language the surface covers.
+- **Bandit walked the folders git ignores** — a copy of a project's build outputs, 14,377 files — and ran out of time, so
+  the whole Python pass was lost. It leaves them out now, as the other scanners do, and the run names them.
+
 ## [3.27.0] - 2026-12-24
 
 One noisy rule tells what matters where it matters, and the scanners the plugin installs are this month's. No tool,

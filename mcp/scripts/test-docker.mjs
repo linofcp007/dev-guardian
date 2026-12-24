@@ -7,7 +7,7 @@
  * release. Run it before tagging one (CONTRIBUTING.md).
  *
  *   npm run test:docker                       # the floor (22.13, with coverage) and the current LTS
- *   node scripts/test-docker.mjs [--image <name>]... [--toolchain] [--no-coverage] [--max-workers <n>] [--only <path>]...
+ *   node scripts/test-docker.mjs [--image <name>]... [--toolchain] [--ci-lock <X.Y>] [--no-coverage] [--max-workers <n>] [--only <path>]...
  *
  * Default images: `node:22.13-bookworm-slim` — the `engines` floor, where
  * `node:sqlite` lacks `isTransaction` and the busy-timeout option — run with
@@ -18,7 +18,11 @@
  * same versions and sha256 sums as `src/runners/installCatalog.ts`) and sets
  * `GUARDIAN_REQUIRE_SEMGREP=1`, `GUARDIAN_REQUIRE_GITLEAKS=1`, `GUARDIAN_REQUIRE_BANDIT=1`,
  * `GUARDIAN_REQUIRE_K6=1` and `GUARDIAN_REQUIRE_SQUAWK=1`, so a missing scanner
- * fails instead of skipping.
+ * fails instead of skipping. `--ci-lock 3.13` (with `--toolchain`, which it
+ * implies) takes Semgrep, Bandit and zizmor from the hashed lock the ci-init
+ * pipelines install, with pip's options there, on an image whose Python it is
+ * (`node:22-trixie-slim`): the lock holds versions Semgrep's own requirements
+ * refuse (`configs/ci/python/overrides.txt`), and only this runs them.
  *
  * How it runs: `git archive HEAD` of the repository is streamed into
  * `docker run --rm --init -i` — the committed tree, so commit first — unpacked
@@ -35,7 +39,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,11 +53,13 @@ const LOG_DIR = join(tmpdir(), 'dev-guardian-docker');
 /** The Python scanners, pinned (the versions this suite last passed with on the maintainer machine). */
 const PIP_PINS = ['semgrep==1.189.0', 'bandit==1.9.4'];
 
-const USAGE = `usage: node scripts/test-docker.mjs [--image <name>]... [--toolchain] [--no-coverage] [--max-workers <n>] [--only <path>]...
+const USAGE = `usage: node scripts/test-docker.mjs [--image <name>]... [--toolchain] [--ci-lock <X.Y>] [--no-coverage] [--max-workers <n>] [--only <path>]...
 
 Runs the vitest suite in Linux containers (git archive HEAD, npm ci, vitest run as the node user).
   --image <name>      a Docker image with Node >= 22.13 and apt (repeatable; replaces ${DEFAULT_IMAGES.join(', ')})
   --toolchain         add pinned Semgrep, Bandit, squawk, gitleaks, Trivy and k6; a missing scanner then fails the tests
+  --ci-lock <X.Y>     take Semgrep, Bandit and zizmor from configs/ci/python/<X.Y>/requirements.txt, as the pipelines do
+                      (implies --toolchain; the image's Python must be X.Y — 3.13: node:22-trixie-slim)
   --no-coverage       skip coverage on the floor image (${FLOOR_IMAGE} runs with coverage by default)
   --max-workers <n>   vitest workers per container (default 4)
   --only <path>       run only these test files or directories (repeatable)
@@ -69,8 +75,11 @@ function usageError(message) {
 }
 
 /**
- * @typedef {{ images: string[], toolchain: boolean, coverage: boolean, workers: number, only: string[] }} Options
+ * @typedef {{ images: string[], toolchain: boolean, ciLock: string | undefined, coverage: boolean, workers: number, only: string[] }} Options
  */
+
+/** The hashed lock the ci-init pipelines install on that Python. @param {string} python */
+const lockFile = (python) => join(ROOT, 'configs', 'ci', 'python', python, 'requirements.txt');
 
 /**
  * @param {string[]} argv
@@ -78,7 +87,7 @@ function usageError(message) {
  */
 function parseArgs(argv) {
   /** @type {Options} */
-  const o = { images: [], toolchain: false, coverage: true, workers: 4, only: [] };
+  const o = { images: [], toolchain: false, ciLock: undefined, coverage: true, workers: 4, only: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i] ?? '';
     const value = () => {
@@ -91,6 +100,11 @@ function parseArgs(argv) {
       process.exit(0);
     } else if (a === '--image' || a.startsWith('--image=')) o.images.push(value());
     else if (a === '--toolchain') o.toolchain = true;
+    else if (a === '--ci-lock' || a.startsWith('--ci-lock=')) {
+      o.ciLock = value();
+      if (!/^\d+\.\d+$/.test(o.ciLock) || !existsSync(lockFile(o.ciLock))) usageError(`--ci-lock ${o.ciLock}: no configs/ci/python/${o.ciLock}/requirements.txt`);
+      o.toolchain = true;
+    }
     else if (a === '--no-coverage') o.coverage = false;
     else if (a === '--max-workers' || a.startsWith('--max-workers=')) {
       o.workers = Number(value());
@@ -211,8 +225,19 @@ function prepare(image, o, arch) {
         `&& tar -C /usr/local/bin -xzf /tmp/a.tgz ${unpack} && rm /tmp/a.tgz`
       );
     };
+    const pip = '/opt/scanners/bin/pip install --no-cache-dir';
+    if (o.ciLock === undefined) {
+      lines.push(`RUN python3 -m venv /opt/scanners && ${pip} ${[...PIP_PINS, `squawk-cli==${r.squawk}`].join(' ')}`);
+    } else {
+      // The build has no context, so the lock is part of the recipe — and of the tag's digest.
+      const lock = readFileSync(lockFile(o.ciLock), 'utf8').replace(/\r\n/g, '\n');
+      lines.push(
+        `COPY <<'CI_LOCK' /opt/ci-lock.txt\n${lock.trimEnd()}\nCI_LOCK`,
+        `RUN test "$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = ${o.ciLock} && python3 -I -m venv /opt/scanners ` +
+          `&& ${pip} --no-deps --require-hashes --only-binary :all: -r /opt/ci-lock.txt && ${pip} squawk-cli==${r.squawk}`,
+      );
+    }
     lines.push(
-      `RUN python3 -m venv /opt/scanners && /opt/scanners/bin/pip install --no-cache-dir ${[...PIP_PINS, `squawk-cli==${r.squawk}`].join(' ')}`,
       fetch(r.gitleaks, 'gitleaks'),
       fetch(r.trivy, 'trivy'),
       fetch(r.k6, 'k6'),

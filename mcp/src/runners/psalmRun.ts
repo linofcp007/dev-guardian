@@ -29,6 +29,19 @@
  *   - WordPress: `configs/psalm/wordpress-taint.phpstub` makes `$wpdb`'s
  *     query methods SQL sinks and declares WordPress's escapes; without it
  *     `$wpdb` is no sink at all and WordPress functions end every flow.
+ *   - A class Psalm does not know stops it (3.28.0, measured on 6.21.5 and
+ *     7.46.0): 6 never reads a class whose parent, interface or trait is
+ *     missing, and says nothing; 7 also stops at a parameter typed with one
+ *     and after its first use, and says so (`UnanalyzedCode`). WordPress and
+ *     `vendor/` are never among the files, so a widget, a REST controller or a
+ *     framework's controller had no findings at all.
+ *     `configs/psalm/declare-missing.php` declares each missing one, empty; what
+ *     7 still leaves unread is counted in the tool's reason.
+ *   - Psalm 7 checks types in the taint run too: every other issue type is
+ *     suppressed (a 44-file plugin had 3 534 of them), and the plugins it would
+ *     switch on by a `composer.json` stay off.
+ *   - A test suite's files are left out, counted in the reason
+ *     ({@link testOnlySources}).
  *   - The project's own `@psalm-taint-escape` annotations are honoured, as
  *     inline suppressions are; `@psalm-suppress` does not hide a taint issue.
  *   - Psalm needs PHP 8.2 or newer (its PHAR refuses 8.1): checked first, and
@@ -42,13 +55,13 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { findFileOnPath } from '../platform/binaryPath.js';
-import { presentInProject } from '../platform/projectFs.js';
+import { presentInProject, readProjectTextOrUndefined } from '../platform/projectFs.js';
 import { resolveConfigsDir } from '../platform/configsDir.js';
 import { ensureUserBinOnPath } from '../platform/userBin.js';
 import { scannerAvailable } from '../tools/scanHelpers.js';
 import type { ToolRun } from '../types.js';
 import { runProcess, type ProcessRunResult } from './processRunner.js';
-import { toPosixPath } from './scannerParsers/index.js';
+import { toPosixPath, toRelativeIfPossible } from './scannerParsers/index.js';
 
 /** The `tools_run` name of the Psalm pass, and the missing-tools name of the PHP runtime it needs. */
 export const PSALM = 'psalm';
@@ -60,6 +73,8 @@ export const PHP_MIN_VERSION: readonly [number, number] = [8, 2];
 
 /** How long one run may take: WooCommerce on one thread took 19 minutes. */
 const PSALM_TIMEOUT_MS = 40 * 60_000;
+/** Reading the names in every file takes seconds; this ends a PHP that hangs. */
+const DECLARE_TIMEOUT_MS = 5 * 60_000;
 
 /** What Psalm analyses as PHP. */
 const PHP_SOURCE = /\.(php|phtml|inc)$/i;
@@ -79,6 +94,39 @@ export function hasPhpSource(files: readonly string[]): boolean {
   return phpSources(files).some((f) => /\.(php|phtml)$/i.test(f));
 }
 
+/** A folder of tests by its name; it is one when a file in it is a test case ({@link TEST_CASE}): a quiz plugin has an `includes/tests/`. */
+const TEST_FOLDER = /^(?:.*?\/)?(?:tests?|__tests__)\//i;
+/** PHPUnit's, WordPress's and Pest's. */
+const TEST_CASE = /\bextends\s+[\\\w]*TestCase\b|^\s*(?:uses|pest)\s*\(/im;
+/** Reads what a visitor sent (writing `$_GET['x'] = …`, as a test does, is not reading it). */
+const READS_REQUEST = /\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b(?!\s*(?:\[[^\]\n]*\]\s*)*=[^=])|php:\/\/input|\b(?:filter_input|apache_request_headers|getallheaders)\b/;
+const DECLARES_CLASS = /^\s*(?:(?:final|abstract|readonly)\s+)*(?:class|trait|interface|enum)\s+\w/m;
+
+/**
+ * The sources that only run with the tests, left out of the analysis
+ * (3.28.0). A test suite declares its own `update_option()` or
+ * `apply_filters()`, one array for everything, and through it Psalm joined
+ * every option written to every option read: a 1 480-file plugin, 726 of them
+ * tests, went from 240 findings to 68, in 88 seconds and not 324. A script
+ * there that takes a request itself — it can be opened by its address, as
+ * PHPUnit's `eval-stdin.php` was — stays.
+ */
+export function testOnlySources(projectPath: string, sources: readonly string[]): ReadonlySet<string> {
+  const folders = new Map<string, Array<{ file: string; text: string | undefined }>>();
+  for (const file of sources) {
+    const folder = TEST_FOLDER.exec(file)?.[0];
+    if (folder === undefined) continue;
+    const inFolder = folders.get(folder) ?? [];
+    inFolder.push({ file, text: readProjectTextOrUndefined(projectPath, file) });
+    folders.set(folder, inFolder);
+  }
+  const only = [...folders.values()]
+    .filter((inFolder) => inFolder.some(({ text }) => text !== undefined && TEST_CASE.test(text)))
+    .flat()
+    .filter(({ text }) => text !== undefined && (!READS_REQUEST.test(text) || DECLARES_CLASS.test(text)));
+  return new Set(only.map(({ file }) => file));
+}
+
 /** `configs/psalm/wordpress-taint.phpstub`, the plugin's own. */
 function wordpressTaintStub(): string {
   return join(resolveConfigsDir(), 'psalm', 'wordpress-taint.phpstub');
@@ -88,20 +136,37 @@ function xmlAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
-/** The configuration Psalm is run with: `files` absolute, the WordPress stub when given. */
-export function psalmConfigXml(files: readonly string[], wordpressStub: string | null): string {
+/** What a run needs besides the files: the stubs to load, the Psalm it is for, and the issue types that Psalm 7 is told to leave out. */
+interface PsalmConfigOptions {
+  /** Psalm's major version: 7 has attributes 6 refuses. */
+  major: number;
+  /** `configs/psalm/wordpress-taint.phpstub`, for a WordPress project. */
+  wordpressStub: string | null;
+  /** The empty declarations of the classes nobody defines (`configs/psalm/declare-missing.php`). */
+  missingClassesStub?: string | null;
+  /** The issue types that are not about taint. */
+  suppress?: readonly string[];
+}
+
+/** The configuration Psalm is run with: `files` absolute. */
+export function psalmConfigXml(files: readonly string[], options: PsalmConfigOptions): string {
+  const { wordpressStub } = options;
+  const stubs = [wordpressStub, options.missingClassesStub ?? null].filter((s): s is string => s !== null);
   return [
     '<?xml version="1.0"?>',
     '<psalm errorLevel="1" findUnusedCode="false" findUnusedBaselineEntry="false" allFunctionsGlobal="true" allConstantsGlobal="true"',
+    ...(options.major >= 7 ? ['       loadLibraryPlugins="false"'] : []),
     '       xmlns="https://getpsalm.org/schema/config">',
     '    <projectFiles>',
     ...files.map((f) => `        <file name="${xmlAttr(f)}" />`),
     '    </projectFiles>',
     '    <fileExtensions><extension name=".php" /><extension name=".phtml" /><extension name=".inc" /></fileExtensions>',
     '    <enableExtensions><extension name="pdo" /><extension name="mysqli" /></enableExtensions>',
-    ...(wordpressStub !== null
-      ? [`    <stubs><file name="${xmlAttr(wordpressStub)}" /></stubs>`, '    <globals><var name="wpdb" type="\\wpdb" /></globals>']
+    ...(options.major >= 7 && options.suppress !== undefined && options.suppress.length > 0
+      ? ['    <issueHandlers>', ...options.suppress.map((type) => `        <${type} errorLevel="suppress" />`), '    </issueHandlers>']
       : []),
+    ...(stubs.length > 0 ? [`    <stubs>${stubs.map((s) => `<file name="${xmlAttr(s)}" />`).join('')}</stubs>`] : []),
+    ...(wordpressStub !== null ? ['    <globals><var name="wpdb" type="\\wpdb" /></globals>'] : []),
     '</psalm>',
     '',
   ].join('\n');
@@ -135,6 +200,28 @@ interface PsalmJudgement {
   reason?: string;
   /** The issues, when the report is sound. */
   issues: unknown[];
+}
+
+/** What `configs/psalm/declare-missing.php` prints; null when it is something else. */
+export function declarationsOf(stdout: string): { declared: number; issues: string[] } | null {
+  try {
+    const out = JSON.parse(stdout) as { declared?: unknown; issues?: unknown } | null;
+    if (typeof out?.declared !== 'number' || !Array.isArray(out.issues)) return null;
+    return { declared: out.declared, issues: out.issues.filter((t): t is string => typeof t === 'string' && /^[A-Za-z]+$/.test(t)) };
+  } catch {
+    return null;
+  }
+}
+
+/** Psalm 7's `UnanalyzedCode`, as words for the tool's reason; null when it read everything. */
+export function unreadCode(issues: readonly unknown[], projectPath: string): string | null {
+  const places = issues.flatMap((raw) => {
+    const issue = raw as { type?: unknown; file_path?: unknown; line_from?: unknown } | null;
+    if (issue?.type !== 'UnanalyzedCode' || typeof issue.file_path !== 'string') return [];
+    return [`${toRelativeIfPossible(issue.file_path, projectPath)}:${String(issue.line_from)}`];
+  });
+  if (places.length === 0) return null;
+  return `Psalm stopped before the end of ${places.length} function(s) or class(es), whose flows are not seen: ${places.slice(0, 3).join(', ')}${places.length > 3 ? ', …' : ''}`;
 }
 
 /** One run, judged (see the module comment). */
@@ -197,8 +284,12 @@ export async function psalmTaint(args: {
   signal: AbortSignal;
   onLog?: (line: string) => void;
 }): Promise<PsalmPass> {
-  const analysed = phpSources(args.files);
-  if (!hasPhpSource(analysed)) return { toolRun: null, missing: [], report: null, cancelled: false };
+  const listed = phpSources(args.files);
+  if (!hasPhpSource(listed)) return { toolRun: null, missing: [], report: null, cancelled: false };
+  const testOnly = testOnlySources(args.projectPath, listed);
+  const others = listed.filter((f) => !testOnly.has(f));
+  // A project that is nothing but tests is analysed as it is: no finding is not the same as nothing read.
+  const analysed = hasPhpSource(others) ? others : listed;
   ensureUserBinOnPath();
   const skipped = (reason: string, missing: string): PsalmPass => ({
     toolRun: { name: PSALM, status: 'skipped', reason },
@@ -233,7 +324,35 @@ export async function psalmTaint(args: {
     mkdirSync(root, { recursive: true });
     const config = join(work, 'psalm.xml');
     const stub = args.wordpress ? wordpressTaintStub() : null;
-    writeFileSync(config, psalmConfigXml(analysed.map((f) => join(args.projectPath, ...f.split('/'))), stub), 'utf8');
+    const sources = analysed.map((f) => join(args.projectPath, ...f.split('/')));
+    const versionText = psalmRelease(versionOutput) ?? version.join('.');
+
+    // The classes nobody defines, declared empty (see the module comment).
+    const list = join(work, 'files.json');
+    const missingClasses = join(work, 'missing-classes.phpstub');
+    writeFileSync(list, JSON.stringify(sources), 'utf8');
+    const declaring = await runProcess({
+      command: 'php',
+      args: [join(resolveConfigsDir(), 'psalm', 'declare-missing.php'), psalm, list, missingClasses],
+      cwd: args.reportDir,
+      env: args.env,
+      signal: args.signal,
+      timeoutMs: DECLARE_TIMEOUT_MS,
+    });
+    const declarations = declaring.exitCode === 0 ? declarationsOf(declaring.stdout) : null;
+    if (declarations === null && version[0] >= 7) {
+      // 7 would stop at the first WordPress or framework class of nearly every function: that is no analysis.
+      const said = `${declaring.stderr}\n${declaring.stdout}`.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '');
+      const reason = `the classes the project does not define could not be declared${said ? `: ${said.slice(0, 300)}` : ''}`;
+      return { toolRun: { name: PSALM, version: versionText, status: 'failed', reason }, missing: [], report: null, cancelled: declaring.outcome === 'cancelled' };
+    }
+    const xml = psalmConfigXml(sources, {
+      major: version[0],
+      wordpressStub: stub,
+      missingClassesStub: declarations !== null && declarations.declared > 0 ? missingClasses : null,
+      suppress: declarations?.issues ?? [],
+    });
+    writeFileSync(config, xml, 'utf8');
     const out = join(args.reportDir, 'psalm.json');
     rmSync(out, { force: true });
     const run = await runProcess({
@@ -263,18 +382,21 @@ export async function psalmTaint(args: {
     }
     const judged = judgePsalm({ run, report });
     const cancelled = run.outcome === 'cancelled';
-    const versionText = psalmRelease(versionOutput) ?? version.join('.');
     if (!judged.ok) {
       return { toolRun: { name: PSALM, version: versionText, status: 'failed', reason: judged.reason ?? 'Psalm failed' }, missing: [], report: null, cancelled };
     }
+    const unread = unreadCode(judged.issues, args.projectPath);
     const reason = [
       `${analysed.length} PHP file(s) analysed for taint${
         args.scopeFiles !== undefined
           ? ` — the whole project's, for a scope of ${args.scopeFiles} file(s), since a flow crosses files; only the scope's findings are kept`
           : ''
       }`,
+      ...(analysed.length < listed.length ? [`${String(listed.length - analysed.length)} test file(s) not analysed: they run only with the tests`] : []),
       ...(presentInProject(args.projectPath, 'vendor') ? ['vendor/ not analysed: a call into it ends a flow'] : []),
       ...(stub !== null ? ["WordPress's APIs modelled ($wpdb's queries as SQL sinks, its escapes)"] : []),
+      ...(declarations === null ? ['a class whose parent, interface or trait the project does not define was not read'] : []),
+      ...(unread !== null ? [unread] : []),
       `PHP ${php.join('.')}`,
     ].join('; ');
     return {

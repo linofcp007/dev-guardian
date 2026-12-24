@@ -1,0 +1,9 @@
+# Versions the locks take instead of the ones Semgrep asks for (`uv pip compile --override`): Semgrep pins
+# releases with published vulnerabilities, and no Semgrep release allows the fixed ones (checked up to 1.190.0,
+# 2026-12-24). The templates install the locks with --no-deps, since pip would refuse the difference. Delete a
+# line when Semgrep's own requirement allows the version (docs/maintainers/conventions.md, "Pinned versions").
+#
+# Semgrep 1.189.0 asks for wcmatch~=8.3: CVE-2026-132276 (fixed in 11.2) and CVE-2026-141598 (fixed in 13.0).
+wcmatch==13.0
+# Semgrep 1.189.0 asks for mcp==1.29.0: CVE-2026-115563, -116684, -116685 and -116686 (fixed in 1.30.0).
+mcp==1.30.0

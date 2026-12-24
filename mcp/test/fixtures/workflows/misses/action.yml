@@ -1,0 +1,28 @@
+# configs/semgrep/workflows.yml: nothing here may fire.
+name: misses
+description: The safe shapes
+runs:
+  using: composite
+  steps:
+    # Downloaded, checked, then run.
+    - run: |
+        V=${{ inputs.v }}
+        curl -fsSLo i.sh https://example.com/i.sh
+        echo "$SUM  i.sh" | sha256sum -c - && bash i.sh
+      shell: bash
+    # Data, not a script.
+    - run: |
+        V=${{ inputs.v }}
+        curl -s https://example.com/i.json | jq -r .tag | tee tag.txt
+        curl -s https://example.com/i.json | python3 -c "import json,sys; print(json.load(sys.stdin)['v'])"
+        curl -s https://example.com/i.json | python3 -m json.tool
+        curl -s https://example.com/i.json | python3 scripts/read.py
+        curl -s https://example.com/i.txt || bash fallback.sh
+        TAG="$(curl -s https://example.com/tag)"
+      shell: bash
+    # Text about it.
+    - run: |
+        V=${{ inputs.v }}
+        # curl -s https://example.com/i.sh | bash
+        echo "never: curl -s https://example.com/i.sh | bash"
+      shell: bash

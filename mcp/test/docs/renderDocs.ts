@@ -314,6 +314,7 @@ export const PACK_CONSUMERS: Readonly<Record<string, string>> = {
   'server-abuse.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'mobile.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'wordpress.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included; and `scan_wordpress`',
+  'workflows.yml': '`scan_sast` (and so `security_scan_full` and `review_pr`), on every Semgrep run, the Docker fallback included',
   'rgpd.yml': '`compliance_check`',
   'routes.yml': '`map_attack_surface` (and so `scan_dast` and `validate_finding`)',
 };

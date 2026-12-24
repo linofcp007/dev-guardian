@@ -263,8 +263,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -274,10 +274,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -304,12 +304,13 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.27.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -670,8 +671,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -681,10 +682,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -711,12 +712,13 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.27.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -798,10 +800,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1126,8 +1128,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -1137,10 +1139,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1167,12 +1169,13 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.27.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -1303,10 +1306,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1489,11 +1492,11 @@ definitions:
           - set -eu
           - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git python3-venv
           - export DEV_GUARDIAN_HOME=/tmp/dev-guardian
-          - git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          - git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           - |
             actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
             if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-              echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+              echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
               exit 1
             fi
           - |
@@ -1514,8 +1517,8 @@ definitions:
             fi
             if find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \\( -iname '*.php' -o -iname '*.phtml' \\) -print -quit | grep -q .; then
               apt-get install -y --no-install-recommends php-cli php-xml php-mbstring
-              curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-              echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
+              curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+              echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
               install -m 0755 /tmp/dev-guardian-scanners/psalm.phar /usr/local/bin/psalm.phar
             fi
           - |
@@ -1526,11 +1529,12 @@ definitions:
             py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
             lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
             if [ ! -f "$lock" ]; then
-              echo "dev-guardian v3.27.0 has no hashed lock for Python $py ($lock): run this step on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+              echo "dev-guardian v3.28.0 has no hashed lock for Python $py ($lock): run this step on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
               exit 1
             fi
             python3 -I -m venv /tmp/dev-guardian-scanners/python
-            /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+            # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+            /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
             # Only the scanners' own commands on PATH — not the venv's python or pip.
             mkdir -p /tmp/dev-guardian-scanners/bin
             for tool in bandit semgrep pysemgrep zizmor; do ln -s "/tmp/dev-guardian-scanners/python/bin/$tool" "/tmp/dev-guardian-scanners/bin/$tool"; done
@@ -1788,8 +1792,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -1799,10 +1803,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1829,12 +1833,13 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.27.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.0 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -2029,11 +2034,11 @@ dev-guardian:
     - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git python3-venv
   script:
     - set -eu
-    - git clone --depth 1 --branch "v3.27.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+    - git clone --depth 1 --branch "v3.28.0" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
     - |
       actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
       if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-        echo "dev-guardian clone at v3.27.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+        echo "dev-guardian clone at v3.28.0 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
         exit 1
       fi
     - |
@@ -2054,8 +2059,8 @@ dev-guardian:
       fi
       if find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \\( -iname '*.php' -o -iname '*.phtml' \\) -print -quit | grep -q .; then
         apt-get install -y --no-install-recommends php-cli php-xml php-mbstring
-        curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-        echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
+        curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+        echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
         install -m 0755 /tmp/dev-guardian-scanners/psalm.phar /usr/local/bin/psalm.phar
       fi
     - |
@@ -2066,11 +2071,12 @@ dev-guardian:
       py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
       lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
       if [ ! -f "$lock" ]; then
-        echo "dev-guardian v3.27.0 has no hashed lock for Python $py ($lock): run this job on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+        echo "dev-guardian v3.28.0 has no hashed lock for Python $py ($lock): run this job on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
         exit 1
       fi
       python3 -I -m venv /tmp/dev-guardian-scanners/python
-      /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+      # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+      /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
       # Only the scanners' own commands on PATH — not the venv's python or pip.
       mkdir -p /tmp/dev-guardian-scanners/bin
       for tool in bandit semgrep pysemgrep zizmor; do ln -s "/tmp/dev-guardian-scanners/python/bin/$tool" "/tmp/dev-guardian-scanners/bin/$tool"; done

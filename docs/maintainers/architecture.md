@@ -374,6 +374,16 @@ lowers that rule alone; the fingerprint holds no severity, so a baseline is unto
 never a list of frameworks, and answers "not local" to anything unknown: a new accept there needs a test of the shape it
 must still refuse. The user's view: docs/ci.md, "A path rule that asks about every parameter".
 
+## False alarms decided by content (3.28.0)
+
+- `mcp/src/runners/specStateHashes.ts`: gitleaks' generic rule on dev-spec-driven's `.state.json`. The finding names a
+  commit, a path and a line; the line is read back and has to be exactly `"<path>": "<sha1>"` or an event's time. Unread,
+  another rule, another file: reported.
+- `scannerParsers/semgrep.ts#withoutRegistryTwins`: `workflow-remote-script-run` leaves where the registry's own rule
+  reported the same line, so what a project already accepted does not come back under another name.
+- `runners/psalmRun.ts#testOnlySources`: which PHP only runs with the tests. A folder's name is not enough (a quiz has an
+  `includes/tests/`): a file in it has to be a test case, and a script there that reads a request itself is analysed.
+
 ## What an attacker tries first (3.25.0)
 
 Five pieces, one idea: what an autonomous attack agent asks a new host for, asked by us first. Each says what it

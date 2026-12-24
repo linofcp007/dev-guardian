@@ -75,6 +75,7 @@ const PACK_CANARIES: Readonly<Record<string, readonly [canary: string, rule: str
   'server-abuse.yml': ['server-abuse/canary.py', 'server-xxe-py'],
   'web-js.yml': ['web-js/canary.js', 'web-js-sql-template'],
   'wordpress.yml': ['wordpress/canary.php', 'wordpress-esc-sql-unquoted'],
+  'workflows.yml': ['workflows/action.yml', 'workflow-remote-script-run'],
 });
 
 const packControls: Control[] = Object.entries(PACK_CANARIES).map(([pack, [canary, rule]]) => ({

@@ -315,7 +315,7 @@ describe('ci-init: generated pipelines are valid YAML with the pinned values sub
       // Into the scratch directory, never the checkout.
       expect(body, target).toMatch(/python3 -I -m venv ("\$venv"|\/tmp\/dev-guardian-scanners\/python)\n/);
       if (target === 'github') expect(body).toContain('venv="$RUNNER_TEMP/dev-guardian-scanners/python"');
-      expect(body, target).toMatch(/\/bin\/python"? -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "\$lock"/);
+      expect(body, target).toMatch(/\/bin\/python"? -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "\$lock"/);
       // No package by name alone: pipx, or a pip install the lock does not hash.
       const unhashed = body.split('\n').filter((l) => !l.trimStart().startsWith('#') && (/\bpipx\b/.test(l) || (/pip install/.test(l) && !l.includes('--require-hashes'))));
       expect(unhashed, target).toEqual([]);

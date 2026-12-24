@@ -620,6 +620,41 @@ describe('recoverMetavars — wp-rest $NS + $ROUTE', () => {
   });
 });
 
+// 3.28.0: an apostrophe in a comment of the options array lost 2 of a real plugin's 12 routes.
+describe('recoverMetavars — comments inside the matched call', () => {
+  const of = (file: string, span: string, metadata: Record<string, unknown>): RecoveryOutcome => {
+    const { json, sources } = scenario(`${span}\n`, span, metadata, file);
+    return recoverMetavars(json, sources);
+  };
+  const WP = { guardian_kind: 'route', framework: 'wp-rest' };
+
+  it.each([
+    ['// a visitor’s click, or a visitor\'s'],
+    ["# isn't counted twice"],
+    ["/* the site's (own\n * brackets [ */"],
+    ["#[Attr('x')] fn() => 1, // it's"],
+  ])('PHP: %s', (comment) => {
+    const outcome = of('includes/a.php', `register_rest_route(\n  'pdk/v1', // the plugin's\n  '/click',\n  array(\n    ${comment}\n    'methods' => 'POST',\n  )\n)`, WP);
+    expect(mv(outcome, '$NS')).toBe("'pdk/v1'");
+    expect(mv(outcome, '$ROUTE')).toBe("'/click'");
+    expect(outcome).toMatchObject({ recovered: 1, unrecoverable: 0, unreadableRouteFiles: [] });
+  });
+
+  it('a comment before the first argument is not its value, in JavaScript and in Python', () => {
+    expect(mv(of('a.ts', "app.get(/* old: '/gone' */ '/real', (req, res) => { /* it's */ })", ROUTE), '$PATH')).toBe("'/real'");
+    expect(mv(of('a.py', "app.route(  # was '/gone', isn't now\n  '/real')", ROUTE), '$PATH')).toBe("'/real'");
+    // `//` divides in Python, `#` is no comment in JavaScript.
+    expect(mv(of('a.py', "app.route('/x', n=7 // 2, m=[1])", ROUTE), '$PATH')).toBe("'/x'");
+    expect(mv(of('a.js', "app.get('/y', (req) => this.#handler(req))", ROUTE), '$PATH')).toBe("'/y'");
+  });
+
+  it('`//` inside a string or a regular expression is no comment', () => {
+    expect(mv(of('a.js', "app.get('/r', cors({ origin: /^https:\\/\\/x[/]/ }), (q) => q['a'])", ROUTE), '$PATH')).toBe("'/r'");
+    expect(mv(of('a.js', "app.get('http://x/y', (q) => 1 / 2 / q)", ROUTE), '$PATH')).toBe("'http://x/y'");
+    expect(mv(of('a.js', "app.use('/api', fix(/\\//), usersRouter)", { guardian_kind: 'mount' }), '$ROUTER')).toBe('usersRouter');
+  });
+});
+
 describe('recoverMetavars — mount, import and env', () => {
   it('recovers $PREFIX and $ROUTER from an express mount', () => {
     const outcome = recoverSpan("app.use('/api', usersRouter)", { guardian_kind: 'mount' });

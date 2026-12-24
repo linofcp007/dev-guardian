@@ -31,7 +31,9 @@
  *     inside the site). The site is named by `--path`. `WP_CLI_CONFIG_PATH`
  *     would not do this: it moves only the USER's global configuration
  *     (`Runner::get_global_config_path`), which is kept, as is the user's
- *     `WP_CLI_*` environment.
+ *     `WP_CLI_*` environment — and, since WP-CLI 3, the machine's own
+ *     (`/etc/wp-cli/config.yml`, `%ProgramData%\wp-cli\config.yml`), which
+ *     whoever administers it writes, never the site.
  *   - **An allowlisted environment** (`extendEnv: false`): the project test
  *     command's (`fixpr/testCommandEnv.ts` — PATH, home, temp, locale, what
  *     Windows needs; no name that looks like a credential, no `GUARDIAN_*`),
