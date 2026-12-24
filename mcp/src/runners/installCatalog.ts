@@ -143,22 +143,23 @@ const GITLEAKS_VERSION = '8.30.1';
 const CPPCHECK_VERSION = '2.23.0';
 
 /**
- * The Psalm release PHAR every Psalm install fetches. 6.21.5 was published
- * 2026-12-12; checked on 2026-12-24: the sum matches GitHub's asset digest
+ * The Psalm release PHAR every Psalm install fetches. 7.46.0 was published
+ * 2026-12-21; checked on 2026-12-24: the sum matches GitHub's asset digest
  * and the psalm/phar repository's copy of the same tag, and `psalm.phar.asc`
  * verifies with the ed25519 key `bin/ci/build-phar.sh` signs with at that tag
  * (54F5DF0E979A94C40DEDE5E599BF4D9A33D65E1E). Assets of older releases were
  * re-signed after their release: pinned by sum, never by tag. Bump the
  * version and the sum together, deliberately.
  *
- * Not 7.x yet: a new major whose first release is of 2026-11-05 and which
- * still has one almost every day (7.49.0 by 2026-12-24); 6.22.0 is of
- * 2026-12-23, under 72 hours old when this was written. The taint pass was
- * measured on 6.20.1 (`runners/psalmRun.ts`); its real-Psalm tests
- * (`psalmSast.test.ts`) pass on 6.21.5 too, run with PHP 8.4.4 on Windows.
+ * 7 has a release almost every day (7.50.0 by 2026-12-24): the pin is the
+ * newest that was 72 hours old. Its taint run is not 6's — it stops at every
+ * class it does not know, checks types too and distrusts the command line —
+ * and what dev-guardian does about each is in `runners/psalmRun.ts`; the
+ * real-Psalm tests (`psalmSast.test.ts`) pass on it and on 6.21.5, the pin
+ * before it, run with PHP 8.4.4 on Windows. An installed 6 goes on working.
  */
-export const PSALM_VERSION = '6.21.5';
-export const PSALM_PHAR_SHA256 = 'ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549';
+export const PSALM_VERSION = '7.46.0';
+export const PSALM_PHAR_SHA256 = 'f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2';
 const PSALM_PHAR_URL = `https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar`;
 const GOSEC_VERSION = '2.30.0';
 const SHELLCHECK_VERSION = '0.12.0';
@@ -221,17 +222,18 @@ const RUBOCOP_VERSION = '1.93.0';
  * WP-CLI's release PHAR on Linux. The entry used to be wp-cli.org's
  * one-liner — `curl -O` of `wp-cli/builds`' `gh-pages` branch head, no sum,
  * no `-f` (an HTML error page would have been installed as `wp`) — until
- * 3.6.1. 2.12.0 (2025-05-07) is the latest release; checked on 2026-10-25:
+ * 3.6.1. 3.0.1 (2026-12-01) is the latest release; checked on 2026-12-24:
  * the PHAR hashed independently matches the release's own `.sha256` and
  * `.sha512` assets and the digest GitHub records for the asset, and
- * `wp-cli-2.12.0.phar.asc` verifies with the WP-CLI Releases key
+ * `wp-cli-3.0.1.phar.asc` verifies with the WP-CLI Releases key
  * 63AF 7AA1 5067 C056 16FD DD88 A3A2 E8F2 26F0 BC06 (`wp-cli.pgp` in the
  * builds repository). Not an immutable release: its asset could be replaced,
- * which the pinned sum catches. Bump the version and the sum together,
- * deliberately.
+ * which the pinned sum catches. 3 needs PHP 7.2.24 or newer, and still reads
+ * no configuration of the site (`wordpress/wpCli.ts`: the isolation tests run
+ * on it). Bump the version and the sum together, deliberately.
  */
-export const WP_CLI_VERSION = '2.12.0';
-export const WP_CLI_PHAR_SHA256 = 'ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c';
+export const WP_CLI_VERSION = '3.0.1';
+export const WP_CLI_PHAR_SHA256 = '9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161';
 
 /**
  * The actionlint release `configs/ci/pinned.json` pins for the CI templates —

@@ -263,8 +263,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -309,7 +309,8 @@ jobs:
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -670,8 +671,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -716,7 +717,8 @@ jobs:
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -1126,8 +1128,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -1172,7 +1174,8 @@ jobs:
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -1514,8 +1517,8 @@ definitions:
             fi
             if find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \\( -iname '*.php' -o -iname '*.phtml' \\) -print -quit | grep -q .; then
               apt-get install -y --no-install-recommends php-cli php-xml php-mbstring
-              curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-              echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
+              curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+              echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
               install -m 0755 /tmp/dev-guardian-scanners/psalm.phar /usr/local/bin/psalm.phar
             fi
           - |
@@ -1530,7 +1533,8 @@ definitions:
               exit 1
             fi
             python3 -I -m venv /tmp/dev-guardian-scanners/python
-            /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+            # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+            /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
             # Only the scanners' own commands on PATH — not the venv's python or pip.
             mkdir -p /tmp/dev-guardian-scanners/bin
             for tool in bandit semgrep pysemgrep zizmor; do ln -s "/tmp/dev-guardian-scanners/python/bin/$tool" "/tmp/dev-guardian-scanners/bin/$tool"; done
@@ -1788,8 +1792,8 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/dev-guardian-scanners"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-          echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  $dir/psalm.phar" | sha256sum -c -
+          curl -sSfL -o "$dir/psalm.phar" "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+          echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  $dir/psalm.phar" | sha256sum -c -
           sudo install -m 0755 "$dir/psalm.phar" /usr/local/bin/psalm.phar
           php --version
 
@@ -1834,7 +1838,8 @@ jobs:
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
           python3 -I -m venv "$venv"
-          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+          # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+          "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
           # Only the scanners' own commands on PATH — not the venv's python or pip.
           mkdir -p "$RUNNER_TEMP/dev-guardian-scanners/bin"
           for tool in bandit semgrep pysemgrep zizmor; do ln -s "$venv/bin/$tool" "$RUNNER_TEMP/dev-guardian-scanners/bin/$tool"; done
@@ -2054,8 +2059,8 @@ dev-guardian:
       fi
       if find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \\( -iname '*.php' -o -iname '*.phtml' \\) -print -quit | grep -q .; then
         apt-get install -y --no-install-recommends php-cli php-xml php-mbstring
-        curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar"
-        echo "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
+        curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar"
+        echo "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -
         install -m 0755 /tmp/dev-guardian-scanners/psalm.phar /usr/local/bin/psalm.phar
       fi
     - |
@@ -2070,7 +2075,8 @@ dev-guardian:
         exit 1
       fi
       python3 -I -m venv /tmp/dev-guardian-scanners/python
-      /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary :all: -r "$lock"
+      # \`--no-deps\`: the lock names every package, two of them newer than Semgrep asks for (its overrides.txt).
+      /tmp/dev-guardian-scanners/python/bin/python -I -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r "$lock"
       # Only the scanners' own commands on PATH — not the venv's python or pip.
       mkdir -p /tmp/dev-guardian-scanners/bin
       for tool in bandit semgrep pysemgrep zizmor; do ln -s "/tmp/dev-guardian-scanners/python/bin/$tool" "/tmp/dev-guardian-scanners/bin/$tool"; done

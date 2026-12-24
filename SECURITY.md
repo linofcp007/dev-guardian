@@ -405,12 +405,15 @@ their respective projects.
   PyPI lists for each pinned release, each matched against PyPI's JSON API)
   read from the dev-guardian clone the job verifies against the release
   commit, installed into a venv of the image's own Python with `pip install
-  --require-hashes --only-binary :all:` — a file the lock does not hash is
-  refused, and no package's build code runs ([docs/ci.md](docs/ci.md#ci-init)).
+  --no-deps --require-hashes --only-binary :all:` — a file the lock does not hash
+  is refused, and no package's build code runs ([docs/ci.md](docs/ci.md#ci-init)).
+  Two of those dependencies are newer than Semgrep's own pins allow, which have
+  published vulnerabilities (3.28.0): `configs/ci/python/overrides.txt` names
+  them, with the reason.
   `test/unit/configs/pinnedCiData.test.ts` holds each lock's top-level
   versions to `configs/ci/pinned.json`; `npm run pins` reports a lock that
-  is stale, a locked release PyPI yanked, and the dependencies with newer
-  releases.
+  is stale, a locked release PyPI yanked, the dependencies with newer
+  releases, and an override Semgrep no longer needs.
 - **Least privilege.** The MCP server reads and writes within the target project
   and its `.guardian/` directory, plus the temporary directories, the per-user
   data directory and cache listed in

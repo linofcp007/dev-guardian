@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { countedIssues, hasPhpSource, judgePsalm, phpSources, psalmConfigXml, psalmRelease, versionOf } from '../../../src/runners/psalmRun.js';
+import { countedIssues, declarationsOf, hasPhpSource, judgePsalm, phpSources, psalmConfigXml, psalmRelease, unreadCode, versionOf } from '../../../src/runners/psalmRun.js';
 import { psalmParser } from '../../../src/runners/scannerParsers/psalm.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,7 +41,7 @@ describe('phpSources and hasPhpSource', () => {
 
 describe('psalmConfigXml', () => {
   it('each file listed, escaped; pdo and mysqli enabled; nothing of the project read', () => {
-    const xml = psalmConfigXml(['/p/a&b.php', '/p/"q".php'], null);
+    const xml = psalmConfigXml(['/p/a&b.php', '/p/"q".php'], { major: 6, wordpressStub: null });
     expect(xml).toContain('<file name="/p/a&amp;b.php" />');
     expect(xml).toContain('<file name="/p/&quot;q&quot;.php" />');
     expect(xml).toContain('<enableExtensions><extension name="pdo" /><extension name="mysqli" /></enableExtensions>');
@@ -50,9 +50,35 @@ describe('psalmConfigXml', () => {
   });
 
   it('the WordPress stub, and $wpdb typed as the stub’s class', () => {
-    const xml = psalmConfigXml(['/p/a.php'], '/plugin/configs/psalm/wordpress-taint.phpstub');
+    const xml = psalmConfigXml(['/p/a.php'], { major: 6, wordpressStub: '/plugin/configs/psalm/wordpress-taint.phpstub' });
     expect(xml).toContain('<stubs><file name="/plugin/configs/psalm/wordpress-taint.phpstub" /></stubs>');
     expect(xml).toContain('<globals><var name="wpdb" type="\\wpdb" /></globals>');
+  });
+
+  // 3.28.0: 7 checks types in the taint run, and would switch a framework's plugin on by itself.
+  it('Psalm 7: only taint reported, no plugin switched on; the missing classes’ stub after WordPress’s', () => {
+    const options = { major: 7, wordpressStub: '/c/wp.phpstub', missingClassesStub: '/w/missing.phpstub', suppress: ['UndefinedClass', 'MixedAssignment'] };
+    const seven = psalmConfigXml(['/p/a.php'], options);
+    expect(seven).toContain('loadLibraryPlugins="false"');
+    expect(seven).toMatch(/<issueHandlers>\s*<UndefinedClass errorLevel="suppress" \/>\s*<MixedAssignment errorLevel="suppress" \/>\s*<\/issueHandlers>/);
+    expect(seven).toContain('<stubs><file name="/c/wp.phpstub" /><file name="/w/missing.phpstub" /></stubs>');
+    // Attributes and handlers 6 does not know, and does not need.
+    const six = psalmConfigXml(['/p/a.php'], { ...options, major: 6 });
+    expect(six).not.toMatch(/loadLibraryPlugins|issueHandlers/);
+    expect(six).toContain('/w/missing.phpstub');
+  });
+});
+
+describe('declarationsOf and unreadCode', () => {
+  it('reads what declare-missing.php prints, and nothing else', () => {
+    expect(declarationsOf('{"declared":3,"issues":["UndefinedClass","x y",4]}\n')).toEqual({ declared: 3, issues: ['UndefinedClass'] });
+    for (const bad of ['', 'PHP Warning: x', 'null', '{"declared":"3","issues":[]}', '{"declared":3}']) expect(declarationsOf(bad), bad).toBeNull();
+  });
+
+  it('names the first places Psalm 7 left unread', () => {
+    const at = (line: number) => ({ type: 'UnanalyzedCode', file_path: '/p/src/a.php', line_from: line });
+    expect(unreadCode([{ type: 'TaintedSql', file_path: '/p/a.php', line_from: 1 }], '/p')).toBeNull();
+    expect(unreadCode([at(1), at(2), at(3), at(4)], '/p')).toMatch(/end of 4 function\(s\) or class\(es\).*: src\/a\.php:1, src\/a\.php:2, src\/a\.php:3, …$/);
   });
 });
 
@@ -134,6 +160,28 @@ describe('psalmParser', () => {
       'TaintedExtract includes/admin/class-wp-statistics-admin-template.php:54',
       'TaintedSql includes/class-wp-statistics-visitor.php:373',
     ]);
+  });
+
+  // 3.28.0: Psalm 7 distrusts the command line and the environment too:.
+  it.each(['$argv', 'getopt', 'getenv', 'STDIN'])('a flow from %s is info, says why, and gives way to a request into the same sink, whatever the order', (source) => {
+    const issue = (first: string, column = 1) => ({
+      type: 'TaintedShell', file_path: '/src/a.php', line_from: 3, line_to: 3, column_from: column, message: 'Detected tainted shell code',
+      taint_trace: [{ label: first, file_path: '/src/a.php', line_from: 1 }, { label: 'call to system' }],
+    });
+    const parse = (...issues: unknown[]) => psalmParser.parse(JSON.stringify(issues), { project_path: '/src' }).findings;
+    expect(parse(issue(source))).toMatchObject([{ severity: 'info', message: expect.stringMatching(/the text comes from whoever runs the program/) as string }]);
+    for (const both of [parse(issue(source), issue('$_GET')), parse(issue('$_GET'), issue(source))]) {
+      expect(both).toMatchObject([{ severity: 'critical', message: expect.stringMatching(/\$_GET/) as string }]);
+    }
+    expect(parse(issue(source, 1), issue('$_GET', 9)).map((f) => f.severity)).toEqual(['info', 'critical']);
+  });
+
+  it("Psalm 7's own types have a severity and a CWE each", () => {
+    const of = (type: string) => psalmParser.parse(JSON.stringify([{ type, file_path: '/src/a.php', line_from: 1, line_to: 1, column_from: 1, message: 'm' }]), { project_path: '/src' }).findings[0];
+    expect(of('TaintedNosql')).toMatchObject({ severity: 'high', cwe: ['CWE-943'] });
+    for (const type of ['TaintedUrlPath', 'TaintedUrlComponent', 'TaintedUrlScheme', 'TaintedHtmlAttribute', 'TaintedRedirect', 'TaintedLlmPrompt', 'TaintedHardcodedSecret', 'TaintedPii', 'TaintedStackTrace', 'TaintedTimingComparison']) {
+      expect(of(type)?.cwe?.length, type).toBe(1);
+    }
   });
 
   it('a file outside the project, a type that is no taint and a report that is not JSON give nothing', () => {

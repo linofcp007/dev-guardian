@@ -206,3 +206,10 @@ Enforced by the compiler where possible, by review where not:
   `configs/ci/python/requirements.in` together, then recompile every lock with the `uv pip compile`
   command in its header, from the repository root (`pinnedCiData.test.ts` fails until the locks
   agree; `npm run pins` reports a stale lock, a yanked locked release, and newer dependencies).
+  `configs/ci/python/overrides.txt` (3.28.0) is for one case only: a scanner pins a release with a
+  published vulnerability and no release of the scanner allows the fixed one. A line there names the
+  exact fixed version, the scanner's own requirement and the CVEs; the templates install with
+  `--no-deps`, since pip refuses the difference. Before adding or bumping one, show that the scanner
+  behaves the same: compare the two versions of the library where the scanner calls it, then run
+  `npm run test:docker -- --ci-lock 3.13 --image node:22-trixie-slim`, which takes the scanners from the lock.
+  `npm run pins` reads what each scanner asks for and names a line that is no longer needed: delete it.

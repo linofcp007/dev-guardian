@@ -21,7 +21,9 @@
  * A lock whose top-level versions are not pinned.json's — bumped there, not
  * recompiled — and a locked release PyPI has since yanked each count as
  * behind; a locked dependency with a newer release is listed, not counted:
- * the dependencies move with the scanners, recompiled when one is bumped.
+ * the dependencies move with the scanners, recompiled when one is bumped. A
+ * line of `overrides.txt` that no locked scanner refuses any more counts as
+ * behind too: it is to be deleted.
  *
  * Exit 0: every pin is the latest; 1: one or more is behind; 2: a lookup
  * failed (the table says which). `GITHUB_TOKEN` / `GH_TOKEN`, when set, lifts
@@ -300,6 +302,38 @@ for (const r of lockLookups) {
   }
   // The scanners themselves are rows of the table above.
   if (!Object.hasOwn(PYPI, r.name) && compareVersions(r.version, r.latest) < 0) newer.push(`${r.name} ${r.version} → ${r.latest}`);
+}
+/** Whether a PEP 440 specifier list ("~=8.3", "<3,>=2.15.0") allows a plain release version. @param {string} spec @param {string} version */
+function allows(spec, version) {
+  return spec.split(',').map((s) => s.trim()).filter((s) => s !== '').every((s) => {
+    const m = /^(~=|==|!=|>=|<=|>|<)\s*([0-9][0-9.]*)$/.exec(s);
+    if (m === null) return false;
+    const [, op = '', bound = ''] = m;
+    const c = compareVersions(version, bound);
+    if (op === '~=') return c >= 0 && version.startsWith(`${bound.split('.').slice(0, -1).join('.')}.`);
+    return { '==': c === 0, '!=': c !== 0, '>=': c >= 0, '<=': c <= 0, '>': c > 0, '<': c < 0 }[op] ?? false;
+  });
+}
+// The locks take these versions instead of the ones a scanner asks for; a line no scanner refuses has done its work.
+for (const [name, version] of lockPins(readFileSync(resolve(LOCK_DIR, 'overrides.txt'), 'utf8'))) {
+  /** @type {string[]} */
+  const refusedBy = [];
+  try {
+    for (const scanner of Object.keys(PYPI)) {
+      const at = pinned.scanners[scanner]?.version;
+      const requires = field(field(await getJson(`https://pypi.org/pypi/${scanner}/${at}/json`), 'info'), 'requires_dist');
+      for (const r of Array.isArray(requires) ? requires : []) {
+        const m = /^([A-Za-z0-9._-]+)(?:\[[^\]]*\])?\s*([^;]*)/.exec(String(r));
+        if (m?.[1]?.toLowerCase() === name && !allows((m[2] ?? '').replace(/[()]/g, ''), version)) refusedBy.push(`${scanner} ${at} asks for ${(m[2] ?? '').trim()}`);
+      }
+    }
+  } catch (e) {
+    failed += 1;
+    console.log(`  ?      override ${name}==${version}: lookup failed: ${e instanceof Error ? e.message : String(e)}`);
+    continue;
+  }
+  if (refusedBy.length === 0) behind += 1;
+  console.log(refusedBy.length > 0 ? `  override ${name}==${version}: still needed — ${refusedBy.join('; ')}` : `  STALE  override ${name}==${version}: no scanner refuses it any more — delete the line and recompile`);
 }
 if (newer.length > 0) {
   console.log(`  ${newer.length} locked dependencies have a newer release on PyPI (not counted: a recompile takes those the scanners' own requirements allow):`);

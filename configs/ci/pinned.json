@@ -78,7 +78,7 @@
     },
     "semgrep": {
       "version": "1.189.0",
-      "_note": "semgrep==<version> in configs/ci/python/requirements.in (and so in each hashed lock) — 2026-12-24: 1.189.0 (published 2026-12-09, tag semgrep/semgrep v1.189.0; 1.190.0 is of 2026-12-17). 1.188.0 was the first to require opentelemetry-api~=1.45.2, which fixes CVE-2026-114603 and CVE-2026-126360; the lock holds 1.45.3. Two advisories' packages stay, both in what 1.189.0 itself requires: mcp==1.29.0 (fixed in 1.30.0) and wcmatch~=8.3 (CVE-2026-132276, CVE-2026-141598). A Semgrep release that allows the fixes is the next bump; the repository's .trivyignore accepts mcp's, each with its reason and an expiry. The rule packs' tests pass on 1.189.0, on Windows and on Linux. Since 1.183.0 a bash sub-pattern (metavariable-pattern, language: bash) matches nothing in a workflow's run: block that holds an unquoted ${{ … }} (1.182 recovered); the file is still reported as read in part."
+      "_note": "semgrep==<version> in configs/ci/python/requirements.in (and so in each hashed lock) — 2026-12-24: 1.189.0 (published 2026-12-09, tag semgrep/semgrep v1.189.0; 1.190.0 is of 2026-12-17). 1.188.0 was the first to require opentelemetry-api~=1.45.2, which fixes CVE-2026-114603 and CVE-2026-126360; the lock holds 1.45.3. 1.189.0 itself pins two packages with published vulnerabilities, mcp==1.29.0 and wcmatch~=8.3: configs/ci/python/overrides.txt (3.28.0) puts the fixed versions in the locks, and the templates install them with --no-deps. Semgrep imports mcp only in `semgrep mcp`, and calls wcmatch in one place, glob.globmatch over a rule's paths: 8.5.2 and 13.0 gave the same answer on 1 960 668 pairs of path and pattern but for the pattern `**/`, which Semgrep always writes beside `**/**`. The rule packs' tests pass on 1.189.0, on Windows and on Linux. Since 1.183.0 a bash sub-pattern (metavariable-pattern, language: bash) matches nothing in a workflow's run: block that holds an unquoted ${{ … }} (1.182 recovered); the file is still reported as read in part."
     },
     "zizmor": {
       "version": "1.33.1",
@@ -92,10 +92,10 @@
       "_note": "Hashed independently and matched against gosec_2.30.0_checksums.txt, and verified with cosign verify-blob against securego/gosec's cosign.pub and the release's .sigstore.json bundle (2026-10-24); `tar -tzf` lists gosec at the archive root. Same version as PINNED_RELEASES.gosec in mcp/src/runners/installCatalog.ts — test/unit/configs/pinnedCiData.test.ts asserts they agree."
     },
     "psalm": {
-      "version": "6.21.5",
-      "linux_amd64_url": "https://github.com/vimeo/psalm/releases/download/6.21.5/psalm.phar",
-      "linux_amd64_sha256": "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549",
-      "_note": "The release PHAR (one file for every CPU, run by php), installed only when the checkout has PHP. Hashed independently and matched against GitHub's asset digest and the psalm/phar repository's copy of the tag; psalm.phar.asc verifies with the ed25519 key bin/ci/build-phar.sh signs with (6.21.5, published 2026-12-12, checked 2026-12-24). 7.x is not taken yet: a new major, first released 2026-11-05, with a release almost every day since. Same version and sum as PSALM_VERSION / PSALM_PHAR_SHA256 in mcp/src/runners/installCatalog.ts — test/unit/configs/pinnedCiData.test.ts asserts they agree."
+      "version": "7.46.0",
+      "linux_amd64_url": "https://github.com/vimeo/psalm/releases/download/7.46.0/psalm.phar",
+      "linux_amd64_sha256": "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2",
+      "_note": "The release PHAR (one file for every CPU, run by php), installed only when the checkout has PHP. Hashed independently and matched against GitHub's asset digest and the psalm/phar repository's copy of the tag; psalm.phar.asc verifies with the ed25519 key bin/ci/build-phar.sh signs with (7.46.0, published 2026-12-21, checked 2026-12-24; 7 has a release almost every day, and the pin is the newest that was 72 hours old). Same version and sum as PSALM_VERSION / PSALM_PHAR_SHA256 in mcp/src/runners/installCatalog.ts — test/unit/configs/pinnedCiData.test.ts asserts they agree."
     }
   }
 }

@@ -118,6 +118,7 @@ import {
 import { packageManagerEnvOptions } from '../fixpr/childEnv.js';
 import { packageManagerEnv } from '../fixpr/testCommandEnv.js';
 import { gitSafetyFor } from '../platform/gitSafety.js';
+import { git, splitNul } from '../runners/git.js';
 import { banditExcludeArgs, listScannedFiles, semgrepExcludeArgs } from '../platform/guardianIgnore.js';
 import { ScanScopeInput } from '../platform/scope.js';
 import { banditOnFiles, checkBanditReport, semgrepOnFiles } from '../runners/fileBatchScan.js';
@@ -817,6 +818,24 @@ function judgeSemgrepRun(args: SemgrepRunRecord): void {
   tools_run.push({ name: 'semgrep', status: 'failed', reason: [...reasons, detail].join('; ') });
 }
 
+/** The directories git ignores that hold Python, each holding nothing tracked, `/`-separated from the project; none outside git. */
+async function ignoredPythonDirs(projectPath: string): Promise<{ dirs: string[]; files: number }> {
+  const ignored = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard'];
+  const [whole, python] = await Promise.all([git(projectPath, [...ignored, '--directory']), git(projectPath, [...ignored, '--', ':(glob)**/*.py'])]);
+  if (whole.exitCode !== 0 || python.exitCode !== 0) return { dirs: [], files: 0 };
+  const dirs = splitNul(whole.stdout).filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1));
+  const held = new Map<string, number>();
+  for (const file of splitNul(python.stdout)) {
+    // Its ignored ancestor: git names the top-most one only.
+    for (let at = file.indexOf('/'); at !== -1; at = file.indexOf('/', at + 1)) {
+      const dir = file.slice(0, at);
+      held.set(dir, (held.get(dir) ?? 0) + 1);
+    }
+  }
+  const holding = dirs.filter((d) => held.has(d));
+  return { dirs: holding, files: holding.reduce((n, d) => n + (held.get(d) ?? 0), 0) };
+}
+
 async function runBandit(args: Collect & { ctx: InvokeContext; reportDir: string }): Promise<void> {
   const { ctx, reportDir, tools_run, missing_tools, parser_inputs } = args;
   // Only attempt Bandit when the project has Python sources: a manifest,
@@ -840,7 +859,9 @@ async function runBandit(args: Collect & { ctx: InvokeContext; reportDir: string
     return;
   }
   const outFile = join(reportDir, 'bandit.json');
-  const exclude = banditExcludeArgs(ctx.exclusions, ctx.projectPath);
+  // What git ignores is left out, as Semgrep leaves it (3.28.0) — a tracked file never is, whatever .gitignore says.
+  const ignored = await ignoredPythonDirs(ctx.projectPath);
+  const exclude = banditExcludeArgs(ctx.exclusions, ctx.projectPath, ignored.dirs);
   const result = await runProcess({
     command: 'bandit',
     args: [
@@ -885,6 +906,9 @@ async function runBandit(args: Collect & { ctx: InvokeContext; reportDir: string
     ...(unparsed.length > 0 ? [describePartialParse(unparsed, 'findings in the unparsed files may be missing')] : []),
     ...(long.tooLong.length > 0 ? [describeTooLong(long.tooLong.map((p) => p.file))] : []),
     ...(long.read > 0 ? [`${long.read} Python file(s) at a path too long for Windows read on their own, as extended-length paths`] : []),
+    ...(ignored.dirs.length > 0
+      ? [`${ignored.files} Python file(s) in ${ignored.dirs.length} folder(s) git ignores not read: ${ignored.dirs.slice(0, 3).join(', ')}${ignored.dirs.length > 3 ? ', …' : ''}`]
+      : []),
   ].join('; ');
   const run: ToolRun = !check.ok
     ? { name: 'bandit', status: 'failed', reason: check.reason ?? 'bandit failed' }

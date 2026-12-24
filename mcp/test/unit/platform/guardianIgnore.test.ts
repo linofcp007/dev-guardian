@@ -348,6 +348,12 @@ describe('loadProjectExclusions', () => {
     expect(list).toContain('.git');
     expect(list).toContain(`${join(root, 'mcp', 'test', 'fixtures')}${sep}`);
     expect(list).toContain(join(root, 'secret.env'));
+    // 3.28.0: the folders git ignores, with the entries above or on their own — a comma in one leaves it to Bandit.
+    const venv = `${join(root, '.qs', 'venv')}${sep}`;
+    expect((banditExcludeArgs(ex, root, ['.qs/venv'])[1] ?? '').split(',')).toEqual([...list, venv]);
+    const alone = (banditExcludeArgs(null, root, ['.qs/venv', 'a,b', 'x[1]'])[1] ?? '').split(',');
+    expect(alone).toEqual([...list.slice(0, list.indexOf('*.egg') + 1), venv]);
+    expect(banditExcludeArgs(null, root)).toEqual([]);
   });
 
   it("anchors Semgrep's --exclude at the git root, where Semgrep anchors it, for a project in a subdirectory", async () => {
