@@ -8,6 +8,28 @@ version bump.
 
 ## [Unreleased]
 
+## [3.28.1] - 2026-12-24
+
+A security fix: one line in the scanned code could take a defect out of the report.
+
+### Security
+
+- **A line directive no longer hides a finding** (Go's `//line`, the `#line` of C, C++, C# and F#, Visual Basic's
+  `#ExternalSource`). Code generators write it so an error names the source a person edits, and cppcheck, the .NET
+  analyzers and gosec (since its 2.31.0) report a defect at whatever file it names. With `#line 1 "/etc/passwd"` above
+  it, cppcheck's finding was dropped as outside the project, in every scan and in the CI gate; with the name of another
+  file, a scan of the changed files and `review_pr` dropped it as not theirs; on the line of an accepted finding, it
+  became that one. Such a finding is now reported at the file that holds the directive, with no line, and says where the
+  code places it. Where the directive names another file of the scan, both are reported on the lines it can reach. A
+  project that commits generated code with these directives (goyacc, Bison) sees those findings under the generated
+  file, and may see them as new once.
+
+### Changed
+
+- **The generated CI files pass ShellCheck 0.12.0.** Its new check for a pipe into `grep -q` (SC2337) named three steps
+  of the GitHub workflow, which `ci-init` promises lints clean. The probes for .NET, C / C++ and PHP sources no longer
+  use a pipe, in the GitHub, GitLab and Bitbucket files. What they find does not change.
+
 ## [3.28.0] - 2026-12-24
 
 What 3.27.0 left behind: Psalm 7 and WP-CLI 3, the two packages the pipelines' Semgrep holds back, and the downloaded

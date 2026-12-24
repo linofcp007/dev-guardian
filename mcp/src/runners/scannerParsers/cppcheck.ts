@@ -12,7 +12,9 @@
  * with what happened there, and go into the message. `severity` `error` is
  * `high` and `warning` `medium`, one step lower when cppcheck marks the result
  * `inconclusive`. The CWE is cppcheck's own (`cwe="476"`). A result outside
- * the project (a compile database can name files elsewhere) is dropped.
+ * the project (a compile database can name files elsewhere) is dropped —
+ * unless a `#line` of the project's may have put it there
+ * (`runners/lineDirectives.ts`, 3.28.1).
  */
 
 import type { Finding, Severity } from '../../types.js';
@@ -41,7 +43,7 @@ function mapError(e: CppcheckError, ctx: ParserContext): Finding | null {
   const at = e.locations[0];
   if (at === undefined || at.file === '') return null;
   const file = toRelativeIfPossible(at.file, ctx.project_path);
-  if (file.startsWith('/') || file.startsWith('../') || /^[A-Za-z]:/.test(file)) return null;
+  if (ctx.keep_outside !== true && (file.startsWith('/') || file.startsWith('../') || /^[A-Za-z]:/.test(file))) return null;
   const base: Severity = e.severity === 'error' ? 'high' : e.severity === 'warning' ? 'medium' : 'low';
   const trace = e.locations
     .slice(1)

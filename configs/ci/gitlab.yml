@@ -150,10 +150,10 @@ dev-guardian:
       install_checked gitleaks "{{GITLEAKS_URL}}" "{{GITLEAKS_SHA256}}" "{{GITLEAKS_MEMBER}}"
       install_checked actionlint "{{ACTIONLINT_URL}}" "{{ACTIONLINT_SHA256}}" "{{ACTIONLINT_MEMBER}}"
       install_checked gosec "{{GOSEC_URL}}" "{{GOSEC_SHA256}}" "{{GOSEC_MEMBER}}"
-      if find . -path './.*' -prune -o -type f \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' \) -print -quit | grep -q .; then
+      if [ -n "$(find . -path './.*' -prune -o -type f \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' \) -print -quit)" ]; then
         apt-get install -y --no-install-recommends cppcheck
       fi
-      if find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \( -iname '*.php' -o -iname '*.phtml' \) -print -quit | grep -q .; then
+      if [ -n "$(find . -path './.*' -prune -o -name vendor -prune -o -name node_modules -prune -o -type f \( -iname '*.php' -o -iname '*.phtml' \) -print -quit)" ]; then
         apt-get install -y --no-install-recommends php-cli php-xml php-mbstring
         curl -sSfL -o /tmp/dev-guardian-scanners/psalm.phar "{{PSALM_URL}}"
         echo "{{PSALM_SHA256}}  /tmp/dev-guardian-scanners/psalm.phar" | sha256sum -c -

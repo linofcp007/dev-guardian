@@ -318,14 +318,16 @@ export async function gosecOnPackages(args: {
 /**
  * `raw` with only the issues in files `keep` accepts (project-relative to
  * `cwd`): gosec reports every file of a package it was handed, and review_pr
- * asks about the changed files alone.
+ * asks about the changed files alone. One a line directive of theirs may have
+ * placed elsewhere is theirs too (`runners/lineDirectives.ts`).
  */
-export function gosecIssuesIn(raw: string, cwd: string, keep: (file: string) => boolean): string {
+export function gosecIssuesIn(raw: string, cwd: string, keep: (file: string, line: number | undefined) => boolean): string {
   const root = parseInputAsJson(raw);
   if (root === null || typeof root !== 'object') return raw;
   const issues = asArray(getProp(root, 'Issues')).filter((issue) => {
     const file = getString(issue, 'file');
-    return file !== undefined && keep(toRelativeIfPossible(file, cwd));
+    const line = /^\d+/.exec(getString(issue, 'line') ?? '')?.[0];
+    return file !== undefined && keep(toRelativeIfPossible(file, cwd), line === undefined ? undefined : Number(line));
   });
   return JSON.stringify({ ...root, Issues: issues });
 }

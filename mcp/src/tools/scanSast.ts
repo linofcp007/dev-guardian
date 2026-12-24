@@ -123,6 +123,7 @@ import { banditExcludeArgs, listScannedFiles, semgrepExcludeArgs } from '../plat
 import { ScanScopeInput } from '../platform/scope.js';
 import { banditOnFiles, checkBanditReport, semgrepOnFiles } from '../runners/fileBatchScan.js';
 import { gosecOnPackages, isGoSource } from '../runners/gosecRun.js';
+import { lineDirectivesOf, placedBy } from '../runners/lineDirectives.js';
 import { cppcheckSources, cppSources } from '../runners/cppcheckRun.js';
 import { cppcheckParser } from '../runners/scannerParsers/cppcheck.js';
 import { hasPhpSource, PSALM, psalmTaint } from '../runners/psalmRun.js';
@@ -315,7 +316,7 @@ registerToolModule(
               }),
           },
           { name: 'gosec', after: afterSemgrep, run: (c) => runGosec({ ctx, reportDir, files: files.filter(isGoSource), ...c }) },
-          { name: 'cppcheck', after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), scoped: true, ...c }) },
+          { name: 'cppcheck', after: afterSemgrep, run: (c) => runCppcheck({ ctx, reportDir, files: cppSources(files), listed: files, scoped: true, ...c }) },
           // Psalm reads the whole project's PHP for a scope's (a taint flow crosses files); the factory keeps the scope's findings.
           {
             name: PSALM,
@@ -378,7 +379,7 @@ registerToolModule(
             },
           },
           { name: SPOTBUGS, after: afterSemgrep, run: async (c) => runSpotbugs({ ctx, reportDir, files: await scanned(), ...c }) },
-          { name: 'dotnet-analyzers', after: ['semgrep'], run: (c) => runDotnetAnalyzers({ ctx, ...c }) },
+          { name: 'dotnet-analyzers', after: ['semgrep'], run: (c) => runDotnetAnalyzers({ ctx, files: scanned, ...c }) },
           { name: CLIENT_TRUST_TOOL, run: (c) => runClientTrust({ ctx, ...c }) },
         ];
       }
@@ -1173,10 +1174,11 @@ async function runBanditOnScope(
 
 /**
  * cppcheck over the C/C++ translation units of `files` (`runners/cppcheckRun.ts`):
- * the whole project's, or a scope's. No entry at all when there is none.
+ * the whole project's, or a scope's. No entry at all when there is none. `listed`: the scope's
+ * every file, where `files` is its translation units alone — a header holds line directives too.
  */
 async function runCppcheck(
-  args: Collect & { ctx: InvokeContext; reportDir: string; files: readonly string[]; scoped: boolean },
+  args: Collect & { ctx: InvokeContext; reportDir: string; files: readonly string[]; listed?: readonly string[]; scoped: boolean },
 ): Promise<void> {
   const { ctx, reportDir, files, scoped, tools_run, missing_tools, parser_inputs } = args;
   if (files.length === 0) return;
@@ -1189,7 +1191,8 @@ async function runCppcheck(
     signal: ctx.signal,
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
   });
-  for (const report of pass.reports) parser_inputs.push({ parser: cppcheckParser, input: report });
+  const parser = placedBy(cppcheckParser, pass.reports.length > 0 ? lineDirectivesOf(ctx.projectPath, args.listed ?? files, 'c') : null);
+  for (const report of pass.reports) parser_inputs.push({ parser, input: report });
   if (pass.toolRun !== null) tools_run.push(pass.toolRun);
   for (const name of pass.missing) markMissing(missing_tools, name);
 }
@@ -1265,7 +1268,8 @@ async function runGosec(args: Collect & { ctx: InvokeContext; reportDir: string;
     signal: ctx.signal,
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
   });
-  for (const raw of pass.reports) parser_inputs.push({ parser: gosecParser, input: raw });
+  const parser = placedBy(gosecParser, pass.reports.length > 0 ? lineDirectivesOf(ctx.projectPath, files, 'go') : null);
+  for (const raw of pass.reports) parser_inputs.push({ parser, input: raw });
   if (pass.toolRun !== null) tools_run.push(pass.toolRun);
   for (const name of pass.missing) markMissing(missing_tools, name);
 }
@@ -1413,7 +1417,7 @@ function dotnetNotApplicableToScope(args: Collect & { ctx: InvokeContext; files:
  *
  * Both run in {@link dotnetBuildEnv}, never this server's environment.
  */
-async function runDotnetAnalyzers(args: Collect & { ctx: InvokeContext }): Promise<void> {
+async function runDotnetAnalyzers(args: Collect & { ctx: InvokeContext; files: () => Promise<readonly string[]> }): Promise<void> {
   const { ctx, tools_run, missing_tools, parser_inputs } = args;
   if (!hasRootDotnetSignal(ctx.projectPath)) return;
   const referencesScs = projectReferencesScs(ctx.projectPath);
@@ -1533,7 +1537,9 @@ async function runDotnetAnalyzers(args: Collect & { ctx: InvokeContext }): Promi
   } finally {
     rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
-  if (sarifs.length > 0) parser_inputs.push({ parser: dotnetSarifParser, input: sarifs });
+  if (sarifs.length > 0) {
+    parser_inputs.push({ parser: placedBy(dotnetSarifParser, lineDirectivesOf(ctx.projectPath, await args.files(), 'dotnet')), input: sarifs });
+  }
   if (failures.length === 0 && reports === 0) failures.push('the build wrote no analyzer report (SARIF)');
 
   const run: ToolRun =

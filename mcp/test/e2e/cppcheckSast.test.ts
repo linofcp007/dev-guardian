@@ -104,6 +104,23 @@ describe('scan_sast: cppcheck over the C/C++ translation units (real cppcheck, g
     expect(findings.some((f) => /^(syntaxError|unknownMacro|missingInclude|toomanyconfigs|preprocessorErrorDirective)$/.test(f.rule_id ?? ''))).toBe(false);
   });
 
+  it.skipIf(!CPPCHECK)('a #line that names another place hides nothing: not outside the project, not in a scope', async () => {
+    const defect = 'int moved(void) { int a[2]; a[5] = 1; return a[0]; }\n';
+    const dir = project({ 'src/out.c': `#line 1 "/etc/passwd"\n${defect}`, 'src/other.c': `#line 8 "src/vuln.c"\n${defect}` });
+    const whole = await scan(dir);
+    const moved = (fs: Finding[]): string[] => at(fs.filter((f) => f.rule_id === 'arrayIndexOutOfBounds'));
+    // The name of a file of the scan: at both, since either may hold it.
+    expect(moved(whole.findings)).toEqual([
+      'arrayIndexOutOfBounds src/other.c:undefined',
+      'arrayIndexOutOfBounds src/out.c:undefined',
+      'arrayIndexOutOfBounds src/vuln.c:13',
+      'arrayIndexOutOfBounds src/vuln.c:8',
+    ]);
+    expect(whole.findings.find((f) => f.file_path === 'src/out.c')?.message).toContain('/etc/passwd:1');
+    const scoped = await scan(dir, { scope: { paths: ['src/other.c'] } });
+    expect(moved(scoped.findings)).toEqual(['arrayIndexOutOfBounds src/other.c:undefined']);
+  });
+
   it.skipIf(!CPPCHECK)('a scope hands cppcheck its translation units only, never a header', async () => {
     const { out, findings } = await scan(project(), { scope: { paths: ['src/vuln.c', 'include/orphan.h'] } });
     const run = out.tools_run.find((t) => t.name === 'cppcheck');

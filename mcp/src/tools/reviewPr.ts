@@ -91,6 +91,7 @@ import {
 } from '../runners/trivyRun.js';
 import { cppcheckSources, cppSources } from '../runners/cppcheckRun.js';
 import { GOSEC, gosecIssuesIn, gosecOnPackages, isGoSource } from '../runners/gosecRun.js';
+import { lineDirectivesOf, placedBy } from '../runners/lineDirectives.js';
 import { banditParser } from '../runners/scannerParsers/bandit.js';
 import { cppcheckParser } from '../runners/scannerParsers/cppcheck.js';
 import { gosecParser } from '../runners/scannerParsers/gosec.js';
@@ -246,7 +247,7 @@ const reviewPr = makeScanTool({
         semgrepTrace = await runSemgrep(ctx, input, out, { scanRoot, reportDir, changed, present, where, submodules });
         if (!out.cancelled) banditTrace = await runBandit(ctx, out, { scanRoot, reportDir, files: present.filter(isPython) });
         if (!out.cancelled) await runGosec(ctx, out, { scanRoot, reportDir, files: present.filter(isGoSource) });
-        if (!out.cancelled) await runCppcheck(ctx, out, { scanRoot, reportDir, files: cppSources(present) });
+        if (!out.cancelled) await runCppcheck(ctx, out, { scanRoot, reportDir, files: cppSources(present), present });
         if (!out.cancelled && touched.some(isManifest)) await runTrivy(ctx, out, { scanRoot, reportDir, touched });
         if (!out.cancelled) await runClientTrust(out, { scanRoot, files: present });
         if (!out.cancelled) await runSquawk(ctx, out, { scanRoot, files: present.filter(isSqlFile) });
@@ -598,19 +599,24 @@ async function runGosec(
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
   });
   const reviewed = new Set(args.files);
+  const directives = pass.reports.length > 0 ? lineDirectivesOf(args.scanRoot, args.files, 'go') : null;
   for (const raw of pass.reports) {
-    out.parser_inputs.push({ parser: gosecParser, input: gosecIssuesIn(raw, args.scanRoot, (f) => reviewed.has(f)) });
+    const theirs = gosecIssuesIn(raw, args.scanRoot, (f, line) => reviewed.has(f) || (directives?.holderOf(f, line) ?? null) !== null);
+    out.parser_inputs.push({ parser: placedBy(gosecParser, directives), input: theirs });
   }
   if (pass.toolRun !== null) out.tools_run.push(pass.toolRun);
   for (const name of pass.missing) if (!out.missing_tools.includes(name)) out.missing_tools.push(name);
   out.cancelled ||= pass.cancelled;
 }
 
-/** cppcheck over the changed C/C++ translation units present in `scanRoot` — from the list, never a compile database. */
+/**
+ * cppcheck over the changed C/C++ translation units present in `scanRoot` — from the list, never a compile database.
+ * `present`: every changed file there, for a header's line directives (`runners/lineDirectives.ts`).
+ */
 async function runCppcheck(
   ctx: InvokeContext,
   out: Collected,
-  args: { scanRoot: string; reportDir: string; files: readonly string[] },
+  args: { scanRoot: string; reportDir: string; files: readonly string[]; present: readonly string[] },
 ): Promise<void> {
   if (args.files.length === 0) return;
   const pass = await cppcheckSources({
@@ -622,7 +628,8 @@ async function runCppcheck(
     signal: ctx.signal,
     ...(ctx.onLog ? { onLog: ctx.onLog } : {}),
   });
-  for (const report of pass.reports) out.parser_inputs.push({ parser: cppcheckParser, input: report });
+  const parser = placedBy(cppcheckParser, pass.reports.length > 0 ? lineDirectivesOf(args.scanRoot, args.present, 'c') : null);
+  for (const report of pass.reports) out.parser_inputs.push({ parser, input: report });
   if (pass.toolRun !== null) out.tools_run.push(pass.toolRun);
   for (const name of pass.missing) if (!out.missing_tools.includes(name)) out.missing_tools.push(name);
   out.cancelled ||= pass.cancelled;

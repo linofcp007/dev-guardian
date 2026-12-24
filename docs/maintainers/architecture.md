@@ -384,6 +384,15 @@ must still refuse. The user's view: docs/ci.md, "A path rule that asks about eve
 - `runners/psalmRun.ts#testOnlySources`: which PHP only runs with the tests. A folder's name is not enough (a quiz has an
   `includes/tests/`): a file in it has to be a test case, and a script there that reads a request itself is analysed.
 
+## The code says where a defect is (3.28.1)
+
+`mcp/src/runners/lineDirectives.ts`: `//line`, `#line` and `#ExternalSource` move what cppcheck, gosec and the .NET
+analyzers report to any file the code names. `lineDirectivesOf(root, files, family)` reads the files the scanner was given;
+`placedBy(parser, directives)` wraps the parser. **A scanner of a compiled language that is added must be asked the same
+question** (does it honour the language's line directive?), measured with a directive naming a path outside the project,
+another file of the scan, and an accepted finding's line. The reading is loose on purpose: an instruction read where there
+is none costs a second report, one missed hides a defect. Its unit test holds every form cppcheck 2.22.0 honoured.
+
 ## What an attacker tries first (3.25.0)
 
 Five pieces, one idea: what an autonomous attack agent asks a new host for, asked by us first. Each says what it
