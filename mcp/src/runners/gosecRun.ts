@@ -8,7 +8,10 @@
  * `go` on PATH every package fails to load, and a module whose dependencies
  * are not in the module cache is downloaded by `go`, as any build of it
  * would. What follows was measured on gosec 2.30.0 (golang:1.25-alpine,
- * 2026-10-24) and decides every argument below:
+ * 2026-10-24), again on 2.31.0 (2026-12-24), and decides every argument
+ * below. 2.31.0 places an issue in the file a `//line` directive names
+ * (`lineDirectives.ts`), and ends with exit 1 and no report for a directory
+ * that does not exist:
  *
  *   - `./...` is never passed. gosec's own walk skips every directory whose
  *     name STARTS with `vendor` or `.git` — `vendored/`, `vendors/`,

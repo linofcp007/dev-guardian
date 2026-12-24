@@ -85,11 +85,11 @@
       "_note": "zizmor==<version> in configs/ci/python/requirements.in (and so in each hashed lock) — verified current on PyPI 2026-12-24 (1.33.1, published 2026-11-22); the GitHub template and the release-branch renderings still pass it with zero findings (ciInitCli.test.ts, run with 1.33.1)."
     },
     "gosec": {
-      "version": "2.30.0",
-      "linux_amd64_url": "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz",
-      "linux_amd64_sha256": "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb",
+      "version": "2.31.0",
+      "linux_amd64_url": "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz",
+      "linux_amd64_sha256": "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0",
       "archive_member": "gosec",
-      "_note": "Hashed independently and matched against gosec_2.30.0_checksums.txt, and verified with cosign verify-blob against securego/gosec's cosign.pub and the release's .sigstore.json bundle (2026-10-24); `tar -tzf` lists gosec at the archive root. Same version as PINNED_RELEASES.gosec in mcp/src/runners/installCatalog.ts — test/unit/configs/pinnedCiData.test.ts asserts they agree."
+      "_note": "Hashed independently and matched against gosec_2.31.0_checksums.txt, and verified with cosign verify-blob against securego/gosec's cosign.pub and the release's .sigstore.json bundle (2026-12-24); `tar -tzf` lists gosec at the archive root. Same version as PINNED_RELEASES.gosec in mcp/src/runners/installCatalog.ts — test/unit/configs/pinnedCiData.test.ts asserts they agree."
     },
     "psalm": {
       "version": "7.46.0",
