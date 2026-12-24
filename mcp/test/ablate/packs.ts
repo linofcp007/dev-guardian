@@ -287,6 +287,12 @@
  * value put outside quotes), run by scan_sast and scan_wordpress. Its axis 3 is
  * the same WordPress tree as bugfix-php's; the pack header records the three
  * trees it was measured on (WooCommerce, wp-statistics, Contact Form 7).
+ *
+ * **`workflows.yml`, `GUARDIAN_WORKFLOWS_SRC`.** The GitHub Actions pack (a
+ * downloaded script run at once in a step), run by scan_sast. Unset, axis 3 is
+ * `N/A`: this repo holds no workflow. Point it at a tree of real repositories'
+ * `.github` folders; `docs/maintainers/ablation.md` records the ten it was
+ * measured on.
  */
 
 import { existsSync } from 'node:fs';
@@ -338,6 +344,9 @@ export const SERVER_ABUSE_SRC_ENV = 'GUARDIAN_SERVER_ABUSE_SRC';
 
 /** Env var naming a tree of real Android and iOS app sources, for axis 3. */
 export const MOBILE_SRC_ENV = 'GUARDIAN_MOBILE_SRC';
+
+/** Env var naming a tree of real repositories' GitHub Actions files, for axis 3. */
+export const WORKFLOWS_SRC_ENV = 'GUARDIAN_WORKFLOWS_SRC';
 
 /**
  * An opt-in axis-3 corpus read from an environment variable.
@@ -458,6 +467,15 @@ export function mobileCorpus(): RealCorpus | undefined {
   );
 }
 
+/** Axis-3 corpus for the GitHub Actions pack. Unset, axis 3 is `N/A`: this repo holds no workflow. */
+export function workflowsCorpus(): RealCorpus | undefined {
+  return envCorpus(
+    WORKFLOWS_SRC_ENV,
+    'workflows corpus (GUARDIAN_WORKFLOWS_SRC)',
+    'a tree of real repositories\' .github folders (workflows and composite actions)',
+  );
+}
+
 const RUST_STDLIB = rustStdlibCorpus();
 const CSHARP_SRC = csharpCorpus();
 const JAVA_SRC = javaCorpus();
@@ -470,6 +488,7 @@ const WEBJS_SRC = webJsCorpus();
 const CLIENT_TRUST_SRC = clientTrustCorpus();
 const SERVER_ABUSE_SRC = serverAbuseCorpus();
 const MOBILE_SRC = mobileCorpus();
+const WORKFLOWS_SRC = workflowsCorpus();
 
 export const PACKS: readonly PackSpec[] = [
   {
@@ -603,6 +622,15 @@ export const PACKS: readonly PackSpec[] = [
     fixtures: fixtures('wordpress'),
     hitsSubdir: 'hits',
     realCode: PHP_SRC,
+  },
+  // The GitHub Actions pack (a downloaded script run at once in a step), run by
+  // scan_sast. See `test/e2e/workflowsPack.test.ts`.
+  {
+    name: 'workflows',
+    config: config('workflows'),
+    fixtures: fixtures('workflows'),
+    hitsSubdir: 'hits',
+    realCode: WORKFLOWS_SRC,
   },
 ];
 

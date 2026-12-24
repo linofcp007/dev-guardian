@@ -215,7 +215,9 @@ export function recoverMetavars(semgrepJson: unknown, sources: SourceMap): Recov
     }
 
     const span = sliceSpan(raw, sources, buffers);
-    const metavars = span === undefined ? undefined : synthesize(kind, span, metadata);
+    // A focused span is the capture itself, never searched: its text stays as it is.
+    const bare = span === undefined || str(metadata, FOCUS_METADATA_KEY) !== undefined ? span : withoutComments(span, str(raw, 'path') ?? '');
+    const metavars = span === undefined || bare === undefined ? undefined : (synthesize(kind, bare, metadata) ?? (bare === span ? undefined : synthesize(kind, span, metadata)));
     if (metavars === undefined || !isRecord(raw)) {
       unrecoverable += 1;
       if (kind === 'import' || kind === 'env' || kind === SCOPE_KIND) lostEdges += 1;
@@ -1085,8 +1087,77 @@ function synthesizeEnv(span: string): Metavars | undefined {
  * from one code path, and every strategy above degrades to `unrecoverable`
  * rather than to a wrong answer. It tracks exactly two things — string
  * literals (so a comma or bracket inside one is not punctuation) and bracket
- * depth.
+ * depth — over a span whose comments are blank already ({@link withoutComments}).
  */
+
+/** Files whose comments start with `#`; the others' with `//` and `/*`, PHP's with either. */
+const HASH_COMMENTS = /\.(?:py|pyi|rb|ru|rake)$/i;
+const PHP_FILE = /\.(?:php|phtml|inc)$/i;
+/** Languages where a `/` can open a regular expression, whose text may hold `//`. */
+const REGEX_LITERALS = /\.[cm]?[jt]sx?$/i;
+
+/**
+ * The span with every comment turned into blanks, each character where it was
+ * (3.28.0). An apostrophe in one — `// any visitor's click`, inside the options
+ * array of a `register_rest_route()` — read as a string that never closed, so
+ * no bracket did either, and the route was missing from the surface: 2 of the
+ * 12 of a real plugin.
+ */
+function withoutComments(span: string, path: string): string {
+  const hash = HASH_COMMENTS.test(path);
+  const php = PHP_FILE.test(path);
+  const regex = REGEX_LITERALS.test(path);
+  let out = '';
+  let kept = 0;
+  let i = 0;
+  /** The last character that is neither blank nor in a comment: what tells a regular expression's `/` from a division. */
+  let before = '';
+  const blank = (end: number): void => {
+    out += span.slice(kept, i) + span.slice(i, end).replace(/[^\r\n]/g, ' ');
+    kept = i = end;
+  };
+  const endOfLine = (): number => {
+    let at = i;
+    while (at < span.length && span[at] !== '\n' && span[at] !== '\r') at += 1;
+    return at;
+  };
+  while (i < span.length) {
+    const ch = span[i] ?? '';
+    const next = span[i + 1];
+    if (isQuote(ch)) {
+      i = skipString(span, i);
+      before = ch;
+    }
+    // PHP's `#[` opens an attribute.
+    else if (ch === '#' && (hash || (php && next !== '['))) blank(endOfLine());
+    else if (ch === '/' && !hash && next === '/') blank(endOfLine());
+    else if (ch === '/' && !hash && next === '*') {
+      const close = span.indexOf('*/', i + 2);
+      blank(close === -1 ? span.length : close + 2);
+    } else if (ch === '/' && regex && (before === '' || '(,=:[!&|?{};'.includes(before))) {
+      i = skipRegex(span, i);
+      before = ch;
+    } else {
+      if (!/\s/.test(ch)) before = ch;
+      i += 1;
+    }
+  }
+  return out + span.slice(kept);
+}
+
+/** Index just past the `/` that closes the regular expression opened at `start`, or past `start` when its line ends first. */
+function skipRegex(text: string, start: number): number {
+  let inClass = false;
+  for (let i = start + 1; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') i += 1;
+    else if (ch === '\n' || ch === '\r') break;
+    else if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) return i + 1;
+  }
+  return start + 1;
+}
 
 const IDENTIFIER = /([A-Za-z_$][\w$]*)/;
 const CLOSERS: Record<string, string> = nameTable({ '(': ')', '[': ']', '{': '}' });

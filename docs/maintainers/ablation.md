@@ -60,7 +60,7 @@ a clause, and is the only one that reaches a rule with no clauses at all:
 a **clause**, so a rule with no ablatable clause has no verdict on any of them.
 Two shapes have none: a bare `pattern:` (or `pattern-regex:`) with no
 `patterns:` group and no `pattern-either:`, and a `patterns:` group holding
-nothing but positive terms. **42 of the 204 rules** across the sixteen packs are
+nothing but positive terms. **42 of the 205 rules** across the seventeen packs are
 one of those — 36 bare and 6 positive-only — and they used to appear
 **nowhere** in the report: not in the clause list, not under `skipped`. So
 `44/44 live, 0 DEAD` read as "the pack was checked" when it covered 10 rules of
@@ -86,6 +86,7 @@ prints `N/A`.
 | `server-abuse` | 22 | 22 | 0 |
 | `mobile` | 14 | 2 | 12 |
 | `wordpress` | 1 | 1 | 0 |
+| `workflows` | 1 | 1 | 0 |
 
 The same numbers, rule by rule, are in [`docs/rule-packs.md`](../../docs/rule-packs.md),
 which `npm run build` generates; `mcp/test/docs/docs.test.ts` fails when this
@@ -128,12 +129,12 @@ property of the invocation — registered per pack in
 `--real-code=<dir>` / `--no-real-code`, and reported as `N/A` (never silently
 skipped) where none exists. **Every pack but `base` has one.** `bugfix-js` and
 `routes` use this repo's `mcp/src`; `rgpd` reads `GUARDIAN_RGPD_SRC` and falls
-back to `mcp/src`; the other eleven read a path from an environment variable,
+back to `mcp/src`; the other twelve read a path from an environment variable,
 because the corpus cannot live in this tree — `GUARDIAN_RUST_SRC`,
 `GUARDIAN_CS_SRC`, `GUARDIAN_JAVA_SRC`, `GUARDIAN_PY_SRC`, `GUARDIAN_GO_SRC`,
 `GUARDIAN_PHP_SRC`, `GUARDIAN_LLM_SRC`, `GUARDIAN_WEBJS_SRC`,
 `GUARDIAN_CLIENT_TRUST_SRC`, `GUARDIAN_SERVER_ABUSE_SRC`,
-`GUARDIAN_MOBILE_SRC`; unset means `N/A`, set-but-missing **throws**. `base` has
+`GUARDIAN_MOBILE_SRC`, `GUARDIAN_WORKFLOWS_SRC`; unset means `N/A`, set-but-missing **throws**. `base` has
 no real-code corpus registered and always prints `N/A` for axis 3. `rgpd` finds
 nothing in `mcp/src`, so its axis 3 is vacuous there (its header records the
 precision evidence it does have). Measured with the corpora below:
@@ -153,6 +154,13 @@ precision evidence it does have). Measured with the corpora below:
 | `client-trust` | three Next.js + Supabase + Stripe starters (`vercel/nextjs-subscription-payments` `bdd0813`, `KolbySisk/next-supabase-stripe-starter` `9839fd4`, `Razikus/supabase-nextjs-template` `d519bf1`) | 193 | 0 | 0 (vacuous: nothing to compare; a hand probe removing `constructEvent` from both real webhooks fires the rule on both) |
 | `server-abuse` | ten web applications, `--depth 1` (the pack header names each with its commit) | 9078 | 1, true | not run (below) |
 | `mobile` | Nextcloud Android 35.0.1 and iOS 35.2.1, Gotify Android 2.10.1, Syncthing Android 1.28.1 | 1403 | 20 | 0 |
+| `workflows` | the `.github` folders of ten repositories, `--depth 1` (below) | 588 | 1, true | not run (below) |
+
+**`workflows`, 3.28.0** (Semgrep 1.189.0). The `.github` folders of pytorch (9361c9a), home-assistant/core (405d451),
+grafana (377c1a8), ingress-nginx (dbb11b9), neovim (7ed629d), rust (ad3c416), next.js (f4e2a014), airflow (db20b4d),
+deno (6f5e8eb) and supabase (2bf7139): 588 workflows and actions, one finding, true (`curl … | sh` in next.js's
+`build_and_deploy.yml`), the same one the registry's rule gives. A `grep` for the shapes found one more line, inside a
+comment. So the corpus says the rule is quiet, not that it finds much: these repositories pin their tools.
 
 **`server-abuse`, 3.25.0** (Semgrep 1.182.0). Written against the 104 public XBOW challenges, the odd-numbered ones
 only; the even ones were held out and scored once the rules stood. Counted as "a finding with the CWE of one of the

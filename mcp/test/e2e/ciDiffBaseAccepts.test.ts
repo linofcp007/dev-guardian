@@ -103,12 +103,14 @@ describe.skipIf(!RUN_REAL)('HD-1: a baseline entry the change adds is not applie
 });
 
 describe.skipIf(!RUN_REAL)('HD-1b: an accepted timeout on a file the change edits, the acceptance re-committed after it (real scanners)', () => {
-  // A rule Semgrep cannot finish on a file of 3,000 calls within a 1-second timeout (measured: a Timeout, every run).
+  // A rule Semgrep cannot finish on a file of 3,000 calls within the timeout below: measured, a Timeout at 10 seconds too.
+  // The timeout is 5 and not 1 for the other rule, which has to finish: on a loaded machine it did not in 1 second, and
+  // the run then had a second gap.
   const SLOW_RULE =
     '  - id: dg321-slow\n    languages: [javascript]\n    severity: ERROR\n    message: slow\n    pattern: |\n' +
     '      $A(...);\n      ...\n      $B(...);\n      ...\n      $C(...);\n      ...\n      $A(...);\n';
   const BIG = Array.from({ length: 3000 }, (_, i) => `f${i}(x);\n`).join('');
-  const SETTINGS = 'semgrep:\n  timeout: 1\n  timeout_threshold: 0\n  accept_timeouts:\n    - src/big.js\n';
+  const SETTINGS = 'semgrep:\n  timeout: 5\n  timeout_threshold: 0\n  accept_timeouts:\n    - src/big.js\n';
   let r: DiffBaseRepo;
 
   beforeAll(() => {

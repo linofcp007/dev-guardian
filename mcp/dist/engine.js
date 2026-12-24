@@ -22089,10 +22089,9 @@ function trivySkipArgs(ex, target) {
   }
   return args;
 }
-function banditExcludeArgs(ex, projectPath) {
-  if (ex === null) return [];
-  const keptAbs = ex.keptFiles.map((k) => join32(projectPath, ...k.split("/")));
-  const entries3 = nativeEntries(ex).filter((e) => !e.rel.includes(",")).map((e) => {
+function banditExcludeArgs(ex, projectPath, ignoredDirs = []) {
+  const keptAbs = (ex?.keptFiles ?? []).map((k) => join32(projectPath, ...k.split("/")));
+  const entries3 = [...ex !== null ? nativeEntries(ex) : [], ...ignoredDirs.map((rel2) => ({ rel: rel2, dir: true }))].filter((e) => !e.rel.includes(",")).map((e) => {
     const abs = join32(projectPath, ...e.rel.split("/"));
     return e.dir ? `${abs}${sep7}` : abs;
   }).filter((abs) => !FNMATCH_SYNTAX.test(abs) && !keptAbs.some((k) => k.includes(abs)));
@@ -26015,9 +26014,14 @@ function semgrepParserFor(configs, rules2 = {}) {
         ...projectPath !== void 0 ? { projectPath } : {}
       });
       const out = semgrepParser.parse(input2, { ...ctx, semgrep_rule_id: normalize2 });
-      return { ...out, findings: inLocalProgram(out.findings, ctx.project_path) };
+      return { ...out, findings: inLocalProgram(withoutRegistryTwins(out.findings), ctx.project_path) };
     }
   };
+}
+function withoutRegistryTwins(findings) {
+  const at = (f) => `${String(f.line_start)} ${String(f.file_path)}`;
+  const told = new Set(findings.filter((f) => REGISTRY_REMOTE_SCRIPT.test(f.rule_id ?? "")).map(at));
+  return told.size === 0 ? findings : findings.filter((f) => f.rule_id !== OWN_REMOTE_SCRIPT || !told.has(at(f)));
 }
 function inLocalProgram(findings, projectPath) {
   const aboveInfo = (f) => f.severity !== "info" && f.rule_id !== void 0 && ANY_PARAMETER_RULE.test(f.rule_id);
@@ -26106,7 +26110,7 @@ function shortenTitle(message3, checkId) {
   }
   return checkId;
 }
-var SEMGREP_TOOL_NAME, semgrepParser, ANY_PARAMETER_RULE, IN_LOCAL_PROGRAM;
+var SEMGREP_TOOL_NAME, semgrepParser, REGISTRY_REMOTE_SCRIPT, OWN_REMOTE_SCRIPT, ANY_PARAMETER_RULE, IN_LOCAL_PROGRAM;
 var init_semgrep = __esm({
   "src/runners/scannerParsers/semgrep.ts"() {
     "use strict";
@@ -26130,6 +26134,8 @@ var init_semgrep = __esm({
         return { findings, cves: [] };
       }
     };
+    REGISTRY_REMOTE_SCRIPT = /^yaml\.github-actions\.(?:[\w-]+\.)*(?:gha-curl-pipe-shell|curl-eval)$/;
+    OWN_REMOTE_SCRIPT = "workflow-remote-script-run";
     ANY_PARAMETER_RULE = /^javascript\.(?:[\w-]+\.)*path-join-resolve-traversal$/;
     IN_LOCAL_PROGRAM = "Only info here: this rule takes any function parameter for an attacker's text, and the project is a local program \u2014 private, no runtime dependencies, and no code of it takes a request. It is medium again as soon as one of those changes.";
   }
@@ -61699,7 +61705,7 @@ function hasDotnetProject(projectPath) {
     return false;
   }
 }
-var LLM_RULES_FILE, WEBJS_RULES_FILE, CLIENT_TRUST_RULES_FILE, SERVER_ABUSE_RULES_FILE, MOBILE_RULES_FILE, WORDPRESS_RULES_FILE, PLUGIN_PACK_FILES, packRuleIds, CONTAINER_PACKS_ROOT;
+var LLM_RULES_FILE, WEBJS_RULES_FILE, CLIENT_TRUST_RULES_FILE, SERVER_ABUSE_RULES_FILE, MOBILE_RULES_FILE, WORDPRESS_RULES_FILE, WORKFLOWS_RULES_FILE, PLUGIN_PACK_FILES, packRuleIds, CONTAINER_PACKS_ROOT;
 var init_semgrepConfigs = __esm({
   "src/runners/semgrepConfigs.ts"() {
     "use strict";
@@ -61713,13 +61719,15 @@ var init_semgrepConfigs = __esm({
     SERVER_ABUSE_RULES_FILE = "server-abuse.yml";
     MOBILE_RULES_FILE = "mobile.yml";
     WORDPRESS_RULES_FILE = "wordpress.yml";
+    WORKFLOWS_RULES_FILE = "workflows.yml";
     PLUGIN_PACK_FILES = [
       LLM_RULES_FILE,
       WEBJS_RULES_FILE,
       CLIENT_TRUST_RULES_FILE,
       SERVER_ABUSE_RULES_FILE,
       MOBILE_RULES_FILE,
-      WORDPRESS_RULES_FILE
+      WORDPRESS_RULES_FILE,
+      WORKFLOWS_RULES_FILE
     ];
     CONTAINER_PACKS_ROOT = "/guardian-packs";
   }
@@ -65227,23 +65235,40 @@ function phpSources(files) {
 function hasPhpSource(files) {
   return phpSources(files).some((f) => /\.(php|phtml)$/i.test(f));
 }
+function testOnlySources(projectPath, sources) {
+  const folders = /* @__PURE__ */ new Map();
+  for (const file2 of sources) {
+    const folder = TEST_FOLDER.exec(file2)?.[0];
+    if (folder === void 0) continue;
+    const inFolder = folders.get(folder) ?? [];
+    inFolder.push({ file: file2, text: readProjectTextOrUndefined(projectPath, file2) });
+    folders.set(folder, inFolder);
+  }
+  const only = [...folders.values()].filter((inFolder) => inFolder.some(({ text: text3 }) => text3 !== void 0 && TEST_CASE.test(text3))).flat().filter(({ text: text3 }) => text3 !== void 0 && (!READS_REQUEST.test(text3) || DECLARES_CLASS.test(text3)));
+  return new Set(only.map(({ file: file2 }) => file2));
+}
 function wordpressTaintStub() {
   return join55(resolveConfigsDir(), "psalm", "wordpress-taint.phpstub");
 }
 function xmlAttr(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
-function psalmConfigXml(files, wordpressStub) {
+function psalmConfigXml(files, options) {
+  const { wordpressStub } = options;
+  const stubs = [wordpressStub, options.missingClassesStub ?? null].filter((s) => s !== null);
   return [
     '<?xml version="1.0"?>',
     '<psalm errorLevel="1" findUnusedCode="false" findUnusedBaselineEntry="false" allFunctionsGlobal="true" allConstantsGlobal="true"',
+    ...options.major >= 7 ? ['       loadLibraryPlugins="false"'] : [],
     '       xmlns="https://getpsalm.org/schema/config">',
     "    <projectFiles>",
     ...files.map((f) => `        <file name="${xmlAttr(f)}" />`),
     "    </projectFiles>",
     '    <fileExtensions><extension name=".php" /><extension name=".phtml" /><extension name=".inc" /></fileExtensions>',
     '    <enableExtensions><extension name="pdo" /><extension name="mysqli" /></enableExtensions>',
-    ...wordpressStub !== null ? [`    <stubs><file name="${xmlAttr(wordpressStub)}" /></stubs>`, '    <globals><var name="wpdb" type="\\wpdb" /></globals>'] : [],
+    ...options.major >= 7 && options.suppress !== void 0 && options.suppress.length > 0 ? ["    <issueHandlers>", ...options.suppress.map((type) => `        <${type} errorLevel="suppress" />`), "    </issueHandlers>"] : [],
+    ...stubs.length > 0 ? [`    <stubs>${stubs.map((s) => `<file name="${xmlAttr(s)}" />`).join("")}</stubs>`] : [],
+    ...wordpressStub !== null ? ['    <globals><var name="wpdb" type="\\wpdb" /></globals>'] : [],
     "</psalm>",
     ""
   ].join("\n");
@@ -65264,6 +65289,24 @@ function countedIssues(stdout) {
     total += Number(m[2]);
   }
   return total;
+}
+function declarationsOf(stdout) {
+  try {
+    const out = JSON.parse(stdout);
+    if (typeof out?.declared !== "number" || !Array.isArray(out.issues)) return null;
+    return { declared: out.declared, issues: out.issues.filter((t) => typeof t === "string" && /^[A-Za-z]+$/.test(t)) };
+  } catch {
+    return null;
+  }
+}
+function unreadCode(issues, projectPath) {
+  const places = issues.flatMap((raw) => {
+    const issue2 = raw;
+    if (issue2?.type !== "UnanalyzedCode" || typeof issue2.file_path !== "string") return [];
+    return [`${toRelativeIfPossible(issue2.file_path, projectPath)}:${String(issue2.line_from)}`];
+  });
+  if (places.length === 0) return null;
+  return `Psalm stopped before the end of ${places.length} function(s) or class(es), whose flows are not seen: ${places.slice(0, 3).join(", ")}${places.length > 3 ? ", \u2026" : ""}`;
 }
 function judgePsalm(args) {
   const { run: run2 } = args;
@@ -65294,8 +65337,11 @@ function findPsalm(env = process.env) {
   return findFileOnPath("psalm.phar", env) ?? findFileOnPath("psalm", env);
 }
 async function psalmTaint(args) {
-  const analysed = phpSources(args.files);
-  if (!hasPhpSource(analysed)) return { toolRun: null, missing: [], report: null, cancelled: false };
+  const listed2 = phpSources(args.files);
+  if (!hasPhpSource(listed2)) return { toolRun: null, missing: [], report: null, cancelled: false };
+  const testOnly = testOnlySources(args.projectPath, listed2);
+  const others = listed2.filter((f) => !testOnly.has(f));
+  const analysed = hasPhpSource(others) ? others : listed2;
   ensureUserBinOnPath();
   const skipped2 = (reason, missing) => ({
     toolRun: { name: PSALM, status: "skipped", reason },
@@ -65328,7 +65374,33 @@ ${versionRun.stderr}`;
     mkdirSync11(root, { recursive: true });
     const config2 = join55(work, "psalm.xml");
     const stub = args.wordpress ? wordpressTaintStub() : null;
-    writeFileSync13(config2, psalmConfigXml(analysed.map((f) => join55(args.projectPath, ...f.split("/"))), stub), "utf8");
+    const sources = analysed.map((f) => join55(args.projectPath, ...f.split("/")));
+    const versionText = psalmRelease(versionOutput) ?? version2.join(".");
+    const list2 = join55(work, "files.json");
+    const missingClasses = join55(work, "missing-classes.phpstub");
+    writeFileSync13(list2, JSON.stringify(sources), "utf8");
+    const declaring = await runProcess({
+      command: "php",
+      args: [join55(resolveConfigsDir(), "psalm", "declare-missing.php"), psalm, list2, missingClasses],
+      cwd: args.reportDir,
+      env: args.env,
+      signal: args.signal,
+      timeoutMs: DECLARE_TIMEOUT_MS
+    });
+    const declarations = declaring.exitCode === 0 ? declarationsOf(declaring.stdout) : null;
+    if (declarations === null && version2[0] >= 7) {
+      const said = `${declaring.stderr}
+${declaring.stdout}`.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "");
+      const reason2 = `the classes the project does not define could not be declared${said ? `: ${said.slice(0, 300)}` : ""}`;
+      return { toolRun: { name: PSALM, version: versionText, status: "failed", reason: reason2 }, missing: [], report: null, cancelled: declaring.outcome === "cancelled" };
+    }
+    const xml = psalmConfigXml(sources, {
+      major: version2[0],
+      wordpressStub: stub,
+      missingClassesStub: declarations !== null && declarations.declared > 0 ? missingClasses : null,
+      suppress: declarations?.issues ?? []
+    });
+    writeFileSync13(config2, xml, "utf8");
     const out = join55(args.reportDir, "psalm.json");
     rmSync12(out, { force: true });
     const run2 = await runProcess({
@@ -65358,14 +65430,17 @@ ${versionRun.stderr}`;
     }
     const judged = judgePsalm({ run: run2, report });
     const cancelled = run2.outcome === "cancelled";
-    const versionText = psalmRelease(versionOutput) ?? version2.join(".");
     if (!judged.ok) {
       return { toolRun: { name: PSALM, version: versionText, status: "failed", reason: judged.reason ?? "Psalm failed" }, missing: [], report: null, cancelled };
     }
+    const unread = unreadCode(judged.issues, args.projectPath);
     const reason = [
       `${analysed.length} PHP file(s) analysed for taint${args.scopeFiles !== void 0 ? ` \u2014 the whole project's, for a scope of ${args.scopeFiles} file(s), since a flow crosses files; only the scope's findings are kept` : ""}`,
+      ...analysed.length < listed2.length ? [`${String(listed2.length - analysed.length)} test file(s) not analysed: they run only with the tests`] : [],
       ...presentInProject(args.projectPath, "vendor") ? ["vendor/ not analysed: a call into it ends a flow"] : [],
       ...stub !== null ? ["WordPress's APIs modelled ($wpdb's queries as SQL sinks, its escapes)"] : [],
+      ...declarations === null ? ["a class whose parent, interface or trait the project does not define was not read"] : [],
+      ...unread !== null ? [unread] : [],
       `PHP ${php.join(".")}`
     ].join("; ");
     return {
@@ -65378,7 +65453,7 @@ ${versionRun.stderr}`;
     rmSync12(work, { recursive: true, force: true });
   }
 }
-var PSALM, PHP_RUNTIME, PSALM_MIN_MAJOR, PHP_MIN_VERSION, PSALM_TIMEOUT_MS, PHP_SOURCE, DEPENDENCY_DIR, atLeast3;
+var PSALM, PHP_RUNTIME, PSALM_MIN_MAJOR, PHP_MIN_VERSION, PSALM_TIMEOUT_MS, DECLARE_TIMEOUT_MS, PHP_SOURCE, DEPENDENCY_DIR, TEST_FOLDER, TEST_CASE, READS_REQUEST, DECLARES_CLASS, atLeast3;
 var init_psalmRun = __esm({
   "src/runners/psalmRun.ts"() {
     "use strict";
@@ -65394,8 +65469,13 @@ var init_psalmRun = __esm({
     PSALM_MIN_MAJOR = 6;
     PHP_MIN_VERSION = [8, 2];
     PSALM_TIMEOUT_MS = 40 * 6e4;
+    DECLARE_TIMEOUT_MS = 5 * 6e4;
     PHP_SOURCE = /\.(php|phtml|inc)$/i;
     DEPENDENCY_DIR = /(^|\/)(vendor|node_modules)\//;
+    TEST_FOLDER = /^(?:.*?\/)?(?:tests?|__tests__)\//i;
+    TEST_CASE = /\bextends\s+[\\\w]*TestCase\b|^\s*(?:uses|pest)\s*\(/im;
+    READS_REQUEST = /\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b(?!\s*(?:\[[^\]\n]*\]\s*)*=[^=])|php:\/\/input|\b(?:filter_input|apache_request_headers|getallheaders)\b/;
+    DECLARES_CLASS = /^\s*(?:(?:final|abstract|readonly)\s+)*(?:class|trait|interface|enum)\s+\w/m;
     atLeast3 = (v, min) => v[0] > min[0] || v[0] === min[0] && v[1] >= min[1];
   }
 });
@@ -65463,6 +65543,10 @@ var init_scannerPasses = __esm({
 });
 
 // src/runners/scannerParsers/psalm.ts
+function fromWhoRunsIt(raw) {
+  const source = asArray(getProp(raw, "taint_trace")).map((step2) => getString(step2, "label")).find((label2) => label2 !== void 0);
+  return source !== void 0 && LOCAL_SOURCES.has(source);
+}
 function mapIssue(raw, type, file2, ctx) {
   const rel2 = toRelativeIfPossible(file2, ctx.project_path);
   if (rel2.startsWith("/") || rel2.startsWith("../") || /^[A-Za-z]:/.test(rel2)) return null;
@@ -65475,15 +65559,16 @@ function mapIssue(raw, type, file2, ctx) {
     const line = getNumber(step2, "line_from");
     return at !== void 0 && line !== void 0 ? `${label2} (${toRelativeIfPossible(at, ctx.project_path)}:${String(line)})` : label2;
   }).filter((s) => s !== null);
+  const local = fromWhoRunsIt(raw);
   const shown = trace.length > TRACE_STEPS ? [...trace.slice(0, TRACE_STEPS - 1), "\u2026", trace[trace.length - 1] ?? ""] : trace;
   const input2 = {
     tool: PSALM_TOOL_NAME,
     rule_id: type,
-    severity: known.severity,
+    severity: local ? "info" : known.severity,
     category: "security",
     subcategory: "taint",
     title: message3,
-    message: shown.length > 0 ? `${message3}: ${shown.join(" \u2192 ")}` : message3,
+    message: (shown.length > 0 ? `${message3}: ${shown.join(" \u2192 ")}` : message3) + (local ? " (info: the text comes from whoever runs the program)" : ""),
     file_path: rel2,
     fix_available: false,
     taxonomy: { cwe: known.cwe }
@@ -65498,7 +65583,7 @@ function mapIssue(raw, type, file2, ctx) {
   if (snippet !== void 0) input2.snippet = snippet;
   return makeFinding(input2);
 }
-var PSALM_TOOL_NAME, PSALM_TAINT_TYPES, TRACE_STEPS, psalmParser;
+var PSALM_TOOL_NAME, PSALM_TAINT_TYPES, LOCAL_SOURCES, TRACE_STEPS, psalmParser;
 var init_psalm = __esm({
   "src/runners/scannerParsers/psalm.ts"() {
     "use strict";
@@ -65525,8 +65610,21 @@ var init_psalm = __esm({
       TaintedSystemSecret: { severity: "medium", cwe: "200" },
       TaintedSleep: { severity: "low", cwe: "400" },
       TaintedCustom: { severity: "medium" },
-      TaintedInput: { severity: "medium", cwe: "20" }
+      TaintedInput: { severity: "medium", cwe: "20" },
+      // Psalm 7's.
+      TaintedNosql: { severity: "high", cwe: "943" },
+      TaintedUrlPath: { severity: "medium", cwe: "22" },
+      TaintedUrlComponent: { severity: "medium", cwe: "235" },
+      TaintedUrlScheme: { severity: "medium", cwe: "79" },
+      TaintedHtmlAttribute: { severity: "medium", cwe: "79" },
+      TaintedRedirect: { severity: "medium", cwe: "601" },
+      TaintedLlmPrompt: { severity: "medium", cwe: "1427" },
+      TaintedHardcodedSecret: { severity: "medium", cwe: "321" },
+      TaintedPii: { severity: "medium", cwe: "532" },
+      TaintedStackTrace: { severity: "low", cwe: "209" },
+      TaintedTimingComparison: { severity: "low", cwe: "208" }
     });
+    LOCAL_SOURCES = /* @__PURE__ */ new Set(["$argv", "getopt", "getenv", "STDIN"]);
     TRACE_STEPS = 8;
     psalmParser = {
       name: PSALM_TOOL_NAME,
@@ -65539,18 +65637,16 @@ var init_psalm = __esm({
             return { findings: [], cves: [] };
           }
         }
-        const seen = /* @__PURE__ */ new Set();
-        const findings = [];
+        const kept = /* @__PURE__ */ new Map();
         for (const raw of asArray(issues)) {
           const type = getString(raw, "type");
           const file2 = getString(raw, "file_path");
           if (type === void 0 || file2 === void 0 || !type.startsWith("Tainted")) continue;
           const key = `${type}\0${file2}\0${String(getNumber(raw, "line_from"))}\0${String(getNumber(raw, "column_from"))}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const finding8 = mapIssue(raw, type, file2, ctx);
-          if (finding8) findings.push(finding8);
+          const before = kept.get(key);
+          if (before === void 0 || fromWhoRunsIt(before.raw) && !fromWhoRunsIt(raw)) kept.set(key, { raw, type, file: file2 });
         }
+        const findings = [...kept.values()].map(({ raw, type, file: file2 }) => mapIssue(raw, type, file2, ctx)).filter((f) => f !== null);
         return { findings, cves: [] };
       }
     };
@@ -67675,6 +67771,21 @@ function judgeSemgrepRun(args) {
   }
   tools_run.push({ name: "semgrep", status: "failed", reason: [...reasons, detail].join("; ") });
 }
+async function ignoredPythonDirs(projectPath) {
+  const ignored = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"];
+  const [whole, python] = await Promise.all([git(projectPath, [...ignored, "--directory"]), git(projectPath, [...ignored, "--", ":(glob)**/*.py"])]);
+  if (whole.exitCode !== 0 || python.exitCode !== 0) return { dirs: [], files: 0 };
+  const dirs = splitNul(whole.stdout).filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1));
+  const held = /* @__PURE__ */ new Map();
+  for (const file2 of splitNul(python.stdout)) {
+    for (let at = file2.indexOf("/"); at !== -1; at = file2.indexOf("/", at + 1)) {
+      const dir = file2.slice(0, at);
+      held.set(dir, (held.get(dir) ?? 0) + 1);
+    }
+  }
+  const holding = dirs.filter((d) => held.has(d));
+  return { dirs: holding, files: holding.reduce((n, d) => n + (held.get(d) ?? 0), 0) };
+}
 async function runBandit(args) {
   const { ctx, reportDir, tools_run, missing_tools, parser_inputs } = args;
   const looksPython = presentInProject(ctx.projectPath, "pyproject.toml") || presentInProject(ctx.projectPath, "requirements.txt") || presentInProject(ctx.projectPath, "setup.py") || hasFileWithExtension(ctx.projectPath, [".py"]);
@@ -67691,7 +67802,8 @@ async function runBandit(args) {
     return;
   }
   const outFile = join59(reportDir, "bandit.json");
-  const exclude = banditExcludeArgs(ctx.exclusions, ctx.projectPath);
+  const ignored = await ignoredPythonDirs(ctx.projectPath);
+  const exclude = banditExcludeArgs(ctx.exclusions, ctx.projectPath, ignored.dirs);
   const result = await runProcess({
     command: "bandit",
     args: [
@@ -67725,7 +67837,8 @@ async function runBandit(args) {
   const reason = [
     ...unparsed.length > 0 ? [describePartialParse(unparsed, "findings in the unparsed files may be missing")] : [],
     ...long.tooLong.length > 0 ? [describeTooLong(long.tooLong.map((p) => p.file))] : [],
-    ...long.read > 0 ? [`${long.read} Python file(s) at a path too long for Windows read on their own, as extended-length paths`] : []
+    ...long.read > 0 ? [`${long.read} Python file(s) at a path too long for Windows read on their own, as extended-length paths`] : [],
+    ...ignored.dirs.length > 0 ? [`${ignored.files} Python file(s) in ${ignored.dirs.length} folder(s) git ignores not read: ${ignored.dirs.slice(0, 3).join(", ")}${ignored.dirs.length > 3 ? ", \u2026" : ""}`] : []
   ].join("; ");
   const run2 = !check2.ok ? { name: "bandit", status: "failed", reason: check2.reason ?? "bandit failed" } : partial3.length > 0 ? { name: "bandit", status: "ok", reason, partially_parsed: partial3 } : reason !== "" ? { name: "bandit", status: "ok", reason } : { name: "bandit", status: "ok" };
   if (partial3.length > 0 && check2.ok) missing_tools.push("bandit");
@@ -68185,6 +68298,7 @@ var init_scanSast = __esm({
     init_childEnv();
     init_testCommandEnv();
     init_gitSafety();
+    init_git();
     init_guardianIgnore();
     init_scope();
     init_fileBatchScan();
@@ -84674,8 +84788,8 @@ var init_installCatalog = __esm({
     TRIVY_VERSION = TRIVY_INSTALL_TAG.slice(1);
     GITLEAKS_VERSION = "8.30.1";
     CPPCHECK_VERSION = "2.23.0";
-    PSALM_VERSION = "6.21.5";
-    PSALM_PHAR_SHA256 = "ac6fcf73b3e31fa2edf0d11e3c2ceea6503208579d1c8bb6ed87e51655452549";
+    PSALM_VERSION = "7.46.0";
+    PSALM_PHAR_SHA256 = "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2";
     PSALM_PHAR_URL = `https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar`;
     GOSEC_VERSION = "2.30.0";
     SHELLCHECK_VERSION = "0.12.0";
@@ -84693,8 +84807,8 @@ var init_installCatalog = __esm({
     FINDSECBUGS_JAR_URL = `https://repo1.maven.org/maven2/com/h3xstream/findsecbugs/findsecbugs-plugin/${FINDSECBUGS_VERSION}/findsecbugs-plugin-${FINDSECBUGS_VERSION}.jar`;
     FINDSECBUGS_JAR_SHA256 = "6fa340344fa433ff46c2985dab1010e8bc739f9395c983594a5240095e92abc8";
     RUBOCOP_VERSION = "1.93.0";
-    WP_CLI_VERSION = "2.12.0";
-    WP_CLI_PHAR_SHA256 = "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c";
+    WP_CLI_VERSION = "3.0.1";
+    WP_CLI_PHAR_SHA256 = "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161";
     ACTIONLINT_VERSION = "1.7.12";
     PSALM_PHAR = {
       label: `Psalm ${PSALM_VERSION} release PHAR`,
@@ -108590,7 +108704,8 @@ function recoverMetavars(semgrepJson, sources) {
       return raw;
     }
     const span2 = sliceSpan(raw, sources, buffers);
-    const metavars = span2 === void 0 ? void 0 : synthesize(kind, span2, metadata);
+    const bare = span2 === void 0 || str5(metadata, FOCUS_METADATA_KEY) !== void 0 ? span2 : withoutComments(span2, str5(raw, "path") ?? "");
+    const metavars = span2 === void 0 || bare === void 0 ? void 0 : synthesize(kind, bare, metadata) ?? (bare === span2 ? void 0 : synthesize(kind, span2, metadata));
     if (metavars === void 0 || !isRecord11(raw)) {
       unrecoverable += 1;
       if (kind === "import" || kind === "env" || kind === SCOPE_KIND) lostEdges += 1;
@@ -108937,6 +109052,56 @@ function synthesizeEnv(span2) {
   if (member === void 0) return void 0;
   return { $NAME: { abstract_content: member } };
 }
+function withoutComments(span2, path3) {
+  const hash2 = HASH_COMMENTS.test(path3);
+  const php = PHP_FILE.test(path3);
+  const regex = REGEX_LITERALS.test(path3);
+  let out = "";
+  let kept = 0;
+  let i = 0;
+  let before = "";
+  const blank = (end) => {
+    out += span2.slice(kept, i) + span2.slice(i, end).replace(/[^\r\n]/g, " ");
+    kept = i = end;
+  };
+  const endOfLine = () => {
+    let at = i;
+    while (at < span2.length && span2[at] !== "\n" && span2[at] !== "\r") at += 1;
+    return at;
+  };
+  while (i < span2.length) {
+    const ch = span2[i] ?? "";
+    const next = span2[i + 1];
+    if (isQuote(ch)) {
+      i = skipString(span2, i);
+      before = ch;
+    } else if (ch === "#" && (hash2 || php && next !== "[")) blank(endOfLine());
+    else if (ch === "/" && !hash2 && next === "/") blank(endOfLine());
+    else if (ch === "/" && !hash2 && next === "*") {
+      const close = span2.indexOf("*/", i + 2);
+      blank(close === -1 ? span2.length : close + 2);
+    } else if (ch === "/" && regex && (before === "" || "(,=:[!&|?{};".includes(before))) {
+      i = skipRegex(span2, i);
+      before = ch;
+    } else {
+      if (!/\s/.test(ch)) before = ch;
+      i += 1;
+    }
+  }
+  return out + span2.slice(kept);
+}
+function skipRegex(text3, start) {
+  let inClass = false;
+  for (let i = start + 1; i < text3.length; i += 1) {
+    const ch = text3[i];
+    if (ch === "\\") i += 1;
+    else if (ch === "\n" || ch === "\r") break;
+    else if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) return i + 1;
+  }
+  return start + 1;
+}
 function isQuote(ch) {
   return ch === "'" || ch === '"' || ch === "`";
 }
@@ -109091,7 +109256,7 @@ function hasMetavars(extra) {
   if (!isRecord11(metavars)) return false;
   return Object.keys(metavars).length > 0;
 }
-var RECOVERABLE_KINDS, FOCUS_METADATA_KEY, FOCUS_PATH, FOCUS_NAME, IDENTIFIER2, CLOSERS2;
+var RECOVERABLE_KINDS, FOCUS_METADATA_KEY, FOCUS_PATH, FOCUS_NAME, HASH_COMMENTS, PHP_FILE, REGEX_LITERALS, IDENTIFIER2, CLOSERS2;
 var init_recoverMetavars = __esm({
   "src/surface/recoverMetavars.ts"() {
     "use strict";
@@ -109101,6 +109266,9 @@ var init_recoverMetavars = __esm({
     FOCUS_METADATA_KEY = "guardian_focus";
     FOCUS_PATH = "path";
     FOCUS_NAME = "name";
+    HASH_COMMENTS = /\.(?:py|pyi|rb|ru|rake)$/i;
+    PHP_FILE = /\.(?:php|phtml|inc)$/i;
+    REGEX_LITERALS = /\.[cm]?[jt]sx?$/i;
     IDENTIFIER2 = /([A-Za-z_$][\w$]*)/;
     CLOSERS2 = nameTable({ "(": ")", "[": "]", "{": "}" });
   }
@@ -111213,7 +111381,7 @@ function routeOf(path3, routes) {
     if (route.path_partial || route.method !== "GET" && route.method !== "ANY") continue;
     const parts = `/${route.path_resolved.replace(/^\/+|\/+$/g, "")}`.split("/");
     if (parts.length !== wanted.length) continue;
-    const isParam = parts.map((part) => PARAM_SYNTAX.some((re) => new RegExp(re.source).test(part)));
+    const isParam = parts.map((part) => PARAM_SYNTAX.some((re) => part.search(re) !== -1));
     if (!parts.every((part, i) => isParam[i] === true || part === wanted[i])) continue;
     const params = isParam.filter(Boolean).length;
     if (params < bestParams) {
@@ -130132,7 +130300,8 @@ var init_controls = __esm({
       "routes.yml": ["routes/server.js", "guardian-route-express"],
       "server-abuse.yml": ["server-abuse/canary.py", "server-xxe-py"],
       "web-js.yml": ["web-js/canary.js", "web-js-sql-template"],
-      "wordpress.yml": ["wordpress/canary.php", "wordpress-esc-sql-unquoted"]
+      "wordpress.yml": ["wordpress/canary.php", "wordpress-esc-sql-unquoted"],
+      "workflows.yml": ["workflows/action.yml", "workflow-remote-script-run"]
     });
     packControls = Object.entries(PACK_CANARIES).map(([pack, [canary, rule]]) => ({
       id: `semgrep:${pack.replace(/\.ya?ml$/, "")}`,

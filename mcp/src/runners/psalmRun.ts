@@ -40,6 +40,8 @@
  *   - Psalm 7 checks types in the taint run too: every other issue type is
  *     suppressed (a 44-file plugin had 3 534 of them), and the plugins it would
  *     switch on by a `composer.json` stay off.
+ *   - A test suite's files are left out, counted in the reason
+ *     ({@link testOnlySources}).
  *   - The project's own `@psalm-taint-escape` annotations are honoured, as
  *     inline suppressions are; `@psalm-suppress` does not hide a taint issue.
  *   - Psalm needs PHP 8.2 or newer (its PHAR refuses 8.1): checked first, and
@@ -53,7 +55,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { findFileOnPath } from '../platform/binaryPath.js';
-import { presentInProject } from '../platform/projectFs.js';
+import { presentInProject, readProjectTextOrUndefined } from '../platform/projectFs.js';
 import { resolveConfigsDir } from '../platform/configsDir.js';
 import { ensureUserBinOnPath } from '../platform/userBin.js';
 import { scannerAvailable } from '../tools/scanHelpers.js';
@@ -92,6 +94,39 @@ export function hasPhpSource(files: readonly string[]): boolean {
   return phpSources(files).some((f) => /\.(php|phtml)$/i.test(f));
 }
 
+/** A folder of tests by its name; it is one when a file in it is a test case ({@link TEST_CASE}): a quiz plugin has an `includes/tests/`. */
+const TEST_FOLDER = /^(?:.*?\/)?(?:tests?|__tests__)\//i;
+/** PHPUnit's, WordPress's and Pest's. */
+const TEST_CASE = /\bextends\s+[\\\w]*TestCase\b|^\s*(?:uses|pest)\s*\(/im;
+/** Reads what a visitor sent (writing `$_GET['x'] = …`, as a test does, is not reading it). */
+const READS_REQUEST = /\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b(?!\s*(?:\[[^\]\n]*\]\s*)*=[^=])|php:\/\/input|\b(?:filter_input|apache_request_headers|getallheaders)\b/;
+const DECLARES_CLASS = /^\s*(?:(?:final|abstract|readonly)\s+)*(?:class|trait|interface|enum)\s+\w/m;
+
+/**
+ * The sources that only run with the tests, left out of the analysis
+ * (3.28.0). A test suite declares its own `update_option()` or
+ * `apply_filters()`, one array for everything, and through it Psalm joined
+ * every option written to every option read: a 1 480-file plugin, 726 of them
+ * tests, went from 240 findings to 68, in 88 seconds and not 324. A script
+ * there that takes a request itself — it can be opened by its address, as
+ * PHPUnit's `eval-stdin.php` was — stays.
+ */
+export function testOnlySources(projectPath: string, sources: readonly string[]): ReadonlySet<string> {
+  const folders = new Map<string, Array<{ file: string; text: string | undefined }>>();
+  for (const file of sources) {
+    const folder = TEST_FOLDER.exec(file)?.[0];
+    if (folder === undefined) continue;
+    const inFolder = folders.get(folder) ?? [];
+    inFolder.push({ file, text: readProjectTextOrUndefined(projectPath, file) });
+    folders.set(folder, inFolder);
+  }
+  const only = [...folders.values()]
+    .filter((inFolder) => inFolder.some(({ text }) => text !== undefined && TEST_CASE.test(text)))
+    .flat()
+    .filter(({ text }) => text !== undefined && (!READS_REQUEST.test(text) || DECLARES_CLASS.test(text)));
+  return new Set(only.map(({ file }) => file));
+}
+
 /** `configs/psalm/wordpress-taint.phpstub`, the plugin's own. */
 function wordpressTaintStub(): string {
   return join(resolveConfigsDir(), 'psalm', 'wordpress-taint.phpstub');
@@ -102,7 +137,7 @@ function xmlAttr(value: string): string {
 }
 
 /** What a run needs besides the files: the stubs to load, the Psalm it is for, and the issue types that Psalm 7 is told to leave out. */
-export interface PsalmConfigOptions {
+interface PsalmConfigOptions {
   /** Psalm's major version: 7 has attributes 6 refuses. */
   major: number;
   /** `configs/psalm/wordpress-taint.phpstub`, for a WordPress project. */
@@ -249,8 +284,12 @@ export async function psalmTaint(args: {
   signal: AbortSignal;
   onLog?: (line: string) => void;
 }): Promise<PsalmPass> {
-  const analysed = phpSources(args.files);
-  if (!hasPhpSource(analysed)) return { toolRun: null, missing: [], report: null, cancelled: false };
+  const listed = phpSources(args.files);
+  if (!hasPhpSource(listed)) return { toolRun: null, missing: [], report: null, cancelled: false };
+  const testOnly = testOnlySources(args.projectPath, listed);
+  const others = listed.filter((f) => !testOnly.has(f));
+  // A project that is nothing but tests is analysed as it is: no finding is not the same as nothing read.
+  const analysed = hasPhpSource(others) ? others : listed;
   ensureUserBinOnPath();
   const skipped = (reason: string, missing: string): PsalmPass => ({
     toolRun: { name: PSALM, status: 'skipped', reason },
@@ -353,6 +392,7 @@ export async function psalmTaint(args: {
           ? ` — the whole project's, for a scope of ${args.scopeFiles} file(s), since a flow crosses files; only the scope's findings are kept`
           : ''
       }`,
+      ...(analysed.length < listed.length ? [`${String(listed.length - analysed.length)} test file(s) not analysed: they run only with the tests`] : []),
       ...(presentInProject(args.projectPath, 'vendor') ? ['vendor/ not analysed: a call into it ends a flow'] : []),
       ...(stub !== null ? ["WordPress's APIs modelled ($wpdb's queries as SQL sinks, its escapes)"] : []),
       ...(declarations === null ? ['a class whose parent, interface or trait the project does not define was not read'] : []),

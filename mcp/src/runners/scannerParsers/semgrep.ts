@@ -78,9 +78,20 @@ export function semgrepParserFor(configs: readonly string[], rules: RuleIdContex
         ...(projectPath !== undefined ? { projectPath } : {}),
       });
       const out = semgrepParser.parse(input, { ...ctx, semgrep_rule_id: normalize });
-      return { ...out, findings: inLocalProgram(out.findings, ctx.project_path) };
+      return { ...out, findings: inLocalProgram(withoutRegistryTwins(out.findings), ctx.project_path) };
     },
   };
+}
+
+/** The registry's rules for a downloaded script run at once in a workflow step, and the plugin's own (`configs/semgrep/workflows.yml`), which also reads the blocks Semgrep's shell parser no longer does. */
+const REGISTRY_REMOTE_SCRIPT = /^yaml\.github-actions\.(?:[\w-]+\.)*(?:gha-curl-pipe-shell|curl-eval)$/;
+const OWN_REMOTE_SCRIPT = 'workflow-remote-script-run';
+
+/** One step, one finding: the plugin's leaves where the registry's rule reported the same line, so an accepted one does not come back under another name. */
+function withoutRegistryTwins(findings: Finding[]): Finding[] {
+  const at = (f: Finding): string => `${String(f.line_start)} ${String(f.file_path)}`;
+  const told = new Set(findings.filter((f) => REGISTRY_REMOTE_SCRIPT.test(f.rule_id ?? '')).map(at));
+  return told.size === 0 ? findings : findings.filter((f) => f.rule_id !== OWN_REMOTE_SCRIPT || !told.has(at(f)));
 }
 
 /**

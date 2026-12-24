@@ -91,6 +91,7 @@ const CLIENT_TRUST_PACK = join(dirname(LLM_PACK), 'client-trust.yml');
 const SERVER_ABUSE_PACK = join(dirname(LLM_PACK), 'server-abuse.yml');
 const MOBILE_PACK = join(dirname(LLM_PACK), 'mobile.yml');
 const WORDPRESS_PACK = join(dirname(LLM_PACK), 'wordpress.yml');
+const WORKFLOWS_PACK = join(dirname(LLM_PACK), 'workflows.yml');
 
 /**
  * A report in which every rule of `.semgrep.yml` (`projectIds`) AND every
@@ -536,6 +537,7 @@ describe('scan_sast applies Global Constraint 3 to every Semgrep run', () => {
       '--config=/guardian-packs/server-abuse.yml',
       '--config=/guardian-packs/mobile.yml',
       '--config=/guardian-packs/wordpress.yml',
+      '--config=/guardian-packs/workflows.yml',
     ]);
     const run = r.tools_run.find((t) => t.name === 'semgrep') as
       | { status: string; reason?: string; failed_rules?: Array<{ rule_id: string }>; rule_config_error?: boolean }
@@ -754,7 +756,7 @@ describe('scan_sast argv and cache key come from one plan', () => {
     await runSast(project, plugin);
     const configs = semgrepArgs().filter((a) => a.startsWith('--config=')).map((a) => a.slice('--config='.length));
     expect(configs).toEqual(planSemgrepConfigs(project, plugin, false).rulePacks);
-    expect(configs).toEqual(['auto', join(project, '.semgrep.yml'), team, LLM_PACK, WEBJS_PACK, CLIENT_TRUST_PACK, SERVER_ABUSE_PACK, MOBILE_PACK, WORDPRESS_PACK]);
+    expect(configs).toEqual(['auto', join(project, '.semgrep.yml'), team, LLM_PACK, WEBJS_PACK, CLIENT_TRUST_PACK, SERVER_ABUSE_PACK, MOBILE_PACK, WORDPRESS_PACK, WORKFLOWS_PACK]);
   });
 
   it('says, in the response warnings, which 2.0.x registrations outside the project it no longer runs', async () => {
@@ -799,7 +801,7 @@ describe("scan_sast runs the plugin's LLM-application pack (configs/semgrep/llm.
     expect(existsSync(SERVER_ABUSE_PACK)).toBe(true);
     expect(existsSync(MOBILE_PACK)).toBe(true);
     expect(existsSync(WORDPRESS_PACK)).toBe(true);
-    expect(plan.pluginPacks).toEqual([LLM_PACK, WEBJS_PACK, CLIENT_TRUST_PACK, SERVER_ABUSE_PACK, MOBILE_PACK, WORDPRESS_PACK]);
+    expect(plan.pluginPacks).toEqual([LLM_PACK, WEBJS_PACK, CLIENT_TRUST_PACK, SERVER_ABUSE_PACK, MOBILE_PACK, WORDPRESS_PACK, WORKFLOWS_PACK]);
   });
 
   it('appends it to every native run, after the registry and the project rules — and local_only runs it too', async () => {
@@ -810,13 +812,14 @@ describe("scan_sast runs the plugin's LLM-application pack (configs/semgrep/llm.
       mockSemgrepOnPath();
       await runSast(project, makePlugin(project), { local_only });
       const configs = semgrepArgs().filter((a) => a.startsWith('--config='));
-      expect(configs.slice(-6)).toEqual([
+      expect(configs.slice(-7)).toEqual([
         `--config=${LLM_PACK}`,
         `--config=${WEBJS_PACK}`,
         `--config=${CLIENT_TRUST_PACK}`,
         `--config=${SERVER_ABUSE_PACK}`,
         `--config=${MOBILE_PACK}`,
         `--config=${WORDPRESS_PACK}`,
+        `--config=${WORKFLOWS_PACK}`,
       ]);
       expect(configs.filter((c) => c === `--config=${LLM_PACK}`)).toHaveLength(1);
       expect(configs.filter((c) => c === `--config=${WEBJS_PACK}`)).toHaveLength(1);
@@ -824,6 +827,7 @@ describe("scan_sast runs the plugin's LLM-application pack (configs/semgrep/llm.
       expect(configs.filter((c) => c === `--config=${SERVER_ABUSE_PACK}`)).toHaveLength(1);
       expect(configs.filter((c) => c === `--config=${MOBILE_PACK}`)).toHaveLength(1);
       expect(configs.filter((c) => c === `--config=${WORDPRESS_PACK}`)).toHaveLength(1);
+      expect(configs.filter((c) => c === `--config=${WORKFLOWS_PACK}`)).toHaveLength(1);
     }
   });
 
@@ -881,6 +885,7 @@ describe("scan_sast runs the plugin's LLM-application pack (configs/semgrep/llm.
     expect(call.args).toContain('--config=/guardian-packs/server-abuse.yml');
     expect(call.args).toContain('--config=/guardian-packs/mobile.yml');
     expect(call.args).toContain('--config=/guardian-packs/wordpress.yml');
+    expect(call.args).toContain('--config=/guardian-packs/workflows.yml');
     // Only the project mount is writable.
     expect(mounts.filter((m) => !m.endsWith(',readonly'))).toEqual([`type=bind,source=${project},target=/src`]);
     const run = r.tools_run.find((t) => t.name === 'semgrep');

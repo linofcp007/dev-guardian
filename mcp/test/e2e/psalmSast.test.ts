@@ -163,6 +163,23 @@ describe('classes nobody defines are declared empty, and the code around them is
     if (major >= 7) expect(run?.reason).not.toMatch(/stopped before the end/);
   });
 
+  it.skipIf(!PSALM)('a test suite joins nothing: its own update_option() carries no request into the product, and its reason says it was left out', async () => {
+    const project = makeTempDir('psalm-suite-');
+    const files = {
+      'src/save.php': "update_option('a', $_GET['a']);",
+      'src/run.php': "system((string) get_option('b')); // SAFE: another option\nsystem((string) $_GET['c']);",
+      'tests/bootstrap.php': 'function update_option($k, $v) { $GLOBALS["o"][$k] = $v; }\nfunction get_option($k) { return $GLOBALS["o"][$k]; }',
+      'tests/RunTest.php': 'class RunTest extends \\PHPUnit\\Framework\\TestCase { function test(): void { system((string) $_GET["d"]); } }',
+    };
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(project, file)), { recursive: true });
+      writeFileSync(join(project, file), `<?php\n${text}\n`);
+    }
+    const { out, findings } = await scan('scan_sast', project);
+    expect(at(findings.filter((f) => f.rule_id === 'TaintedShell'))).toEqual(['TaintedShell src/run.php:3']);
+    expect(out.tools_run.find((t) => t.name === 'psalm')?.reason).toContain('2 test file(s) not analysed: they run only with the tests');
+  });
+
   it.skipIf(!PSALM)('declares each by what it is used as; nothing the project, PHP or Psalm defines', async () => {
     const dir = makeTempDir('psalm-declare-');
     const list = join(dir, 'files.json');

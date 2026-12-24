@@ -27,7 +27,8 @@ code or as a manifest. The folder is in `.guardianignore` as well.
 | `trivy:iac` | `iac/Dockerfile.selftest` | any failed check in that file |
 
 - The mobile pack's rule has a `paths:` filter, so its canary is seeded as
-  `mobile/res/xml/network_security_config.xml`; the routes pack's is a one-route Express file, `routes/server.js`.
+  `mobile/res/xml/network_security_config.xml`, and so has the workflows pack's: a composite action,
+  `workflows/action.yml`; the routes pack's is a one-route Express file, `routes/server.js`.
 - `secrets/app.properties.canary` is a template: `@@SELFTEST_TOKEN@@` is replaced at run time by a synthetic
   value in the format of an AWS access key id, put together from two halves in `mcp/src/selftest/canaries.ts`.
   The whole string is in no file of the repository and in no bundle (`mcp/test/unit/selftest/canaries.test.ts`),
