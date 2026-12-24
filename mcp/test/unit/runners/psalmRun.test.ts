@@ -71,6 +71,24 @@ describe('psalmConfigXml', () => {
   });
 });
 
+// 3.28.2: one that does not say so is a single place for the whole project (test/e2e/psalmSast.test.ts).
+describe('the declarations of functions that hand a value on', () => {
+  const declared = (stub: string): Array<{ name: string; doc: string }> =>
+    [...readFileSync(resolve(here, '../../../../configs/psalm', stub), 'utf8').matchAll(/\/\*\*((?:(?!\*\/)[^])*)\*\/\s*(?:public )?function (\w+)/g)].map((m) => ({ name: m[2] ?? '', doc: m[1] ?? '' }));
+
+  it.each(['wordpress-taint.phpstub', 'php-calls.phpstub'])('%s: each call on its own, but $wpdb->prepare (Psalm 6 would lose its flow)', (stub) => {
+    const flows = declared(stub).filter(({ doc }) => doc.includes('@psalm-flow'));
+    expect(flows.length).toBeGreaterThan(6);
+    expect(flows.filter(({ doc }) => !doc.includes('@psalm-taint-specialize')).map(({ name }) => name)).toEqual(stub.startsWith('wordpress') ? ['prepare'] : []);
+  });
+
+  it("PHP's own are for Psalm 7, before the other declarations", () => {
+    expect(declared('php-calls.phpstub').map(({ name }) => name)).toEqual(['str_replace', 'str_ireplace', 'preg_filter', 'preg_replace', 'mb_convert_encoding', 'reset', 'end']);
+    const xml = psalmConfigXml(['/p/a.php'], { major: 7, wordpressStub: '/c/wp.phpstub', phpCallsStub: '/c/php-calls.phpstub' });
+    expect(xml).toContain('<stubs><file name="/c/php-calls.phpstub" /><file name="/c/wp.phpstub" /></stubs>');
+  });
+});
+
 describe('declarationsOf and unreadCode', () => {
   it('reads what declare-missing.php prints, and nothing else', () => {
     expect(declarationsOf('{"declared":3,"issues":["UndefinedClass","x y",4]}\n')).toEqual({ declared: 3, issues: ['UndefinedClass'] });

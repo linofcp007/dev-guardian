@@ -7,6 +7,11 @@
 // 2026-10-24). A stub REPLACES a definition the project has, so only the
 // functions below are declared, each as WordPress documents it.
 //
+// @psalm-taint-specialize: each call on its own. Without it Psalm takes a
+// function that passes a value on as one place for the whole project, and what
+// one page put through wp_kses_post() came out of every other (3.28.2: 46 of
+// 68 findings in a 754-file plugin, all of them fixed text).
+//
 // Not modelled, on purpose:
 //   - esc_sql is an SQL escape here, as WordPress documents it for a value
 //     inside quotes; modelled as a pass-through it reported every correct,
@@ -36,6 +41,8 @@ class wpdb {
     public function get_col($query = null, $x = 0) {}
 
     /**
+     * Shared among its callers: marked as each call on its own, Psalm 6 lost the flow (6.21.5).
+     *
      * @psalm-flow ($query, $args) -> return
      * @psalm-taint-escape sql
      * @return string
@@ -44,12 +51,14 @@ class wpdb {
 }
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($data) -> return
  * @psalm-taint-escape sql
  */
 function esc_sql($data) {}
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($text) -> return
  * @psalm-taint-escape html
  * @psalm-taint-escape has_quotes
@@ -58,6 +67,7 @@ function esc_sql($data) {}
 function esc_html($text) {}
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($text) -> return
  * @psalm-taint-escape html
  * @psalm-taint-escape has_quotes
@@ -66,6 +76,7 @@ function esc_html($text) {}
 function esc_attr($text) {}
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($text) -> return
  * @psalm-taint-escape html
  * @psalm-taint-escape has_quotes
@@ -74,6 +85,7 @@ function esc_attr($text) {}
 function esc_textarea($text) {}
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($text) -> return
  * @psalm-taint-escape html
  * @psalm-taint-escape has_quotes
@@ -84,6 +96,7 @@ function esc_js($text) {}
 /**
  * A scheme that runs code (`javascript:`) is refused: Psalm 7's url_scheme, a name 6 has no use for.
  *
+ * @psalm-taint-specialize
  * @psalm-flow ($url) -> return
  * @psalm-taint-escape html
  * @psalm-taint-escape has_quotes
@@ -93,6 +106,7 @@ function esc_js($text) {}
 function esc_url($url, $protocols = null, $_context = 'display') {}
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($content) -> return
  * @psalm-taint-escape html
  * @return string
@@ -100,6 +114,7 @@ function esc_url($url, $protocols = null, $_context = 'display') {}
 function wp_kses($content, $allowed_html, $allowed_protocols = array()) {}
 
 /**
+ * @psalm-taint-specialize
  * @psalm-flow ($data) -> return
  * @psalm-taint-escape html
  * @return string
@@ -109,16 +124,23 @@ function wp_kses_post($data) {}
 /**
  * Strips tags, not quotes: still tainted inside an attribute.
  *
+ * @psalm-taint-specialize
  * @psalm-flow ($str) -> return
  * @psalm-taint-escape html
  * @return string
  */
 function sanitize_text_field($str) {}
 
-/** @psalm-flow ($value) -> return */
+/**
+ * @psalm-taint-specialize
+ * @psalm-flow ($value) -> return
+ */
 function wp_unslash($value) {}
 
-/** @psalm-flow ($value) -> return */
+/**
+ * @psalm-taint-specialize
+ * @psalm-flow ($value) -> return
+ */
 function stripslashes_deep($value) {}
 
 /** @return int */

@@ -14,6 +14,10 @@
  *     framework's controller, whose parents, interfaces, traits and parameter
  *     types nobody defines — every `system()` in them is found (3.28.0).
  *
+ *   - `fixtures/psalm/each-call`: one line per function dev-guardian declares
+ *     to pass a value on, with a visitor's value (all found) and with the
+ *     program's own (none, 3.28.2).
+ *
  * Gated on php (8.2 or newer) and Psalm (`psalm.phar` or `psalm` on PATH);
  * `GUARDIAN_REQUIRE_PSALM=1` turns the skip into a failure.
  */
@@ -133,6 +137,22 @@ describe('scan_sast: Psalm taint analysis over the PHP (real Psalm, gated)', () 
     const { out, findings } = await scan('scan_sast', copy('project', { '.guardianignore': 'src/cmd.php\nsrc/legacy.inc\n' }));
     expect(out.tools_run.find((t) => t.name === 'psalm')?.reason).toMatch(/^5 PHP file\(s\) analysed/);
     expect(findings.some((f) => f.file_path === 'src/cmd.php' || f.file_path === 'src/legacy.inc')).toBe(false);
+  });
+});
+
+// 3.28.2. A function that passes its argument on was one place for the whole
+// project: what a visitor sent through it in one file came out in the other.
+describe('a function that hands a value on keeps each call apart (real Psalm, gated)', () => {
+  it.skipIf(!PSALM)("a visitor's value is found through each, and none of it comes out where the program passes its own", async () => {
+    const { out, findings } = await scan('scan_wordpress', copy('each-call'));
+    const run = out.tools_run.find((t) => t.name === 'psalm');
+    expect(run?.status).toBe('ok');
+    // Psalm 6 knows no flow through `mb_convert_encoding`.
+    const six = Number(run?.version?.split('.')[0]) < 7;
+    const lines = readFileSync(join(FIXTURES, 'each-call', 'src', 'visitor.php'), 'utf8').split('\n');
+    const expected = lines.flatMap((line, i) => (line.includes('system(') && !(six && line.includes('mb_convert')) ? [`TaintedShell src/visitor.php:${String(i + 1)}`] : []));
+    expect(expected.length).toBeGreaterThanOrEqual(18);
+    expect(at(findings)).toEqual(expected.sort());
   });
 });
 

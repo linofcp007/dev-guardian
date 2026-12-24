@@ -1,0 +1,116 @@
+<?php
+// Seven PHP functions as Psalm 7 declares them, with one tag more:
+// @psalm-taint-specialize, "each call on its own". Psalm 6 called the first
+// four pure and gave the others no flow; Psalm 7 (7.46.0) shares each among
+// its callers, so what a visitor sent through one str_replace() came out of
+// every other in the project, on its way to an `include` (3.28.2). Loaded for
+// Psalm 7 and newer only (mcp/src/runners/psalmRun.ts); the declarations are
+// Psalm's own (stubs/CoreGenericFunctions.phpstub, MIT).
+
+/**
+ * @psalm-capabilities write-refs
+ *
+ * @template TKey of array-key
+ *
+ * @param string|array<string|int|float> $search
+ * @param string|array<string|int|float> $replace
+ * @param string|array<TKey, string|int|float> $subject
+ * @param mixed $count
+ * @param-out int<0, max> $count
+ * @return ($subject is array ? array<TKey, string> : string)
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($replace, $subject) -> return
+ */
+function str_replace(array|string $search, array|string $replace, array|string $subject, &$count = null) {}
+
+/**
+ * @psalm-capabilities write-refs
+ *
+ * @template TKey of array-key
+ *
+ * @param string|array<string|int|float> $search
+ * @param string|array<string|int|float> $replace
+ * @param string|array<TKey, string|int|float> $subject
+ * @param mixed $count
+ * @param-out int<0, max> $count
+ * @return ($subject is array ? array<TKey, string> : string)
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($replace, $subject) -> return
+ */
+function str_ireplace(array|string $search, array|string $replace, array|string $subject, &$count = null) {}
+
+/**
+ * @psalm-capabilities write-refs
+ *
+ * @param non-empty-string|non-empty-string[] $pattern
+ * @param string|array<string|int|float> $replacement
+ * @param string|array<string|int|float> $subject
+ * @param mixed $count
+ * @param-out int<0, max> $count
+ * @return ($subject is array ? array<string> : string|null)
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($replacement, $subject) -> return
+ */
+function preg_filter(array|string $pattern, array|string $replacement, array|string $subject, int $limit = -1, &$count = null) {}
+
+/**
+ * @psalm-capabilities write-refs
+ *
+ * @template TKey of array-key
+ *
+ * @param non-empty-string|non-empty-string[] $pattern
+ * @param string|array<string|int|float> $replacement
+ * @param string|array<TKey, string|int|float> $subject
+ * @param mixed $count
+ * @param-out int<0, max> $count
+ * @return ($subject is array ? array<TKey, string>|null : string|null)
+ *
+ * @psalm-ignore-nullable-return
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($replacement, $subject) -> return
+ */
+function preg_replace(array|string $pattern, array|string $replacement, array|string $subject, int $limit = -1, &$count = null) {}
+
+/**
+ * @template T of array|string
+ * @param T $string
+ * @return (T is array<int, string> ? array<int, string> : T is array ? array : string|false)
+ * @psalm-ignore-falsable-return
+ * @psalm-taint-specialize
+ * @psalm-flow ($string) -> return
+ */
+function mb_convert_encoding(array|string $string, string $to_encoding, array|string|null $from_encoding = null): array|string|false{}
+
+/**
+ * @psalm-template TKey as array-key
+ * @psalm-template TValue
+ * @psalm-template TArray as array<TKey, TValue>
+ *
+ * @param TArray $array
+ *
+ * @return (TArray is array<never, never> ? false : (TArray is non-empty-array ? TValue : TValue|false))
+ * @psalm-taint-specialize
+ * @psalm-flow ($array) -(arrayvalue-fetch)-> return
+ */
+function reset(&$array)
+{
+}
+
+/**
+ * @psalm-template TKey as array-key
+ * @psalm-template TValue
+ * @psalm-template TArray as array<TKey, TValue>
+ *
+ * @param TArray $array
+ *
+ * @return (TArray is array<never, never> ? false : (TArray is non-empty-array ? TValue : TValue|false))
+ * @psalm-taint-specialize
+ * @psalm-flow ($array) -(arrayvalue-fetch)-> return
+ */
+function end(&$array)
+{
+}
