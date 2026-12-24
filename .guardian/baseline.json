@@ -12,6 +12,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "02e5606444cad90fe540092f3b87dbe69005c54c145788252d1b104a3c14351e",
+      "match_id": "86fccbaa744ee2c4c8de0da1a3e14e39b45fe4f4357794f1dc39816f0d300017",
+      "fingerprint": "64e2d6a416eb64064d5b90c9d1ce70f63a3be38d4042a274574da4d23a65ba2c",
+      "severity": "info",
+      "title": "Detected tainted file handling",
+      "file_path": "configs/psalm/declare-missing.php",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "05ca24a29f0c1df9bfeb7dc0fc62213a7f073c35f68809ebf58a4bbb193adc84",
       "match_id": "ad7f110ead89ffe1eec46087f70b45a2a28280448c8e119baca14f9698af81ba",
       "fingerprint": "437189b08c7437690da992e5bd49f2d01209aec41726a0256e61f08196d9c6e1",
@@ -55,6 +64,15 @@
       "title": "GitHub Actions step uses a mutable tag or branch reference. Tags and branch names can be silently repointed by the action owner, enabling…",
       "file_path": "configs/ci/github.yml",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "0c7ef07ed8924b39ecf02188ef2e2a89c2dd6d4d8a91215785fc895843fee5d4",
+      "match_id": "a5552afa63578c3b9002081f65966722eb0a8a712a21c2506fd74f21f593a5fa",
+      "fingerprint": "31be93c4caa7a7d459e15408b2e3a4b1213c2d975c9de4f142798e27fe194ce0",
+      "severity": "medium",
+      "title": "GitHub Actions step uses a mutable tag or branch reference. Tags and branch names can be silently repointed by the action owner, enabling…",
+      "file_path": "configs/ci/github.yml",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "0e8c85f18e36167d51953f45c1147a2e47f059623e0063cfabd23bc69101b315",
@@ -120,6 +138,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "15b6fe2a88f5bd240cc15b5e3acebfdd92dae99320c860e6826631ff280d0077",
+      "match_id": "a93f61c83d377a7c0cd7397dbbf7b2b3bce10e84f9713c2559b797298d7ce689",
+      "fingerprint": "c41a34d347ae82e7486c57842df037583b7e7ad4341b990ccbaba8e82e5a3e2f",
+      "severity": "medium",
+      "title": "RegExp() called with a `v` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) within…",
+      "file_path": "mcp/src/testintegrity/personalData.ts",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "1d37bf968a120cb30b8a1c618fbed835c32ee4e76049b761eba2cfa2f2d52710",
       "match_id": "67ab450ba524ae76c8bad3625623796b15025cdd57bff725bcf79f899ee52925",
       "fingerprint": "ed1dc0da718494616ecfbfb5b283a1fea347f0ccb8d72ce69691ddd1588e0508",
@@ -154,6 +181,15 @@
       "title": "License 'MIT' on debug",
       "file_path": "mcp/package-lock.json",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "229a701287063d351eb36a2943251a7f720959b39bc0f06a7e648ce99caf2d43",
+      "match_id": "249478fc50e0477e39d80bf9eb1f3a2cc2eb4fbffc9f555fb554a7373e51fb12",
+      "fingerprint": "c96e11aae3a2c54c57308adb39147bae4df5f6b5262a4a973eda2f61c3dae59d",
+      "severity": "info",
+      "title": "Detected tainted file handling",
+      "file_path": "configs/psalm/declare-missing.php",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "234099ecff572e6c240c926a0240e1fbd58fd2b5777fe77bc307dca61d523346",
@@ -264,6 +300,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "30254d2c68f7d948ab6eb8e14e2052d8d5f531352ffac4dcc8505909e368cfa2",
+      "match_id": "2dde411e76427f6d7381f54577ddb498d4802857f9cf00f2c3b536520bcd59d7",
+      "fingerprint": "496e27dbfddf2fc40bdd850ed6b355273c1a3fe1f2694023ecba7ec366f6b60b",
+      "severity": "medium",
+      "title": "GitHub Actions step uses a mutable tag or branch reference. Tags and branch names can be silently repointed by the action owner, enabling…",
+      "file_path": "configs/ci/github.yml",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "31cfff41cf5a1647fa39b55211a7ee3ec230ed5a9a0a598d8602e9da1cde1c37",
       "match_id": "7456e92d3426c5f8ae9a69e644ec230da7bd16fe0e1a952b759f64dabc96191f",
       "fingerprint": "7d5aaab90f3ed3951956f747cba7a242537e945a8e0f3260bd568b19478a0cc1",
@@ -280,6 +325,15 @@
       "title": "O texto SQL entregue ao driver é construído por interpolação ou concatenação com um valor que não é um literal: o que esse valor contiver…",
       "file_path": "mcp/src/storage/scansRepo.ts",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "34bfdde491bfe3f544bf2967fbc924647c096df9994dd59bf72bec4c87225369",
+      "match_id": "82b7d80b0611cabb8e8d2d534705eb2c46051f2af50f34aeda8b025809f78f25",
+      "fingerprint": "1cf76e404bfe4664e3b1d11e7815d44c5739aad18e9eded761170482854881a9",
+      "severity": "medium",
+      "title": "RegExp() called with a `term` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) wit…",
+      "file_path": "mcp/src/testintegrity/personalData.ts",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "35287f1c2c2a316b5d5dbbaec78f7cd0e6c8a7a03561e85deca6e3e5390c738c",
@@ -309,6 +363,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "37179d9b925eccb1a12d393181b2271019ee6258add2212dcff46828b8827b4d",
+      "match_id": "3e598bae7c51f44267a8e5799aedf2d795b4190fc6808ca4b28fa18adf9d2606",
+      "fingerprint": "4f88efca5dffc30aa157b6b21e437612abab8ee81ffe36dad9988c8db46aaebc",
+      "severity": "medium",
+      "title": "RegExp() called with a `row` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) with…",
+      "file_path": "mcp/src/testintegrity/suppressions.ts",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "3749c6f329f72f38500c4d40e9f34a5ad852ff015611a204ab853a9be93cd0bf",
       "match_id": "fd321384ac5e74e1f27df44222818403f5fb4cd1a4d91f44b718fcab19385ff9",
       "fingerprint": "03388ec20c0397d9f35501631442cef5b0aaae796b1a5f6c1db982d07c936423",
@@ -334,6 +397,15 @@
       "title": "RegExp() called with a `path` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) wit…",
       "file_path": "mcp/src/skillaudit/patterns.ts",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "3d5357d5651b572eea19717e02bd75d0f2ad3bf0d0782cc55d7fc92ba6ce6f95",
+      "match_id": "17ff6fa6c5716aa53d0b054ec61ff3711acfb3144497871704073ba98bb16b8b",
+      "fingerprint": "2b1dc2ef6534cd8e0fb420a212038552093343b6de95034660ef3561c921c3be",
+      "severity": "medium",
+      "title": "RegExp() called with a `row` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) with…",
+      "file_path": "mcp/src/testintegrity/suppressions.ts",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "42ae95b398a404527b61547f14bc8d664b5ef7cbb515ea3905c391c3bfd1dc5f",
@@ -435,6 +507,15 @@
       "added": "2026-10-27T20:04:47.066Z"
     },
     {
+      "identity": "510d129753f60c1ddb225cbda85ddbdcc94387587a52b68db4f89466c85e67f5",
+      "match_id": "16aa78369a9425d8bb9f44cb0e0836867d7612aa5319c0dcbb7d6db55ee1251d",
+      "fingerprint": "fbc902c91fe263a9af223d885416c82386d6c968cf1c263038b64fe9916d6314",
+      "severity": "medium",
+      "title": "RegExp() called with a `v` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) within…",
+      "file_path": "mcp/src/testintegrity/personalData.ts",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "51d0d45048f4975de0d504c33d9fe198844688c555ae163170d1a122e4b667f0",
       "match_id": "a69d07b6cb4d8a8c0c3e3c3336d4cd84feddf9a72d69eff63e1e5fb3728581bb",
       "fingerprint": "e5d4115b3a6f2b963c9290a5f0019555725156cc1ccd1fc77c9daea94c8d8230",
@@ -451,6 +532,15 @@
       "title": "O texto SQL entregue ao driver é construído por interpolação ou concatenação com um valor que não é um literal: o que esse valor contiver…",
       "file_path": "mcp/src/storage/scansRepo.ts",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "529be3c3d8fbf82665ff18afe876c53445b25aef8a32096586b6466389affaa1",
+      "match_id": "0b4a9c4dbe737df0be08dfa1d2f91ff6d5ab59ba3c9f5cabdd9aa9ffd0b6f92e",
+      "fingerprint": "139568edc60f68253f01bf9b16e9a26247ff5ea7feb3d613cc4b0385b49d45cc",
+      "severity": "medium",
+      "title": "RegExp() called with a `lex` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) with…",
+      "file_path": "mcp/src/testintegrity/suppressions.ts",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "550423983db6edb1c599648174da472b44b5fa9d003fbf753a8cfd0daae86814",
@@ -514,6 +604,15 @@
       "title": "License 'MIT' on fast-deep-equal",
       "file_path": "mcp/package-lock.json",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "627999be597f02b0870a1861bdeef7d02d055042214c1c0338bb3c2955eadcd5",
+      "match_id": "7921a94f1f5fa44613b9e71b0af007b6f6de1e0c1297664c24047cebf2858578",
+      "fingerprint": "92513c89668df12a6a25a637ebb2ed5e66c38d7e36a985da7c38f842cc32084b",
+      "severity": "info",
+      "title": "Detected tainted file handling",
+      "file_path": "configs/psalm/declare-missing.php",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "64f2abf73b475fe2db9eca588173e80984aef685cc1451174d4bf2cb0f915af7",
@@ -804,6 +903,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "902baf5999a201f8393ad40e7596025de6eb1784e77d80a5cf9ad661750ed4ab",
+      "match_id": "3cff80679b6a7de52c4dbe2fa9f0da931bc3ccf754f4ec66f50e855eea1d1243",
+      "fingerprint": "35fad0fda424255d7038d25e804dc058eea2f1089496cd512c19da4e3e8316a3",
+      "severity": "medium",
+      "title": "RegExp() called with a `row` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) with…",
+      "file_path": "mcp/src/testintegrity/suppressions.ts",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "977a92ebb6d8bc317917983003e21c44493f78e730e0592f3797999839765df8",
       "match_id": "acfb47f4c1e855741da5d9a967b54c9698057dfc42aebee18228eb5fb932a19f",
       "fingerprint": "ee3a664b62f7802e115a1c1982b5f37beec21b450a8bf4e8414f09242a941577",
@@ -1083,6 +1191,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "c0e11ba3ff91efd57b0114125404196840d0edd91335fd3c1a16776c6c14fea9",
+      "match_id": "dd9d42331ae83fc8b36ac480b209660960c71c1de5bf8f1da4202400c324ac0f",
+      "fingerprint": "f2dcd6194b00c0781732319c5df7ca876f9a8471052ccd31e718585f29cbeb5d",
+      "severity": "info",
+      "title": "Detected tainted network request",
+      "file_path": "configs/psalm/declare-missing.php",
+      "added": "2026-12-24T12:59:55.991Z"
+    },
+    {
       "identity": "c27eeb2d318e2f7083252186c5c7396d7019135cecd18b6f88b2afd20b0baf61",
       "match_id": "78d450405b2323afebe4010e907c4e3faae42e7da82e3da3bbd3a64e1f1151f8",
       "fingerprint": "ca2c9874b850708cf599b0a033eb53450dd5db97bba4cc5fd29c001871179236",
@@ -1180,6 +1297,15 @@
       "title": "License 'MIT' on merge-descriptors",
       "file_path": "mcp/package-lock.json",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "d5e52906ef28e9af06e0aa547beeeb9473f8e68027942e64164ebaa52b4b6746",
+      "match_id": "7cd9a2f89b4aa412098aa5c87b05ce9078c90d97cabcdd3f183d1c20a8841341",
+      "fingerprint": "ee19a92ab134d78d53489a3296ce6a47dcf845baf827160bbb2afb7bb408bda2",
+      "severity": "medium",
+      "title": "RegExp() called with a `v` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) within…",
+      "file_path": "mcp/src/testintegrity/personalData.ts",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "d6ee33b9e76edc240a2763ce9ed5e5fb602f7b7778ea0b307eaca74630ac7e4b",
@@ -1369,6 +1495,15 @@
       "title": "RegExp() called with a `checkout` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS)…",
       "file_path": "mcp/src/fixpr/verify.ts",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "f44fd5a5e44c9ea2311d22df449a7345d2d8e70e72c16c6e514e2647bb76343d",
+      "match_id": "bf07bd80d1bb9fadc9ce819cabf434d139105351fdf6707c6925d569d02604f0",
+      "fingerprint": "9258d2203847cc5166b2e9f421befd84d45c652a9b9a149d015b9d34f9e0b472",
+      "severity": "info",
+      "title": "Detected tainted URL component",
+      "file_path": "configs/psalm/declare-missing.php",
+      "added": "2026-12-24T12:59:55.991Z"
     },
     {
       "identity": "f4cad2437b3a8f317e87af1ca5f735337e310d05cb55710f1dd5280d5d3ba271",
