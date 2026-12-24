@@ -221,9 +221,10 @@ const BANDIT_RULES: Partial<Record<Owasp2025Id, Reach>> = {
 };
 
 /**
- * gosec 2.30.0 (`issue/issue.go` `ruleToCWE`: 62 rules, each one CWE),
+ * gosec 2.31.0 (`issue/issue.go` `ruleToCWE`: 63 rules, each one CWE),
  * counted with {@link countRuleReach} as one Go rule per entry, measured
- * 2026-10-24. Go only.
+ * 2026-12-24. Go only. The one rule more than 2.30.0's, G409 (CWE-208), is in
+ * no category of OWASP's list.
  */
 const GOSEC_RULES: Partial<Record<Owasp2025Id, Reach>> = {
   'A01:2025': rules({ go: cell(15, 6) }),
@@ -340,7 +341,7 @@ export const OWASP_DETECTORS: readonly OwaspDetector[] = [
     scanTypes: ['sast', 'security_full', 'review_pr'],
     reach: GOSEC_RULES,
     basis: "gosec's own rule-to-CWE table (one CWE per rule), mapped with OWASP's CWE list.",
-    measured: 'gosec 2.30.0, 2026-10-24',
+    measured: 'gosec 2.31.0, 2026-12-24',
   },
   {
     id: 'cppcheck',

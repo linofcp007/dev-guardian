@@ -8,6 +8,14 @@ version bump.
 
 ## [Unreleased]
 
+## [3.28.3] - 2026-12-24
+
+### Changed
+
+- **gosec 2.31.0** (from 2.30.0), in `install_toolchain` and in the generated pipelines, its sums and signatures
+  checked. It adds one rule, G409: an HMAC digest compared in a time that depends on how much of it matches. On four
+  large open-source Go projects it reports what 2.30.0 did.
+
 ## [3.28.2] - 2026-12-24
 
 False alarms of the PHP analysis, some of them high.

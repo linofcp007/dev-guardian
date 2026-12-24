@@ -22834,7 +22834,7 @@ var init_coverage = __esm({
         scanTypes: ["sast", "security_full", "review_pr"],
         reach: GOSEC_RULES,
         basis: "gosec's own rule-to-CWE table (one CWE per rule), mapped with OWASP's CWE list.",
-        measured: "gosec 2.30.0, 2026-10-24"
+        measured: "gosec 2.31.0, 2026-12-24"
       },
       {
         id: "cppcheck",
@@ -85033,7 +85033,7 @@ var init_installCatalog = __esm({
     PSALM_VERSION = "7.46.0";
     PSALM_PHAR_SHA256 = "f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2";
     PSALM_PHAR_URL = `https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar`;
-    GOSEC_VERSION = "2.30.0";
+    GOSEC_VERSION = "2.31.0";
     SHELLCHECK_VERSION = "0.12.0";
     K6_VERSION = "2.4.0";
     SQUAWK_VERSION = "2.75.0";
@@ -85119,11 +85119,11 @@ var init_installCatalog = __esm({
         version: GOSEC_VERSION,
         base: `https://github.com/securego/gosec/releases/download/v${GOSEC_VERSION}`,
         assets: {
-          "linux-amd64": { file: `gosec_${GOSEC_VERSION}_linux_amd64.tar.gz`, sha256: "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" },
-          "linux-arm64": { file: `gosec_${GOSEC_VERSION}_linux_arm64.tar.gz`, sha256: "0867994920453070a5d6a713e35921a3058473e5c3bf777fdd5a2d6f95313fda" },
-          "darwin-amd64": { file: `gosec_${GOSEC_VERSION}_darwin_amd64.tar.gz`, sha256: "1b10b496954791f4b57448722f0cb93c0fa4aba24e9d286c0459dfde593e0898" },
-          "darwin-arm64": { file: `gosec_${GOSEC_VERSION}_darwin_arm64.tar.gz`, sha256: "cac8c480673fc179798402b6d86efc12b6bcf11c18bcf377fda02cc55846dd97" },
-          "windows-amd64": { file: `gosec_${GOSEC_VERSION}_windows_amd64.tar.gz`, sha256: "503bdfe6155584f2497ef855846b66406bce5b574ce1a9c7a7bb171aff2caa02" }
+          "linux-amd64": { file: `gosec_${GOSEC_VERSION}_linux_amd64.tar.gz`, sha256: "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" },
+          "linux-arm64": { file: `gosec_${GOSEC_VERSION}_linux_arm64.tar.gz`, sha256: "719f8c98eebda2107dcf1a4f8140468f59e50dee786bd2d0c919b58d7784078f" },
+          "darwin-amd64": { file: `gosec_${GOSEC_VERSION}_darwin_amd64.tar.gz`, sha256: "648ffc2c2686776619991c4eff244188501f1a037255f6ed0fcc9d026d7ae667" },
+          "darwin-arm64": { file: `gosec_${GOSEC_VERSION}_darwin_arm64.tar.gz`, sha256: "7204ae488d15f537045421cf8b89b19d3fcdb72f1b1bf7d8c566cd11e1b32a1e" },
+          "windows-amd64": { file: `gosec_${GOSEC_VERSION}_windows_amd64.tar.gz`, sha256: "1361d3587702ae62709432e29258198e74802f104aca568de3f85e89e8344f32" }
         }
       },
       shellcheck: {

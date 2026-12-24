@@ -274,10 +274,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -296,7 +296,7 @@ jobs:
           install_checked trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" "trivy"
           install_checked gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" "gitleaks"
           install_checked actionlint "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "actionlint"
-          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz" "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" "gosec"
+          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz" "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" "gosec"
           # bandit 1.9.4, semgrep 1.189.0 and zizmor 1.33.1, each dependency
           # pinned by version and sha256 in the verified clone's lock (header, step 7).
           # \`-I\` everywhere: this step runs in the checkout, and \`python3 -m venv\`
@@ -304,7 +304,7 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.28.2 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.3 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
@@ -682,10 +682,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -704,7 +704,7 @@ jobs:
           install_checked trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" "trivy"
           install_checked gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" "gitleaks"
           install_checked actionlint "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "actionlint"
-          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz" "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" "gosec"
+          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz" "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" "gosec"
           # bandit 1.9.4, semgrep 1.189.0 and zizmor 1.33.1, each dependency
           # pinned by version and sha256 in the verified clone's lock (header, step 7).
           # \`-I\` everywhere: this step runs in the checkout, and \`python3 -m venv\`
@@ -712,7 +712,7 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.28.2 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.3 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
@@ -800,10 +800,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1139,10 +1139,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1161,7 +1161,7 @@ jobs:
           install_checked trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" "trivy"
           install_checked gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" "gitleaks"
           install_checked actionlint "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "actionlint"
-          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz" "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" "gosec"
+          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz" "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" "gosec"
           # bandit 1.9.4, semgrep 1.189.0 and zizmor 1.33.1, each dependency
           # pinned by version and sha256 in the verified clone's lock (header, step 7).
           # \`-I\` everywhere: this step runs in the checkout, and \`python3 -m venv\`
@@ -1169,7 +1169,7 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.28.2 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.3 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
@@ -1306,10 +1306,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1492,11 +1492,11 @@ definitions:
           - set -eu
           - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git python3-venv
           - export DEV_GUARDIAN_HOME=/tmp/dev-guardian
-          - git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          - git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           - |
             actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
             if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-              echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+              echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
               exit 1
             fi
           - |
@@ -1511,7 +1511,7 @@ definitions:
             install_checked trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" "trivy"
             install_checked gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" "gitleaks"
             install_checked actionlint "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "actionlint"
-            install_checked gosec "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz" "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" "gosec"
+            install_checked gosec "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz" "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" "gosec"
             if [ -n "$(find . -path './.*' -prune -o -type f \\( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' \\) -print -quit)" ]; then
               apt-get install -y --no-install-recommends cppcheck
             fi
@@ -1529,7 +1529,7 @@ definitions:
             py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
             lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
             if [ ! -f "$lock" ]; then
-              echo "dev-guardian v3.28.2 has no hashed lock for Python $py ($lock): run this step on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+              echo "dev-guardian v3.28.3 has no hashed lock for Python $py ($lock): run this step on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
               exit 1
             fi
             python3 -I -m venv /tmp/dev-guardian-scanners/python
@@ -1803,10 +1803,10 @@ jobs:
       - name: Clone dev-guardian (outside this checkout — see the header comment)
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+          git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
           actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
           if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-            echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+            echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
             exit 1
           fi
 
@@ -1825,7 +1825,7 @@ jobs:
           install_checked trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" "trivy"
           install_checked gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" "gitleaks"
           install_checked actionlint "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "actionlint"
-          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz" "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" "gosec"
+          install_checked gosec "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz" "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" "gosec"
           # bandit 1.9.4, semgrep 1.189.0 and zizmor 1.33.1, each dependency
           # pinned by version and sha256 in the verified clone's lock (header, step 7).
           # \`-I\` everywhere: this step runs in the checkout, and \`python3 -m venv\`
@@ -1833,7 +1833,7 @@ jobs:
           py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
           lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
           if [ ! -f "$lock" ]; then
-            echo "dev-guardian v3.28.2 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+            echo "dev-guardian v3.28.3 has no hashed lock for Python $py ($lock): run this job on ubuntu-24.04, or re-run 'dev-guardian ci-init' from a release that has one." >&2
             exit 1
           fi
           venv="$RUNNER_TEMP/dev-guardian-scanners/python"
@@ -2034,11 +2034,11 @@ dev-guardian:
     - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git python3-venv
   script:
     - set -eu
-    - git clone --depth 1 --branch "v3.28.2" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
+    - git clone --depth 1 --branch "v3.28.3" "https://github.com/linofcp007/dev-guardian.git" "$DEV_GUARDIAN_HOME"
     - |
       actual_sha="$(git -C "$DEV_GUARDIAN_HOME" rev-parse HEAD)"
       if [ "$actual_sha" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
-        echo "dev-guardian clone at v3.28.2 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
+        echo "dev-guardian clone at v3.28.3 resolved to $actual_sha, expected aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -- the tag may have moved since this pipeline was generated (a supply-chain red flag). Re-run 'dev-guardian ci-init' after checking why, then commit the refreshed pipeline." >&2
         exit 1
       fi
     - |
@@ -2053,7 +2053,7 @@ dev-guardian:
       install_checked trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" "trivy"
       install_checked gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" "gitleaks"
       install_checked actionlint "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" "actionlint"
-      install_checked gosec "https://github.com/securego/gosec/releases/download/v2.30.0/gosec_2.30.0_linux_amd64.tar.gz" "3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb" "gosec"
+      install_checked gosec "https://github.com/securego/gosec/releases/download/v2.31.0/gosec_2.31.0_linux_amd64.tar.gz" "2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0" "gosec"
       if [ -n "$(find . -path './.*' -prune -o -type f \\( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' -o -iname '*.c++' \\) -print -quit)" ]; then
         apt-get install -y --no-install-recommends cppcheck
       fi
@@ -2071,7 +2071,7 @@ dev-guardian:
       py="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
       lock="$DEV_GUARDIAN_HOME/configs/ci/python/$py/requirements.txt"
       if [ ! -f "$lock" ]; then
-        echo "dev-guardian v3.28.2 has no hashed lock for Python $py ($lock): run this job on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
+        echo "dev-guardian v3.28.3 has no hashed lock for Python $py ($lock): run this job on node:22-trixie, or re-run 'dev-guardian ci-init' from a release that has one." >&2
         exit 1
       fi
       python3 -I -m venv /tmp/dev-guardian-scanners/python

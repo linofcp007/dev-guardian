@@ -124,7 +124,7 @@ describe('install_toolchain on Windows: pinned release archives first', () => {
       manual_steps: Array<{ tool: string; instructions: string }>;
     };
     expect(r.would_install.map((e) => [e.tool, e.manager])).toEqual([['gosec', 'release']]);
-    expect(r.would_install[0]?.command).toMatch(/gosec v2\.30\.0 release archive \(windows, sha256-checked\)/);
+    expect(r.would_install[0]?.command).toMatch(/gosec v2\.31\.0 release archive \(windows, sha256-checked\)/);
     expect(r.manual_steps).toEqual([
       { tool: 'go', instructions: 'dev-guardian never auto-installs the Go toolchain. winget install GoLang.Go' },
     ]);

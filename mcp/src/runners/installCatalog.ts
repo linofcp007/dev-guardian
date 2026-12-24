@@ -161,7 +161,7 @@ const CPPCHECK_VERSION = '2.23.0';
 export const PSALM_VERSION = '7.46.0';
 export const PSALM_PHAR_SHA256 = 'f1dfa9dab190a3227d7abb13ad56afabd91796b46dd2c1ee3c47beaa0d4c75c2';
 const PSALM_PHAR_URL = `https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar`;
-const GOSEC_VERSION = '2.30.0';
+const GOSEC_VERSION = '2.31.0';
 const SHELLCHECK_VERSION = '0.12.0';
 /** The k6 release a Linux install fetches ({@link PINNED_RELEASES}); `npm run pins` reports a newer one. */
 const K6_VERSION = '2.4.0';
@@ -326,13 +326,12 @@ const GOVULNCHECK_MODULE = 'golang.org/x/vuln/cmd/govulncheck@v1.11.0';
  * and Chocolatey has both versions); gitleaks 8.30.1 (2026-03-21) is not —
  * its assets could be replaced, which the pinned sums catch.
  *
- * gosec 2.30.0 (2026-10-23; 2.31.0 is of 2026-12-21, under 72 hours old when
- * the others were bumped) was checked on 2026-10-24: each archive hashed
+ * gosec 2.31.0 (2026-12-21) was checked on 2026-12-24: each archive hashed
  * independently and matched against the release's
- * `gosec_2.30.0_checksums.txt`, and that file and the archives verified with
- * `cosign verify-blob` against the project's own key (`cosign.pub` in
- * securego/gosec, unchanged since 2022) and the release's `.sigstore.json`
- * bundles. It ships `.tar.gz` archives for Windows too, with `gosec.exe` at
+ * `gosec_2.31.0_checksums.txt`, and that file and the Linux and Windows amd64
+ * archives verified with `cosign verify-blob` against the project's own key
+ * (`cosign.pub` in securego/gosec, unchanged since 2022) and the release's
+ * `.sigstore.json` bundles. It ships `.tar.gz` archives for Windows too, with `gosec.exe` at
  * the root, which {@link windowsReleaseInstaller} unpacks with Windows' own
  * `tar.exe`.
  *
@@ -392,11 +391,11 @@ export const PINNED_RELEASES: Readonly<Record<'syft' | 'trivy' | 'gitleaks' | 'g
     version: GOSEC_VERSION,
     base: `https://github.com/securego/gosec/releases/download/v${GOSEC_VERSION}`,
     assets: {
-      'linux-amd64': { file: `gosec_${GOSEC_VERSION}_linux_amd64.tar.gz`, sha256: '3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb' },
-      'linux-arm64': { file: `gosec_${GOSEC_VERSION}_linux_arm64.tar.gz`, sha256: '0867994920453070a5d6a713e35921a3058473e5c3bf777fdd5a2d6f95313fda' },
-      'darwin-amd64': { file: `gosec_${GOSEC_VERSION}_darwin_amd64.tar.gz`, sha256: '1b10b496954791f4b57448722f0cb93c0fa4aba24e9d286c0459dfde593e0898' },
-      'darwin-arm64': { file: `gosec_${GOSEC_VERSION}_darwin_arm64.tar.gz`, sha256: 'cac8c480673fc179798402b6d86efc12b6bcf11c18bcf377fda02cc55846dd97' },
-      'windows-amd64': { file: `gosec_${GOSEC_VERSION}_windows_amd64.tar.gz`, sha256: '503bdfe6155584f2497ef855846b66406bce5b574ce1a9c7a7bb171aff2caa02' },
+      'linux-amd64': { file: `gosec_${GOSEC_VERSION}_linux_amd64.tar.gz`, sha256: '2b7a0a078ae4a524459181d8eec8fb993a171c6038ffc9c0b3e8d2223f0e5cf0' },
+      'linux-arm64': { file: `gosec_${GOSEC_VERSION}_linux_arm64.tar.gz`, sha256: '719f8c98eebda2107dcf1a4f8140468f59e50dee786bd2d0c919b58d7784078f' },
+      'darwin-amd64': { file: `gosec_${GOSEC_VERSION}_darwin_amd64.tar.gz`, sha256: '648ffc2c2686776619991c4eff244188501f1a037255f6ed0fcc9d026d7ae667' },
+      'darwin-arm64': { file: `gosec_${GOSEC_VERSION}_darwin_arm64.tar.gz`, sha256: '7204ae488d15f537045421cf8b89b19d3fcdb72f1b1bf7d8c566cd11e1b32a1e' },
+      'windows-amd64': { file: `gosec_${GOSEC_VERSION}_windows_amd64.tar.gz`, sha256: '1361d3587702ae62709432e29258198e74802f104aca568de3f85e89e8344f32' },
     },
   },
   shellcheck: {
