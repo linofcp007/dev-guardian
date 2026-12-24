@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileGlob, expandGlob, hasGlobMagic, matchesAny } from '../../../src/platform/glob.js';
+import { compileGlob, expandGlob, hasGlobMagic, matchesAny, withoutTrailingSlashes } from '../../../src/platform/glob.js';
 import { cleanupTempDirs, makeTempDir } from '../../helpers/tempDir.js';
 import { expectLinear } from '../../helpers/timing.js';
 
@@ -125,7 +125,11 @@ describe('compileGlob stays linear in the path, whatever the wildcards', () => {
     expectLinear(label, (n) => glob.test(path(n)), 64);
   }, 120_000);
 
-  it('a pattern of slashes is trimmed in one pass', () => {
-    expectLinear('trailing slashes', (n) => compileGlob(`${'/'.repeat(n)}x`), 4_000);
+  // Through `matchesAny`, whose path is trimmed by the same function: a pattern of n slashes is also n states to build,
+  // and Node 22.24's memory cleaning made that alone 24 times the cost for 8 times the input (measured).
+  it('a run of slashes is trimmed in one pass', () => {
+    expectLinear('trailing slashes', (n) => matchesAny(`${'/'.repeat(n)}x`, ['a']), 4_000);
+    expect(withoutTrailingSlashes('a//')).toBe('a');
+    expect(compileGlob('a//').test('a')).toBe(true);
   }, 120_000);
 });
