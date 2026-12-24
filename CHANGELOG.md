@@ -8,6 +8,21 @@ version bump.
 
 ## [Unreleased]
 
+## [3.28.2] - 2026-12-24
+
+False alarms of the PHP analysis, some of them high.
+
+### Fixed
+
+- **The PHP analysis no longer carries one call's value into another.** Psalm takes a function that hands its argument
+  on as one place for the whole project unless told otherwise. What a visitor sent through `wp_kses_post()` or
+  `sanitize_text_field()` on one page then came out of every other call, a fixed text included; and Psalm 7 does the
+  same with seven of PHP's own, `str_replace` and `preg_replace` among them, which Psalm 6 did not. Each call now
+  stands alone. On a WordPress plugin of 754 files, 68 findings become 6, the false `TaintedInclude`, `TaintedFile` and
+  `TaintedSSRF` gone; on six published plugins with known flaws nothing new appears, and each finding that went was
+  checked: its path crosses between two calls, or the value was never a visitor's. With Psalm 6, one shape is no longer
+  followed: an arrow function that only calls one of these, kept in a variable and called through it.
+
 ## [3.28.1] - 2026-12-24
 
 A security fix: one line in the scanned code could take a defect out of the report.

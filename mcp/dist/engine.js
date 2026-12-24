@@ -65479,12 +65479,15 @@ function testOnlySources(projectPath, sources) {
 function wordpressTaintStub() {
   return join55(resolveConfigsDir(), "psalm", "wordpress-taint.phpstub");
 }
+function phpCallsStub() {
+  return join55(resolveConfigsDir(), "psalm", "php-calls.phpstub");
+}
 function xmlAttr(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 function psalmConfigXml(files, options) {
   const { wordpressStub } = options;
-  const stubs = [wordpressStub, options.missingClassesStub ?? null].filter((s) => s !== null);
+  const stubs = [options.phpCallsStub ?? null, wordpressStub, options.missingClassesStub ?? null].filter((s) => s !== null);
   return [
     '<?xml version="1.0"?>',
     '<psalm errorLevel="1" findUnusedCode="false" findUnusedBaselineEntry="false" allFunctionsGlobal="true" allConstantsGlobal="true"',
@@ -65626,6 +65629,7 @@ ${declaring.stdout}`.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "");
     const xml = psalmConfigXml(sources, {
       major: version2[0],
       wordpressStub: stub,
+      phpCallsStub: version2[0] >= 7 ? phpCallsStub() : null,
       missingClassesStub: declarations !== null && declarations.declared > 0 ? missingClasses : null,
       suppress: declarations?.issues ?? []
     });

@@ -29,6 +29,11 @@
  *   - WordPress: `configs/psalm/wordpress-taint.phpstub` makes `$wpdb`'s
  *     query methods SQL sinks and declares WordPress's escapes; without it
  *     `$wpdb` is no sink at all and WordPress functions end every flow.
+ *   - A function that hands its argument on is one place for the whole project
+ *     unless it says `@psalm-taint-specialize`: a visitor's value put through
+ *     it in one file then comes out in every other. The WordPress stub says it
+ *     for each, and `configs/psalm/php-calls.phpstub` for the seven of PHP's
+ *     own that Psalm 7 shares (`str_replace`, `preg_replace`, …; 3.28.2).
  *   - A class Psalm does not know stops it (3.28.0, measured on 6.21.5 and
  *     7.46.0): 6 never reads a class whose parent, interface or trait is
  *     missing, and says nothing; 7 also stops at a parameter typed with one
@@ -132,6 +137,11 @@ function wordpressTaintStub(): string {
   return join(resolveConfigsDir(), 'psalm', 'wordpress-taint.phpstub');
 }
 
+/** `configs/psalm/php-calls.phpstub`: PHP's functions that Psalm 7 shares among their callers. */
+function phpCallsStub(): string {
+  return join(resolveConfigsDir(), 'psalm', 'php-calls.phpstub');
+}
+
 function xmlAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
@@ -142,6 +152,8 @@ interface PsalmConfigOptions {
   major: number;
   /** `configs/psalm/wordpress-taint.phpstub`, for a WordPress project. */
   wordpressStub: string | null;
+  /** `configs/psalm/php-calls.phpstub`, for Psalm 7 and newer: 6 refuses its types. */
+  phpCallsStub?: string | null;
   /** The empty declarations of the classes nobody defines (`configs/psalm/declare-missing.php`). */
   missingClassesStub?: string | null;
   /** The issue types that are not about taint. */
@@ -151,7 +163,7 @@ interface PsalmConfigOptions {
 /** The configuration Psalm is run with: `files` absolute. */
 export function psalmConfigXml(files: readonly string[], options: PsalmConfigOptions): string {
   const { wordpressStub } = options;
-  const stubs = [wordpressStub, options.missingClassesStub ?? null].filter((s): s is string => s !== null);
+  const stubs = [options.phpCallsStub ?? null, wordpressStub, options.missingClassesStub ?? null].filter((s): s is string => s !== null);
   return [
     '<?xml version="1.0"?>',
     '<psalm errorLevel="1" findUnusedCode="false" findUnusedBaselineEntry="false" allFunctionsGlobal="true" allConstantsGlobal="true"',
@@ -349,6 +361,7 @@ export async function psalmTaint(args: {
     const xml = psalmConfigXml(sources, {
       major: version[0],
       wordpressStub: stub,
+      phpCallsStub: version[0] >= 7 ? phpCallsStub() : null,
       missingClassesStub: declarations !== null && declarations.declared > 0 ? missingClasses : null,
       suppress: declarations?.issues ?? [],
     });
