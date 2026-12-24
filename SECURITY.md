@@ -363,7 +363,7 @@ their respective projects.
   `scripts/install/install-linux.sh`, which runs for the Linux defaults and
   the Windows WSL fallback), scoop and choco on Windows — the route the
   credential-stealing Trivy v0.69.4 took on 2026-03-19. Every install of
-  them now fetches one release (Syft 1.57.1, Trivy 0.76.2, gitleaks 8.30.1)
+  them now fetches one release (Syft 1.58.0, Trivy 0.77.0, gitleaks 8.30.1)
   and checks the archive against a sha256 dev-guardian pins
   (`PINNED_RELEASES` in `mcp/src/runners/installCatalog.ts`, each checked
   against the release's checksums file, GitHub's asset digest and an
@@ -393,7 +393,7 @@ their respective projects.
   release archive (3.17 ran `apt-get install k6`, which needs Grafana's own
   apt repository); on Windows and macOS k6 stays on the package managers,
   unpinned. squawk (3.18.0) is pinned by version only, not by hash:
-  `pipx install squawk-cli==2.71.0`, and PyPI, which refuses a second upload
+  `pipx install squawk-cli==2.75.0`, and PyPI, which refuses a second upload
   of a file name, can still take a new file for that version (another
   platform or build tag) that pip may prefer.
 - **The pipelines `ci-init` writes install nothing by name alone** (3.7.0 and
@@ -876,7 +876,7 @@ project's own build and test commands.
 | The target you name | `perf_check` (Lighthouse URL, k6 script) | per call |
 | k6's anonymous usage report (Grafana) | **disabled by dev-guardian**: `perf_check` runs `k6 run --no-usage-report` (`mcp/src/tools/perfCheck.ts`) — a flag, never `K6_NO_USAGE_REPORT`, a `K6_*` setting that would start a new series | never. k6 sends it on every run by default, with an installation id it keeps in the user's config folder; with the flag it neither sends the report nor reads or creates that file. |
 | GitHub, through `gh` and `git` | `create_github_issues`, `create_fix_pr` with `apply: true` | only when asked; dry runs push nothing |
-| Package managers and install scripts (winget, scoop, choco, apt, brew, pipx, npm, uv, cargo, go, gem; `curl` and PowerShell's `Invoke-WebRequest` for pinned GitHub release archives and Maven Central jars) | `install_toolchain` | only when asked; `dry_run` prints the commands. Syft, Trivy, gitleaks, gosec, ShellCheck, cosign and, on Linux, k6 are pinned to one release and sha256-checked before they are unpacked, when their archive is the route taken (see "Hardening posture": gosec's archive comes after Homebrew on macOS and after `go install` of its pinned tag, which the Go checksum database verifies, wherever `go` is on PATH); so are Psalm's release PHAR and detekt's jar (Maven Central, its signature verified when pinned) before they are copied, and SpotBugs' archive and the FindSecBugs jar (Maven Central) before they are unpacked; RuboCop is a pinned gem from RubyGems (`gem install --user-install --conservative`). squawk is pinned by version, not by hash (`pipx install squawk-cli==2.71.0`: PyPI refuses a second upload of a file name, but can take a new file for that version, another platform or build tag, which pip may prefer) |
+| Package managers and install scripts (winget, scoop, choco, apt, brew, pipx, npm, uv, cargo, go, gem; `curl` and PowerShell's `Invoke-WebRequest` for pinned GitHub release archives and Maven Central jars) | `install_toolchain` | only when asked; `dry_run` prints the commands. Syft, Trivy, gitleaks, gosec, ShellCheck, cosign and, on Linux, k6 are pinned to one release and sha256-checked before they are unpacked, when their archive is the route taken (see "Hardening posture": gosec's archive comes after Homebrew on macOS and after `go install` of its pinned tag, which the Go checksum database verifies, wherever `go` is on PATH); so are Psalm's release PHAR and detekt's jar (Maven Central, its signature verified when pinned) before they are copied, and SpotBugs' archive and the FindSecBugs jar (Maven Central) before they are unpacked; RuboCop is a pinned gem from RubyGems (`gem install --user-install --conservative`). squawk is pinned by version, not by hash (`pipx install squawk-cli==2.75.0`: PyPI refuses a second upload of a file name, but can take a new file for that version, another platform or build tag, which pip may prefer) |
 | The dev-guardian repository (`git ls-remote`) | `dev-guardian ci-init` | only when the release tag is not in the local checkout |
 | Sigstore (Fulcio, Rekor — or GitHub's own Sigstore instance for a private repository) and GitHub's attestations API | the pipeline `dev-guardian ci-init github --attest` generates, from your CI runner — `ci-init` itself contacts neither | on a push, in the generated `attest` job only: it signs a build-provenance attestation of the two report files with the job's OIDC identity. Only that job holds `id-token: write`. |
 | Whatever a started MCP server contacts | `audit_mcp_tools`, for each stdio server named in `servers` | per call; the server runs until its listing is read, then its process tree is killed |
@@ -890,7 +890,7 @@ the project's `psalm.xml` is never read and its `vendor/autoload.php` never
 runs (with the project as its root, Psalm runs it). squawk (`review_pr`, only
 with a root `.squawk.toml`) makes no request either: its lint reads the files
 it is handed and that config, and only its `upload-to-github` command, which
-dev-guardian never runs, talks to GitHub (read from squawk 2.71.0's source); it
+dev-guardian never runs, talks to GitHub (read from squawk 2.71.0's source, and 2.75.0's); it
 runs with the test command's environment, so no token reaches it. The
 hooks' SessionStart and secret-warning branches, `detect_stack`,
 `audit_agent_config`, `observability_setup`, the `status` and `dashboard` CLI

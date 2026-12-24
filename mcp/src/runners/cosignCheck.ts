@@ -794,7 +794,8 @@ type VerifyVerdict =
 
 /** Another identity or issuer than the one asked for. */
 const IDENTITY_MISMATCH = /none of the expected identities matched|no matching CertificateIdentity found|expected (?:SAN|issuer) value/;
-const NO_KEY_MATERIAL = /no certificate found on signature|empty key/;
+/** A signature with neither certificate nor key. `empty key` until cosign 3.1.5; 3.1.7 names Go's nil key instead (measured). */
+const NO_KEY_MATERIAL = /no certificate found on signature|empty key|unsupported public key type: <nil>/;
 const BAD_REGEXP = /error parsing regexp/;
 
 /** Go's network errors, as net/http and the dialer frame them. Case-sensitive on purpose. */

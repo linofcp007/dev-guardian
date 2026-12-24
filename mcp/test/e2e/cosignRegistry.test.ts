@@ -418,7 +418,7 @@ describe.skipIf(NOT_READY !== null || !TUF_READY)(
       ['round 4, I4: a bundle whose annotation forges listing lines', { referrerBundles: [INJECT] }, /listed and served, but cosign could not use it/],
       ['round 4, I5: an OCI index attached as a referrer', { indexReferrers: ['application/vnd.example.index'] }, /application\/vnd\.example\.index.*none is a Sigstore bundle cosign can read/],
       ['an ordinary artifact typed https://spdx.dev/Document', { otherReferrers: ['https://spdx.dev/Document'] }, /https:\/\/spdx\.dev\/Document/],
-      ['a legacy .sig holding a junk signature and no certificate (exit 12 "empty key")', { legacySignature: true }, /empty key/],
+      ['a legacy .sig holding a junk signature and no certificate (exit 12)', { legacySignature: true }, /has no certificate to verify|empty key|unsupported public key type: <nil>/],
     ] as const)('N1: %s — REJECTED, the high finding', async (_name, opts, detail) => {
       await withRegistry(opts, async (reg) => {
         const c = await verifyImage(reg.image, policy, ctx);

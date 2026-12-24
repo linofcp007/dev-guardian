@@ -76,10 +76,10 @@ brew_install semgrep
 b "=== Trivy (release fixada) ==="
 mkdir -p "$HOME/.local/bin"
 if ! has trivy && [ ! -x "$HOME/.local/bin/trivy" ]; then
-  instala_fixado trivy "https://github.com/aquasecurity/trivy/releases/download/v0.76.2" \
-    trivy_0.76.2_macOS-64bit.tar.gz e08bb9ea449ecf66c6bfb03cbb8697c503ff33d35fc585c9747e3eaeb7ed4c7b \
-    trivy_0.76.2_macOS-ARM64.tar.gz ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8 \
-    || r "Falhou Trivy — instala a v0.76.2 à mão (https://github.com/aquasecurity/trivy/releases/tag/v0.76.2)"
+  instala_fixado trivy "https://github.com/aquasecurity/trivy/releases/download/v0.77.0" \
+    trivy_0.77.0_macOS-64bit.tar.gz 80418b41b3371b2013a28d438f6051e0d430ba6619a71efb4bcb423b367fdfd7 \
+    trivy_0.77.0_macOS-ARM64.tar.gz 83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5 \
+    || r "Falhou Trivy — instala a v0.77.0 à mão (https://github.com/aquasecurity/trivy/releases/tag/v0.77.0)"
 fi
 if [ -x "$HOME/.local/bin/trivy" ]; then
   g "✓ Trivy em $HOME/.local/bin/trivy"
