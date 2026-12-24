@@ -535,8 +535,9 @@ function readIndex(body: string | null, fromTag: boolean): IndexedReferrer[] | n
 /**
  * A JSON object's field as Go's encoding/json fills a struct field from it
  * (go-containerregistry parses an index that way): the key matches the
- * field's name case-insensitively — Unicode simple folding, so `ſ` is `s`
- * and the Kelvin sign is `k` — and the last matching key wins (measured by
+ * field's name case-insensitively — Unicode simple folding, so U+017F is `s`
+ * (written out: the letter itself, even here, makes Semgrep lose parts of the
+ * file) and the Kelvin sign is `k` — and the last matching key wins (measured by
  * the round-5 review: `{"manifests":[…],"Manifests":[]}` is an empty index
  * to cosign). `name` is lower case.
  */
