@@ -129,6 +129,15 @@
       "added": "2026-10-27T19:08:54.914Z"
     },
     {
+      "identity": "2106cc7eb9408cd78ec9d7104d6639fb95bfc0d9e882f7732176ad6ec00cb5dd",
+      "match_id": "bd443934070d9eee8e72d0d73ca1278e33919a809f64110753355300a52f2a65",
+      "fingerprint": "137c31b9f3a62c0984595af44a2341da4294ca27483a347cfdf697ef8d7a57d8",
+      "severity": "high",
+      "title": "O texto SQL entregue ao driver é construído por interpolação ou concatenação com um valor que não é um literal: o que esse valor contiver…",
+      "file_path": "mcp/src/storage/scansRepo.ts",
+      "added": "2026-12-24T00:57:13.152Z"
+    },
+    {
       "identity": "21327a21a86402d5c07cdb8203851559899d413e0ceb8b50ad6b0a17851afd76",
       "match_id": "c1efb58a331885450d9e59022271f0186107e012d918016f9476d5945bdbf071",
       "fingerprint": "483f1da5e5f9fcf909d7f292a2fd3d4789ba7bc82aefb617fdf5be17e6d196c7",
@@ -973,6 +982,15 @@
       "title": "RegExp() called with a `pattern` function argument, this might allow an attacker to cause a Regular Expression Denial-of-Service (ReDoS) …",
       "file_path": "mcp/src/skillaudit/patterns.ts",
       "added": "2026-10-27T19:08:54.914Z"
+    },
+    {
+      "identity": "ae375c79c967bb36dca93170654a0ee483d82a394991dddffd23ed5d75bf7da5",
+      "match_id": "53d709e88b03096abac909f17f0b3e64e3d9e8c7f898889c7dd0a373f5c2e91e",
+      "fingerprint": "771fe63c3dec94887eed9d95c299015abce3b589da998f0e4f2c966d5974172f",
+      "severity": "high",
+      "title": "O texto SQL entregue ao driver é construído por interpolação ou concatenação com um valor que não é um literal: o que esse valor contiver…",
+      "file_path": "mcp/src/storage/scansRepo.ts",
+      "added": "2026-12-24T00:57:13.152Z"
     },
     {
       "identity": "af5a2144b977dbf074c9ed1ae668dbe516673351dc5ed6816537cf694d61dc69",
