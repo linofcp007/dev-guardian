@@ -101,6 +101,15 @@ node dev-guardian.mjs scan --project . --accept-partial-parse wp/rest-controller
 - With `--base-url`, the DAST step's `guardian-dast:partial-surface` gap is accepted with the same files, unless the surface has another gap (its route recovery failed). Accepting it means accepting that **routes in the unparsed spans were never in the inventory, so DAST never probed them** — not only that their static findings may be missing.
 - The findings an earlier scan reported inside an accepted file stay in the open set (`findings/open`, `risk_score`, the dashboard) marked `not_remeasured`: no scan has looked at them again, so none is ever read as fixed.
 
+### A path rule that asks about every parameter
+
+Semgrep's `path-join-resolve-traversal` reports each `path.join` / `path.resolve` of a function's parameter. In a program that serves nobody but the person who runs it, that parameter is the program's own, and the finding is `info` (3.27.0): listed, never gating at the default `--fail-on high`, with the reason at the end of its message and the fingerprint it always had. dev-guardian tells such a program by all of these, and anything it cannot tell keeps the rule's own severity:
+
+- every `package.json` is `"private": true` and declares no runtime dependency;
+- the code is JavaScript or TypeScript alone, tests left out, with no page or component file;
+- it imports its own files and Node's modules, and none that takes a connection (`http`, `net`, `tls`…);
+- it reads no request, and no file deploys it (a Dockerfile, a compose file, a `vercel.json`…).
+
 ### Scan settings: `.guardian/scan.yml`
 
 How Semgrep runs, and which of its per-file timeouts the gate accepts, is the project's own, committed file — reviewed like code, and read from the `--rules-ref` commit when that flag is given, so a pull request cannot accept the timeout its own change causes:

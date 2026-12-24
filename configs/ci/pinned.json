@@ -78,7 +78,7 @@
     },
     "semgrep": {
       "version": "1.189.0",
-      "_note": "semgrep==<version> in configs/ci/python/requirements.in (and so in each hashed lock) — 2026-12-24: 1.189.0 (published 2026-12-09, tag semgrep/semgrep v1.189.0; 1.190.0 is of 2026-12-17). 1.188.0 was the first to require opentelemetry-api~=1.45.2, which fixes CVE-2026-114603 and CVE-2026-126360; the lock holds 1.45.3. Two advisories' packages stay, both in what 1.189.0 itself requires: mcp==1.29.0 (fixed in 1.30.0) and wcmatch~=8.3 (CVE-2026-132276, CVE-2026-141598). A Semgrep release that allows the fixes is the next bump; the repository's .trivyignore accepts mcp's, each with its reason and an expiry. The rule packs' fixtures give the same findings on 1.182.0 and 1.189.0, on Windows and Linux."
+      "_note": "semgrep==<version> in configs/ci/python/requirements.in (and so in each hashed lock) — 2026-12-24: 1.189.0 (published 2026-12-09, tag semgrep/semgrep v1.189.0; 1.190.0 is of 2026-12-17). 1.188.0 was the first to require opentelemetry-api~=1.45.2, which fixes CVE-2026-114603 and CVE-2026-126360; the lock holds 1.45.3. Two advisories' packages stay, both in what 1.189.0 itself requires: mcp==1.29.0 (fixed in 1.30.0) and wcmatch~=8.3 (CVE-2026-132276, CVE-2026-141598). A Semgrep release that allows the fixes is the next bump; the repository's .trivyignore accepts mcp's, each with its reason and an expiry. The rule packs' tests pass on 1.189.0, on Windows and on Linux."
     },
     "zizmor": {
       "version": "1.33.1",

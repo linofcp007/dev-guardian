@@ -366,6 +366,14 @@ part of it (the row's match takes them), never a reason; and a byte-order mark i
 removed line 1 alike — before they are compared or read (git's diff keeps it, `readProjectText` drops it; on any
 other line a U+FEFF is that line's own text).
 
+## One rule, lowered where nobody else's input arrives
+
+`mcp/src/runners/localProgram.ts` (3.27.0): `notLocalProgram(root)` says why a project is not told to be a program its own
+user runs, or null. The Semgrep parser asks it once per run, only when a finding of `ANY_PARAMETER_RULE` is above info, and
+lowers that rule alone; the fingerprint holds no severity, so a baseline is untouched. It reads properties of the project,
+never a list of frameworks, and answers "not local" to anything unknown: a new accept there needs a test of the shape it
+must still refuse. The user's view: docs/ci.md, "A path rule that asks about every parameter".
+
 ## What an attacker tries first (3.25.0)
 
 Five pieces, one idea: what an autonomous attack agent asks a new host for, asked by us first. Each says what it
