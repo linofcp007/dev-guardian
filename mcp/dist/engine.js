@@ -7201,9 +7201,9 @@ var require_stringifyComment = __commonJS({
         return comment.substring(1);
       return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
     }
-    var lineComment = (str7, indent, comment) => str7.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str7.endsWith(" ") ? "" : " ") + comment;
+    var lineComment2 = (str7, indent, comment) => str7.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str7.endsWith(" ") ? "" : " ") + comment;
     exports.indentComment = indentComment;
-    exports.lineComment = lineComment;
+    exports.lineComment = lineComment2;
     exports.stringifyComment = stringifyComment;
   }
 });
@@ -13438,30 +13438,30 @@ var require_public_api = __commonJS({
     var errors = require_errors();
     var log = require_log();
     var identity = require_identity();
-    var lineCounter = require_line_counter();
+    var lineCounter2 = require_line_counter();
     var parser4 = require_parser();
     function parseOptions(options) {
       const prettyErrors = options.prettyErrors !== false;
-      const lineCounter$1 = options.lineCounter || prettyErrors && new lineCounter.LineCounter() || null;
+      const lineCounter$1 = options.lineCounter || prettyErrors && new lineCounter2.LineCounter() || null;
       return { lineCounter: lineCounter$1, prettyErrors };
     }
     function parseAllDocuments(source, options = {}) {
-      const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
-      const parser$1 = new parser4.Parser(lineCounter2?.addNewLine);
+      const { lineCounter: lineCounter3, prettyErrors } = parseOptions(options);
+      const parser$1 = new parser4.Parser(lineCounter3?.addNewLine);
       const composer$1 = new composer.Composer(options);
       const docs = Array.from(composer$1.compose(parser$1.parse(source)));
-      if (prettyErrors && lineCounter2)
+      if (prettyErrors && lineCounter3)
         for (const doc of docs) {
-          doc.errors.forEach(errors.prettifyError(source, lineCounter2));
-          doc.warnings.forEach(errors.prettifyError(source, lineCounter2));
+          doc.errors.forEach(errors.prettifyError(source, lineCounter3));
+          doc.warnings.forEach(errors.prettifyError(source, lineCounter3));
         }
       if (docs.length > 0)
         return docs;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     function parseDocument(source, options = {}) {
-      const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
-      const parser$1 = new parser4.Parser(lineCounter2?.addNewLine);
+      const { lineCounter: lineCounter3, prettyErrors } = parseOptions(options);
+      const parser$1 = new parser4.Parser(lineCounter3?.addNewLine);
       const composer$1 = new composer.Composer(options);
       let doc = null;
       for (const _doc of composer$1.compose(parser$1.parse(source), true, source.length)) {
@@ -13472,9 +13472,9 @@ var require_public_api = __commonJS({
           break;
         }
       }
-      if (prettyErrors && lineCounter2) {
-        doc.errors.forEach(errors.prettifyError(source, lineCounter2));
-        doc.warnings.forEach(errors.prettifyError(source, lineCounter2));
+      if (prettyErrors && lineCounter3) {
+        doc.errors.forEach(errors.prettifyError(source, lineCounter3));
+        doc.warnings.forEach(errors.prettifyError(source, lineCounter3));
       }
       return doc;
     }
@@ -13542,7 +13542,7 @@ var require_dist = __commonJS({
     var YAMLSeq = require_YAMLSeq();
     var cst = require_cst();
     var lexer = require_lexer();
-    var lineCounter = require_line_counter();
+    var lineCounter2 = require_line_counter();
     var parser4 = require_parser();
     var publicApi = require_public_api();
     var visit2 = require_visit();
@@ -13567,7 +13567,7 @@ var require_dist = __commonJS({
     exports.YAMLSeq = YAMLSeq.YAMLSeq;
     exports.CST = cst;
     exports.Lexer = lexer.Lexer;
-    exports.LineCounter = lineCounter.LineCounter;
+    exports.LineCounter = lineCounter2.LineCounter;
     exports.Parser = parser4.Parser;
     exports.parse = publicApi.parse;
     exports.parseAllDocuments = publicApi.parseAllDocuments;
@@ -72620,6 +72620,331 @@ var init_bugHunt = __esm({
   }
 });
 
+// src/quality/junk.ts
+function detectJunk(files, opts) {
+  const reads = [];
+  const words = /* @__PURE__ */ new Map();
+  const tree = { sources: /* @__PURE__ */ new Set(), folders: /* @__PURE__ */ new Set() };
+  for (const f of files) {
+    const text3 = withoutBom(f.text);
+    const test = isTestFile(f.path) || NOT_TESTS.test(f.path) || RE_TEST_SUPPORT.test(f.path);
+    for (const m of text3.matchAll(RE_WORD)) {
+      const was = words.get(m[0]) ?? 0;
+      words.set(m[0], test ? was | 4 : (was & 1) === 0 ? was | 1 : was | 2);
+    }
+    const lang = languageOf(f.path);
+    const lexer = suppressionLanguageOf(f.path);
+    if (f.path.includes("/")) tree.folders.add(f.path.slice(0, f.path.indexOf("/")));
+    if (!test) tree.sources.add(f.path.slice(f.path.lastIndexOf("/") + 1));
+    if (lang === null || lexer === null) continue;
+    if (NOT_TESTS.test(f.path) || RE_DATA.test(f.path)) continue;
+    reads.push({ path: f.path, lang, test, raw: splitLines2(text3), lines: readLines(lang === "js" ? withoutRegexes(text3) : text3, lexer) });
+  }
+  const helpers = helpersThatCheck(reads.filter((r) => r.test));
+  const out = [];
+  for (const r of reads) {
+    const found2 = r.test ? weakTests(r, helpers, tree) : [...opts.partial ? [] : unusedNames(r, words, opts.published(r.path)), ...commentedCode(r), ...repeatingComments(r), ...uselessCatches(r)];
+    const seen = /* @__PURE__ */ new Map();
+    for (const f of found2) {
+      const n = (seen.get(f.rule) ?? 0) + 1;
+      seen.set(f.rule, n);
+      if (n <= PER_FILE) out.push(toFinding(r, f, found2.filter((x) => x.rule === f.rule).length));
+    }
+  }
+  return out;
+}
+function withoutRegexes(text3) {
+  return text3.replace(/([(,=:[!&|?{;]\s*|\breturn\s+|^\s*)\/(?![/*])((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+)\//gm, (_, before, inside) => `${before}/${" ".repeat(inside.length)}/`);
+}
+function toFinding(r, f, all) {
+  const rule = RULES[f.rule];
+  return makeFinding({
+    tool: JUNK_TOOL,
+    rule_id: f.rule,
+    severity: "info",
+    category: "quality",
+    subcategory: rule.category,
+    title: rule.title(f.what),
+    message: all > PER_FILE ? `${rule.message} (${all} in this file; the first ${PER_FILE} are listed.)` : rule.message,
+    file_path: r.path,
+    line_start: f.line + 1,
+    line_end: f.line + 1,
+    snippet: (r.raw[f.line] ?? "").trim()
+  });
+}
+function unusedNames(r, words, published) {
+  const re = DEFINITIONS[r.lang];
+  if (re === void 0) return [];
+  const out = [];
+  for (const [i, l] of r.lines.entries()) {
+    const m = l.literal ? null : re.exec(l.code);
+    const name = m?.[2];
+    if (m === null || name === void 0 || name.length < 3 || RE_CALLED_BY_NAME.test(name)) continue;
+    if (published && (m[1] ?? "") !== "") continue;
+    if (/^\s*(?:@|#\[)/.test(r.raw[i - 1] ?? "")) continue;
+    const where = words.get(name) ?? 0;
+    if ((where & 2) !== 0) continue;
+    const rest = l.code.slice(m[0].length);
+    if (/^let|^const/.test(m[0].replace(/^export\s+/, "")) && !/=/.test(rest)) continue;
+    out.push({ rule: (where & 4) !== 0 ? "only-tests-use-it" : "unused-name", line: i, what: name });
+  }
+  return out;
+}
+function lineComment(r, i) {
+  const l = r.lines[i];
+  if (l === void 0 || l.literal || l.substance || l.comments.length === 0) return null;
+  const raw = (r.raw[i] ?? "").trim();
+  const m = r.lang === "py" || r.lang === "rb" ? /^#(?![!:])\s?(.*)$/.exec(raw) : /^\/\/(?![/!])\s?(.*)$/.exec(raw);
+  return m === null ? null : m[1] ?? "";
+}
+function blockComment(r, i) {
+  const l = r.lines[i];
+  if (l === void 0 || l.literal || l.substance || !/^\s*\/\*(?![*!])/.test(r.raw[i] ?? "")) return null;
+  const out = [];
+  for (let k = i; k < r.lines.length; k++) {
+    const raw = r.raw[k] ?? "";
+    const end = raw.indexOf("*/");
+    out.push(raw.slice(0, end < 0 ? void 0 : end).replace(/^\s*\/\*/, ""));
+    if (end >= 0) break;
+  }
+  return out;
+}
+function commentedCode(r) {
+  const out = [];
+  const re = RE_CODE[r.lang] ?? RE_CODE_ELSEWHERE;
+  for (let i = 0; i < r.lines.length; i++) {
+    let block = blockComment(r, i) ?? [];
+    for (let c = lineComment(r, i); block.length === 0 && c !== null; ) {
+      const lines = [];
+      for (; c !== null; c = lineComment(r, i + lines.length)) lines.push(c);
+      block = lines;
+    }
+    if (block.length === 0) continue;
+    const said = block.filter((s) => s.trim() !== "");
+    const code = said.filter((s) => re.test(s));
+    if (code.length >= COMMENTED_MIN && code.length >= said.length * 0.6 && !RE_EXAMPLE.test(block.join("\n")) && !RE_EXAMPLE.test(r.raw[i - 1] ?? "")) {
+      out.push({ rule: "commented-out-code", line: i, what: String(said.length) });
+    }
+    i += block.length - 1;
+  }
+  return out;
+}
+function plainWords2(s) {
+  return (s.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().match(/[\p{L}\d]+/gu) ?? []).map((w) => VERBS[w] ?? w);
+}
+function repeatingComments(r) {
+  const out = [];
+  for (let i = 0; i + 1 < r.lines.length; i++) {
+    const said = lineComment(r, i);
+    if (said === null || lineComment(r, i - 1) !== null || lineComment(r, i + 1) !== null) continue;
+    const next = r.lines[i + 1];
+    if (next === void 0 || next.literal || next.code.trim() === "") continue;
+    const all = plainWords2(said);
+    const words = all.filter((w) => !RE_SMALL.test(w));
+    if (words.length < 2 || all.length > 8 || RE_TITLE.test(said) || /[:=`"'?!]|\d|https?|todo|eslint|ts-|noqa|region/i.test(said)) continue;
+    const code = new Set(plainWords2(next.code));
+    if (words.every((w) => code.has(w) || w.endsWith("s") && code.has(w.slice(0, -1)))) out.push({ rule: "comment-repeats-code", line: i, what: said.trim() });
+  }
+  return out;
+}
+function uselessCatches(r) {
+  const re = RE_RETHROW[r.lang];
+  if (re === void 0) return [];
+  const code = r.lines.map((l) => l.code).join("\n");
+  const at = lineCounter(code);
+  return [...code.matchAll(re)].map((m) => ({ rule: "catch-only-rethrows", line: at(m.index), what: "" }));
+}
+function lineCounter(text3) {
+  const starts = [0];
+  for (let i = text3.indexOf("\n"); i >= 0; i = text3.indexOf("\n", i + 1)) starts.push(i + 1);
+  return (at) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi + 1 >> 1;
+      if ((starts[mid] ?? 0) <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+}
+function testsOf(r, code) {
+  const starts = TEST_STARTS[r.lang];
+  if (starts === void 0) return [];
+  const out = [];
+  const at = lineCounter(code);
+  for (const m of code.matchAll(starts)) {
+    const args = m.index + m[0].length - 1;
+    const line = at(m.index + (m[0].length - m[0].trimStart().length));
+    let end = closing(code, args, 40, 41);
+    if (r.lang === "py") end = endOfIndented(code, m.index);
+    else if (r.lang !== "js") {
+      const open2 = end < 0 ? -1 : code.indexOf("{", end);
+      end = open2 < 0 ? -1 : closing(code, open2, 123, 125);
+    }
+    if (end >= 0) out.push({ line, last: at(end), text: code.slice(m.index, end + 1) });
+  }
+  return out;
+}
+function weakTests(r, helpers, tree) {
+  const out = [];
+  const code = r.lines.map((l) => l.code).join("\n");
+  const tests = testsOf(r, code);
+  for (const t of tests) {
+    if (r.lang === "js" && !/=>|\bfunction\b/.test(t.text)) continue;
+    const body = t.text.slice(t.text.search(/[({]/) + 1);
+    if (countAssertions(body, r.lang) > 0 || RE_CHECKS.test(body) || RE_MOCK_EXPECTS.test(body) || /\bthrow\s+new\b/.test(body)) continue;
+    if ([...body.matchAll(/([\w$]+)\s*!?\(/g)].some((c) => helpers.has(c[1] ?? ""))) continue;
+    if (r.raw.slice(t.line, t.last + 1).some((l) => l.includes("@ts-expect-error"))) continue;
+    const name = nameOf2(r, t.line, t.last);
+    if (!RE_NAMED_QUIET.test(name.replace(/_/g, " "))) out.push({ rule: "test-without-assertion", line: t.line, what: name });
+  }
+  const ext = OWN_SOURCE[r.lang] ?? "(?!)";
+  const reads = new RegExp(`\\b(?:readFileSync|readFile|file_get_contents|read_to_string|include_str!|open)\\s*\\(.*?([\\w.-]+\\.${ext})['"\`]`);
+  let textual = !RE_MATCHES_TEXT.test(code);
+  for (const [i, l] of r.lines.entries()) {
+    if (l.literal || !l.substance) continue;
+    const m = RE_CONSTANT[r.lang]?.exec(l.code);
+    if (m && !RE_MOCK_EXPECTS.test(tests.find((t) => t.line <= i && i <= t.last)?.text ?? "")) out.push({ rule: "test-of-a-constant", line: i, what: m[0].trim() });
+    const raw = r.raw[i] ?? "";
+    const read5 = textual ? null : reads.exec(raw);
+    if (read5 !== null && tree.sources.has(read5[1] ?? "")) {
+      textual = true;
+      out.push({ rule: "test-reads-source", line: i, what: read5[1] ?? "" });
+    }
+    if (!RE_NOT_THERE.test(l.code)) continue;
+    const gone = [...raw.matchAll(RE_QUOTED)].map((q) => q[2] ?? "").find((q) => /\.(?:[cm]?[jt]sx?|svelte|vue|php|py|go|rs|rb|java|kt|cs|s?css)$/.test(q) && tree.folders.has(q.replace(/^\.?\//, "").split("/")[0] ?? "") && q.includes("/"));
+    if (gone !== void 0) out.push({ rule: "test-of-a-deletion", line: i, what: gone });
+  }
+  return out;
+}
+function helpersThatCheck(reads) {
+  const out = /* @__PURE__ */ new Set();
+  const callers = /* @__PURE__ */ new Map();
+  for (const r of reads) {
+    const code = r.lines.map((l) => l.code).join("\n");
+    for (const m of code.matchAll(/\bfunction\s+(\w+)\s*\(|\b(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=]+)?=>|\bfn\s+(\w+)\s*[(<]|^func\s+(?:\([^)]*\)\s*)?(\w+)\s*\(|^[ \t]*(?:async\s+)?def\s+(\w+)\s*\(|^[ \t]+(?:async\s+)?(\w+)\s*\([^()\n]*\)\s*(?::[^{\n]+)?\{/gm)) {
+      const name = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? "";
+      if (/^(?:if|for|while|switch|catch|it|test|describe)$/.test(name)) continue;
+      const from = m.index + m[0].length;
+      const open2 = m[6] !== void 0 ? from - 1 : code.indexOf("{", from);
+      const stop = code.indexOf("\n", from);
+      const oneLine2 = m[2] !== void 0 && (open2 < 0 || stop >= 0 && open2 > stop);
+      const end = m[5] !== void 0 ? endOfIndented(code, m.index) : oneLine2 ? stop < 0 ? code.length : stop : open2 < 0 ? -1 : closing(code, open2, 123, 125);
+      if (end < 0) continue;
+      const body = code.slice(oneLine2 || m[5] !== void 0 ? from : open2, end);
+      if (countAssertions(body, r.lang) > 0 || RE_CHECKS.test(body)) out.add(name);
+      else for (const c of body.matchAll(/([\w$]+)\s*!?\(/g)) callers.set(c[1] ?? "", [...callers.get(c[1] ?? "") ?? [], name]);
+    }
+  }
+  for (const n of out) for (const c of callers.get(n) ?? []) out.add(c);
+  return out;
+}
+function endOfIndented(code, from) {
+  const head = /^[ \t]*/.exec(code.slice(from, from + 200))?.[0].length ?? 0;
+  let end = code.indexOf("\n", from);
+  for (let at = end; at >= 0; ) {
+    const next = code.indexOf("\n", at + 1);
+    const line = code.slice(at + 1, next < 0 ? void 0 : next);
+    if (line.trim() !== "" && line.length - line.trimStart().length <= head && !/^[ \t]*[)\]]/.test(line)) return end;
+    end = next < 0 ? code.length : next;
+    at = next;
+  }
+  return end;
+}
+function closing(code, open2, opens, closes) {
+  let n = 0;
+  for (let i = open2; i < code.length; i++) {
+    const c = code.charCodeAt(i);
+    if (c === opens) n += 1;
+    else if (c === closes) {
+      n -= 1;
+      if (n === 0) return i;
+    }
+  }
+  return -1;
+}
+function nameOf2(r, line, last) {
+  for (let i = line; i <= Math.min(last, line + 3); i++) {
+    const raw = r.raw[i] ?? "";
+    const m = /(?:it|test)[\w.]*\s*\(\s*(["'`])((?:\\.|(?!\1).)*)\1|\b(?:function|fn|func|def)\s+(\w+)/.exec(raw);
+    const said = m?.[2] ?? m?.[3];
+    if (said !== void 0) return said.slice(0, 120);
+  }
+  return (r.raw[line] ?? "").trim().slice(0, 120);
+}
+var JUNK_TOOL, COMMENTED_MIN, PER_FILE, RE_DATA, RE_WORD, RE_TEST_SUPPORT, RE_NOT_TEXT, RULES, DEFINITIONS, RE_CALLED_BY_NAME, RE_CODE, RE_CODE_ELSEWHERE, RE_EXAMPLE, RE_SMALL, RE_TITLE, VERBS, RE_RETHROW, TEST_STARTS, RE_CHECKS, RE_MOCK_EXPECTS, RE_CONSTANT, OWN_SOURCE, RE_MATCHES_TEXT, RE_NOT_THERE, RE_QUOTED, RE_NAMED_QUIET;
+var init_junk = __esm({
+  "src/quality/junk.ts"() {
+    "use strict";
+    init_scannerParsers();
+    init_detect();
+    init_suppressions();
+    JUNK_TOOL = "guardian-junk";
+    COMMENTED_MIN = 3;
+    PER_FILE = 5;
+    RE_DATA = /(?:^|\/)(?:dist|build|out|vendor|node_modules|coverage|generated|__generated__|migrations?|public\/build)\/|\.(?:min|bundle|generated|d)\.[cm]?[jt]s$|\.stories\.[jt]sx?$/i;
+    RE_WORD = /[A-Za-z_$][\w$]*/g;
+    RE_TEST_SUPPORT = /(?:^|\/)(?:testes?|testing|test-?(?:utils?|helpers?|support)|e2e|pruebas?|spec|specs|__tests__|tests?)\//i;
+    RE_NOT_TEXT = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|pdf|zip|t?gz|7z|rar|jar|mp[34]|wav|ogg|webm|mov|exe|dll|so|dylib|bin|onnx|node|wasm|sqlite3?|db|mo)$|(?:^|\/)(?:package-lock\.json|composer\.lock|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum)$/i;
+    RULES = {
+      "unused-name": { category: "junk", title: (w) => `${w} is used nowhere in this project`, message: "Its name is nowhere else in the project \u2014 not in code, nor in a string or a template. Delete it, or say who uses it." },
+      "only-tests-use-it": { category: "junk", title: (w) => `Only tests use ${w}`, message: "No code of the project uses it: its tests keep it alive. If nothing outside needs it, it goes with them." },
+      "commented-out-code": { category: "junk", title: (w) => `${w} lines of code in a comment`, message: "Git keeps the old version. Delete it, or say in words what it is waiting for." },
+      "comment-repeats-code": { category: "junk", title: (w) => `A comment that repeats the line under it: ${w}`, message: "It says what the code already says. Say why, or delete it." },
+      "catch-only-rethrows": { category: "junk", title: () => "A catch that only throws the error again", message: "Without it the error arrives just the same. Delete the try, or add what is missing: the context, the clean-up." },
+      "test-without-assertion": { category: "weak-test", title: (w) => `A test that checks nothing: ${w}`, message: "It has no assertion, nor calls a helper that has one: it only fails if something throws. Assert what should be true after the call." },
+      "test-of-a-constant": { category: "weak-test", title: (w) => `An assertion that is always true: ${w}`, message: "It compares a literal with itself, so no change to the code can make it fail." },
+      "test-reads-source": { category: "weak-test", title: (w) => `A test that reads the code as text: ${w}`, message: "It fails when the words change and passes when the behaviour breaks. Run the code and assert what it does; a rule about how the code is written belongs in a linter." },
+      "test-of-a-deletion": { category: "weak-test", title: (w) => `A test that a deleted file is still deleted: ${w}`, message: "It passes for ever once the file is gone, and says nothing of what the project does. Delete it." }
+    };
+    DEFINITIONS = {
+      js: /^(export\s+)?(?:async\s+)?(?:function\s*\*?|class|const|let)\s+([A-Za-z_$][\w$]*)/,
+      py: /^()(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/,
+      php: /^()(?:(?:final|abstract|readonly)\s+)*(?:function|class|trait)\s+([A-Za-z_]\w*)/,
+      go: /^()func\s+([a-z]\w*)\s*\(/
+      // an exported one may be another module's
+    };
+    RE_CALLED_BY_NAME = /^(?:main|init|setup|teardown|handler|default|config|loader|action|middleware|register|activate|deactivate|metadata|viewport|revalidate|dynamic|runtime|preload|load|prerender|csr|ssr|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|get(?:Server|Static)(?:Side)?(?:Props|Paths)|generate(?:Metadata|StaticParams|Viewport)|setUp|tearDown|__\w+|_+)$/;
+    RE_CODE = {
+      py: /^\s*(?:def|class|if|for|while|elif|else|try|except|with)\b.*:\s*$|^\s*(?:return|import|from)\s+[\w.]+(?:\s+import\s.*)?$|^\s*[\w.]+\s*=\s*\S|^\s*[\w.]+\(.*\)\s*$/,
+      rb: /^\s*(?:def|if|unless|class|module|end|return)\b(?:\s+[\w.:@]+)?(?:\(.*\))?\s*$|^\s*@?\w+\s*=\s*\S|^\s*[\w.]+\(.*\)\s*$/
+    };
+    RE_CODE_ELSEWHERE = /(?:[\w)\]]\s*(?:[-+*/|&?]{0,2}=|=>)\s*\S|\w\(|\breturn\b|\bconst\b|\blet\b|\bimport\b|[$>]\w+|^\s*[})\]]).*(?:[;{}]|\)\s*,)\s*$|^\s*[})\]]+[;,)]*\s*$/;
+    RE_EXAMPLE = /@example|```|\be\.?g\.|\bexamples?\b|\bexemplos?\b|\bejemplos?\b|\busage\b|\buso\b/i;
+    RE_SMALL = /^(?:the|a|an|of|to|for|and|or|in|on|is|it|this|that|if|with|from|by|we|o|os|as|um|uma|de|do|da|dos|das|e|ou|em|no|na|para|se|com|por|el|la|los|las|un|una|y|en|con|del|al)$/;
+    RE_TITLE = /^\W*[-=─━═*#~]{2,}/;
+    VERBS = { returns: "return", sets: "set", gets: "get", creates: "create", calls: "call", adds: "add", removes: "remove", updates: "update", checks: "check", loops: "for", iterates: "for", increments: "increment" };
+    RE_RETHROW = {
+      js: /\bcatch\s*\(\s*(\w+)[^)]*\)\s*\{\s*throw\s+\1\s*;?\s*\}(?!\s*finally)/g,
+      php: /\bcatch\s*\([^)]*?(\$\w+)\s*\)\s*\{\s*throw\s+\1\s*;\s*\}(?!\s*(?:finally|catch))/g,
+      jvm: /\bcatch\s*\([^)]*?(\w+)\s*\)\s*\{\s*throw\s+\1\s*;?\s*\}(?!\s*(?:finally|catch))/g,
+      cs: /\bcatch\s*(?:\([^)]*\)\s*)?\{\s*throw\s*;\s*\}(?!\s*(?:finally|catch))/g
+    };
+    TEST_STARTS = {
+      js: /(?<![\w.$])(?:it|test)(?:\.(?:concurrent|only|sequential|fails))?\s*\(/g,
+      php: /\bfunction\s+test\w+\s*\(/g,
+      go: /^func\s+Test\w*\s*\(/gm,
+      rs: /#\[(?:\w+::)*test\][^{;]*?\bfn\s+\w+\s*\(/g,
+      py: /^[ \t]*(?:async\s+)?def\s+test\w*\s*\(/gm
+    };
+    RE_CHECKS = /\b(?:get|find)(?:All)?By[A-Z]\w*\s*\(|\bwaitFor\w*\s*\(|\bcy\.|\bexpectTypeOf\b|\bassertType\b|\b\w*(?:\b|_)(?:assert|expect|verify|should|check|ensure|must|require|confirm|valida|verifica|deve|espera|comprueba)\w*!?\s*\(|\bdone\b|\bpanic!|\bshould_panic\b|\.unwrap\w*\(|\bt\.(?:Error|Fatal|Fail|Run)\w*\(|\bpytest\.\w+\(/;
+    RE_MOCK_EXPECTS = /\bshouldReceive\b|->\s*(?:expects|once|times|never)\s*\(|\bFunctions\\+expect\b/;
+    RE_CONSTANT = {
+      js: /\bexpect\s*\(\s*(true|false|null|\d+)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|\bexpect\s*\(\s*true\s*\)\s*\.\s*toBeTruthy\s*\(|\bassert\s*\(\s*true\s*[,)]/,
+      php: /\bassertTrue\s*\(\s*true\s*[,)]|\bassertFalse\s*\(\s*false\s*[,)]|\bassertSame\s*\(\s*(\d+|true|false|null)\s*,\s*\1\s*[,)]/i,
+      py: /^\s*assert\s+(?:True|1)\s*(?:$|,)|\bassertTrue\s*\(\s*True\s*[,)]/,
+      rs: /\bassert!\s*\(\s*true\s*[,)]|\bassert_eq!\s*\(\s*(\d+|true|false)\s*,\s*\1\s*[,)]/,
+      go: /\bassert\.True\s*\(\s*t\s*,\s*true\s*[,)]/
+    };
+    OWN_SOURCE = { js: "(?:[cm]?[jt]sx?|svelte|vue)", php: "php", py: "py", go: "go", rs: "rs", rb: "rb" };
+    RE_MATCHES_TEXT = /\.(?:toMatch|toContain|match|includes|contains|test)\s*\(|\bassert(?:String|Matches|Does|Regex|In\b)\w*\s*\(|\bstr_contains\s*\(|\bpreg_match\s*\(|\bre\.search\s*\(/;
+    RE_NOT_THERE = /\bassertFileDoesNotExist\s*\(|\bassertFalse\s*\(\s*(?:is_file|file_exists)\s*\(|\bexpect\s*\(\s*(?:fs\.)?existsSync\s*\(.*\)\s*\.\s*(?:toBe\s*\(\s*false|toBeFalsy)/;
+    RE_QUOTED = /(['"`])([^'"`]*)\1/g;
+    RE_NAMED_QUIET = /\b(?:does\s?n.?t|never|not|no|nunca|n[aã]o|sem|sin|without)\b.*(?:throw|crash|fail|explode|panic|lan[cç]a|rebenta|falha|erro|error|falla)/i;
+  }
+});
+
 // src/runners/scannerParsers/eslint.ts
 function eslintFatalErrors(input2) {
   const out = [];
@@ -73532,6 +73857,33 @@ async function nameQualityConfig(projectPath, out) {
   }
   out.tools_run = named3;
 }
+async function scannedFiles(ctx) {
+  return ctx.exclusions !== null ? ctx.exclusions.keptFiles : await listScannedFiles(ctx.projectPath);
+}
+function runJunk(projectPath, out, paths) {
+  const budget = new ReadBudget(JUNK_BYTES, JUNK_FILES);
+  const files = [];
+  const published = /* @__PURE__ */ new Set();
+  for (const path3 of paths) {
+    if (RE_NOT_TEXT.test(path3)) continue;
+    const r = budget.readText(projectPath, join67(projectPath, path3), JUNK_FILE_BYTES);
+    if (r.status === "ok") files.push({ path: path3, text: r.text });
+    if (/(?:^|\/)package\.json$/.test(path3)) {
+      const pkg = readProjectJson(projectPath, join67(projectPath, path3), JUNK_FILE_BYTES);
+      const offers = ["main", "module", "exports", "types"].some((k) => getProp(pkg, k) !== void 0);
+      if (offers && getProp(pkg, "private") !== true) published.add(path3.slice(0, -"package.json".length));
+    }
+  }
+  const partial3 = budget.refused.length > 0;
+  const findings = detectJunk(files, { published: (p) => [...published].some((d) => p.startsWith(d)), partial: partial3 });
+  if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: "guardian-junk" }, input: findings });
+  out.tools_run.push({
+    name: "guardian-junk",
+    status: "ok",
+    ...partial3 ? { reason: `${budget.refused.length} file(s) past ${budget.describe()} were not read: unused names were not looked for` } : {}
+  });
+  if (partial3) out.missing_tools.push("guardian-junk");
+}
 function runBudgets(projectPath, reportDir, out) {
   const loaded = loadBudgets(projectPath);
   if (loaded.kind === "none") return;
@@ -73935,7 +74287,8 @@ function firstLine9(text3) {
 }
 function qualityCategoryOf(f) {
   const sub = f.subcategory;
-  if (sub === "duplicate" || sub === "complexity" || sub === "smell" || sub === "naming") return sub;
+  const own2 = QUALITY_CATEGORIES.find((c) => c === sub);
+  if (own2 !== void 0) return own2;
   if (f.tool === "ruff") {
     const code = f.rule_id ?? "";
     if (/^C9\d/.test(code)) return "complexity";
@@ -73965,7 +74318,7 @@ function qualityCategoriesView(categories, findings, scanId) {
     warning: withheld2 === 0 ? null : `categories ${JSON.stringify(categories)} withheld ${withheld2} finding(s) from this response only; they are recorded in scan ${scanId}, and baselines and diffs against it include them.`
   };
 }
-var QUALITY_CATEGORIES, ESLINT_CONFIGS, QUALITY_RUNNERS, IGNORED_DIRS, budgetsPassthroughParser, UNPARSED, JS_TS;
+var QUALITY_CATEGORIES, ESLINT_CONFIGS, QUALITY_RUNNERS, IGNORED_DIRS, JUNK_FILE_BYTES, JUNK_BYTES, JUNK_FILES, budgetsPassthroughParser, UNPARSED, JS_TS;
 var init_qualityCheck = __esm({
   "src/tools/qualityCheck.ts"() {
     "use strict";
@@ -73973,6 +74326,7 @@ var init_qualityCheck = __esm({
     init_zod();
     init_budgets();
     init_scope();
+    init_junk();
     init_argBatches();
     init_fileBatchScan();
     init_processRunner();
@@ -73998,7 +74352,7 @@ var init_qualityCheck = __esm({
     init_scanHelpers();
     init_scanToolFactory();
     init_nameTable();
-    QUALITY_CATEGORIES = ["duplicate", "complexity", "smell", "naming"];
+    QUALITY_CATEGORIES = ["duplicate", "complexity", "smell", "naming", "junk", "weak-test"];
     ESLINT_CONFIGS = [
       "eslint.config.js",
       "eslint.config.mjs",
@@ -74019,7 +74373,7 @@ var init_qualityCheck = __esm({
       makeScanTool({
         name: "quality_check",
         title: "Code quality scan",
-        description: "jscpd duplication (any language), ruff and radon complexity for Python, ESLint when configured and installed in node_modules (it runs the project's config), staticcheck for Go, shellcheck for shell scripts, detekt for Kotlin and RuboCop for Ruby (on Java and Ruby). Findings: duplicate, complexity, smell or naming; `categories` filters the response, not the scan. A missing or failed analyser makes coverage partial. Budgets exceeded in .guardian/budgets.yml are findings (not with scope).",
+        description: "jscpd duplication (any language), ruff and radon complexity for Python, ESLint when configured and installed in node_modules (it runs the project's config), staticcheck (Go), shellcheck (shell), detekt (Kotlin, on Java) and RuboCop (Ruby). Findings: duplicate, complexity, smell, naming, junk (code nobody uses, commented-out code) or weak-test (tests that cannot fail); `categories` filters the response, not the scan. A missing or failed analyser makes coverage partial. Budgets exceeded in .guardian/budgets.yml are findings (not with scope).",
         scan_type: "quality",
         category: "quality",
         supportsAutoFix: false,
@@ -74039,6 +74393,7 @@ var init_qualityCheck = __esm({
           const out = { tools_run: [], missing_tools: [], parser_inputs: [], cancelled: false };
           if (ctx.scope !== null) {
             await runOnScope(ctx, reportDir, out, ctx.scope.files);
+            if (!out.cancelled) runJunk(ctx.projectPath, out, await scannedFiles(ctx));
             await nameQualityConfig(ctx.projectPath, out);
             return {
               outcome: out.cancelled ? "cancelled" : "completed",
@@ -74056,10 +74411,11 @@ var init_qualityCheck = __esm({
           if (!out.cancelled && hasEslintConfig(ctx.projectPath)) await runEslint(ctx, reportDir, out);
           if (!out.cancelled && presentInProject(ctx.projectPath, "go.mod")) await runStaticcheck(ctx, out);
           if (!out.cancelled) {
-            const files = ctx.exclusions !== null ? ctx.exclusions.keptFiles : await listScannedFiles(ctx.projectPath);
+            const files = await scannedFiles(ctx);
             await runShellcheck(ctx, out, shellScripts(ctx.projectPath, files));
             if (!out.cancelled) await runDetekt(ctx, reportDir, out, files);
             if (!out.cancelled) await runRubocop(ctx, reportDir, out, files);
+            if (!out.cancelled) runJunk(ctx.projectPath, out, files);
           }
           if (!out.cancelled) runBudgets(ctx.projectPath, reportDir, out);
           await nameQualityConfig(ctx.projectPath, out);
@@ -74073,6 +74429,9 @@ var init_qualityCheck = __esm({
         }
       })
     );
+    JUNK_FILE_BYTES = 1024 * 1024;
+    JUNK_BYTES = 96 * 1024 * 1024;
+    JUNK_FILES = 2e4;
     budgetsPassthroughParser = {
       name: "budgets",
       parse(input2) {
@@ -76763,6 +77122,8 @@ var init_runNames = __esm({
       // Their pass over this machine's personal data the change adds (testintegrity/personalData.ts, 3.21.0): absent
       // when the machine has no value to look for or no changed file holds one; skipped, never failed.
       "guardian-personal-data": scanner("guardian-personal-data"),
+      // quality_check's own reading of the project's text (quality/junk.ts, 3.29.0): it always runs.
+      "guardian-junk": scanner("guardian-junk"),
       // review_pr's pass over the changed .sql files when the reviewed tree has a root .squawk.toml
       // (runners/squawkRun.ts): absent without one, or with no changed .sql file.
       squawk: scanner("squawk"),
@@ -76927,7 +77288,7 @@ var init_runNames = __esm({
       // sub-scan's own bookkeeping instead whenever the row still exists; these
       // speak for a sub-tool that failed before it wrote one.
       security_scan_full: scanner("semgrep", "bandit", "gosec", "cppcheck", "psalm", "spotbugs", "security-code-scan", "dotnet-analyzers", "gitleaks", ...TRIVY_FS_KEYS, TRIVY_CONFIG),
-      quality_check: scanner("eslint", "ruff", "radon", "jscpd", "staticcheck", "shellcheck", "detekt", "rubocop", "budgets"),
+      quality_check: scanner("eslint", "ruff", "radon", "jscpd", "staticcheck", "shellcheck", "detekt", "rubocop", "guardian-junk", "budgets"),
       deps_audit: scanner(...TRIVY_FS_KEYS, "npm-audit", "pip-audit", "dotnet-list-package", "govulncheck"),
       compliance_check: scanner(...TRIVY_FS_KEYS, "semgrep"),
       scan_wordpress: scanner("semgrep", "gitleaks", ...TRIVY_FS_KEYS, "phpcs", "psalm"),
@@ -90575,11 +90936,11 @@ var require_util = __commonJS({
       return false;
     }
     exports.schemaHasRules = schemaHasRules;
-    function schemaHasRulesButRef(schema, RULES2) {
+    function schemaHasRulesButRef(schema, RULES3) {
       if (typeof schema == "boolean")
         return !schema;
       for (const key2 in schema)
-        if (key2 !== "$ref" && RULES2.all[key2])
+        if (key2 !== "$ref" && RULES3.all[key2])
           return true;
       return false;
     }
@@ -91973,17 +92334,17 @@ var require_validate = __commonJS({
     }
     function schemaKeywords(it, types, typeErrors, errsCount) {
       const { gen, schema, data, allErrors, opts, self } = it;
-      const { RULES: RULES2 } = self;
-      if (schema.$ref && (opts.ignoreKeywordsWithRef || !(0, util_1.schemaHasRulesButRef)(schema, RULES2))) {
-        gen.block(() => keywordCode(it, "$ref", RULES2.all.$ref.definition));
+      const { RULES: RULES3 } = self;
+      if (schema.$ref && (opts.ignoreKeywordsWithRef || !(0, util_1.schemaHasRulesButRef)(schema, RULES3))) {
+        gen.block(() => keywordCode(it, "$ref", RULES3.all.$ref.definition));
         return;
       }
       if (!opts.jtd)
         checkStrictTypes(it, types);
       gen.block(() => {
-        for (const group of RULES2.rules)
+        for (const group of RULES3.rules)
           groupKeywords(group);
-        groupKeywords(RULES2.post);
+        groupKeywords(RULES3.post);
       });
       function groupKeywords(group) {
         if (!(0, applicability_1.shouldUseGroup)(schema, group))
@@ -94138,10 +94499,10 @@ var require_core = __commonJS({
       }
       // Remove keyword
       removeKeyword(keyword) {
-        const { RULES: RULES2 } = this;
-        delete RULES2.keywords[keyword];
-        delete RULES2.all[keyword];
-        for (const group of RULES2.rules) {
+        const { RULES: RULES3 } = this;
+        delete RULES3.keywords[keyword];
+        delete RULES3.all[keyword];
+        for (const group of RULES3.rules) {
           const i = group.rules.findIndex((rule) => rule.keyword === keyword);
           if (i >= 0)
             group.rules.splice(i, 1);
@@ -94309,9 +94670,9 @@ var require_core = __commonJS({
     }
     var KEYWORD_NAME = /^[a-z_$][a-z0-9_$:-]*$/i;
     function checkKeyword(keyword, def) {
-      const { RULES: RULES2 } = this;
+      const { RULES: RULES3 } = this;
       (0, util_1.eachItem)(keyword, (kwd) => {
-        if (RULES2.keywords[kwd])
+        if (RULES3.keywords[kwd])
           throw new Error(`Keyword ${kwd} is already defined`);
         if (!KEYWORD_NAME.test(kwd))
           throw new Error(`Keyword ${kwd} has invalid name`);
@@ -94327,13 +94688,13 @@ var require_core = __commonJS({
       const post = definition === null || definition === void 0 ? void 0 : definition.post;
       if (dataType && post)
         throw new Error('keyword with "post" flag cannot have "type"');
-      const { RULES: RULES2 } = this;
-      let ruleGroup = post ? RULES2.post : RULES2.rules.find(({ type: t }) => t === dataType);
+      const { RULES: RULES3 } = this;
+      let ruleGroup = post ? RULES3.post : RULES3.rules.find(({ type: t }) => t === dataType);
       if (!ruleGroup) {
         ruleGroup = { type: dataType, rules: [] };
-        RULES2.rules.push(ruleGroup);
+        RULES3.rules.push(ruleGroup);
       }
-      RULES2.keywords[keyword] = true;
+      RULES3.keywords[keyword] = true;
       if (!definition)
         return;
       const rule = {
@@ -94348,7 +94709,7 @@ var require_core = __commonJS({
         addBeforeRule.call(this, ruleGroup, rule, definition.before);
       else
         ruleGroup.rules.push(rule);
-      RULES2.all[keyword] = rule;
+      RULES3.all[keyword] = rule;
       (_a3 = definition.implements) === null || _a3 === void 0 ? void 0 : _a3.forEach((kwd) => this.addKeyword(kwd));
     }
     function addBeforeRule(ruleGroup, rule, before) {
@@ -104283,7 +104644,7 @@ async function handler36(inp, ctx) {
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
         if (line === void 0) continue;
-        for (const rule of RULES) {
+        for (const rule of RULES2) {
           if (rule.test(line)) {
             findings.push(
               makeFinding({
@@ -104356,7 +104717,7 @@ function findMigrationsDirs(root) {
   walk6(root, 0);
   return out;
 }
-var RULES, inputSchema38, tool39;
+var RULES2, inputSchema38, tool39;
 var init_dotnetEfcoreAudit = __esm({
   "src/tools/dotnetEfcoreAudit.ts"() {
     "use strict";
@@ -104366,7 +104727,7 @@ var init_dotnetEfcoreAudit = __esm({
     init_secretFindingRedaction();
     init_tools();
     init_projectArg();
-    RULES = [
+    RULES2 = [
       {
         id: "efcore-drop-table",
         description: "DropTable in a migration \u2014 DESTRUCTIVE. Confirm there is a backup and a rollback plan.",
@@ -106219,9 +106580,9 @@ function proseContext(lines, at, isBlockLine) {
 }
 function quotedPositions(text3, carry) {
   const inside = new Uint8Array(text3.length);
-  const closing = carry.quoteOpenAtStart ? text3.indexOf('"') : -1;
-  if (carry.quoteOpenAtStart) inside.fill(1, 0, closing === -1 ? text3.length : closing);
-  const from = closing + 1;
+  const closing2 = carry.quoteOpenAtStart ? text3.indexOf('"') : -1;
+  if (carry.quoteOpenAtStart) inside.fill(1, 0, closing2 === -1 ? text3.length : closing2);
+  const from = closing2 + 1;
   for (const [start, end] of quotedSpans(text3.slice(from))) inside.fill(1, from + start + 1, from + end);
   if (carry.quoteClosesAfter) inside.fill(1, text3.lastIndexOf('"') + 1);
   return inside;
@@ -110447,7 +110808,7 @@ function buildSnapshot(parsed2, sources, projectPath, ctx, toolsRun, includeEnvV
     file: toRelativeIfPossible(edge2.file, projectPath)
   }));
   const projectFiles = new Set(
-    [...scannedFiles(parsed2), ...knownFiles].map((file2) => toRelativeIfPossible(file2, projectPath))
+    [...scannedFiles2(parsed2), ...knownFiles].map((file2) => toRelativeIfPossible(file2, projectPath))
   );
   const { resolved: resolvedEdges, unresolved: unresolvedEdges } = resolveModuleEdges(
     moduleEdges,
@@ -110561,7 +110922,7 @@ function collectAllFiles(parsed2) {
   }
   return out;
 }
-function scannedFiles(parsed2) {
+function scannedFiles2(parsed2) {
   const paths = parsed2.paths;
   const scanned = paths?.scanned;
   const out = /* @__PURE__ */ new Set();
@@ -124710,7 +125071,7 @@ function npmRegistry(name, ctx) {
   const local = npmWorkspacePackage(name, ctx);
   return local === void 0 ? null : { kind: "workspace", source: local, from: "project" };
 }
-function workspaceIndex(root, file2, nameOf2, ctx) {
+function workspaceIndex(root, file2, nameOf3, ctx) {
   const key2 = `${file2}\0${root}`;
   const cached2 = ctx.cache?.workspaces.get(key2);
   if (cached2 !== void 0) return cached2;
@@ -124731,7 +125092,7 @@ function workspaceIndex(root, file2, nameOf2, ctx) {
     const r = readSmallText(manifest, MAX_REGISTRY_CONFIG_BYTES, walkRoot2(manifest, ctx, root));
     if (r.status === "refused") index.unread = index.unread ?? { path: manifest, what: "workspace manifest" };
     else if (r.status === "ok") {
-      const name = nameOf2(r.text);
+      const name = nameOf3(r.text);
       if (name !== void 0 && !index.names.has(name)) index.names.set(name, manifest);
     }
     if (next.depth >= MAX_SCAN_DEPTH) continue;
@@ -124746,8 +125107,8 @@ function workspaceIndex(root, file2, nameOf2, ctx) {
   ctx.cache?.workspaces.set(key2, index);
   return index;
 }
-function findManifest(root, file2, nameOf2, wanted, ctx) {
-  const index = workspaceIndex(root, file2, nameOf2, ctx);
+function findManifest(root, file2, nameOf3, wanted, ctx) {
+  const index = workspaceIndex(root, file2, nameOf3, ctx);
   const hit = index.names.get(wanted);
   if (hit !== void 0) return hit;
   if (index.unread !== void 0) noteUnread3(index.unread.path, index.unread.what);
@@ -131574,10 +131935,10 @@ async function main() {
   background.cancel = scheduleRetention(storage, logErr);
 }
 function installShutdownHooks(mcp, storage, background) {
-  let closing = false;
+  let closing2 = false;
   const shutdown = (reason, closeTransport) => {
-    if (closing) return;
-    closing = true;
+    if (closing2) return;
+    closing2 = true;
     logErr(`${reason}; shutting down`);
     background.cancel();
     try {

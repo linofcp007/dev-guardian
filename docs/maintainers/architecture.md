@@ -374,6 +374,23 @@ lowers that rule alone; the fingerprint holds no severity, so a baseline is unto
 never a list of frameworks, and answers "not local" to anything unknown: a new accept there needs a test of the shape it
 must still refuse. The user's view: docs/ci.md, "A path rule that asks about every parameter".
 
+## Code nobody needs, tests that cannot fail (3.29.0)
+
+`mcp/src/quality/junk.ts`, run by `quality_check` (`qualityCheck.ts#runJunk`), whole project and scope alike: the scope
+only filters the findings, because "used nowhere" is a question about everything. Text in, findings out; it runs nothing and
+every finding is `info`. What keeps it quiet, each measured on four real projects:
+
+- **A name is used when its word is anywhere**, in a string, a template or a document. `published` leaves out the exports of
+  a package that is not private; `partial` (the read budget was spent) says nothing of names at all.
+- **A test's body is its whole call, bracket to bracket**, read on the lexer's code (strings and comments blank) after
+  `withoutRegexes`: the suppressions lexer knows no regular expression, and one `\)` in a pattern ended the test early.
+- **An assertion may be a helper's**, of the same file or another test file (`helpersThatCheck`), by what the helper holds and
+  not by its name alone; a mock that checks its own calls, a `throw`, `@ts-expect-error` count too.
+- **`test-reads-source` only for a file of the test's own language that exists in the project**: a test that compares a Rust
+  list with the TypeScript one has no other way.
+
+It never says a test is useless: only breaking the code answers that, and nothing here runs code.
+
 ## False alarms decided by content (3.28.0)
 
 - `mcp/src/runners/specStateHashes.ts`: gitleaks' generic rule on dev-spec-driven's `.state.json`. The finding names a

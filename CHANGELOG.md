@@ -8,6 +8,18 @@ version bump.
 
 ## [Unreleased]
 
+### Added
+
+- **`quality_check` finds code nobody needs and tests that cannot fail**, by reading the project's text and running
+  nothing. `junk`: a function, class or constant whose name is nowhere else in the project (strings, templates and
+  documents included), code only its tests use, commented-out code, a comment that repeats the line under it, a catch
+  that only throws the error again. `weak-test`: a test with no assertion, nor a call of a helper that has one; an
+  assertion that compares a literal with itself; a test that reads the code as text, or that a deleted file is still
+  deleted. All `info`: places to look at. On four real projects of 600 to 4 600 files it takes 1 to 8 seconds.
+- **`guardian-quality` answers "is there code too many here?" and "which tests are useless?"**. It never takes a test
+  that has not failed for a useless one: whether it goes red when the code breaks is found by breaking it, in a copy
+  (dev-spec-driven's `test-review`, or mutation testing). Removing anything is the user's decision, one by one.
+
 ## [3.28.3] - 2026-12-24
 
 ### Changed

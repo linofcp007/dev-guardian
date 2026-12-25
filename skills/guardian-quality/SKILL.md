@@ -1,6 +1,6 @@
 ---
 name: guardian-quality
-description: "Code quality and tech debt — duplication, complexity, smells, naming, refactors ranked by ROI — and the quality budgets in .guardian/budgets.yml; \"is this clean?\", \"this smells bad\". Not for security (guardian-security) or turning debt into specs (/guardian-improve)."
+description: "Code quality and tech debt — duplication, complexity, smells, code nobody uses, tests that check nothing, refactors ranked by ROI, budgets.yml; \"is this clean?\", \"há código a mais aqui?\", \"which tests are useless?\". Not for security (guardian-security) or specs from debt (/guardian-improve)."
 ---
 
 # Guardian Quality
@@ -22,7 +22,7 @@ Análise de qualidade de código com foco em legibilidade, manutenibilidade e d�
 
 ## Ferramentas
 
-O que a tool `quality_check` corre: `jscpd` (duplicação, qualquer linguagem), `ruff` e `radon` (Python), ESLint (só se estiver configurado e instalado em `node_modules` — nunca via `npx`) `staticcheck` (quando há `go.mod`), `shellcheck` (scripts `.sh`/`.bash` e os que têm shebang de shell; só o `.shellcheckrc` da raiz conta), `detekt` (Kotlin; o `detekt.yml` do projeto conta) e `RuboCop` (Ruby: Lint, Security, Metrics e Naming, nunca com o `.rubocop.yml` do projeto, cujo `require` corre código). Um analisador aplicável que falta ou falha fica registado e a cobertura fica `partial`, nunca `full`.
+O que a tool `quality_check` corre: `jscpd` (duplicação, qualquer linguagem), `ruff` e `radon` (Python), ESLint (só se estiver configurado e instalado em `node_modules` — nunca via `npx`) `staticcheck` (quando há `go.mod`), `shellcheck` (scripts `.sh`/`.bash` e os que têm shebang de shell; só o `.shellcheckrc` da raiz conta), `detekt` (Kotlin; o `detekt.yml` do projeto conta) e `RuboCop` (Ruby: Lint, Security, Metrics e Naming, nunca com o `.rubocop.yml` do projeto, cujo `require` corre código). Lê ainda o texto do projeto sem correr nada (`guardian-junk`: secção 5). Um analisador aplicável que falta ou falha fica registado e a cobertura fica `partial`, nunca `full`.
 
 Fora da tool — só sugestões para o utilizador correr, sem histórico nem baseline: `lizard` (complexidade multi-linguagem), `vulture` / `ts-prune` / `knip` (dead code), `coverage.py`, `c8` / `nyc`, `go test -cover` (coverage), `mutmut` / `stryker` (mutation testing; só no diff: `npx --no stryker run --mutate "<ficheiro>:<início>-<fim>" --incremental`, com as linhas do `git diff -U0` — com `--no` o npx nunca o descarrega; corre a suite uma vez por mutante e escreve `.stryker-tmp/` e `reports/` no projeto, que vão para o `.gitignore`; nunca num hook nem num gate).
 
@@ -30,7 +30,7 @@ Fora da tool — só sugestões para o utilizador correr, sem histórico nem bas
 
 ### 1. Baseline rápido
 
-Antes de fazer recomendações, mede: `quality_check { project_path: "<project>" }`. Devolve findings classificados em `duplicate`, `complexity`, `smell` e `naming`; `categories: ["complexity", "duplicate"]` filtra a resposta (todos os findings ficam registados — `category_filter` conta o que ficou de fora). Só uma parte do projeto: `scope: { paths: ["src/api"] }` (a duplicação passa a ser medida só entre esses ficheiros, e os budgets, que são do projeto inteiro, não se avaliam).
+Antes de fazer recomendações, mede: `quality_check { project_path: "<project>" }`. Devolve findings classificados em `duplicate`, `complexity`, `smell`, `naming`, `junk` e `weak-test`; `categories: ["complexity", "duplicate"]` filtra a resposta (todos os findings ficam registados — `category_filter` conta o que ficou de fora). Só uma parte do projeto: `scope: { paths: ["src/api"] }` (a duplicação passa a ser medida só entre esses ficheiros, e os budgets, que são do projeto inteiro, não se avaliam).
 
 ### 2. Apresentar overview, não despejar tudo
 
@@ -91,14 +91,18 @@ Propõe plano em fases, mostra antes/depois de uma fase, pede aprovação.
 
 Apenas escreve o plano (ADR — ver `engineering:architecture` se disponível). Não inicia sem aprovação explícita do utilizador para começar.
 
-### 5. Testes — qualidade, não só quantidade
+### 5. Código a mais e testes que não servem
 
-Coverage alta com testes maus é pior que coverage baixa. Para cada test file, avalia:
+`quality_check { categories: ["junk", "weak-test"] }` aponta, sem correr nada: nomes que o projeto não usa em lado nenhum, código que só os testes usam, código em comentário, comentários que repetem a linha de baixo, `catch` que só volta a lançar o erro; e testes sem nenhuma verificação, que comparam uma constante consigo própria, que leem o código como texto ou que só confirmam que um ficheiro apagado continua apagado. São pistas (`info`), não defeitos: um nome pode ser usado por outro projeto.
 
-- Cada teste tem 1 assertion principal e clara?
-- Há setup duplicado em vez de fixtures?
-- Mocks/stubs estão a testar implementação em vez de comportamento?
-- Há testes que nunca falham (passam mesmo com bugs)? — corre os testes com mutações (mutation testing com `mutmut` ou `stryker`).
+O que nenhuma regra vê, lê-o tu nos ficheiros apontados: erros escondidos (um `catch` vazio, um valor por omissão que tapa a falha — `bug_hunt` procura-os), guardas para casos que o tipo ou quem chama já impede, uma camada com um só uso, um mock que testa o próprio mock.
+
+**Um teste que nunca falhou não é um teste inútil.** A pergunta é se fica vermelho quando o código se estraga, e isso só se sabe estragando-o:
+
+- com o dev-spec-driven instalado, `dev-spec test-review` faz isso numa cópia do projeto (Jest, Vitest, PHPUnit, cargo) e dá as listas: podem sair, podem juntar-se, a reforçar;
+- sem ele, mutation testing no que está em causa (`stryker`, `mutmut` — ver Ferramentas).
+
+**Apagar é sempre decisão do utilizador, caso a caso.** Mostra o que o teste diz que protege; nunca proponhas apagar um que protege dinheiro, segurança, dados ou um erro antigo só por parecer fraco — esse reforça-se. Depois de cada remoção, a suite inteira.
 
 ### 6. Documentação
 

@@ -15,6 +15,8 @@
  *   - RuboCop over the Ruby (`runners/rubocopRun.ts`: its Lint, Security,
  *     Metrics and Naming cops), never with the project's `.rubocop.yml` —
  *     its `require` and `plugins` run code.
+ *   - its own reading of the project's text (`quality/junk.ts`, 3.29.0): code
+ *     nobody needs (`junk`) and tests that cannot fail (`weak-test`), info.
  *
  * It used to run `scripts/scan/quality-scan.sh`, which lost ruff and radon to
  * `find | head -1` under `pipefail` on large Python trees, captured ESLint /
@@ -35,18 +37,20 @@
  * scoped files — a copy of code outside the scope is not seen, and the reason
  * says so), ruff and radon the `.py` ones, ESLint the JS/TS ones, staticcheck
  * the packages holding the `.go` ones (it analyses packages, not files; the
- * factory keeps only findings in scoped files), shellcheck the shell scripts, detekt the Kotlin, RuboCop
+ * factory keeps only findings in scoped files — as it does of the junk pass,
+ * which reads the whole project to know what is used), shellcheck the shell scripts, detekt the Kotlin, RuboCop
  * the Ruby. The budgets in
  * `.guardian/budgets.yml` are project-level — a duplication percentage of the
  * whole project — so a scoped run skips them and says why.
  */
 
 import { existsSync } from 'node:fs';
-import { isWithinDir, presentInProject, projectEntryKind, projectPathKind, readProjectTextOrUndefined } from '../platform/projectFs.js';
+import { isWithinDir, presentInProject, projectEntryKind, projectPathKind, ReadBudget, readProjectJson, readProjectTextOrUndefined } from '../platform/projectFs.js';
 import { dirname, join, relative } from 'node:path';
 import { z } from 'zod';
 import { budgetViolationFindings, evaluateQualityBudgets, loadBudgets, type QualityBudgets } from '../budgets/budgets.js';
 import { ScanScopeInput } from '../platform/scope.js';
+import { detectJunk, RE_NOT_TEXT, type JunkFile } from '../quality/junk.js';
 import { batchArgs } from '../runners/argBatches.js';
 import { scanFileBatches } from '../runners/fileBatchScan.js';
 import { runProcess, type ProcessRunResult } from '../runners/processRunner.js';
@@ -79,7 +83,7 @@ import {
 } from './scanToolFactory.js';
 import { nameTable } from '../platform/nameTable.js';
 
-export const QUALITY_CATEGORIES = ['duplicate', 'complexity', 'smell', 'naming'] as const;
+export const QUALITY_CATEGORIES = ['duplicate', 'complexity', 'smell', 'naming', 'junk', 'weak-test'] as const;
 export type QualityCategory = (typeof QUALITY_CATEGORIES)[number];
 
 const ESLINT_CONFIGS = [
@@ -132,8 +136,9 @@ registerToolModule(
     title: 'Code quality scan',
     description:
       'jscpd duplication (any language), ruff and radon complexity for Python, ESLint when configured and ' +
-      "installed in node_modules (it runs the project's config), staticcheck for Go, shellcheck for shell scripts, " +
-      'detekt for Kotlin and RuboCop for Ruby (on Java and Ruby). Findings: duplicate, complexity, smell or naming; ' +
+      "installed in node_modules (it runs the project's config), staticcheck (Go), shellcheck (shell), " +
+      'detekt (Kotlin, on Java) and RuboCop (Ruby). Findings: duplicate, complexity, smell, naming, junk ' +
+      '(code nobody uses, commented-out code) or weak-test (tests that cannot fail); ' +
       '`categories` filters the response, not the scan. A missing or failed analyser makes coverage partial. Budgets ' +
       'exceeded in .guardian/budgets.yml are findings (not with scope).',
     scan_type: 'quality',
@@ -159,6 +164,7 @@ registerToolModule(
 
       if (ctx.scope !== null) {
         await runOnScope(ctx, reportDir, out, ctx.scope.files);
+        if (!out.cancelled) runJunk(ctx.projectPath, out, await scannedFiles(ctx));
         await nameQualityConfig(ctx.projectPath, out);
         return {
           outcome: out.cancelled ? 'cancelled' : 'completed',
@@ -178,10 +184,11 @@ registerToolModule(
       if (!out.cancelled && presentInProject(ctx.projectPath, 'go.mod')) await runStaticcheck(ctx, out);
       if (!out.cancelled) {
         // What the scan reads, `.guardianignore` applied.
-        const files = ctx.exclusions !== null ? ctx.exclusions.keptFiles : await listScannedFiles(ctx.projectPath);
+        const files = await scannedFiles(ctx);
         await runShellcheck(ctx, out, shellScripts(ctx.projectPath, files));
         if (!out.cancelled) await runDetekt(ctx, reportDir, out, files);
         if (!out.cancelled) await runRubocop(ctx, reportDir, out, files);
+        if (!out.cancelled) runJunk(ctx.projectPath, out, files);
       }
       // Separated step, deliberately: reads the jscpd/radon reports jscpd and
       // radon already wrote above (never re-runs a scanner), and is the only
@@ -199,6 +206,40 @@ registerToolModule(
     },
   }),
 );
+
+async function scannedFiles(ctx: InvokeContext): Promise<readonly string[]> {
+  return ctx.exclusions !== null ? ctx.exclusions.keptFiles : await listScannedFiles(ctx.projectPath);
+}
+
+const JUNK_FILE_BYTES = 1024 * 1024;
+const JUNK_BYTES = 96 * 1024 * 1024;
+const JUNK_FILES = 20_000;
+
+/** The project's own reading (`quality/junk.ts`). Past its budget no name is called unused: it may be in what was not read. */
+function runJunk(projectPath: string, out: Collected, paths: readonly string[]): void {
+  const budget = new ReadBudget(JUNK_BYTES, JUNK_FILES);
+  const files: JunkFile[] = [];
+  const published = new Set<string>();
+  for (const path of paths) {
+    if (RE_NOT_TEXT.test(path)) continue;
+    const r = budget.readText(projectPath, join(projectPath, path), JUNK_FILE_BYTES);
+    if (r.status === 'ok') files.push({ path, text: r.text });
+    if (/(?:^|\/)package\.json$/.test(path)) {
+      const pkg = readProjectJson(projectPath, join(projectPath, path), JUNK_FILE_BYTES);
+      const offers = ['main', 'module', 'exports', 'types'].some((k) => getProp(pkg, k) !== undefined);
+      if (offers && getProp(pkg, 'private') !== true) published.add(path.slice(0, -'package.json'.length));
+    }
+  }
+  const partial = budget.refused.length > 0;
+  const findings = detectJunk(files, { published: (p) => [...published].some((d) => p.startsWith(d)), partial });
+  if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: 'guardian-junk' }, input: findings });
+  out.tools_run.push({
+    name: 'guardian-junk',
+    status: 'ok',
+    ...(partial ? { reason: `${budget.refused.length} file(s) past ${budget.describe()} were not read: unused names were not looked for` } : {}),
+  });
+  if (partial) out.missing_tools.push('guardian-junk');
+}
 
 /** Wraps a precomputed `Finding[]` as a `ScannerParser` — no parsing left to do, but this is what lets it flow through the same `parser_inputs` pipeline as every other analyser's output. */
 const budgetsPassthroughParser: ScannerParser = {
@@ -740,7 +781,8 @@ function firstLine(text: string): string {
 /** The `quality_check` class of a finding. */
 export function qualityCategoryOf(f: Finding): QualityCategory {
   const sub = f.subcategory;
-  if (sub === 'duplicate' || sub === 'complexity' || sub === 'smell' || sub === 'naming') return sub;
+  const own = QUALITY_CATEGORIES.find((c) => c === sub);
+  if (own !== undefined) return own;
   if (f.tool === 'ruff') {
     const code = f.rule_id ?? '';
     if (/^C9\d/.test(code)) return 'complexity';

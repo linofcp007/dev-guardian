@@ -358,12 +358,12 @@ One project's open findings (newest usable scan of each type, suppressions out).
 
 ### `quality_check`
 
-jscpd duplication (any language), ruff and radon complexity for Python, ESLint when configured and installed in node\_modules (it runs the project's config), staticcheck for Go, shellcheck for shell scripts, detekt for Kotlin and RuboCop for Ruby (on Java and Ruby). Findings: duplicate, complexity, smell or naming; `categories` filters the response, not the scan. A missing or failed analyser makes coverage partial. Budgets exceeded in .guardian/budgets.yml are findings (not with scope).
+jscpd duplication (any language), ruff and radon complexity for Python, ESLint when configured and installed in node\_modules (it runs the project's config), staticcheck (Go), shellcheck (shell), detekt (Kotlin, on Java) and RuboCop (Ruby). Findings: duplicate, complexity, smell, naming, junk (code nobody uses, commented-out code) or weak-test (tests that cannot fail); `categories` filters the response, not the scan. A missing or failed analyser makes coverage partial. Budgets exceeded in .guardian/budgets.yml are findings (not with scope).
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `project_path` | string | no | — | Project root. Default: cwd (never / or home). |
-| `categories` | array of one of "duplicate", "complexity", "smell", "naming" | no | — | Show only these classes; every finding is still recorded (`category_filter`). |
+| `categories` | array of one of "duplicate", "complexity", "smell", "naming", "junk", "weak-test" | no | — | Show only these classes; every finding is still recorded (`category_filter`). |
 | `force` | boolean | no | `false` | Bypass the tree-hash cache. |
 | `scope` | object | no | — | Scan part of the project: paths, a git change set, or changes since a ref or date. Never a baseline. |
 | `scope.paths` | array of string | no | — | Files, directories or globs in project\_path; with diff or since, narrows that set. |

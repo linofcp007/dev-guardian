@@ -247,6 +247,27 @@ describe('quality_check', () => {
     expect(saved.guardian).toBe(process.env['GUARDIAN_OFFLINE']);
   });
 
+  it('reads the project itself for code nobody needs and tests that cannot fail — in a scope too, against the whole project', async () => {
+    const dir = makeTempDir('quality-junk-');
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"main":"src/a.js"}\n');
+    writeFileSync(join(dir, 'src', 'a.js'), 'export function used() { return 1; }\nexport function lonely() { return 2; }\n');
+    writeFileSync(join(dir, 'src', 'b.js'), "import { used } from './a.js';\nused();\nfunction lonelyToo() {}\n");
+    writeFileSync(join(dir, 'src', 'a.test.js'), "it('loads', () => { used(); });\n");
+    const { r, p } = await quality(dir, { categories: ['junk', 'weak-test'] });
+    const mine = (scan: string, from = p): string[] => from.storage.findings.listByScan(scan).filter((f) => f.tool === 'guardian-junk').map((f) => `${f.rule_id ?? ''} ${f.file_path ?? ''}`).sort();
+    expect(mine(r.scan_id)).toEqual(['test-without-assertion src/a.test.js', 'unused-name src/a.js', 'unused-name src/b.js']);
+    expect(r.findings_count_by_severity['info']).toBe(3);
+    expect(r.tools_run.find((t) => t.name === 'guardian-junk')).toEqual({ name: 'guardian-junk', status: 'ok' });
+    const scoped = await quality(dir, { scope: { paths: ['src/a.js'] } });
+    expect(mine(scoped.r.scan_id, scoped.p)).toEqual(['unused-name src/a.js']);
+
+    // A package others install: what it exports is not unused.
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","main":"src/a.js"}\n');
+    const published = await quality(dir);
+    expect(mine(published.r.scan_id, published.p)).toEqual(['test-without-assertion src/a.test.js', 'unused-name src/b.js']);
+  });
+
   it('honours categories in the response, and still records every finding', async () => {
     const { r, p } = await quality(polyglot(), { categories: ['duplicate'] });
     expect(total(r.findings_count_by_severity)).toBe(2);

@@ -71,7 +71,7 @@ Version 2.0.0 had 48 of them; `CHANGELOG.md` maps every old name to its replacem
 | `/guardian-init` | First run in a project: toolchain, configs, pre-commit |
 | `/guardian-review` | Senior-style review before a PR, merge or deploy |
 | `/guardian-deps` | CVE audit, upgrade plan and verified upgrades (a local branch or PRs), install vetting, VEX |
-| `/guardian-quality` | Duplication, complexity, tech debt, `.guardian/budgets.yml` |
+| `/guardian-quality` | Duplication, complexity, tech debt, code nobody uses, tests that check nothing, `.guardian/budgets.yml` |
 | `/guardian-compliance` | RGPD/GDPR, licences, SBOM, audit evidence, cookie banner and privacy policy templates |
 | `/guardian-observability` | Structured logging and metrics |
 | `/guardian-performance` | Lighthouse, k6, performance budgets |

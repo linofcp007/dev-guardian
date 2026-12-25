@@ -71,7 +71,7 @@ La versión 2.0.0 tenía 48; el `CHANGELOG.md` indica, para cada nombre antiguo,
 | `/guardian-init` | Primer uso en un proyecto: toolchain, configuraciones, pre-commit |
 | `/guardian-review` | Revisión de nivel sénior antes de un PR, merge o despliegue |
 | `/guardian-deps` | Auditoría de CVEs, plan de actualización y actualizaciones verificadas (en una rama local o en PRs), revisión de instalaciones, VEX |
-| `/guardian-quality` | Duplicación, complejidad, deuda técnica, `.guardian/budgets.yml` |
+| `/guardian-quality` | Duplicación, complejidad, deuda técnica, código que nadie usa, tests que no comprueban nada, `.guardian/budgets.yml` |
 | `/guardian-compliance` | RGPD, licencias, SBOM, evidencias de auditoría, plantillas de banner de cookies y de política de privacidad |
 | `/guardian-observability` | Logging estructurado y métricas |
 | `/guardian-performance` | Lighthouse, k6, presupuestos de rendimiento |
