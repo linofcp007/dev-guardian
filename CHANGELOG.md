@@ -8,6 +8,10 @@ version bump.
 
 ## [Unreleased]
 
+## [3.29.0] - 2026-12-25
+
+Code nobody needs, and tests that cannot fail.
+
 ### Added
 
 - **`quality_check` finds code nobody needs and tests that cannot fail**, by reading the project's text and running
