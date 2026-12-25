@@ -241,12 +241,8 @@ async function runJunk(projectPath: string, out: Collected, kept: readonly strin
   }
   const findings = junk.findings(unread > 0);
   if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: 'guardian-junk' }, input: findings });
-  out.tools_run.push({
-    name: 'guardian-junk',
-    ...(unread > 0
-      ? { status: 'failed', reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1000} s were not read: unused names were not looked for` }
-      : junk.any ? { status: 'ok' } : { status: 'skipped', reason: 'no file in a language it reads' }),
-  });
+  if (unread > 0) out.tools_run.push({ name: 'guardian-junk', status: 'failed', reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1000} s were not read: unused names were not looked for` });
+  else out.tools_run.push(junk.any ? { name: 'guardian-junk', status: 'ok' } : { name: 'guardian-junk', status: 'skipped', reason: 'no file in a language it reads' });
 }
 
 /** Wraps a precomputed `Finding[]` as a `ScannerParser` — no parsing left to do, but this is what lets it flow through the same `parser_inputs` pipeline as every other analyser's output. */

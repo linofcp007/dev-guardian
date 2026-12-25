@@ -268,6 +268,20 @@ describe('quality_check', () => {
     expect(mine(published.r.scan_id, published.p)).toEqual(['test-without-assertion src/a.test.js', 'unused-name src/b.js']);
   });
 
+  it("the junk pass: a file .guardianignore leaves out is a use and never a finding; no file in its languages is a skipped run", async () => {
+    const dir = makeTempDir('quality-junk-out-');
+    mkdirSync(join(dir, 'old'));
+    writeFileSync(join(dir, '.guardianignore'), 'old/\n');
+    writeFileSync(join(dir, 'a.js'), 'function lonely() { return 1; }\nfunction kept() { return 1; }\n');
+    writeFileSync(join(dir, 'old', 'b.js'), 'kept();\nfunction mine() { return 1; }\n');
+    const { r, p } = await quality(dir);
+    expect(p.storage.findings.listByScan(r.scan_id).filter((f) => f.tool === 'guardian-junk').map((f) => f.title)).toEqual(['lonely is used nowhere in this project']);
+
+    const none = makeTempDir('quality-junk-none-');
+    writeFileSync(join(none, 'a.txt'), 'words\n');
+    expect((await quality(none)).r.tools_run.find((t) => t.name === 'guardian-junk')).toEqual({ name: 'guardian-junk', status: 'skipped', reason: 'no file in a language it reads' });
+  });
+
   it('honours categories in the response, and still records every finding', async () => {
     const { r, p } = await quality(polyglot(), { categories: ['duplicate'] });
     expect(total(r.findings_count_by_severity)).toBe(2);

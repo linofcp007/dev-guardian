@@ -74239,10 +74239,8 @@ async function runJunk(projectPath, out, kept) {
   }
   const findings = junk.findings(unread > 0);
   if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: "guardian-junk" }, input: findings });
-  out.tools_run.push({
-    name: "guardian-junk",
-    ...unread > 0 ? { status: "failed", reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1e3} s were not read: unused names were not looked for` } : junk.any ? { status: "ok" } : { status: "skipped", reason: "no file in a language it reads" }
-  });
+  if (unread > 0) out.tools_run.push({ name: "guardian-junk", status: "failed", reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1e3} s were not read: unused names were not looked for` });
+  else out.tools_run.push(junk.any ? { name: "guardian-junk", status: "ok" } : { name: "guardian-junk", status: "skipped", reason: "no file in a language it reads" });
 }
 function runBudgets(projectPath, reportDir, out) {
   const loaded = loadBudgets(projectPath);

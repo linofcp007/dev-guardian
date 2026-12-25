@@ -6,7 +6,7 @@ var __export = (target, all) => {
 };
 
 // <define:__GUARDIAN_ENGINE_DIGEST__>
-var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5579703, sha256: "4bc6e22acaacd148a34139a9aa90a95b5e03736644e6bc95f4a059d0bfa57bac" };
+var define_GUARDIAN_ENGINE_DIGEST_default = { bytes: 5579761, sha256: "9ca096c08f4c3df128b0c2364b2e11ed9b20d3af0d3a59c28ed7ca6d5c0f1dfb" };
 
 // src/platform/gitSafety.ts
 var gitSafety_exports = {};
