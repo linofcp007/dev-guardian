@@ -182,6 +182,8 @@ export function assessCoverage(
       : null;
   const gaps = [...new Set([...missingTools, ...failedTools])].filter((name) => !ruleErrors.includes(name));
   const list = gaps.length > 0 ? gaps.join(', ') : 'one or more scanners';
+  // The server's own passes (`guardian-junk`) can fail, and are never something to install.
+  const installable = gaps.length > 0 ? gaps.filter((name) => !name.startsWith('guardian-')) : [list];
   const manifestGaps = parseManifestGaps(context.manifestGaps);
 
   // A scanner that ran and read no manifest it supports — installed, working.
@@ -222,7 +224,7 @@ export function assessCoverage(
         warning:
           `⚠️ ${scanType}: NO scanner ran (unavailable/failed: ${list}). ` +
           `A "0 findings" result is NOT a clean bill of health — nothing was actually scanned. ` +
-          `Install ${list} (or use the Docker fallback) and re-run before trusting this scan.`,
+          (installable.length > 0 ? `Install ${installable.join(', ')} (or use the Docker fallback) and re-run before trusting this scan.` : 'See its tools_run reason.'),
       };
     }
     const others = gaps.filter((name) => !unreadable.includes(name));

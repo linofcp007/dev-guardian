@@ -11,6 +11,7 @@
  * script, reporting nothing, so these tests also read the old tool honestly.
  */
 
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -261,11 +262,14 @@ describe('quality_check', () => {
     expect(r.tools_run.find((t) => t.name === 'guardian-junk')).toEqual({ name: 'guardian-junk', status: 'ok' });
     const scoped = await quality(dir, { scope: { paths: ['src/a.js'] } });
     expect(mine(scoped.r.scan_id, scoped.p)).toEqual(['unused-name src/a.js']);
+    const noCode = await quality(dir, { scope: { paths: ['package.json'] } });
+    expect(noCode.r.tools_run.map((t) => t.name)).not.toContain('guardian-junk');
 
     // A package others install: what it exports is not unused.
     writeFileSync(join(dir, 'package.json'), '{"name":"x","main":"src/a.js"}\n');
     const published = await quality(dir);
     expect(mine(published.r.scan_id, published.p)).toEqual(['test-without-assertion src/a.test.js', 'unused-name src/b.js']);
+    expect(published.r.tools_run.find((t) => t.name === 'guardian-junk')).toMatchObject({ status: 'ok', reason: expect.stringMatching(/^1 exported name\(s\) nothing here uses are not listed/) as unknown });
   });
 
   it("the junk pass: a file .guardianignore leaves out is a use and never a finding; no file in its languages is a skipped run", async () => {
@@ -276,6 +280,13 @@ describe('quality_check', () => {
     writeFileSync(join(dir, 'old', 'b.js'), 'kept();\nfunction mine() { return 1; }\n');
     const { r, p } = await quality(dir);
     expect(p.storage.findings.listByScan(r.scan_id).filter((f) => f.tool === 'guardian-junk').map((f) => f.title)).toEqual(['lonely is used nowhere in this project']);
+
+    // What git tracks in a build's folder is scanned by nothing, and may use a name.
+    mkdirSync(join(dir, 'build'));
+    writeFileSync(join(dir, 'build', 'webpack.config.js'), 'lonely();\nfunction mine() { return 1; }\n');
+    for (const args of [['init', '-q'], ['add', '-A']]) execFileSync('git', args, { cwd: dir });
+    const tracked = await quality(dir);
+    expect(tracked.p.storage.findings.listByScan(tracked.r.scan_id).filter((f) => f.tool === 'guardian-junk')).toEqual([]);
 
     const none = makeTempDir('quality-junk-none-');
     writeFileSync(join(none, 'a.txt'), 'words\n');

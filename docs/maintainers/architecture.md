@@ -379,23 +379,29 @@ must still refuse. The user's view: docs/ci.md, "A path rule that asks about eve
 `mcp/src/quality/junk.ts` (names, comments, catches), `weakTests.ts` (tests) and `readSource.ts` (one file, read once), run by
 `quality_check` (`qualityCheck.ts#runJunk`), whole project and scope alike: the scope only filters the findings, because "used
 nowhere" is a question about everything. Text in, findings out; it runs nothing and every finding is `info`. **The rule behind
-every line of it: say nothing of what can't be seen.** Measured on four real projects and 278 open-source packages:
+every line of it: say nothing of what can't be seen.** Measured on four real projects, 278 open-source packages, the
+standard libraries of Python and Go and 123 Rust crates:
 
 - **A name is used when its word is anywhere**, in a string, a template, a document, or a file the scan leaves out (`add(file, quiet)`); or
   begins with text a program puts names together from (`'handle_' + kind`). Nothing is said of what a library offers
-  (`Offers`), of an export of a file nothing imports or that `import * as` hands on (`Imports`), of a decorated definition, of a
-  class its folder or its ending finds. `findings(partial)` with part of the project unread: no name at all, and the run is
+  (`Offers`; how many such names there are is in the run's `reason`), of an export of a file nothing imports or that `import * as` hands on (`Imports`), of a decorated definition, of a
+  class its folder or its ending finds. A tracked file in a build's
+  folder (`listTrackedOutput`; `add(file, 'output')`) is a use but of the names it defines itself. `findings(partial)` with part of the project unread: no name at all, and the run is
   `failed`, so that no older finding is taken for resolved.
 - **Where a test ends is its indentation** (`endOfBlock`), on the lexer's code (strings and comments blank) after
-  `withoutRegexes`; where that can't be told, the test is left out.
+  `withoutRegexes`; where that can't be told, the test is left out, and a helper is taken for one that checks (`ends`).
 - **"Checks nothing" only when every call in it can be seen**: a function some file of the project defines and that checks
   nothing itself, or one of the language's own (`PLAIN`). An unknown call, a macro of another crate, the test's own argument
   (`t.same`), a tear-down that asserts, a type the compiler checks: silent. A new language needs its `PLAIN` and its `RE_DEFINED`.
 - **`test-reads-source` and `test-of-a-deletion` only when the path resolves** (`pathOf`) to a file of the project, in the test's
   own language: a temporary folder, or a Rust list compared with the TypeScript one, is something else.
 - **A comment repeats the code only when it is an order** (`RE_ORDER`): "Window events" is a title over a group of lines.
-- **Its time is linear in the text**: a line past 2 000 characters is blanked before any pattern sees it, and `runJunk` lets
-  the server breathe every 100 files. A new pattern gets a line in the "made to be slow" test.
+- **Commented code without semicolons** (`RE_CODE_BARE`, JavaScript and Go) needs one line that is more than a formula
+  (`RE_NO_FORMULA`): compilers and shaders are full of comments that are only assignments.
+- **Its time is linear in the text**: a line past 2 000 characters is blanked before any pattern sees it, a question asked of
+  each test is answered from one pass over the file (`firstSet`, `collected`, `ends`: searching the file again for each took 92 s
+  on 3 000 short tests), and `runJunk` lets the server breathe every 100 files. A new pattern gets a line in the "made to be
+  slow" test, a new question of each test one in "a long file of short tests".
 
 It never says a test is useless: only breaking the code answers that, and nothing here runs code.
 

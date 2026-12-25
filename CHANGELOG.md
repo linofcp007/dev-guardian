@@ -17,7 +17,7 @@ version bump.
   assertion that compares a literal with itself; a test that reads the code as text, or that a deleted file is still
   deleted. JavaScript, TypeScript, PHP, Python, Go and Rust; comments and catches in Ruby, Java, Kotlin and C# as far as
   they go. All `info`: places to look at. It says nothing of what it can't see: a name a framework may call, what a
-  library offers, a test that calls a function of another package. On four real projects of 600 to 4 600 files it takes 1
+  library offers (the run says how many such names it left out), a test that calls a function of another package. On four real projects of 600 to 4 600 files it takes 1
   to 7 seconds. The first quality scan after updating lists what it finds as new.
 - **`guardian-quality` answers "is there code too many here?" and "which tests are useless?"**. It never takes a test
   that has not failed for a useless one: whether it goes red when the code breaks is found by breaking it, in a copy

@@ -583,6 +583,23 @@ export async function listScannedFiles(projectPath: string): Promise<string[]> {
   return (await gitListFiles(projectPath)) ?? walkScannedFiles(projectPath);
 }
 
+/** Folders of other people's code: nothing there asks for a name of the project. */
+const THIRD_PARTY = new Set(['node_modules', 'vendor', '.venv', 'venv', 'bower_components', '.git']);
+
+/**
+ * What git tracks under a build's folder name (`build/webpack.config.js`, a
+ * committed `dist/`), which {@link listScannedFiles} leaves out: no scan reads
+ * it, and yet it may use the project's names. Empty outside git.
+ */
+export async function listTrackedOutput(projectPath: string): Promise<string[]> {
+  const r = await git(projectPath, ['ls-files', '-z', '--cached']);
+  if (r.exitCode !== 0) return [];
+  return splitNul(r.stdout).filter((f) => {
+    const folders = f.split('/').slice(0, -1);
+    return folders.some((s) => SCANNED_WALK_EXCLUDE.has(s)) && !folders.some((s) => THIRD_PARTY.has(s)) && !isGuardianOutput(f);
+  });
+}
+
 function walkScannedFiles(projectPath: string): string[] {
   return listProjectFiles(projectPath, SCANNED_WALK_EXCLUDE).filter((f) => !isGuardianOutput(f));
 }

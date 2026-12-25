@@ -32,6 +32,7 @@
 
 import { maskSecrets } from '../redaction/maskSecrets.js';
 import { parseJsonBounded } from '../platform/boundedJson.js';
+import { nameTable } from '../platform/nameTable.js';
 import { getProp, makeFinding } from '../runners/scannerParsers/index.js';
 import type { Lang } from '../testintegrity/detect.js';
 import type { Finding } from '../types.js';
@@ -43,6 +44,7 @@ const COMMENTED_MIN = 3;
 /** One rule's findings in one file: past it, the file is the finding. */
 const PER_FILE = 5;
 const RE_WORD = /[A-Za-z_$][\w$]*/g;
+const RE_DEFINES = /\b(?:function|class|const|let|var|def|func)\s+([A-Za-z_$][\w$]*)/g;
 
 /** Never text a name could be in. */
 export const RE_NOT_TEXT = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|pdf|zip|t?gz|7z|rar|jar|mp[34]|wav|ogg|webm|mov|exe|dll|so|dylib|bin|onnx|node|wasm|sqlite3?|db|mo)$|(?:^|\/)(?:package-lock\.json|composer\.lock|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum)$/i;
@@ -66,6 +68,8 @@ interface Name extends FoundIn {
   offered: boolean;
   /** Of a folder of tests: that only they use it is what it is for. */
   helper: boolean;
+  /** Its own comment says it is there for them. */
+  forTests: boolean;
 }
 
 const RULES = {
@@ -73,9 +77,9 @@ const RULES = {
   'only-tests-use-it': { category: 'junk', title: (w: string) => `Only tests use ${w}`, message: 'No code of the project uses it: its tests keep it alive. If nothing outside needs it, it goes with them.' },
   'commented-out-code': { category: 'junk', title: (w: string) => `${w} lines of code in a comment`, message: 'Git keeps the old version. Delete it, or say in words what it is waiting for.' },
   'comment-repeats-code': { category: 'junk', title: (w: string) => `A comment that repeats the line under it: ${w}`, message: 'It says what the code already says. Say why, or delete it.' },
-  'catch-only-rethrows': { category: 'junk', title: () => 'A catch that only throws the error again', message: 'Without it the error arrives just the same. Delete the try, or add what is missing: the context, the clean-up.' },
+  'catch-only-rethrows': { category: 'junk', title: () => 'A catch that only throws the error again', message: 'Without it the error arrives just the same. Delete it, or add what is missing: the context, the clean-up.' },
   'test-without-assertion': { category: 'weak-test', title: (w: string) => `A test that checks nothing: ${w}`, message: 'It has no assertion, nor calls anything that has one: it only fails if something throws. Assert what should be true after the call.' },
-  'test-of-a-constant': { category: 'weak-test', title: (w: string) => `An assertion that is always true: ${w}`, message: 'It compares a literal with itself, so no change to the code can make it fail.' },
+  'test-of-a-constant': { category: 'weak-test', title: (w: string) => `An assertion that is always true: ${w}`, message: 'It compares a value with itself, so no change to the code can make it fail.' },
   'test-reads-source': { category: 'weak-test', title: (w: string) => `A test that reads the code as text: ${w}`, message: 'It fails when the words change and passes when the behaviour breaks. Run the code and assert what it does; a rule about how the code is written belongs in a linter.' },
   'test-of-a-deletion': { category: 'weak-test', title: (w: string) => `A test that a deleted file is still deleted: ${w}`, message: 'It passes for ever once the file is gone, and says nothing of what the project does. Delete it.' },
 } as const satisfies Record<TestRule | 'unused-name' | 'only-tests-use-it' | 'commented-out-code' | 'comment-repeats-code' | 'catch-only-rethrows', unknown>;
@@ -94,16 +98,18 @@ export class JunkReader {
   private readonly paths = new Set<string>();
   /** Whether a file in a language this pass reads was seen. */
   any = false;
+  /** Names of a library nothing here uses: for others, as far as can be seen. Known once `findings` was asked. */
+  offered = 0;
 
-  /** `quiet`: a file the scan leaves out — what it uses counts, nothing is said of it. */
-  add(file: SourceFile, quiet = false): void {
+  /** `quiet`: a file the scan leaves out — what it uses counts, nothing is said of it; `output`: a build's, that may hold a copy of the code. */
+  add(file: SourceFile, quiet: boolean | 'output' = false): void {
     const { path, text } = file;
     const test = isTest(path, text);
     this.paths.add(path);
-    this.count(text, test);
+    this.count(text, test, quiet === 'output' ? new Set([...text.matchAll(RE_DEFINES)].map((m) => m[1] ?? '')) : null);
     if (!test) this.imports.read(path, text);
     this.offers.read(path, text);
-    if (quiet || isData(path)) return;
+    if (quiet !== false || isData(path, text)) return;
     const r = readSource(file, test);
     if (r === null) return;
     this.any = true;
@@ -111,7 +117,7 @@ export class JunkReader {
     if (test) return;
     this.sources.add(path);
     const cut = (f: Found): FoundIn => ({ ...f, file: path, snippet: (r.raw[f.line] ?? '').trim().slice(0, 200) });
-    this.names.push(...definitions(r).map((n) => ({ ...cut(n), lang: r.lang, offered: n.offered, helper: RE_TEST_FOLDER.test(path) })));
+    this.names.push(...definitions(r).map((n) => ({ ...cut(n), lang: r.lang, offered: n.offered, helper: RE_TEST_FOLDER.test(path), forTests: /\b(?:tests?|testing|testes|pruebas)\b/i.test(r.raw.slice(Math.max(0, n.line - 4), n.line + 5).filter((s) => /^\s*(?:\/\/|\/?\*|#|["']{3})/.test(s)).join('\n')) })));
     this.found.push(...[...commentedCode(r), ...repeatingComments(r), ...uselessCatches(r)].map(cut));
   }
 
@@ -128,9 +134,10 @@ export class JunkReader {
     return [...groups.values()].flatMap((g) => g.slice(0, PER_FILE).map((f) => toFinding(f, g.length)));
   }
 
-  private count(text: string, test: boolean): void {
+  private count(text: string, test: boolean, not: ReadonlySet<string> | null): void {
     for (const m of text.matchAll(RE_WORD)) {
       const w = m[0];
+      if (not?.has(w) === true) continue;
       const was = this.words.get(w) ?? 0;
       this.words.set(w, test ? was | 4 : (was & 1) === 0 ? was | 1 : was | 2);
       const next = text[m.index + w.length];
@@ -150,8 +157,12 @@ export class JunkReader {
     return this.names.flatMap((n) => {
       const where = this.words.get(n.what) ?? 0;
       if ((where & 2) !== 0 || begun(n.what) || (n.lang === 'php' && (php.get(n.what.toLowerCase()) ?? 0) > 1)) return [];
-      if (n.offered && (this.offers.has(n.file, n.lang) || !this.imports.wants(n.file, n.lang))) return [];
-      if ((where & 4) !== 0 && n.helper) return [];
+      if (n.offered && this.offers.has(n.file, n.lang)) {
+        this.offered += 1;
+        return [];
+      }
+      if (n.offered && !this.imports.wants(n.file, n.lang)) return [];
+      if ((where & 4) !== 0 && (n.helper || n.forTests)) return [];
       return [{ ...n, rule: (where & 4) !== 0 ? ('only-tests-use-it' as const) : ('unused-name' as const) }];
     });
   }
@@ -226,9 +237,9 @@ class Offers {
     const json = said !== null && said.ok ? said.value : undefined;
     const has = (...keys: string[]): boolean => keys.some((k) => getProp(json, k) !== undefined);
     const offers =
-      lang === 'js' ? getProp(json, 'private') !== true && has('main', 'module', 'exports', 'types', 'typings', 'browser', 'files', 'version')
+      lang === 'js' ? getProp(json, 'private') !== true && has('main', 'module', 'exports', 'types', 'typings', 'browser', 'files')
       : lang === 'php' ? has('autoload') && (getProp(json, 'type') ?? 'library') === 'library'
-      : name !== 'pyproject.toml' || /^\[(?:project|tool\.poetry)\]/m.test(text);
+      : name !== 'pyproject.toml' || /^\[build-system\]|^(?:classifiers|license)\s*=/m.test(text);
     if (offers) this.folders.push({ lang, folder: path.slice(0, -name.length) });
   }
 
@@ -296,13 +307,17 @@ const RE_CODE: Partial<Record<Lang, RegExp>> = {
   py: /^\s*(?:def|class|if|for|while|elif|else|try|except|with)\b.*:\s*$|^\s*(?:return|import|from)\s+[\w.]+(?:\s+import\s.*)?$|^\s*[\w.]+\s*=\s*(?![A-Za-z]+(?:\s+[A-Za-z]+)+\s*$)\S|^\s*[\w.]+\(.*\)\s*$/,
   rb: /^\s*(?:def|if|unless|class|module|end|return)\b(?:\s+[\w.:@]+)?(?:\(.*\))?\s*$|^\s*@?\w+\s*=\s*\S|^\s*[\w.]+\(.*\)\s*$/,
 };
+/** Languages written without semicolons: a whole statement on the line. */
+const RE_CODE_BARE = /^\s*(?:(?:const|let|var)\s+[\w${[][^=]*=\s*\S.*|(?:await\s+|go\s+|defer\s+)?[\w$]+(?:\.[\w$]+)*\(.*\)|[\w$.[\]]+(?:, ?\w+)*\s*(?:[-+*/|&]|:)?=(?!\s*[A-Za-z]+(?:\s+[A-Za-z]+)+\s*$)\s*[^=\s].*|return(?:\s+[\w$.]+(?:$|\s*[([.?&|+*/<>=!-].*)|\s*[({["'`!].*|))$/;
+/** … of which one at least is more than a formula. */
+const RE_NO_FORMULA = /^\s*(?:const|let|var|return|if|for|func|function|await|go|defer)\b|[\w\])]\(|:=|[{}]\s*$/;
 const RE_CODE_ELSEWHERE = /(?:[\w)\]]\s*(?:[-+*/|&?]{0,2}=|=>)\s*\S|\w\(|\breturn\b|\bconst\b|\blet\b|\bimport\b|[$>]\w+|^\s*[})\]]).*(?:[;{}]|\)\s*,)\s*$|^\s*[})\]]+[;,)]*\s*$/;
 /** A statement, where the rest may be the shape of some data. */
 const RE_STATEMENT = /;\s*$|^\s*(?:const|let|var|return|if|for|while|function|import|export|await|class|public|private|def|with|try)\b|^\s*[\w.$>-]+\(.*\)\s*$|^\s*[\w.]+\s*=\s*\S/;
 /** Words that say the code is there to be read: an example, what a tool writes, the formula the lines under it follow, a licence, C for Go. */
-const RE_SHOWN = /@example|```|^\s*(?:\.{3}|…)\s*;?\s*$|\b(?:equivalent|equivalente|original|pseudo)\b|\be\.?g\.|\bexamples?\b|\bexemplos?\b|\bejemplos?\b|\busage\b|\buso\b|\bcopyright\b|\blicen[sc]|\/\/\/|#include\b/im;
+const RE_SHOWN = /@example|```|^\s*(?:\.{3}|…)\s*;?\s*$|\b(?:equivalent|equivalente|original|pseudo)\b|\be\.?g\.|\b(?:examples?|samples?)\b|\bexemplos?\b|\bejemplos?\b|\busage\b|\buso\b|\bcopyright\b|\blicen[sc]|\/\/\/|#include\b/im;
 /** A file whose comments are the settings nobody turned on. */
-const RE_SETTINGS = /(?:^|\/)[^/]*(?:config|settings?|options?|\.example|\.sample|\.dist)[^/]*$/i;
+const RE_SETTINGS = /\.config\.[cm]?[jt]s$|rc\.[cm]?js$|(?:^|\/)(?:[^/]*[-_])?(?:config|settings?|options?|conf)\.(?:py|php|rb)$|\.(?:example|sample|dist)\b[^/]*$/i;
 const MAX_CODE_LINE = 400;
 
 /** The text of a line that is one line comment and nothing else (never a doc comment), or null. */
@@ -331,6 +346,9 @@ function blockComment(r: Read, i: number): string[] | null {
 /** Go's comment over a declaration is its documentation. */
 const isGoDoc = (r: Read, next: number): boolean => r.lang === 'go' && /^\s*(?:func|type|var|const|package|import)\b/.test(r.lines[next]?.code ?? '');
 
+/** "if you want the old way back:" begins as Python does. */
+const isSentence = (s: string): boolean => /^\s*(?:[A-Za-z',]+\s+){4,}[A-Za-z']+:\s*$/.test(s) && !/^\s*for\s+[\w, ]+\s+in\s/.test(s);
+
 function commentedCode(r: Read): Found[] {
   if (RE_SETTINGS.test(r.path)) return [];
   const out: Found[] = [];
@@ -343,10 +361,12 @@ function commentedCode(r: Read): Found[] {
     }
     if (block.length === 0) continue;
     const said = block.filter((s) => s.trim() !== '');
-    const code = said.filter((s) => s.length <= MAX_CODE_LINE && re.test(s));
+    const bare = (r.lang === 'js' || r.lang === 'go') && said.some((s) => RE_NO_FORMULA.test(s)) ? RE_CODE_BARE : null;
+    const code = said.filter((s) => s.length <= MAX_CODE_LINE && (re.test(s) || bare?.test(s) === true));
     const before = r.raw[i - 1] ?? '';
-    const told = said.slice(0, 1 + said.findIndex((s) => re.test(s))); // the words before it: "like this:"
-    const shown = told.some((s, k) => (k === 0 || !re.test(s)) && /:\s*$/.test(s)) || RE_SHOWN.test(before) || RE_SHOWN.test(block.join('\n')) || isGoDoc(r, i + block.length);
+    const first = said.findIndex((s) => re.test(s) && !isSentence(s));
+    const shown = said.slice(0, Math.max(first, 0)).some((s) => /:\s*$/.test(s)) || // the words before it: "like this:"
+      RE_SHOWN.test(before) || RE_SHOWN.test(block.join('\n')) || isGoDoc(r, i + block.length);
     if (code.length >= COMMENTED_MIN && code.length >= said.length * 0.6 && !shown && code.some((s) => RE_STATEMENT.test(s))) out.push({ rule: 'commented-out-code', line: i, what: String(said.length) });
     i += block.length - 1;
   }
@@ -364,7 +384,7 @@ const RE_ORDER = new RegExp(
   ].join('|')})(?![\\p{L}\\d])`,
   'iu',
 );
-const VERBS: Readonly<Record<string, string>> = { returns: 'return', sets: 'set', gets: 'get', creates: 'create', calls: 'call', adds: 'add', removes: 'remove', updates: 'update', checks: 'check', loops: 'for', iterates: 'for', increments: 'increment' };
+const VERBS = nameTable({ returns: 'return', sets: 'set', gets: 'get', creates: 'create', calls: 'call', adds: 'add', removes: 'remove', updates: 'update', checks: 'check', loops: 'for', iterates: 'for', increments: 'increment' });
 
 /** An identifier or a sentence → its plain words: `userName` and "the user name" are both user, name. */
 function plainWords(s: string): string[] {
@@ -391,6 +411,7 @@ const RE_RETHROW: Partial<Record<Lang, RegExp>> = {
   js: /\bcatch\s*\(\s*(\w+)[^)]{0,200}\)\s*\{\s*throw\s+\1\s*;?\s*\}(?!\s*finally)/g,
   php: /\bcatch\s*\([^)$]{0,300}(\$\w+)\s*\)\s*\{\s*throw\s+\1\s*;\s*\}(?!\s*(?:finally|catch))/g,
   jvm: /\bcatch\s*\([^)]{0,300}?\b(\w+)\s*\)\s*\{\s*throw\s+\1\s*;?\s*\}(?!\s*(?:finally|catch))/g,
+  py: /^([ \t]*)except\b[^:\n]{0,200}?(?:\bas[ \t]+(\w+)[ \t]*)?:[ \t]*\n\1[ \t]+raise(?:[ \t]+\2)?[ \t]*$(?!\n(?:[ \t]*\n)*\1(?:except|else|finally)\b)/gm,
   cs: /\bcatch\s*(?:\([^)]{0,300}\)\s*)?\{\s*throw\s*;\s*\}(?!\s*(?:finally|catch))/g,
 };
 function uselessCatches(r: Read): Found[] {

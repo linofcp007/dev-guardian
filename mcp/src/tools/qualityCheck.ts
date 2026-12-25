@@ -71,7 +71,7 @@ import { testCommandEnv } from '../fixpr/testCommandEnv.js';
 import { rubocopFiles } from '../runners/rubocopRun.js';
 import { staticcheckErrors, staticcheckParser } from '../runners/scannerParsers/staticcheck.js';
 import { SHELLCHECK, shellcheckScripts, shellScripts } from '../runners/shellcheckRun.js';
-import { listScannedFiles } from '../platform/guardianIgnore.js';
+import { listScannedFiles, listTrackedOutput } from '../platform/guardianIgnore.js';
 import { Force, ProjectPath } from '../schemas.js';
 import type { Finding, PartialParse, ToolRun } from '../types.js';
 import { registerToolModule } from './index.js';
@@ -165,7 +165,8 @@ registerToolModule(
 
       if (ctx.scope !== null) {
         await runOnScope(ctx, reportDir, out, ctx.scope.files);
-        if (!out.cancelled) await runJunk(ctx.projectPath, out, await scannedFiles(ctx));
+        // It reads the whole project to judge the scope's files: only when it can judge one.
+        if (!out.cancelled && ctx.scope.files.some((f) => languageOf(f) !== null)) await runJunk(ctx.projectPath, out, await scannedFiles(ctx));
         await nameQualityConfig(ctx.projectPath, out);
         return {
           outcome: out.cancelled ? 'cancelled' : 'completed',
@@ -221,7 +222,8 @@ const JUNK_MS = 60_000;
 
 /**
  * The project's own reading (`quality/junk.ts`). A name may be used by a file
- * `.guardianignore` leaves out: such a file is read for its words alone. With
+ * `.guardianignore` leaves out, or a tracked one in a build's folder: such a
+ * file is read for its words alone. With
  * any code not read — too many files, too much text, too long — no name is
  * called unused, and the pass is `failed`, so an earlier scan's are not
  * taken for resolved.
@@ -232,16 +234,18 @@ async function runJunk(projectPath: string, out: Collected, kept: readonly strin
   const junk = new JunkReader();
   const scanned = new Set(kept);
   let unread = 0;
-  for (const [i, path] of [...kept, ...(await listScannedFiles(projectPath)).filter((p) => !scanned.has(p))].entries()) {
+  const output = new Set(await listTrackedOutput(projectPath));
+  for (const [i, path] of [...kept, ...(await listScannedFiles(projectPath)).filter((p) => !scanned.has(p)), ...output].entries()) {
     if (RE_NOT_TEXT.test(path)) continue;
     if (i % 100 === 99) await new Promise((next) => setImmediate(next)); // the server answers meanwhile
     const r = Date.now() > until ? null : budget.readText(projectPath, join(projectPath, path), JUNK_WORDS_BYTES);
-    if (r?.status === 'ok') junk.add({ path, text: r.text }, !scanned.has(path) || r.text.length > JUNK_FILE_BYTES);
+    if (r?.status === 'ok') junk.add({ path, text: r.text }, output.has(path) ? 'output' : !scanned.has(path) || r.text.length > JUNK_FILE_BYTES);
     else if (r === null || (r.status === 'refused' && (r.reason === 'read-budget' || (r.reason === 'too-large' && languageOf(path) !== null)))) unread += 1;
   }
   const findings = junk.findings(unread > 0);
   if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: 'guardian-junk' }, input: findings });
   if (unread > 0) out.tools_run.push({ name: 'guardian-junk', status: 'failed', reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1000} s were not read: unused names were not looked for` });
+  else if (junk.offered > 0) out.tools_run.push({ name: 'guardian-junk', status: 'ok', reason: `${junk.offered} exported name(s) nothing here uses are not listed: a manifest says this code is a library (package.json's main, exports, types or files; composer.json's type; pyproject.toml's build-system)` });
   else out.tools_run.push(junk.any ? { name: 'guardian-junk', status: 'ok' } : { name: 'guardian-junk', status: 'skipped', reason: 'no file in a language it reads' });
 }
 

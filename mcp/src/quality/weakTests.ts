@@ -41,7 +41,7 @@ const RE_CHECKS = new RegExp(
     String.raw`\b(?:get|find)(?:All)?By[A-Z]\w*\s*\(|\bwaitFor\w*\s*\(|\bcy\.|\b(?:expect|assert)\b|\.(?:must|should)\b`,
     String.raw`\b\w*(?:\b|_)(?:assert|expect|verify|should|check|ensure|must|require|confirm|valida|verifica|deve|espera|comprueba)\w*!?\s*(?:<[^()\n]{0,200}>)?\s*\(`,
     String.raw`\bdone\b|\bthrow\b|\brej(?:ect)?\b|\bprocess\.exit\b|[rR]uleTester\b|\bpanic\w*!?|\bunreachable!|\.unwrap\w*\(|\?;|\.compile_fail\(|\.pass\w*\(`,
-    String.raw`\braises?\b|\braise_\w+|\bcheck\s*=\s*True\b|\bfail\w*\s*\(|\bpytest\.\w+\(|\blog\.Fatal|\baddToAssertionCount\b`,
+    String.raw`\braises?\b|\braise_\w+|\bcheck\s*=\s*True\b|\bfail\w*\s*\(|\.fail\b|\bpytest\.\w+\(|\blog\.Fatal|\baddToAssertionCount\b`,
   ].join('|'),
 );
 /** A mock that fails its test by itself when it is not called as it says. */
@@ -49,7 +49,7 @@ const RE_MOCK_EXPECTS = /\bshouldReceive\b|\bMockery\b|\bWP_Mock\b|->\s*(?:expec
 const RE_ATTRIBUTE_CHECKS = /should_panic|[dD]oesNotPerform|[eE]xpected?[A-Z]|@ts-expect-error/;
 /** "does not throw" is what such a test checks. */
 const RE_NAMED_QUIET =
-  /\b(?:does\s?n.?t|never|not|no|nunca|n[aã]o|sem|sin|without)\b.*(?:throw|crash|fail|explode|panic|lan[cç]a|rebenta|falha|erro|error|falla)|\b(?:race|deadlock|hangs?|leaks?|smoke)\b/i;
+  /\bcompil|\b(?:does\s?n.?t|never|not|no|nunca|n[aã]o|sem|sin|without)\b.*(?:throw|crash|fail|explode|panic|lan[cç]a|rebenta|falha|erro|error|falla)|\b(?:race|deadlock|hangs?|leaks?|smoke)\b/i;
 const RE_TEARDOWN = /^\s*(?:afterEach|afterAll|teardown)\s*\(|\bfunction\s+(?:tearDown|assertPostConditions)\b|\bdef\s+(?:tearDown|teardown)\w*/;
 
 /** The languages' and the runners' own functions: they check nothing, whoever calls them. */
@@ -58,7 +58,7 @@ const PLAIN: Partial<Record<Lang, ReadonlySet<string>>> = {
     ('if for while switch catch return typeof await async function super import require void delete in of yield render renderHook mount shallow act cleanup setTimeout setInterval setImmediate clearTimeout clearInterval ' +
       'fetch parseInt parseFloat structuredClone queueMicrotask describe it test beforeEach afterEach beforeAll afterAll readFileSync writeFileSync mkdirSync rmSync mkdtempSync existsSync join resolve dirname').split(' '),
   ),
-  py: new Set('if elif while for in not and or return with del except lambda yield await print len str int float bool bytes list dict set tuple range open isinstance type sorted enumerate zip map filter sum min max abs any all repr iter next getattr setattr hasattr super patch'.split(' ')),
+  py: new Set('def if elif while for in not and or return with del except lambda yield await print len str int float bool bytes list dict set tuple range open isinstance type sorted enumerate zip map filter sum min max abs any all repr iter next getattr setattr hasattr super patch'.split(' ')),
   go: new Set('if for switch return func go defer select range make len cap append copy delete new string int int8 int16 int32 int64 uint uint8 uint32 uint64 byte rune bool float32 float64 close print println min max clear error'.split(' ')),
   rs: new Set('if while match for return fn drop println eprintln print eprint format vec dbg write writeln matches concat include_str include_bytes env stringify'.split(' ')),
   php: new Set('createMock createStub getMockBuilder createPartialMock createConfiguredMock setUp tearDown markTestSkipped markTestIncomplete'.split(' ')),
@@ -91,6 +91,8 @@ function asksOf(code: string, lang: Lang): Asks {
 
 // ---- the functions a test may call --------------------------------------------
 
+/** `Equal = self.assertEqual`: another name of a check. */
+const RE_ALIAS = /^\s*(?:(?:const|let|var)\s+)?([\w$]+)\s*=\s*(?:[\w$]+\.)*(?:assert|expect|fail)\w*\s*;?\s*$/;
 const RE_MACRO_RULES = /\bmacro_rules!\s*(\w+)/;
 const RE_DEFINED: Partial<Record<Lang, readonly RegExp[]>> = {
   js: [
@@ -130,7 +132,7 @@ const RE_JS_PARAM = /(?:\(\s*([A-Za-z_$][\w$]*)\s*(?::[^)\n]{0,100})?\)|\b([A-Za
 const RE_JS_PLAIN = /^\.(?:end|log|comment|diagnostic|timeout|teardown|after|before|beforeEach|afterEach|setTimeout|slow)\b/;
 
 const RE_CONSTANT: Partial<Record<Lang, RegExp>> = {
-  js: /\bexpect\s*\(\s*(true|false|null|\d+)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|\bexpect\s*\(\s*true\s*\)\s*\.\s*toBeTruthy\s*\(|\bassert\s*\(\s*true\s*[,)]/,
+  js: /\bexpect\s*\(\s*(true|false|null|\d+|[A-Za-z_$][\w$]*)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|\bexpect\s*\(\s*true\s*\)\s*\.\s*toBeTruthy\s*\(|\bassert\s*\(\s*true\s*[,)]/,
   php: /\bassertTrue\s*\(\s*true\s*[,)]|\bassertFalse\s*\(\s*false\s*[,)]|\bassertSame\s*\(\s*(\d+|true|false|null)\s*,\s*\1\s*[,)]/i,
   py: /^\s*assert\s+(?:True|1)\s*(?:$|,)|\bassertTrue\s*\(\s*True\s*[,)]/,
   rs: /\bassert!\s*\(\s*true\s*[,)]|\bassert_eq!\s*\(\s*(\d+|true|false)\s*,\s*\1\s*[,)]/,
@@ -142,6 +144,8 @@ const RE_CODE_FILE = /\.(?:[cm]?[jt]sx?|svelte|vue|php|py|go|rs|rb|java|kt|cs|s?
 const OWN_SOURCE: Partial<Record<Lang, RegExp>> = { js: /\.(?:[cm]?[jt]sx?|svelte|vue)$/, php: /\.php$/, py: /\.py$/, go: /\.go$/, rs: /\.rs$/, rb: /\.rb$/ };
 const RE_READS_FILE = /\b(?:readFileSync|readFile|file_get_contents|read_to_string|include_str!|open)\s*\(/;
 const RE_MATCHES_TEXT = /\.(?:toMatch|toContain|match|includes|contains|test)\s*\(|\bassert(?:String|Matches|Does|Regex|In\b)\w*\s*\(|\bstr_contains\s*\(|\bpreg_match\s*\(|\bre\.search\s*\(/;
+/** The text it read is run, or put in a copy: it tests what the code does. */
+const RE_RUNS_TEXT = /\brunIn\w*Context\s*\(|\bcompileFunction\s*\(|\bnew\s+(?:vm\.)?(?:Script|Function|SourceTextModule)\s*\(|(?<![.\w])(?:eval|exec|compile)\s*\(|\bwrite\w*\s*\(.*\b(?:readFile\w*|read_to_string|file_get_contents|open)\s*\(/;
 const RE_NOT_THERE = /\bassertFileDoesNotExist\s*\(|\bassertFalse\s*\(\s*(?:is_file|file_exists)\s*\(|\bexpect\s*\(\s*(?:fs\.)?existsSync\s*\(.*\)\s*\.\s*(?:toBe\s*\(\s*false|toBeFalsy)/;
 
 const RE_ASKS_FILE = /\b(?:assertFileDoesNotExist|is_file|file_exists|existsSync)\s*\(/;
@@ -154,9 +158,12 @@ export class TestReader {
   add(r: Read): void {
     const patterns = RE_DEFINED[r.lang];
     if (patterns === undefined) return;
-    const asserts = r.test || countAssertions(r.lines.map((l) => l.code).join('\n'), r.lang) > 0;
+    const tested = r.test || (r.lang === 'rs' && r.lines.some((l) => /#\[(?:\w+::)*test\]/.test(l.code)));
+    const asserts = tested || countAssertions(r.lines.map((l) => l.code).join('\n'), r.lang) > 0;
     for (const [i, l] of r.lines.entries()) {
       if (l.literal || l.code.trim() === '') continue;
+      const alias = RE_ALIAS.exec(l.code)?.[1];
+      if (alias !== undefined) this.defined.set(alias, { checks: true, asks: [] });
       for (const re of patterns) {
         const said = re.exec(l.code)?.[1];
         if (said === undefined) continue;
@@ -164,12 +171,14 @@ export class TestReader {
         const d = this.defined.get(name) ?? { checks: false, asks: [] };
         if (d.asks.length === 0 || asserts) this.defined.set(name, d);
         if (!asserts || d.checks) continue;
-        const body = codeOf(r, i, endOfBlock(r, i) ?? Math.min(i + 40, r.lines.length - 1)).replace(said, '');
-        if (countAssertions(body, r.lang) > 0 || (r.test && RE_CHECKS.test(body))) d.checks = true;
-        else if (r.test) d.asks.push(asksOf(body, r.lang));
+        const end = endOfBlock(r, i);
+        const body = codeOf(r, i, end ?? i).replace(said, '');
+        if (end === null && tested) d.checks = true; // where it ends can't be told
+        else if (countAssertions(body, r.lang) > 0 || (tested && RE_CHECKS.test(body))) d.checks = true;
+        else if (tested) d.asks.push(asksOf(body, r.lang));
       }
     }
-    if (r.test) this.tests(r);
+    if (tested) this.tests(r);
   }
 
   private tests(r: Read): void {
@@ -179,9 +188,10 @@ export class TestReader {
     if (r.lang === 'py' && !/(?:^|\/)(?:test_[^/]*|[^/]*_tests?|tests?)\.py$/.test(r.path)) return; // a runner does not look there
     if (r.lang === 'js' && r.lines.some((l) => /^\s*(?:(?:const|let|var)\s+(?:it|test)\s*=(?!.*\.extend\b)|function\s+(?:it|test)\s*\()/.test(l.code))) return; // not a runner's
     if (r.lines.some((l, i) => RE_TEARDOWN.test(l.code) && RE_CHECKS.test(codeOf(r, i, endOfBlock(r, i) ?? i + 40).replace(RE_TEARDOWN, '')))) return;
+    const python = r.lang === 'py' ? collected(r) : null;
     for (const [i, l] of r.lines.entries()) {
       const m = l.literal ? null : start.exec(l.code);
-      if (m === null || (r.lang === 'rs' && !/#\[(?:\w+::)*test\]/.test(above(r, i))) || (r.lang === 'py' && !collected(r, i))) continue;
+      if (m === null || (r.lang === 'rs' && !/#\[(?:\w+::)*test\]/.test(above(r, i))) || (python !== null && !python.has(i))) continue;
       const end = endOfBlock(r, i);
       if (end === null) continue; // where it ends can't be told
       const body = codeOf(r, i, end).slice(m.index + m[0].length);
@@ -201,8 +211,8 @@ export class TestReader {
   private checks(r: Read, from: number, to: number, start: RegExpExecArray, body: string): boolean {
     for (let k = from; k <= to; k++) if (r.long.has(k)) return true; // part of it was not read
     if (countAssertions(body, r.lang) > 0 || RE_CHECKS.test(body) || RE_MOCK_EXPECTS.test(body) || RE_ATTRIBUTE_CHECKS.test(above(r, from))) return true;
-    if (r.raw.slice(from, to + 1).some((l) => l.includes('@ts-expect-error'))) return true; // the compiler checks it
-    if (r.lang === 'rs') return RE_RUST_TYPED.test(body);
+    if (r.raw.slice(from, to + 1).some((l) => l.includes('@ts-expect-error') || (r.lang === 'py' && />>> /.test(l)))) return true; // the compiler checks it, or doctest
+    if (r.lang === 'rs') return RE_RUST_TYPED.test(body) || /\{\s*\}\s*$/.test(body); // an empty one has to compile
     if (r.lang === 'go') {
       const t = start[2];
       if (start[1] === 'TestMain' || /\bgo\s+(?:func\b|[\w.]+\()/.test(body)) return true; // (the race detector's, or it would hang)
@@ -220,7 +230,7 @@ export class TestReader {
   /** The three rules a line is enough for. */
   private words(r: Read): void {
     let mocks: boolean | null = null;
-    const textual = r.lines.some((l) => RE_MATCHES_TEXT.test(l.code));
+    const textual = r.lines.some((l) => RE_MATCHES_TEXT.test(l.code)) && !r.lines.some((l) => RE_RUNS_TEXT.test(l.code));
     for (const [i, l] of r.lines.entries()) {
       if (l.literal || !l.substance) continue;
       const m = RE_CONSTANT[r.lang]?.exec(l.code);
@@ -239,8 +249,16 @@ export class TestReader {
   /** Once every file was read. `sources`: the project's own code; `paths`: every file of it. */
   *found(sources: ReadonlySet<string>, paths: ReadonlySet<string>): Generator<FoundTest> {
     const checks = this.whatChecks();
+    const byName = new Map<string, string[]>();
+    for (const p of paths) {
+      const n = p.slice(p.lastIndexOf('/') + 1);
+      const l = byName.get(n);
+      if (l === undefined) byName.set(n, [p]);
+      else l.push(p);
+    }
     const ends = (set: ReadonlySet<string>, t: { exact: string[]; tail: string }): boolean =>
-      t.exact.some((p) => set.has(p)) || (t.exact.length === 0 && t.tail.includes('/') && [...set].some((p) => p === t.tail || p.endsWith(`/${t.tail}`)));
+      t.exact.some((p) => set.has(p)) ||
+      (t.exact.length === 0 && t.tail.includes('/') && (byName.get(t.tail.slice(t.tail.lastIndexOf('/') + 1)) ?? []).some((p) => set.has(p) && (p === t.tail || p.endsWith(`/${t.tail}`))));
     const folders = new Set([...paths].filter((p) => p.includes('/')).map((p) => p.slice(0, p.indexOf('/'))));
     const read = new Set<string>();
     for (const p of this.pending) {
@@ -284,18 +302,20 @@ function above(r: Read, i: number): string {
   return r.raw.slice(k, i).join('\n');
 }
 
-/** Whether pytest or unittest takes the function at line `i` for a test: no fixture, in no other function, in no class of another kind. */
-function collected(r: Read, i: number): boolean {
-  if (/\bfixture\b/.test(above(r, i))) return false;
-  let margin = /^\s*/.exec(r.lines[i]?.code ?? '')?.[0].length ?? 0;
-  for (let k = i - 1; k >= 0 && margin > 0; k--) {
-    const code = r.lines[k]?.code ?? '';
-    const at = code.length - code.trimStart().length;
-    if (code.trim() === '' || at >= margin) continue;
-    margin = at;
-    if (/^\s*(?:async\s+)?def\b/.test(code) || (/^\s*class\b/.test(code) && !/^\s*class\s+(?:Test|\w+\(.*Test)/.test(code) && !/^\s*class\s+\w+\(/.test(code))) return false;
+/** The functions pytest or unittest takes for a test, by their line: no fixture, no skipped one, in no other function, in no class of another kind. */
+function collected(r: Read): ReadonlySet<number> {
+  const out = new Set<number>();
+  const around: { margin: number; open: boolean }[] = []; // open: a test may stand in it
+  for (const [i, l] of r.lines.entries()) {
+    const head = l.literal ? null : /^(\s*)(?:(?:async\s+)?(def)\b|class\s+(\w+)\s*(\(?))/.exec(l.code);
+    if (head === null) continue;
+    const margin = (head[1] ?? '').length;
+    while ((around[around.length - 1]?.margin ?? -1) >= margin) around.pop();
+    const open = around[around.length - 1]?.open ?? true;
+    if (head[2] !== undefined && open && !/\bfixture\b|\bskip/i.test(above(r, i))) out.add(i);
+    around.push({ margin, open: open && head[2] === undefined && ((head[3] ?? '').startsWith('Test') || head[4] === '(') });
   }
-  return true;
+  return out;
 }
 
 function nameOf(r: Read, line: number, last: number): string {
@@ -331,7 +351,7 @@ function pathOf(r: Read, i: number, at: number): { exact: string[]; tail: string
   let said = quoted(raw.slice(at, end));
   for (const w of [...code.matchAll(/(?<![\w$.])\$?[A-Za-z_]\w*/g)].map((m) => m[0])) {
     if (RE_PLACE.test(w) && !RE_ELSEWHERE.test(w)) continue;
-    const set = r.lines.findIndex((l) => new RegExp(String.raw`^\s*(?:(?:const|let|var|static)\s+)?${w.replace(/\$/g, '\\$')}\s*=[^=>]`).test(l.code));
+    const set = firstSet(r).get(w) ?? -1;
     const how = set < 0 ? '' : (r.lines[set]?.code ?? '').replace(/^[^=]*=/, '');
     if (how === '' || [...how.matchAll(/(?<![\w$.])\$?[A-Za-z_]\w*/g)].some((m) => !RE_PLACE.test(m[0]) || RE_ELSEWHERE.test(m[0]))) return null;
     code += how;
@@ -345,6 +365,20 @@ function pathOf(r: Read, i: number, at: number): { exact: string[]; tail: string
   // From the test's own folder, or from where the runner starts: the project, or a package of it.
   const from = RE_FROM_TEST.test(code) ? [here] : [...here.map((_, k) => here.slice(0, k)), here];
   return { exact: from.map((f) => walk(f, parts)), tail };
+}
+
+/** A name → the first line that sets it; found once for a file. */
+const SET = new WeakMap<Read, ReadonlyMap<string, number>>();
+function firstSet(r: Read): ReadonlyMap<string, number> {
+  const was = SET.get(r);
+  if (was !== undefined) return was;
+  const out = new Map<string, number>();
+  for (const [i, l] of r.lines.entries()) {
+    const name = /^\s*(?:(?:const|let|var|static)\s+)?(\$?[A-Za-z_]\w*)\s*=[^=>]/.exec(l.code)?.[1];
+    if (name !== undefined && !out.has(name)) out.set(name, i);
+  }
+  SET.set(r, out);
+  return out;
 }
 
 function walk(from: readonly string[], parts: readonly string[]): string {

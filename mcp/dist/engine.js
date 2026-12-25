@@ -21266,6 +21266,7 @@ function assessCoverage(scanType, toolsRun, missingTools, context = {}) {
   const ruleClause = ruleErrors.length > 0 ? `${ruleErrors.join(", ")} ran, but its rules did not load (a rule configuration error \u2014 see its tools_run reason); fix or remove the rule and re-run` : null;
   const gaps = [.../* @__PURE__ */ new Set([...missingTools, ...failedTools])].filter((name) => !ruleErrors.includes(name));
   const list2 = gaps.length > 0 ? gaps.join(", ") : "one or more scanners";
+  const installable = gaps.length > 0 ? gaps.filter((name) => !name.startsWith("guardian-")) : [list2];
   const manifestGaps = parseManifestGaps(context.manifestGaps);
   const unreadable = gaps.filter(
     (name) => toolsRun.some((t) => t.name === name && t.status === "skipped" && isNoSupportedManifest(t.reason))
@@ -21289,7 +21290,7 @@ function assessCoverage(scanType, toolsRun, missingTools, context = {}) {
     if (unreadable.length === 0) {
       return {
         coverage,
-        warning: `\u26A0\uFE0F ${scanType}: NO scanner ran (unavailable/failed: ${list2}). A "0 findings" result is NOT a clean bill of health \u2014 nothing was actually scanned. Install ${list2} (or use the Docker fallback) and re-run before trusting this scan.`
+        warning: `\u26A0\uFE0F ${scanType}: NO scanner ran (unavailable/failed: ${list2}). A "0 findings" result is NOT a clean bill of health \u2014 nothing was actually scanned. ` + (installable.length > 0 ? `Install ${installable.join(", ")} (or use the Docker fallback) and re-run before trusting this scan.` : "See its tools_run reason.")
       };
     }
     const others = gaps.filter((name) => !unreadable.includes(name));
@@ -21926,6 +21927,14 @@ async function loadProjectExclusions(projectPath, configRoot = projectPath) {
 async function listScannedFiles(projectPath) {
   return await gitListFiles(projectPath) ?? walkScannedFiles(projectPath);
 }
+async function listTrackedOutput(projectPath) {
+  const r = await git(projectPath, ["ls-files", "-z", "--cached"]);
+  if (r.exitCode !== 0) return [];
+  return splitNul(r.stdout).filter((f) => {
+    const folders = f.split("/").slice(0, -1);
+    return folders.some((s) => SCANNED_WALK_EXCLUDE.has(s)) && !folders.some((s) => THIRD_PARTY.has(s)) && !isGuardianOutput(f);
+  });
+}
 function walkScannedFiles(projectPath) {
   return listProjectFiles(projectPath, SCANNED_WALK_EXCLUDE).filter((f) => !isGuardianOutput(f));
 }
@@ -22098,7 +22107,7 @@ function banditExcludeArgs(ex, projectPath, ignoredDirs = []) {
   if (chosen.length === 0) return [];
   return ["-x", [...BANDIT_DEFAULT_EXCLUDES, ...chosen].join(",")];
 }
-var MAX_GUARDIAN_IGNORE_BYTES, GUARDIAN_IGNORE_FILE, BANDIT_DEFAULT_EXCLUDES, GLOB_SYNTAX, FNMATCH_SYNTAX, MAX_NATIVE_ENTRIES, MAX_NATIVE_CHARS, MAX_IGNORE_TEXT_CHARS, MAX_IGNORE_PATTERNS, MAX_IGNORE_PATTERN_CHARS, MATCH_STEPS_BASE, MATCH_STEPS_PER_TEST, MatchBudgetSpent, BUDGET_SPENT, STAR, GLOBSTAR, anyChar, POSIX_CLASSES, PROBE_CHILD;
+var MAX_GUARDIAN_IGNORE_BYTES, GUARDIAN_IGNORE_FILE, BANDIT_DEFAULT_EXCLUDES, GLOB_SYNTAX, FNMATCH_SYNTAX, MAX_NATIVE_ENTRIES, MAX_NATIVE_CHARS, MAX_IGNORE_TEXT_CHARS, MAX_IGNORE_PATTERNS, MAX_IGNORE_PATTERN_CHARS, MATCH_STEPS_BASE, MATCH_STEPS_PER_TEST, MatchBudgetSpent, BUDGET_SPENT, STAR, GLOBSTAR, anyChar, POSIX_CLASSES, THIRD_PARTY, PROBE_CHILD;
 var init_guardianIgnore = __esm({
   "src/platform/guardianIgnore.ts"() {
     "use strict";
@@ -22139,6 +22148,7 @@ var init_guardianIgnore = __esm({
       upper: (c) => c >= 65 && c <= 90,
       xdigit: (c) => c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102
     });
+    THIRD_PARTY = /* @__PURE__ */ new Set(["node_modules", "vendor", ".venv", "venv", "bower_components", ".git"]);
     PROBE_CHILD = ".guardian-probe-7f3a";
   }
 });
@@ -72652,8 +72662,8 @@ var init_maskSecrets = __esm({
 });
 
 // src/quality/readSource.ts
-function isData(path3) {
-  return NOT_TESTS.test(path3) || RE_DATA.test(path3);
+function isData(path3, text3) {
+  return NOT_TESTS.test(path3) || RE_DATA.test(path3) || RE_WRITTEN.test(text3.slice(0, 600));
 }
 function isTest(path3, text3) {
   return isTestFile(path3) && (RE_TEST_NAME.test(path3) || RE_HAS_TESTS.test(text3));
@@ -72695,6 +72705,7 @@ function endOfBlock(r, i) {
   let last = i;
   for (let k = i + 1; k < r.lines.length && k < i + MAX_BLOCK; k++) {
     const l = r.lines[k];
+    if (l?.literal === true) last = k;
     if (l === void 0 || l.literal || l.code.trim() === "") continue;
     const code = l.code.trimEnd();
     if (indentOf(code) > margin) {
@@ -72702,7 +72713,7 @@ function endOfBlock(r, i) {
       continue;
     }
     const closes = /^\s*[)\]}]/.test(code);
-    if (closes && /[({[:,]$|=>$/.test(code) || k === last + 1 && /^\s*\{$/.test(code)) {
+    if (closes && /[({[:,]$|=>$/.test(code) || /^\s*\{$/.test(code) || r.lang === "rs" && /^\s*where\b/.test(code) || closes && headGoesOn(r, k)) {
       last = k;
       continue;
     }
@@ -72710,6 +72721,10 @@ function endOfBlock(r, i) {
     return closes ? k : last === i && balanced2(head) ? i : null;
   }
   return python || last === i && balanced2(head) ? last : null;
+}
+function headGoesOn(r, k) {
+  const next = r.lines.slice(k + 1, k + 4).find((l) => l.code.trim() !== "");
+  return next !== void 0 && /^\s*(?:\{\s*$|where\b)/.test(next.code);
 }
 function balanced2(code) {
   let n = 0;
@@ -72719,7 +72734,7 @@ function balanced2(code) {
 function codeOf(r, from, to) {
   return r.lines.slice(from, to + 1).map((l) => l.code).join("\n");
 }
-var LONG_LINE, RE_LONG, RE_DATA, RE_TEST_NAME, RE_HAS_TESTS, MAX_BLOCK, indentOf;
+var LONG_LINE, RE_LONG, RE_DATA, RE_TEST_NAME, RE_HAS_TESTS, RE_WRITTEN, MAX_BLOCK, indentOf;
 var init_readSource = __esm({
   "src/quality/readSource.ts"() {
     "use strict";
@@ -72730,6 +72745,7 @@ var init_readSource = __esm({
     RE_DATA = /(?:^|\/)(?:dist|build|out|vendor|node_modules|coverage|generated|__generated__|migrations?|public\/build)\/|\.(?:min|bundle|generated|d)\.[cm]?[jt]s$|\.stories\.[jt]sx?$/i;
     RE_TEST_NAME = /(?:\.(?:test|spec|e2e|cy)\.\w+|(?:_test|_spec|Tests?)\.\w+|(?:^|\/)(?:test_[^/]*|conftest)\.py)$/;
     RE_HAS_TESTS = /(?<![\w.$])(?:it|test|describe|suite)(?:\.\w+)?\s*\(|\bdef\s+test|\bfunction\s+test|#\[(?:\w+::)*test\b/;
+    RE_WRITTEN = /\bCode generated\b.*\bDO NOT EDIT\b|@generated\b|\bauto-?(?:matically )?generated\b/i;
     MAX_BLOCK = 400;
     indentOf = (code) => code.length - code.trimStart().length;
   }
@@ -72761,17 +72777,19 @@ function above(r, i) {
   while (k > 0 && i - k < 20 && /^\s*(?:#\[|\/\/|\/?\*|@|#)/.test(r.raw[k - 1] ?? "")) k -= 1;
   return r.raw.slice(k, i).join("\n");
 }
-function collected(r, i) {
-  if (/\bfixture\b/.test(above(r, i))) return false;
-  let margin = /^\s*/.exec(r.lines[i]?.code ?? "")?.[0].length ?? 0;
-  for (let k = i - 1; k >= 0 && margin > 0; k--) {
-    const code = r.lines[k]?.code ?? "";
-    const at = code.length - code.trimStart().length;
-    if (code.trim() === "" || at >= margin) continue;
-    margin = at;
-    if (/^\s*(?:async\s+)?def\b/.test(code) || /^\s*class\b/.test(code) && !/^\s*class\s+(?:Test|\w+\(.*Test)/.test(code) && !/^\s*class\s+\w+\(/.test(code)) return false;
+function collected(r) {
+  const out = /* @__PURE__ */ new Set();
+  const around = [];
+  for (const [i, l] of r.lines.entries()) {
+    const head = l.literal ? null : /^(\s*)(?:(?:async\s+)?(def)\b|class\s+(\w+)\s*(\(?))/.exec(l.code);
+    if (head === null) continue;
+    const margin = (head[1] ?? "").length;
+    while ((around[around.length - 1]?.margin ?? -1) >= margin) around.pop();
+    const open2 = around[around.length - 1]?.open ?? true;
+    if (head[2] !== void 0 && open2 && !/\bfixture\b|\bskip/i.test(above(r, i))) out.add(i);
+    around.push({ margin, open: open2 && head[2] === void 0 && ((head[3] ?? "").startsWith("Test") || head[4] === "(") });
   }
-  return true;
+  return out;
 }
 function nameOf2(r, line, last) {
   for (let i = line; i <= Math.min(last, line + 3); i++) {
@@ -72792,7 +72810,7 @@ function pathOf(r, i, at) {
   let said = quoted(raw.slice(at, end));
   for (const w of [...code.matchAll(/(?<![\w$.])\$?[A-Za-z_]\w*/g)].map((m) => m[0])) {
     if (RE_PLACE.test(w) && !RE_ELSEWHERE.test(w)) continue;
-    const set3 = r.lines.findIndex((l) => new RegExp(String.raw`^\s*(?:(?:const|let|var|static)\s+)?${w.replace(/\$/g, "\\$")}\s*=[^=>]`).test(l.code));
+    const set3 = firstSet(r).get(w) ?? -1;
     const how = set3 < 0 ? "" : (r.lines[set3]?.code ?? "").replace(/^[^=]*=/, "");
     if (how === "" || [...how.matchAll(/(?<![\w$.])\$?[A-Za-z_]\w*/g)].some((m) => !RE_PLACE.test(m[0]) || RE_ELSEWHERE.test(m[0]))) return null;
     code += how;
@@ -72806,13 +72824,24 @@ function pathOf(r, i, at) {
   const from = RE_FROM_TEST.test(code) ? [here] : [...here.map((_, k) => here.slice(0, k)), here];
   return { exact: from.map((f) => walk3(f, parts)), tail: tail2 };
 }
+function firstSet(r) {
+  const was = SET.get(r);
+  if (was !== void 0) return was;
+  const out = /* @__PURE__ */ new Map();
+  for (const [i, l] of r.lines.entries()) {
+    const name = /^\s*(?:(?:const|let|var|static)\s+)?(\$?[A-Za-z_]\w*)\s*=[^=>]/.exec(l.code)?.[1];
+    if (name !== void 0 && !out.has(name)) out.set(name, i);
+  }
+  SET.set(r, out);
+  return out;
+}
 function walk3(from, parts) {
   const out = [...from];
   for (const p of parts) if (p !== "..") out.push(p);
   else out.pop();
   return out.join("/");
 }
-var RE_CHECKS, RE_MOCK_EXPECTS, RE_ATTRIBUTE_CHECKS, RE_NAMED_QUIET, RE_TEARDOWN, PLAIN, RE_CALL, RE_MACRO, KNOWN_CRATES, RE_MACRO_RULES, RE_DEFINED, TEST_STARTS, RE_RUST_TYPED, RE_GO_PLAIN, RE_JS_PARAM, RE_JS_PLAIN, RE_CONSTANT, RE_CODE_FILE, OWN_SOURCE, RE_READS_FILE, RE_MATCHES_TEXT, RE_NOT_THERE, RE_ASKS_FILE, TestReader, RE_PLACE, RE_ELSEWHERE, RE_FROM_TEST, quoted;
+var RE_CHECKS, RE_MOCK_EXPECTS, RE_ATTRIBUTE_CHECKS, RE_NAMED_QUIET, RE_TEARDOWN, PLAIN, RE_CALL, RE_MACRO, KNOWN_CRATES, RE_ALIAS, RE_MACRO_RULES, RE_DEFINED, TEST_STARTS, RE_RUST_TYPED, RE_GO_PLAIN, RE_JS_PARAM, RE_JS_PLAIN, RE_CONSTANT, RE_CODE_FILE, OWN_SOURCE, RE_READS_FILE, RE_MATCHES_TEXT, RE_RUNS_TEXT, RE_NOT_THERE, RE_ASKS_FILE, TestReader, RE_PLACE, RE_ELSEWHERE, RE_FROM_TEST, SET, quoted;
 var init_weakTests = __esm({
   "src/quality/weakTests.ts"() {
     "use strict";
@@ -72823,18 +72852,18 @@ var init_weakTests = __esm({
         String.raw`\b(?:get|find)(?:All)?By[A-Z]\w*\s*\(|\bwaitFor\w*\s*\(|\bcy\.|\b(?:expect|assert)\b|\.(?:must|should)\b`,
         String.raw`\b\w*(?:\b|_)(?:assert|expect|verify|should|check|ensure|must|require|confirm|valida|verifica|deve|espera|comprueba)\w*!?\s*(?:<[^()\n]{0,200}>)?\s*\(`,
         String.raw`\bdone\b|\bthrow\b|\brej(?:ect)?\b|\bprocess\.exit\b|[rR]uleTester\b|\bpanic\w*!?|\bunreachable!|\.unwrap\w*\(|\?;|\.compile_fail\(|\.pass\w*\(`,
-        String.raw`\braises?\b|\braise_\w+|\bcheck\s*=\s*True\b|\bfail\w*\s*\(|\bpytest\.\w+\(|\blog\.Fatal|\baddToAssertionCount\b`
+        String.raw`\braises?\b|\braise_\w+|\bcheck\s*=\s*True\b|\bfail\w*\s*\(|\.fail\b|\bpytest\.\w+\(|\blog\.Fatal|\baddToAssertionCount\b`
       ].join("|")
     );
     RE_MOCK_EXPECTS = /\bshouldReceive\b|\bMockery\b|\bWP_Mock\b|->\s*(?:expects|once|times|never)\s*\(|\bFunctions\\+expect\b|\baddToAssertionCount\b/;
     RE_ATTRIBUTE_CHECKS = /should_panic|[dD]oesNotPerform|[eE]xpected?[A-Z]|@ts-expect-error/;
-    RE_NAMED_QUIET = /\b(?:does\s?n.?t|never|not|no|nunca|n[aã]o|sem|sin|without)\b.*(?:throw|crash|fail|explode|panic|lan[cç]a|rebenta|falha|erro|error|falla)|\b(?:race|deadlock|hangs?|leaks?|smoke)\b/i;
+    RE_NAMED_QUIET = /\bcompil|\b(?:does\s?n.?t|never|not|no|nunca|n[aã]o|sem|sin|without)\b.*(?:throw|crash|fail|explode|panic|lan[cç]a|rebenta|falha|erro|error|falla)|\b(?:race|deadlock|hangs?|leaks?|smoke)\b/i;
     RE_TEARDOWN = /^\s*(?:afterEach|afterAll|teardown)\s*\(|\bfunction\s+(?:tearDown|assertPostConditions)\b|\bdef\s+(?:tearDown|teardown)\w*/;
     PLAIN = {
       js: new Set(
         "if for while switch catch return typeof await async function super import require void delete in of yield render renderHook mount shallow act cleanup setTimeout setInterval setImmediate clearTimeout clearInterval fetch parseInt parseFloat structuredClone queueMicrotask describe it test beforeEach afterEach beforeAll afterAll readFileSync writeFileSync mkdirSync rmSync mkdtempSync existsSync join resolve dirname".split(" ")
       ),
-      py: new Set("if elif while for in not and or return with del except lambda yield await print len str int float bool bytes list dict set tuple range open isinstance type sorted enumerate zip map filter sum min max abs any all repr iter next getattr setattr hasattr super patch".split(" ")),
+      py: new Set("def if elif while for in not and or return with del except lambda yield await print len str int float bool bytes list dict set tuple range open isinstance type sorted enumerate zip map filter sum min max abs any all repr iter next getattr setattr hasattr super patch".split(" ")),
       go: new Set("if for switch return func go defer select range make len cap append copy delete new string int int8 int16 int32 int64 uint uint8 uint32 uint64 byte rune bool float32 float64 close print println min max clear error".split(" ")),
       rs: new Set("if while match for return fn drop println eprintln print eprint format vec dbg write writeln matches concat include_str include_bytes env stringify".split(" ")),
       php: new Set("createMock createStub getMockBuilder createPartialMock createConfiguredMock setUp tearDown markTestSkipped markTestIncomplete".split(" "))
@@ -72842,6 +72871,7 @@ var init_weakTests = __esm({
     RE_CALL = /(\bnew\s+|\$this->|\b(?:self|static)(?:::|\.)|\bthis\.|\b[a-z]\w*::|->|::|\.)?([A-Za-z_$][\w$]*)\s*(?:(?:::)?<[^()\n]{0,100}>)?\s*!?\(/g;
     RE_MACRO = /\b([A-Za-z_]\w*)!\s*[({[]/g;
     KNOWN_CRATES = /^(?:std|core|alloc|tokio|serde_json|crate|super)::$/;
+    RE_ALIAS = /^\s*(?:(?:const|let|var)\s+)?([\w$]+)\s*=\s*(?:[\w$]+\.)*(?:assert|expect|fail)\w*\s*;?\s*$/;
     RE_MACRO_RULES = /\bmacro_rules!\s*(\w+)/;
     RE_DEFINED = {
       js: [
@@ -72868,7 +72898,7 @@ var init_weakTests = __esm({
     RE_JS_PARAM = /(?:\(\s*([A-Za-z_$][\w$]*)\s*(?::[^)\n]{0,100})?\)|\b([A-Za-z_$][\w$]*))\s*=>|\bfunction\s*\w*\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/;
     RE_JS_PLAIN = /^\.(?:end|log|comment|diagnostic|timeout|teardown|after|before|beforeEach|afterEach|setTimeout|slow)\b/;
     RE_CONSTANT = {
-      js: /\bexpect\s*\(\s*(true|false|null|\d+)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|\bexpect\s*\(\s*true\s*\)\s*\.\s*toBeTruthy\s*\(|\bassert\s*\(\s*true\s*[,)]/,
+      js: /\bexpect\s*\(\s*(true|false|null|\d+|[A-Za-z_$][\w$]*)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|\bexpect\s*\(\s*true\s*\)\s*\.\s*toBeTruthy\s*\(|\bassert\s*\(\s*true\s*[,)]/,
       php: /\bassertTrue\s*\(\s*true\s*[,)]|\bassertFalse\s*\(\s*false\s*[,)]|\bassertSame\s*\(\s*(\d+|true|false|null)\s*,\s*\1\s*[,)]/i,
       py: /^\s*assert\s+(?:True|1)\s*(?:$|,)|\bassertTrue\s*\(\s*True\s*[,)]/,
       rs: /\bassert!\s*\(\s*true\s*[,)]|\bassert_eq!\s*\(\s*(\d+|true|false)\s*,\s*\1\s*[,)]/,
@@ -72878,6 +72908,7 @@ var init_weakTests = __esm({
     OWN_SOURCE = { js: /\.(?:[cm]?[jt]sx?|svelte|vue)$/, php: /\.php$/, py: /\.py$/, go: /\.go$/, rs: /\.rs$/, rb: /\.rb$/ };
     RE_READS_FILE = /\b(?:readFileSync|readFile|file_get_contents|read_to_string|include_str!|open)\s*\(/;
     RE_MATCHES_TEXT = /\.(?:toMatch|toContain|match|includes|contains|test)\s*\(|\bassert(?:String|Matches|Does|Regex|In\b)\w*\s*\(|\bstr_contains\s*\(|\bpreg_match\s*\(|\bre\.search\s*\(/;
+    RE_RUNS_TEXT = /\brunIn\w*Context\s*\(|\bcompileFunction\s*\(|\bnew\s+(?:vm\.)?(?:Script|Function|SourceTextModule)\s*\(|(?<![.\w])(?:eval|exec|compile)\s*\(|\bwrite\w*\s*\(.*\b(?:readFile\w*|read_to_string|file_get_contents|open)\s*\(/;
     RE_NOT_THERE = /\bassertFileDoesNotExist\s*\(|\bassertFalse\s*\(\s*(?:is_file|file_exists)\s*\(|\bexpect\s*\(\s*(?:fs\.)?existsSync\s*\(.*\)\s*\.\s*(?:toBe\s*\(\s*false|toBeFalsy)/;
     RE_ASKS_FILE = /\b(?:assertFileDoesNotExist|is_file|file_exists|existsSync)\s*\(/;
     TestReader = class {
@@ -72887,9 +72918,12 @@ var init_weakTests = __esm({
       add(r) {
         const patterns = RE_DEFINED[r.lang];
         if (patterns === void 0) return;
-        const asserts = r.test || countAssertions(r.lines.map((l) => l.code).join("\n"), r.lang) > 0;
+        const tested = r.test || r.lang === "rs" && r.lines.some((l) => /#\[(?:\w+::)*test\]/.test(l.code));
+        const asserts = tested || countAssertions(r.lines.map((l) => l.code).join("\n"), r.lang) > 0;
         for (const [i, l] of r.lines.entries()) {
           if (l.literal || l.code.trim() === "") continue;
+          const alias = RE_ALIAS.exec(l.code)?.[1];
+          if (alias !== void 0) this.defined.set(alias, { checks: true, asks: [] });
           for (const re of patterns) {
             const said = re.exec(l.code)?.[1];
             if (said === void 0) continue;
@@ -72897,12 +72931,14 @@ var init_weakTests = __esm({
             const d = this.defined.get(name) ?? { checks: false, asks: [] };
             if (d.asks.length === 0 || asserts) this.defined.set(name, d);
             if (!asserts || d.checks) continue;
-            const body = codeOf(r, i, endOfBlock(r, i) ?? Math.min(i + 40, r.lines.length - 1)).replace(said, "");
-            if (countAssertions(body, r.lang) > 0 || r.test && RE_CHECKS.test(body)) d.checks = true;
-            else if (r.test) d.asks.push(asksOf(body, r.lang));
+            const end = endOfBlock(r, i);
+            const body = codeOf(r, i, end ?? i).replace(said, "");
+            if (end === null && tested) d.checks = true;
+            else if (countAssertions(body, r.lang) > 0 || tested && RE_CHECKS.test(body)) d.checks = true;
+            else if (tested) d.asks.push(asksOf(body, r.lang));
           }
         }
-        if (r.test) this.tests(r);
+        if (tested) this.tests(r);
       }
       tests(r) {
         this.words(r);
@@ -72911,9 +72947,10 @@ var init_weakTests = __esm({
         if (r.lang === "py" && !/(?:^|\/)(?:test_[^/]*|[^/]*_tests?|tests?)\.py$/.test(r.path)) return;
         if (r.lang === "js" && r.lines.some((l) => /^\s*(?:(?:const|let|var)\s+(?:it|test)\s*=(?!.*\.extend\b)|function\s+(?:it|test)\s*\()/.test(l.code))) return;
         if (r.lines.some((l, i) => RE_TEARDOWN.test(l.code) && RE_CHECKS.test(codeOf(r, i, endOfBlock(r, i) ?? i + 40).replace(RE_TEARDOWN, "")))) return;
+        const python = r.lang === "py" ? collected(r) : null;
         for (const [i, l] of r.lines.entries()) {
           const m = l.literal ? null : start.exec(l.code);
-          if (m === null || r.lang === "rs" && !/#\[(?:\w+::)*test\]/.test(above(r, i)) || r.lang === "py" && !collected(r, i)) continue;
+          if (m === null || r.lang === "rs" && !/#\[(?:\w+::)*test\]/.test(above(r, i)) || python !== null && !python.has(i)) continue;
           const end = endOfBlock(r, i);
           if (end === null) continue;
           const body = codeOf(r, i, end).slice(m.index + m[0].length);
@@ -72931,8 +72968,8 @@ var init_weakTests = __esm({
       checks(r, from, to, start, body) {
         for (let k = from; k <= to; k++) if (r.long.has(k)) return true;
         if (countAssertions(body, r.lang) > 0 || RE_CHECKS.test(body) || RE_MOCK_EXPECTS.test(body) || RE_ATTRIBUTE_CHECKS.test(above(r, from))) return true;
-        if (r.raw.slice(from, to + 1).some((l) => l.includes("@ts-expect-error"))) return true;
-        if (r.lang === "rs") return RE_RUST_TYPED.test(body);
+        if (r.raw.slice(from, to + 1).some((l) => l.includes("@ts-expect-error") || r.lang === "py" && />>> /.test(l))) return true;
+        if (r.lang === "rs") return RE_RUST_TYPED.test(body) || /\{\s*\}\s*$/.test(body);
         if (r.lang === "go") {
           const t2 = start[2];
           if (start[1] === "TestMain" || /\bgo\s+(?:func\b|[\w.]+\()/.test(body)) return true;
@@ -72949,7 +72986,7 @@ var init_weakTests = __esm({
       /** The three rules a line is enough for. */
       words(r) {
         let mocks = null;
-        const textual = r.lines.some((l) => RE_MATCHES_TEXT.test(l.code));
+        const textual = r.lines.some((l) => RE_MATCHES_TEXT.test(l.code)) && !r.lines.some((l) => RE_RUNS_TEXT.test(l.code));
         for (const [i, l] of r.lines.entries()) {
           if (l.literal || !l.substance) continue;
           const m = RE_CONSTANT[r.lang]?.exec(l.code);
@@ -72967,7 +73004,14 @@ var init_weakTests = __esm({
       /** Once every file was read. `sources`: the project's own code; `paths`: every file of it. */
       *found(sources, paths) {
         const checks = this.whatChecks();
-        const ends = (set3, t) => t.exact.some((p) => set3.has(p)) || t.exact.length === 0 && t.tail.includes("/") && [...set3].some((p) => p === t.tail || p.endsWith(`/${t.tail}`));
+        const byName = /* @__PURE__ */ new Map();
+        for (const p of paths) {
+          const n = p.slice(p.lastIndexOf("/") + 1);
+          const l = byName.get(n);
+          if (l === void 0) byName.set(n, [p]);
+          else l.push(p);
+        }
+        const ends = (set3, t) => t.exact.some((p) => set3.has(p)) || t.exact.length === 0 && t.tail.includes("/") && (byName.get(t.tail.slice(t.tail.lastIndexOf("/") + 1)) ?? []).some((p) => set3.has(p) && (p === t.tail || p.endsWith(`/${t.tail}`)));
         const folders = new Set([...paths].filter((p) => p.includes("/")).map((p) => p.slice(0, p.indexOf("/"))));
         const read5 = /* @__PURE__ */ new Set();
         for (const p of this.pending) {
@@ -73004,6 +73048,7 @@ var init_weakTests = __esm({
     RE_PLACE = /^(?:join|resolve|path|dirname|fileURLToPath|URL|new|import|meta|url|filename|process|fs|__dirname|__filename|__DIR__|__FILE__|Path|parent|parents|os|str|Buffer|normalize|posix|realpath|plugin_dir_path|[A-Z][A-Z\d_]{2,})$/;
     RE_ELSEWHERE = /TE?MP|OUT|WORK|SANDBOX|FIXTURE|COPY/;
     RE_FROM_TEST = /__dirname|__DIR__|__FILE__|__filename|import\.meta|__file__/;
+    SET = /* @__PURE__ */ new WeakMap();
     quoted = (raw) => [...raw.matchAll(/(['"`])([^'"`]*)\1/g)].map((m) => m[2] ?? "");
   }
 });
@@ -73095,10 +73140,12 @@ function commentedCode(r) {
     }
     if (block.length === 0) continue;
     const said = block.filter((s) => s.trim() !== "");
-    const code = said.filter((s) => s.length <= MAX_CODE_LINE && re.test(s));
+    const bare = (r.lang === "js" || r.lang === "go") && said.some((s) => RE_NO_FORMULA.test(s)) ? RE_CODE_BARE : null;
+    const code = said.filter((s) => s.length <= MAX_CODE_LINE && (re.test(s) || bare?.test(s) === true));
     const before = r.raw[i - 1] ?? "";
-    const told = said.slice(0, 1 + said.findIndex((s) => re.test(s)));
-    const shown = told.some((s, k) => (k === 0 || !re.test(s)) && /:\s*$/.test(s)) || RE_SHOWN.test(before) || RE_SHOWN.test(block.join("\n")) || isGoDoc(r, i + block.length);
+    const first = said.findIndex((s) => re.test(s) && !isSentence(s));
+    const shown = said.slice(0, Math.max(first, 0)).some((s) => /:\s*$/.test(s)) || // the words before it: "like this:"
+    RE_SHOWN.test(before) || RE_SHOWN.test(block.join("\n")) || isGoDoc(r, i + block.length);
     if (code.length >= COMMENTED_MIN && code.length >= said.length * 0.6 && !shown && code.some((s) => RE_STATEMENT.test(s))) out.push({ rule: "commented-out-code", line: i, what: String(said.length) });
     i += block.length - 1;
   }
@@ -73129,12 +73176,13 @@ function uselessCatches(r) {
   const at = lineCounter(code);
   return [...code.matchAll(re)].map((m) => ({ rule: "catch-only-rethrows", line: at(m.index), what: "", last: at(m.index + m[0].length) })).filter((f) => !r.lines.slice(f.line, f.last + 1).some((l) => l.comments.length > 0)).map(({ last: _, ...f }) => f);
 }
-var JUNK_TOOL, COMMENTED_MIN, PER_FILE, RE_WORD, RE_NOT_TEXT, RE_TEST_FOLDER, RULES, JunkReader, RE_IMPORT_JS, RE_IMPORT_ALL, RE_IMPORT_PY, Imports, Offers, DEFINITIONS, RE_CALLED_BY_NAME, RE_FOUND_BY_KIND, RE_FOUND_IN, RE_VALUE_RUNS, RE_CODE, RE_CODE_ELSEWHERE, RE_STATEMENT, RE_SHOWN, RE_SETTINGS, MAX_CODE_LINE, isGoDoc, RE_SMALL, RE_ORDER, VERBS, RE_RETHROW;
+var JUNK_TOOL, COMMENTED_MIN, PER_FILE, RE_WORD, RE_DEFINES, RE_NOT_TEXT, RE_TEST_FOLDER, RULES, JunkReader, RE_IMPORT_JS, RE_IMPORT_ALL, RE_IMPORT_PY, Imports, Offers, DEFINITIONS, RE_CALLED_BY_NAME, RE_FOUND_BY_KIND, RE_FOUND_IN, RE_VALUE_RUNS, RE_CODE, RE_CODE_BARE, RE_NO_FORMULA, RE_CODE_ELSEWHERE, RE_STATEMENT, RE_SHOWN, RE_SETTINGS, MAX_CODE_LINE, isGoDoc, isSentence, RE_SMALL, RE_ORDER, VERBS, RE_RETHROW;
 var init_junk = __esm({
   "src/quality/junk.ts"() {
     "use strict";
     init_maskSecrets();
     init_boundedJson();
+    init_nameTable();
     init_scannerParsers();
     init_readSource();
     init_weakTests();
@@ -73142,6 +73190,7 @@ var init_junk = __esm({
     COMMENTED_MIN = 3;
     PER_FILE = 5;
     RE_WORD = /[A-Za-z_$][\w$]*/g;
+    RE_DEFINES = /\b(?:function|class|const|let|var|def|func)\s+([A-Za-z_$][\w$]*)/g;
     RE_NOT_TEXT = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|pdf|zip|t?gz|7z|rar|jar|mp[34]|wav|ogg|webm|mov|exe|dll|so|dylib|bin|onnx|node|wasm|sqlite3?|db|mo)$|(?:^|\/)(?:package-lock\.json|composer\.lock|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum)$/i;
     RE_TEST_FOLDER = /(?:^|\/)(?:__tests__|__mocks__|tests?|testes|pruebas|specs?|e2e|testing)\//i;
     RULES = {
@@ -73149,9 +73198,9 @@ var init_junk = __esm({
       "only-tests-use-it": { category: "junk", title: (w) => `Only tests use ${w}`, message: "No code of the project uses it: its tests keep it alive. If nothing outside needs it, it goes with them." },
       "commented-out-code": { category: "junk", title: (w) => `${w} lines of code in a comment`, message: "Git keeps the old version. Delete it, or say in words what it is waiting for." },
       "comment-repeats-code": { category: "junk", title: (w) => `A comment that repeats the line under it: ${w}`, message: "It says what the code already says. Say why, or delete it." },
-      "catch-only-rethrows": { category: "junk", title: () => "A catch that only throws the error again", message: "Without it the error arrives just the same. Delete the try, or add what is missing: the context, the clean-up." },
+      "catch-only-rethrows": { category: "junk", title: () => "A catch that only throws the error again", message: "Without it the error arrives just the same. Delete it, or add what is missing: the context, the clean-up." },
       "test-without-assertion": { category: "weak-test", title: (w) => `A test that checks nothing: ${w}`, message: "It has no assertion, nor calls anything that has one: it only fails if something throws. Assert what should be true after the call." },
-      "test-of-a-constant": { category: "weak-test", title: (w) => `An assertion that is always true: ${w}`, message: "It compares a literal with itself, so no change to the code can make it fail." },
+      "test-of-a-constant": { category: "weak-test", title: (w) => `An assertion that is always true: ${w}`, message: "It compares a value with itself, so no change to the code can make it fail." },
       "test-reads-source": { category: "weak-test", title: (w) => `A test that reads the code as text: ${w}`, message: "It fails when the words change and passes when the behaviour breaks. Run the code and assert what it does; a rule about how the code is written belongs in a linter." },
       "test-of-a-deletion": { category: "weak-test", title: (w) => `A test that a deleted file is still deleted: ${w}`, message: "It passes for ever once the file is gone, and says nothing of what the project does. Delete it." }
     };
@@ -73169,15 +73218,17 @@ var init_junk = __esm({
       paths = /* @__PURE__ */ new Set();
       /** Whether a file in a language this pass reads was seen. */
       any = false;
-      /** `quiet`: a file the scan leaves out — what it uses counts, nothing is said of it. */
+      /** Names of a library nothing here uses: for others, as far as can be seen. Known once `findings` was asked. */
+      offered = 0;
+      /** `quiet`: a file the scan leaves out — what it uses counts, nothing is said of it; `output`: a build's, that may hold a copy of the code. */
       add(file2, quiet = false) {
         const { path: path3, text: text3 } = file2;
         const test = isTest(path3, text3);
         this.paths.add(path3);
-        this.count(text3, test);
+        this.count(text3, test, quiet === "output" ? new Set([...text3.matchAll(RE_DEFINES)].map((m) => m[1] ?? "")) : null);
         if (!test) this.imports.read(path3, text3);
         this.offers.read(path3, text3);
-        if (quiet || isData(path3)) return;
+        if (quiet !== false || isData(path3, text3)) return;
         const r = readSource(file2, test);
         if (r === null) return;
         this.any = true;
@@ -73185,7 +73236,7 @@ var init_junk = __esm({
         if (test) return;
         this.sources.add(path3);
         const cut = (f) => ({ ...f, file: path3, snippet: (r.raw[f.line] ?? "").trim().slice(0, 200) });
-        this.names.push(...definitions(r).map((n) => ({ ...cut(n), lang: r.lang, offered: n.offered, helper: RE_TEST_FOLDER.test(path3) })));
+        this.names.push(...definitions(r).map((n) => ({ ...cut(n), lang: r.lang, offered: n.offered, helper: RE_TEST_FOLDER.test(path3), forTests: /\b(?:tests?|testing|testes|pruebas)\b/i.test(r.raw.slice(Math.max(0, n.line - 4), n.line + 5).filter((s) => /^\s*(?:\/\/|\/?\*|#|["']{3})/.test(s)).join("\n")) })));
         this.found.push(...[...commentedCode(r), ...repeatingComments(r), ...uselessCatches(r)].map(cut));
       }
       /** `partial`: some file was not read, so no name is called unused. */
@@ -73201,9 +73252,10 @@ ${f.rule}`;
         }
         return [...groups.values()].flatMap((g) => g.slice(0, PER_FILE).map((f) => toFinding(f, g.length)));
       }
-      count(text3, test) {
+      count(text3, test, not) {
         for (const m of text3.matchAll(RE_WORD)) {
           const w = m[0];
+          if (not?.has(w) === true) continue;
           const was = this.words.get(w) ?? 0;
           this.words.set(w, test ? was | 4 : (was & 1) === 0 ? was | 1 : was | 2);
           const next = text3[m.index + w.length];
@@ -73224,8 +73276,12 @@ ${f.rule}`;
         return this.names.flatMap((n) => {
           const where = this.words.get(n.what) ?? 0;
           if ((where & 2) !== 0 || begun(n.what) || n.lang === "php" && (php.get(n.what.toLowerCase()) ?? 0) > 1) return [];
-          if (n.offered && (this.offers.has(n.file, n.lang) || !this.imports.wants(n.file, n.lang))) return [];
-          if ((where & 4) !== 0 && n.helper) return [];
+          if (n.offered && this.offers.has(n.file, n.lang)) {
+            this.offered += 1;
+            return [];
+          }
+          if (n.offered && !this.imports.wants(n.file, n.lang)) return [];
+          if ((where & 4) !== 0 && (n.helper || n.forTests)) return [];
           return [{ ...n, rule: (where & 4) !== 0 ? "only-tests-use-it" : "unused-name" }];
         });
       }
@@ -73262,7 +73318,7 @@ ${f.rule}`;
         const said = lang === "py" ? null : parseJsonBounded(text3);
         const json2 = said !== null && said.ok ? said.value : void 0;
         const has = (...keys) => keys.some((k) => getProp(json2, k) !== void 0);
-        const offers = lang === "js" ? getProp(json2, "private") !== true && has("main", "module", "exports", "types", "typings", "browser", "files", "version") : lang === "php" ? has("autoload") && (getProp(json2, "type") ?? "library") === "library" : name !== "pyproject.toml" || /^\[(?:project|tool\.poetry)\]/m.test(text3);
+        const offers = lang === "js" ? getProp(json2, "private") !== true && has("main", "module", "exports", "types", "typings", "browser", "files") : lang === "php" ? has("autoload") && (getProp(json2, "type") ?? "library") === "library" : name !== "pyproject.toml" || /^\[build-system\]|^(?:classifiers|license)\s*=/m.test(text3);
         if (offers) this.folders.push({ lang, folder: path3.slice(0, -name.length) });
       }
       has(path3, lang) {
@@ -73284,12 +73340,15 @@ ${f.rule}`;
       py: /^\s*(?:def|class|if|for|while|elif|else|try|except|with)\b.*:\s*$|^\s*(?:return|import|from)\s+[\w.]+(?:\s+import\s.*)?$|^\s*[\w.]+\s*=\s*(?![A-Za-z]+(?:\s+[A-Za-z]+)+\s*$)\S|^\s*[\w.]+\(.*\)\s*$/,
       rb: /^\s*(?:def|if|unless|class|module|end|return)\b(?:\s+[\w.:@]+)?(?:\(.*\))?\s*$|^\s*@?\w+\s*=\s*\S|^\s*[\w.]+\(.*\)\s*$/
     };
+    RE_CODE_BARE = /^\s*(?:(?:const|let|var)\s+[\w${[][^=]*=\s*\S.*|(?:await\s+|go\s+|defer\s+)?[\w$]+(?:\.[\w$]+)*\(.*\)|[\w$.[\]]+(?:, ?\w+)*\s*(?:[-+*/|&]|:)?=(?!\s*[A-Za-z]+(?:\s+[A-Za-z]+)+\s*$)\s*[^=\s].*|return(?:\s+[\w$.]+(?:$|\s*[([.?&|+*/<>=!-].*)|\s*[({["'`!].*|))$/;
+    RE_NO_FORMULA = /^\s*(?:const|let|var|return|if|for|func|function|await|go|defer)\b|[\w\])]\(|:=|[{}]\s*$/;
     RE_CODE_ELSEWHERE = /(?:[\w)\]]\s*(?:[-+*/|&?]{0,2}=|=>)\s*\S|\w\(|\breturn\b|\bconst\b|\blet\b|\bimport\b|[$>]\w+|^\s*[})\]]).*(?:[;{}]|\)\s*,)\s*$|^\s*[})\]]+[;,)]*\s*$/;
     RE_STATEMENT = /;\s*$|^\s*(?:const|let|var|return|if|for|while|function|import|export|await|class|public|private|def|with|try)\b|^\s*[\w.$>-]+\(.*\)\s*$|^\s*[\w.]+\s*=\s*\S/;
-    RE_SHOWN = /@example|```|^\s*(?:\.{3}|…)\s*;?\s*$|\b(?:equivalent|equivalente|original|pseudo)\b|\be\.?g\.|\bexamples?\b|\bexemplos?\b|\bejemplos?\b|\busage\b|\buso\b|\bcopyright\b|\blicen[sc]|\/\/\/|#include\b/im;
-    RE_SETTINGS = /(?:^|\/)[^/]*(?:config|settings?|options?|\.example|\.sample|\.dist)[^/]*$/i;
+    RE_SHOWN = /@example|```|^\s*(?:\.{3}|…)\s*;?\s*$|\b(?:equivalent|equivalente|original|pseudo)\b|\be\.?g\.|\b(?:examples?|samples?)\b|\bexemplos?\b|\bejemplos?\b|\busage\b|\buso\b|\bcopyright\b|\blicen[sc]|\/\/\/|#include\b/im;
+    RE_SETTINGS = /\.config\.[cm]?[jt]s$|rc\.[cm]?js$|(?:^|\/)(?:[^/]*[-_])?(?:config|settings?|options?|conf)\.(?:py|php|rb)$|\.(?:example|sample|dist)\b[^/]*$/i;
     MAX_CODE_LINE = 400;
     isGoDoc = (r, next) => r.lang === "go" && /^\s*(?:func|type|var|const|package|import)\b/.test(r.lines[next]?.code ?? "");
+    isSentence = (s) => /^\s*(?:[A-Za-z',]+\s+){4,}[A-Za-z']+:\s*$/.test(s) && !/^\s*for\s+[\w, ]+\s+in\s/.test(s);
     RE_SMALL = /^(?:the|a|an|of|to|for|and|or|in|on|is|it|this|that|if|with|from|by|we|o|os|as|um|uma|de|do|da|dos|das|e|ou|em|no|na|para|se|com|por|el|la|los|las|un|una|y|en|con|del|al)$/;
     RE_ORDER = new RegExp(
       `^(?:${[
@@ -73299,11 +73358,12 @@ ${f.rule}`;
       ].join("|")})(?![\\p{L}\\d])`,
       "iu"
     );
-    VERBS = { returns: "return", sets: "set", gets: "get", creates: "create", calls: "call", adds: "add", removes: "remove", updates: "update", checks: "check", loops: "for", iterates: "for", increments: "increment" };
+    VERBS = nameTable({ returns: "return", sets: "set", gets: "get", creates: "create", calls: "call", adds: "add", removes: "remove", updates: "update", checks: "check", loops: "for", iterates: "for", increments: "increment" });
     RE_RETHROW = {
       js: /\bcatch\s*\(\s*(\w+)[^)]{0,200}\)\s*\{\s*throw\s+\1\s*;?\s*\}(?!\s*finally)/g,
       php: /\bcatch\s*\([^)$]{0,300}(\$\w+)\s*\)\s*\{\s*throw\s+\1\s*;\s*\}(?!\s*(?:finally|catch))/g,
       jvm: /\bcatch\s*\([^)]{0,300}?\b(\w+)\s*\)\s*\{\s*throw\s+\1\s*;?\s*\}(?!\s*(?:finally|catch))/g,
+      py: /^([ \t]*)except\b[^:\n]{0,200}?(?:\bas[ \t]+(\w+)[ \t]*)?:[ \t]*\n\1[ \t]+raise(?:[ \t]+\2)?[ \t]*$(?!\n(?:[ \t]*\n)*\1(?:except|else|finally)\b)/gm,
       cs: /\bcatch\s*(?:\([^)]{0,300}\)\s*)?\{\s*throw\s*;\s*\}(?!\s*(?:finally|catch))/g
     };
   }
@@ -74230,16 +74290,18 @@ async function runJunk(projectPath, out, kept) {
   const junk = new JunkReader();
   const scanned = new Set(kept);
   let unread = 0;
-  for (const [i, path3] of [...kept, ...(await listScannedFiles(projectPath)).filter((p) => !scanned.has(p))].entries()) {
+  const output2 = new Set(await listTrackedOutput(projectPath));
+  for (const [i, path3] of [...kept, ...(await listScannedFiles(projectPath)).filter((p) => !scanned.has(p)), ...output2].entries()) {
     if (RE_NOT_TEXT.test(path3)) continue;
     if (i % 100 === 99) await new Promise((next) => setImmediate(next));
     const r = Date.now() > until ? null : budget.readText(projectPath, join67(projectPath, path3), JUNK_WORDS_BYTES);
-    if (r?.status === "ok") junk.add({ path: path3, text: r.text }, !scanned.has(path3) || r.text.length > JUNK_FILE_BYTES);
+    if (r?.status === "ok") junk.add({ path: path3, text: r.text }, output2.has(path3) ? "output" : !scanned.has(path3) || r.text.length > JUNK_FILE_BYTES);
     else if (r === null || r.status === "refused" && (r.reason === "read-budget" || r.reason === "too-large" && languageOf(path3) !== null)) unread += 1;
   }
   const findings = junk.findings(unread > 0);
   if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: "guardian-junk" }, input: findings });
   if (unread > 0) out.tools_run.push({ name: "guardian-junk", status: "failed", reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1e3} s were not read: unused names were not looked for` });
+  else if (junk.offered > 0) out.tools_run.push({ name: "guardian-junk", status: "ok", reason: `${junk.offered} exported name(s) nothing here uses are not listed: a manifest says this code is a library (package.json's main, exports, types or files; composer.json's type; pyproject.toml's build-system)` });
   else out.tools_run.push(junk.any ? { name: "guardian-junk", status: "ok" } : { name: "guardian-junk", status: "skipped", reason: "no file in a language it reads" });
 }
 function runBudgets(projectPath, reportDir, out) {
@@ -74752,7 +74814,7 @@ var init_qualityCheck = __esm({
           const out = { tools_run: [], missing_tools: [], parser_inputs: [], cancelled: false };
           if (ctx.scope !== null) {
             await runOnScope(ctx, reportDir, out, ctx.scope.files);
-            if (!out.cancelled) await runJunk(ctx.projectPath, out, await scannedFiles(ctx));
+            if (!out.cancelled && ctx.scope.files.some((f) => languageOf(f) !== null)) await runJunk(ctx.projectPath, out, await scannedFiles(ctx));
             await nameQualityConfig(ctx.projectPath, out);
             return {
               outcome: out.cancelled ? "cancelled" : "completed",

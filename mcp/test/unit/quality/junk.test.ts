@@ -36,7 +36,8 @@ describe('names', () => {
     expect(found({ ...b, 'package.json': '{"name":"x","private":true,"main":"src/a.js"}' })).toEqual(['unused-name src/a.ts:2', 'only-tests-use-it src/a.ts:3', 'unused-name src/b.ts:1']);
     expect(found({ 'composer.json': '{"name":"a/b","autoload":{}}', 'src/a.php': '<?php\nfunction lonely() {}\n' })).toEqual([]);
     expect(found({ 'composer.json': '{"name":"a/b","type":"wordpress-plugin","autoload":{}}', 'src/a.php': '<?php\nfunction lonely() {}\n' })).toEqual(['unused-name src/a.php:2']);
-    expect(found({ 'pyproject.toml': '[project]\nname = "x"\n', 'x/a.py': 'def lonely():\n    return 1\n' })).toEqual([]);
+    expect(found({ 'pyproject.toml': '[build-system]\nrequires = []\n[project]\nname = "x"\n', 'x/a.py': 'def lonely():\n    return 1\n' })).toEqual([]);
+    expect(found({ 'package.json': '{"name":"x","version":"1.0.0"}', 'src/b.ts': 'export function lonely() {}\n', 'src/c.ts': "import './b';\n" })).toEqual(['unused-name src/b.ts:1']);
   });
   it('an export of a file nothing imports, or whose every name is handed on, may be asked for by name', () => {
     expect(found({ 'src/page.ts': 'export function generate() { return 1; }\n' })).toEqual([]);
@@ -73,6 +74,13 @@ describe('comments and catches', () => {
     expect(found({ 'src/x.ts': `// TODO: what is this?\n${old}run(1);\n`, 'settings.example.py': '# DEBUG = True\n# PORT = 80\n# HOST = "x"\n' })).toEqual(['commented-out-code src/x.ts:1']);
     expect(found({ 'src/x.php': "<?php\n// 1. If already in the answer, keep it (WordPress did it)\n// 2. If in the request, use it (what the editor saves)\n// 3. Otherwise read it (a fallback)\nrun();\n" })).toEqual([]);
     expect(found({ 'src/x.ts': `/** ${old.replaceAll('//', ' *')} */\nrun(1);\n` })).toEqual([]);
+  });
+  it('commented code without semicolons, and in Python; never a formula, nor a line that sets what a sentence says', () => {
+    expect(found({ 'src/x.js': 'const q = 1\n// const a = load()\n// if (a.ready) {\n//   run(a)\n// }\nrun(q)\n' })).toEqual(['commented-out-code src/x.js:2']);
+    expect(found({ 'x.go': 'package x\n\nfunc main() {\n\t// a := load()\n\t// if a.ready {\n\t// \trun(a)\n\t// }\n\trun()\n}\n' })).toEqual(['commented-out-code x.go:4']);
+    expect(found({ 'src/x.py': 'q = 1\n# def old(a):\n#     b = load(a)\n#     return b\nrun(q)\n' })).toEqual(['commented-out-code src/x.py:2']);
+    expect(found({ 'x.go': 'package x\n\nfunc main() {\n\t// r = y + z\n\t// t = x * r\n\t// u = t - z\n\trun()\n}\n' })).toEqual([]);
+    expect(found({ 'src/x.js': '// ptr = pointer to the start\n// len = how many of them\n// out = where they go\nrun()\n' })).toEqual([]);
   });
   it('a comment that says what the next line says, never a title or a reason', () => {
     expect(found({ 'src/x.ts': '// Update the user name\nupdateUserName(user, name);\n' })).toEqual(['comment-repeats-code src/x.ts:1']);
@@ -140,6 +148,23 @@ describe('tests', () => {
       'test-without-assertion tests/test_a.py:1', 'test-without-assertion a_test.go:3', 'test-without-assertion tests/a.rs:2', 'test-without-assertion tests/BTest.php:3',
     ]);
   });
+  it('a helper whose head ends on another line, and one whose end can not be told', () => {
+    expect(found({ 'tests/ATest.php': "<?php\nclass ATest extends TestCase {\n  public function test_it() {\n    $this->same(load());\n  }\n  private function same(\n    int $a\n  )\n  {\n    $this->assertSame(1, $a);\n  }\n}\nfunction load() { return 1; }\n" })).toEqual([]);
+    expect(found({ 'tests/a.rs': '#[test]\nfn a() {\n    same(1);\n}\n\nfn same<T>(a: T)\nwhere\n    T: PartialEq<i32>,\n{\n    assert!(a == 1);\n}\n' })).toEqual([]);
+    expect(found({ 'tests/ATest.php': '<?php\nclass ATest extends TestCase {\n  public function testRuns(): void {\n    $this->prepare();\n  }\n  private function prepare() {\n    $this->x = 1;\n  }\n}\n' })).toEqual(['test-without-assertion tests/ATest.php:3']);
+  });
+  it('Python: an assertion by another name, a doctest, a skipped test; a test inside the code in Rust', () => {
+    const py = (text: string): string[] => found({ 'src/load.py': 'def load():\n    return 1\nload()\n', 'tests/test_a.py': text });
+    expect(py('class TestA(TestCase):\n    def test_a(self):\n        Equal = self.assertEqual\n        Equal(load(), 1)\n')).toEqual([]);
+    expect(py('def test_a():\n    """\n    >>> load()\n    1\n    """\n')).toEqual([]);
+    expect(py('import pytest\n\n@pytest.mark.skip\ndef test_a():\n    load()\n')).toEqual([]);
+    expect(py('def prepare():\n    x = 1\n\ndef test_a():\n    prepare()\n')).toEqual(['test-without-assertion tests/test_a.py:4']);
+    expect(found({ 'src/lib.rs': 'pub fn load() -> i32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn loads() {\n        load();\n    }\n}\n' })).toEqual(['test-without-assertion src/lib.rs:7']);
+  });
+  it('a value compared with itself; a source read to be run, or copied, is not read as text', () => {
+    expect(t("it('x', () => { const a = load(); expect(a).toBe(a); });\n")).toEqual(['test-of-a-constant test/a.test.ts:1']);
+    expect(t("it('x', () => { const code = readFileSync(join(__dirname, '../src/used.ts'), 'utf8'); expect(runInNewContext(code)).toBe(1); });\n")).toEqual([]);
+  });
   it('Rust: a test the compiler checks, or an unknown macro, asks something; Go: a race', () => {
     const rs = (body: string): string[] => found({ 'src/lib.rs': 'pub fn load() -> i32 { 1 }\nmacro_rules! twice { ($e:expr) => { $e; $e } }\n', 'tests/a.rs': `#[test]\nfn a() ${body}\n` });
     for (const body of ['{\n    needs::<Thing>();\n}', '{\n    let _: Thing = load();\n}', '-> Result<(), E> {\n    load();\n    Ok(())\n}', '{\n    their! { load() }\n}', '{\n    fn sent<T: Send>() {}\n    load();\n}']) expect(rs(body)).toEqual([]);
@@ -156,6 +181,18 @@ describe('the whole', () => {
     expect(many[0]?.message).toContain('(9 in this file; the first 5 are listed.)');
     expect(new Set(many.map((f) => `${f.severity} ${f.category} ${f.subcategory ?? ''} ${f.tool}`))).toEqual(new Set(['info quality junk guardian-junk']));
   });
+  it('code a program wrote is data; a tracked build file uses what it names and does not define', () => {
+    expect(found({ 'src/api.go': '// Code generated by protoc. DO NOT EDIT.\npackage a\n\nfunc lonely() {}\n' })).toEqual([]);
+    const junk = new JunkReader();
+    junk.add({ path: 'src/a.js', text: 'function asked() {}\nfunction copied() {}\n' }, false);
+    junk.add({ path: 'dist/a.js', text: 'function copied() {}\nasked();\n' }, 'output');
+    expect(junk.findings(false).map((f) => f.title)).toEqual(['copied is used nowhere in this project']);
+  });
+  it('what a comment says is for the tests is no surprise when only they use it', () => {
+    const files = (why: string): Record<string, string> => ({ 'src/main.ts': "import { used } from './a';\nused();\n", 'src/a.ts': `export const used = () => 1;\n\n/** ${why} */\nexport function reset() { return 1; }\n`, 'src/a.test.ts': "import { reset } from './a';\nit('three', () => { expect(reset()).toBe(1); });\n" });
+    expect(found(files('Starts again, for tests.'))).toEqual([]);
+    expect(found(files('Starts again.'))).toEqual(['only-tests-use-it src/a.ts:4']);
+  });
   it('a secret in what is quoted is masked, in the title too', () => {
     const [f] = read({ 'src/a.js': `const adminPassword = "${'Zx9-kQ2vLm'}7TrPOD";\n` });
     expect(f?.rule_id).toBe('unused-name');
@@ -169,6 +206,13 @@ describe('the whole', () => {
       ['test/a.test.js', 'it("a", () => {\n'.repeat(n / 16)], ['test/b.test.js', `it(\`${'\\'.repeat(n)}\n\`, () => { load(); });\n`], ['test/c.js', Array.from({ length: 4000 }, (_, i) => `function h${i}(a) { if (a) { push(a); } }`).join('\n')],
     ] as const) read({ [path]: text });
     expect(performance.now() - start).toBeLessThan(15_000);
+  });
+  it('a long file of short tests is read in time', () => {
+    const start = performance.now();
+    const n = 2000;
+    read({ 'src/load.py': 'def load(a):\n    return a\n', 'tests/test_a.py': Array.from({ length: n }, (_, i) => `def test_${i}(path):\n    with open(path, encoding=enc) as f:\n        assert load(f) == ${i}\n\n`).join('') });
+    read({ 'src/used.ts': 'export const load = () => 1;\n', 'test/a.test.ts': Array.from({ length: n }, (_, i) => `it('${i}', () => {\n  expect(readFileSync(target(outDir, name), 'utf8')).toContain('${i}');\n});\n`).join('') });
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
   it('knows what is no text', () => {
     expect(['a.png', 'x/package-lock.json', 'b.woff2'].every((p) => RE_NOT_TEXT.test(p))).toBe(true);

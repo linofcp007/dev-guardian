@@ -19,7 +19,7 @@ export interface SourceFile {
 export interface Read {
   path: string;
   lang: Lang;
-  /** A file of tests, by its name or by what is in it. */
+  /** A file of tests, by its name or by what is in it; Rust keeps some beside the code. */
   test: boolean;
   raw: string[];
   lines: LineRead[];
@@ -33,9 +33,11 @@ const RE_DATA = /(?:^|\/)(?:dist|build|out|vendor|node_modules|coverage|generate
 const RE_TEST_NAME = /(?:\.(?:test|spec|e2e|cy)\.\w+|(?:_test|_spec|Tests?)\.\w+|(?:^|\/)(?:test_[^/]*|conftest)\.py)$/;
 const RE_HAS_TESTS = /(?<![\w.$])(?:it|test|describe|suite)(?:\.\w+)?\s*\(|\bdef\s+test|\bfunction\s+test|#\[(?:\w+::)*test\b/;
 
+const RE_WRITTEN = /\bCode generated\b.*\bDO NOT EDIT\b|@generated\b|\bauto-?(?:matically )?generated\b/i;
+
 /** A file of data, of a build, or that a tool wrote: its words count, and nothing is said of it. */
-export function isData(path: string): boolean {
-  return NOT_TESTS.test(path) || RE_DATA.test(path);
+export function isData(path: string, text: string): boolean {
+  return NOT_TESTS.test(path) || RE_DATA.test(path) || RE_WRITTEN.test(text.slice(0, 600));
 }
 
 /** A product's own folder may be called `specs` or `tests`: there, what is in the file says whether it is one. */
@@ -94,6 +96,7 @@ export function endOfBlock(r: Read, i: number): number | null {
   let last = i;
   for (let k = i + 1; k < r.lines.length && k < i + MAX_BLOCK; k++) {
     const l = r.lines[k];
+    if (l?.literal === true) last = k; // the inside of a string that began in it
     if (l === undefined || l.literal || l.code.trim() === '') continue;
     const code = l.code.trimEnd();
     if (indentOf(code) > margin) {
@@ -101,14 +104,20 @@ export function endOfBlock(r: Read, i: number): number | null {
       continue;
     }
     const closes = /^\s*[)\]}]/.test(code);
-    if ((closes && /[({[:,]$|=>$/.test(code)) || (k === last + 1 && /^\s*\{$/.test(code))) {
-      last = k; // `) => {`, `):`, a brace on its own line
+    if ((closes && /[({[:,]$|=>$/.test(code)) || /^\s*\{$/.test(code) || (r.lang === 'rs' && /^\s*where\b/.test(code)) || (closes && headGoesOn(r, k))) {
+      last = k; // `) => {`, `):`, a brace on its own line, Rust's `where`
       continue;
     }
     if (python && !closes) return last;
     return closes ? k : last === i && balanced(head) ? i : null;
   }
   return python || (last === i && balanced(head)) ? last : null;
+}
+
+/** Whether the bracket at line `k` closes a head, not its body: a lone brace, or `where`, comes next. */
+function headGoesOn(r: Read, k: number): boolean {
+  const next = r.lines.slice(k + 1, k + 4).find((l) => l.code.trim() !== '');
+  return next !== undefined && /^\s*(?:\{\s*$|where\b)/.test(next.code);
 }
 
 function balanced(code: string): boolean {
