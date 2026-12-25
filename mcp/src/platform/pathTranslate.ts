@@ -35,19 +35,6 @@ export function toWsl(input: string): string {
 }
 
 /**
- * Inverse of `toWsl`, used when the runner gets a path that came back from
- * a WSL-spawned script and needs to be displayed in Windows-native form.
- */
-export function fromWsl(input: string): string {
-  const match = /^\/mnt\/([a-zA-Z])\/(.*)$/.exec(input);
-  if (!match) return input;
-  const driveRaw = match[1];
-  const restRaw = match[2];
-  if (driveRaw === undefined || restRaw === undefined) return input;
-  return `${driveRaw.toUpperCase()}:\\${restRaw.replace(/\//g, '\\')}`;
-}
-
-/**
  * Translate a path to whatever form the chosen shell expects. No-op for
  * everything except WSL.
  */

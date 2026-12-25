@@ -173,6 +173,9 @@ export const RUN_NAMES = {
   // Their pass over this machine's personal data the change adds (testintegrity/personalData.ts, 3.21.0): absent
   // when the machine has no value to look for or no changed file holds one; skipped, never failed.
   'guardian-personal-data': scanner('guardian-personal-data'),
+  // quality_check's own reading of the project's text (quality/junk.ts, 3.29.0): skipped where it
+  // knows no language, failed where part of the project was not read.
+  'guardian-junk': scanner('guardian-junk'),
   // review_pr's pass over the changed .sql files when the reviewed tree has a root .squawk.toml
   // (runners/squawkRun.ts): absent without one, or with no changed .sql file.
   squawk: scanner('squawk'),
@@ -352,7 +355,7 @@ export const RUN_NAMES = {
   // sub-scan's own bookkeeping instead whenever the row still exists; these
   // speak for a sub-tool that failed before it wrote one.
   security_scan_full: scanner('semgrep', 'bandit', 'gosec', 'cppcheck', 'psalm', 'spotbugs', 'security-code-scan', 'dotnet-analyzers', 'gitleaks', ...TRIVY_FS_KEYS, TRIVY_CONFIG),
-  quality_check: scanner('eslint', 'ruff', 'radon', 'jscpd', 'staticcheck', 'shellcheck', 'detekt', 'rubocop', 'budgets'),
+  quality_check: scanner('eslint', 'ruff', 'radon', 'jscpd', 'staticcheck', 'shellcheck', 'detekt', 'rubocop', 'guardian-junk', 'budgets'),
   deps_audit: scanner(...TRIVY_FS_KEYS, 'npm-audit', 'pip-audit', 'dotnet-list-package', 'govulncheck'),
   compliance_check: scanner(...TRIVY_FS_KEYS, 'semgrep'),
   scan_wordpress: scanner('semgrep', 'gitleaks', ...TRIVY_FS_KEYS, 'phpcs', 'psalm'),

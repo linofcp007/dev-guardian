@@ -71,7 +71,7 @@ La versión 2.0.0 tenía 48; el `CHANGELOG.md` indica, para cada nombre antiguo,
 | `/guardian-init` | Primer uso en un proyecto: toolchain, configuraciones, pre-commit |
 | `/guardian-review` | Revisión de nivel sénior antes de un PR, merge o despliegue |
 | `/guardian-deps` | Auditoría de CVEs, plan de actualización y actualizaciones verificadas (en una rama local o en PRs), revisión de instalaciones, VEX |
-| `/guardian-quality` | Duplicación, complejidad, deuda técnica, `.guardian/budgets.yml` |
+| `/guardian-quality` | Duplicación, complejidad, deuda técnica, código que nadie usa, tests que no comprueban nada, `.guardian/budgets.yml` |
 | `/guardian-compliance` | RGPD, licencias, SBOM, evidencias de auditoría, plantillas de banner de cookies y de política de privacidad |
 | `/guardian-observability` | Logging estructurado y métricas |
 | `/guardian-performance` | Lighthouse, k6, presupuestos de rendimiento |
@@ -133,12 +133,12 @@ Detalles, configuración y formas de desactivarlos: [docs/hooks.md](docs/hooks.m
 Cursor, Windsurf, GitHub Copilot, Codex CLI, Gemini CLI y Cline reciben el servidor MCP y un archivo de reglas, Claude Desktop solo el servidor MCP (sin skills, comandos ni hooks). Clona una vez y después ejecuta la CLI **por su ruta absoluta** desde tu proyecto:
 
 ```text
-git clone --depth 1 --branch v3.28.3 https://github.com/linofcp007/dev-guardian.git ~/tools/dev-guardian
+git clone --depth 1 --branch v3.29.0 https://github.com/linofcp007/dev-guardian.git ~/tools/dev-guardian
 node ~/tools/dev-guardian/cli/dev-guardian.mjs mcp-config cursor --write
 node ~/tools/dev-guardian/cli/dev-guardian.mjs mcp-config all --write --update-mcp
 ```
 
-El clon de arriba fija la 3.28.3; para seguir una versión posterior, clona su etiqueta `vX.Y.Z`. `--update-mcp`, `--global` y `ci-init` necesitan la 3.0.0 o posterior — 2.0.0 además escribe las configuraciones globales de Windsurf y Claude Desktop con `mcp-config all --write`. La CLI rellena las rutas absolutas, fusiona en lugar de sobrescribir y solo gestiona un bloque delimitado dentro de archivos como `AGENTS.md`; `--update-mcp` actualiza una entrada desfasada. Rutas por host y fragmentos manuales: [docs/hosts.md](docs/hosts.md).
+El clon de arriba fija la 3.29.0; para seguir una versión posterior, clona su etiqueta `vX.Y.Z`. `--update-mcp`, `--global` y `ci-init` necesitan la 3.0.0 o posterior — 2.0.0 además escribe las configuraciones globales de Windsurf y Claude Desktop con `mcp-config all --write`. La CLI rellena las rutas absolutas, fusiona en lugar de sobrescribir y solo gestiona un bloque delimitado dentro de archivos como `AGENTS.md`; `--update-mcp` actualiza una entrada desfasada. Rutas por host y fragmentos manuales: [docs/hosts.md](docs/hosts.md).
 
 Claude Desktop — su plugin y una entrada de `claude_desktop_config.json` por igual — inicia dev-guardian en su propia carpeta (`C:\Windows\System32`, `/` en macOS) y no indica ningún proyecto: dile al agente en qué carpeta está tu proyecto, y la pasará como `project_path` en cada llamada. Sin ella, las herramientas se niegan y lo dicen, y no se escribe nada en esa carpeta.
 

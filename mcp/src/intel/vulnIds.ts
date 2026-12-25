@@ -52,10 +52,6 @@ export function vulnIdKey(id: string): string {
   return id.trim().toUpperCase();
 }
 
-export function sameVulnIds(a: string, b: string): boolean {
-  return vulnIdKey(a) === vulnIdKey(b);
-}
-
 export function isCveId(id: string): boolean {
   return /^CVE-\d{4}-\d+$/i.test(id.trim());
 }

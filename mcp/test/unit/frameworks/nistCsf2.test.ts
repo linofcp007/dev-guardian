@@ -10,7 +10,6 @@ import { describe, expect, it } from 'vitest';
 import {
   CSF_CATEGORIES,
   CSF_FUNCTIONS,
-  csfCategoriesOfOwasp,
   OWASP_TO_CSF,
 } from '../../../src/frameworks/nistCsf2.js';
 import { OWASP_2025_IDS } from '../../../src/frameworks/owaspTop10_2025.js';
@@ -48,7 +47,7 @@ describe('CSF 2.0 ids', () => {
 
 describe('OWASP_TO_CSF (dev-guardian mapping)', () => {
   it('maps every 2025 category to at least one CSF category', () => {
-    for (const id of OWASP_2025_IDS) expect(csfCategoriesOfOwasp(id).length).toBeGreaterThan(0);
+    for (const id of OWASP_2025_IDS) expect(OWASP_TO_CSF[id].length).toBeGreaterThan(0);
   });
 
   it('only cites real categories, and subcategories of the category they are listed under', () => {

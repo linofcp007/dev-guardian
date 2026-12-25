@@ -4,7 +4,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { expectLinear } from '../../helpers/timing.js';
 import { describe, expect, it } from 'vitest';
 
@@ -19,7 +19,6 @@ import {
   RULES_BLOCK_BEGIN,
   RULES_BLOCK_END,
   resolveMcpConfigPath,
-  resolveServerJsPath,
   SERVER_ID,
 } from '../../../src/hostsetup/mcpConfig.js';
 
@@ -70,15 +69,6 @@ function assertParsesAsToml(toml: string): void {
     throw new Error(`not valid TOML per python tomllib:\n${r.stderr}\n--- content ---\n${toml}`);
   }
 }
-
-describe('resolveServerJsPath', () => {
-  it('derives <plugin>/mcp/dist/server.js from scriptsDir', () => {
-    const scriptsDir = join('/plugins', 'dev-guardian', 'scripts');
-    expect(resolveServerJsPath(scriptsDir)).toBe(
-      resolve('/plugins', 'dev-guardian', 'mcp', 'dist', 'server.js'),
-    );
-  });
-});
 
 describe('buildServerEntry', () => {
   it('builds a node-launch entry without type by default', () => {

@@ -86,6 +86,15 @@ describe('assessCoverage', () => {
     expect(warning).toMatch(/reduced coverage/);
   });
 
+  it("the server's own pass can fail, and is nothing to install", () => {
+    const alone = assessCoverage('quality', [{ name: 'guardian-junk', status: 'failed', reason: 'not read' }], []);
+    expect(alone.coverage).toBe('none');
+    expect(alone.warning).toContain('See its tools_run reason.');
+    expect(alone.warning).not.toMatch(/Install/);
+    const both = assessCoverage('quality', [{ name: 'guardian-junk', status: 'failed', reason: 'not read' }, skipped('eslint')], ['eslint']);
+    expect(both.warning).toContain('Install eslint (or');
+  });
+
   // Follow-up 2, item 3: Trivy installed, the only manifest one it cannot
   // read without a lock file. The warning said "NO scanner ran … Install
   // trivy" — advice that sends the user to reinstall a working scanner.

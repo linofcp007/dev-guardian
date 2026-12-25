@@ -8,6 +8,30 @@ version bump.
 
 ## [Unreleased]
 
+## [3.29.0] - 2026-12-25
+
+Code nobody needs, and tests that cannot fail.
+
+### Added
+
+- **`quality_check` finds code nobody needs and tests that cannot fail**, by reading the project's text and running
+  nothing. `junk`: a function, class or constant whose name is nowhere else in the project (strings, templates and
+  documents included), code only its tests use, commented-out code, a comment that repeats the line under it, a catch
+  that only throws the error again. `weak-test`: a test with no assertion, nor a call of anything that may have one; an
+  assertion that compares a literal with itself; a test that reads the code as text, or that a deleted file is still
+  deleted. JavaScript, TypeScript, PHP, Python, Go and Rust; comments and catches in Ruby, Java, Kotlin and C# as far as
+  they go. All `info`: places to look at. It says nothing of what it can't see: a name a framework may call, what a
+  library offers (the run says how many such names it left out), a test that calls a function of another package. On four real projects of 600 to 4 600 files it takes 1
+  to 7 seconds. The first quality scan after updating lists what it finds as new.
+- **`guardian-quality` answers "is there code too many here?" and "which tests are useless?"**. It never takes a test
+  that has not failed for a useless one: whether it goes red when the code breaks is found by breaking it, in a copy
+  (dev-spec-driven's `test-review`, or mutation testing). Removing anything is the user's decision, one by one.
+
+### Removed
+
+- Seven names of its own code that only a test used, found by the new check: among them the reader of a text format the
+  .NET scans stopped using when they moved to SARIF, with its five tests. Nothing a scan reports changes.
+
 ## [3.28.3] - 2026-12-24
 
 ### Changed

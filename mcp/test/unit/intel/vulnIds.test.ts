@@ -10,7 +10,7 @@
  * KEV listing of a mentioned CVE boosted a finding that is not about it.
  */
 import { describe, expect, it } from 'vitest';
-import { advisoryIdFromUrl, findingVulnIds, sameVulnIds } from '../../../src/intel/vulnIds.js';
+import { advisoryIdFromUrl, findingVulnIds } from '../../../src/intel/vulnIds.js';
 import type { Finding } from '../../../src/types.js';
 
 function finding(over: Partial<Finding> = {}): Finding {
@@ -77,12 +77,7 @@ describe('findingVulnIds', () => {
   });
 });
 
-describe('sameVulnIds and advisoryIdFromUrl', () => {
-  it('compares ids case-insensitively', () => {
-    expect(sameVulnIds('GHSA-35jh-r3h4-6jhm', 'ghsa-35JH-r3h4-6jhm')).toBe(true);
-    expect(sameVulnIds('CVE-2020-1747', 'CVE-2020-14343')).toBe(false);
-  });
-
+describe('advisoryIdFromUrl', () => {
   it('reads the GHSA id of a GitHub advisory URL and nothing else', () => {
     expect(advisoryIdFromUrl('https://github.com/advisories/GHSA-xvch-5gv4-984h')).toBe('GHSA-xvch-5gv4-984h');
     expect(advisoryIdFromUrl('https://npmjs.com/advisories/1065')).toBeNull();

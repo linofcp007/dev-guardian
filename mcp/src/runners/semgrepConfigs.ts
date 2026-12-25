@@ -106,11 +106,6 @@ export function pluginPackRuleIds(): ReadonlySet<string> {
   return packRuleIds;
 }
 
-/** Absolute path of the plugin's LLM-application pack. */
-export function llmRulesPath(): string {
-  return join(pluginPacksDir(), LLM_RULES_FILE);
-}
-
 /** Absolute path of one of the plugin's own packs. */
 export function pluginPackPath(file: string): string {
   return join(pluginPacksDir(), file);

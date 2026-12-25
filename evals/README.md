@@ -23,6 +23,7 @@ it. They are maintainer-side and local only — no CI.
 | `trigger-deps-es` | `guardian-deps` on "update the dependencies, any CVEs?" |
 | `trigger-review-en` | `guardian-review` on "review my changes before I merge" |
 | `trigger-quality-pt` | `guardian-quality` on "is this clean? much tech debt?" |
+| `trigger-useless-tests-pt` | `guardian-quality` on "so many unit tests and extra code: which are useless?" |
 | `trigger-perf-es` | `guardian-performance` on a slow endpoint |
 | `trigger-scanskill-en` | `guardian-scanskill` on "is this GitHub skill safe to install?" |
 | `trigger-compliance-pt` | `guardian-compliance` on "does the code comply with GDPR? personal data in the logs?" |
