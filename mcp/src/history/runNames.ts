@@ -173,7 +173,8 @@ export const RUN_NAMES = {
   // Their pass over this machine's personal data the change adds (testintegrity/personalData.ts, 3.21.0): absent
   // when the machine has no value to look for or no changed file holds one; skipped, never failed.
   'guardian-personal-data': scanner('guardian-personal-data'),
-  // quality_check's own reading of the project's text (quality/junk.ts, 3.29.0): it always runs.
+  // quality_check's own reading of the project's text (quality/junk.ts, 3.29.0): skipped where it
+  // knows no language, failed where part of the project was not read.
   'guardian-junk': scanner('guardian-junk'),
   // review_pr's pass over the changed .sql files when the reviewed tree has a root .squawk.toml
   // (runners/squawkRun.ts): absent without one, or with no changed .sql file.

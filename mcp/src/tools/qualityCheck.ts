@@ -45,12 +45,13 @@
  */
 
 import { existsSync } from 'node:fs';
-import { isWithinDir, presentInProject, projectEntryKind, projectPathKind, ReadBudget, readProjectJson, readProjectTextOrUndefined } from '../platform/projectFs.js';
+import { isWithinDir, presentInProject, projectEntryKind, projectPathKind, ReadBudget, readProjectTextOrUndefined } from '../platform/projectFs.js';
 import { dirname, join, relative } from 'node:path';
 import { z } from 'zod';
 import { budgetViolationFindings, evaluateQualityBudgets, loadBudgets, type QualityBudgets } from '../budgets/budgets.js';
 import { ScanScopeInput } from '../platform/scope.js';
-import { detectJunk, RE_NOT_TEXT, type JunkFile } from '../quality/junk.js';
+import { JunkReader, RE_NOT_TEXT } from '../quality/junk.js';
+import { languageOf } from '../testintegrity/detect.js';
 import { batchArgs } from '../runners/argBatches.js';
 import { scanFileBatches } from '../runners/fileBatchScan.js';
 import { runProcess, type ProcessRunResult } from '../runners/processRunner.js';
@@ -164,7 +165,7 @@ registerToolModule(
 
       if (ctx.scope !== null) {
         await runOnScope(ctx, reportDir, out, ctx.scope.files);
-        if (!out.cancelled) runJunk(ctx.projectPath, out, await scannedFiles(ctx));
+        if (!out.cancelled) await runJunk(ctx.projectPath, out, await scannedFiles(ctx));
         await nameQualityConfig(ctx.projectPath, out);
         return {
           outcome: out.cancelled ? 'cancelled' : 'completed',
@@ -188,7 +189,7 @@ registerToolModule(
         await runShellcheck(ctx, out, shellScripts(ctx.projectPath, files));
         if (!out.cancelled) await runDetekt(ctx, reportDir, out, files);
         if (!out.cancelled) await runRubocop(ctx, reportDir, out, files);
-        if (!out.cancelled) runJunk(ctx.projectPath, out, files);
+        if (!out.cancelled) await runJunk(ctx.projectPath, out, files);
       }
       // Separated step, deliberately: reads the jscpd/radon reports jscpd and
       // radon already wrote above (never re-runs a scanner), and is the only
@@ -211,34 +212,41 @@ async function scannedFiles(ctx: InvokeContext): Promise<readonly string[]> {
   return ctx.exclusions !== null ? ctx.exclusions.keptFiles : await listScannedFiles(ctx.projectPath);
 }
 
+/** One file read whole; past it, only its words are counted, and past {@link JUNK_WORDS_BYTES} nothing of it is known. */
 const JUNK_FILE_BYTES = 1024 * 1024;
+const JUNK_WORDS_BYTES = 8 * 1024 * 1024;
 const JUNK_BYTES = 96 * 1024 * 1024;
 const JUNK_FILES = 20_000;
+const JUNK_MS = 60_000;
 
-/** The project's own reading (`quality/junk.ts`). Past its budget no name is called unused: it may be in what was not read. */
-function runJunk(projectPath: string, out: Collected, paths: readonly string[]): void {
+/**
+ * The project's own reading (`quality/junk.ts`). A name may be used by a file
+ * `.guardianignore` leaves out: such a file is read for its words alone. With
+ * any code not read — too many files, too much text, too long — no name is
+ * called unused, and the pass is `failed`, so an earlier scan's are not
+ * taken for resolved.
+ */
+async function runJunk(projectPath: string, out: Collected, kept: readonly string[]): Promise<void> {
   const budget = new ReadBudget(JUNK_BYTES, JUNK_FILES);
-  const files: JunkFile[] = [];
-  const published = new Set<string>();
-  for (const path of paths) {
+  const until = Date.now() + JUNK_MS;
+  const junk = new JunkReader();
+  const scanned = new Set(kept);
+  let unread = 0;
+  for (const [i, path] of [...kept, ...(await listScannedFiles(projectPath)).filter((p) => !scanned.has(p))].entries()) {
     if (RE_NOT_TEXT.test(path)) continue;
-    const r = budget.readText(projectPath, join(projectPath, path), JUNK_FILE_BYTES);
-    if (r.status === 'ok') files.push({ path, text: r.text });
-    if (/(?:^|\/)package\.json$/.test(path)) {
-      const pkg = readProjectJson(projectPath, join(projectPath, path), JUNK_FILE_BYTES);
-      const offers = ['main', 'module', 'exports', 'types'].some((k) => getProp(pkg, k) !== undefined);
-      if (offers && getProp(pkg, 'private') !== true) published.add(path.slice(0, -'package.json'.length));
-    }
+    if (i % 100 === 99) await new Promise((next) => setImmediate(next)); // the server answers meanwhile
+    const r = Date.now() > until ? null : budget.readText(projectPath, join(projectPath, path), JUNK_WORDS_BYTES);
+    if (r?.status === 'ok') junk.add({ path, text: r.text }, !scanned.has(path) || r.text.length > JUNK_FILE_BYTES);
+    else if (r === null || (r.status === 'refused' && (r.reason === 'read-budget' || (r.reason === 'too-large' && languageOf(path) !== null)))) unread += 1;
   }
-  const partial = budget.refused.length > 0;
-  const findings = detectJunk(files, { published: (p) => [...published].some((d) => p.startsWith(d)), partial });
+  const findings = junk.findings(unread > 0);
   if (findings.length > 0) out.parser_inputs.push({ parser: { ...budgetsPassthroughParser, name: 'guardian-junk' }, input: findings });
   out.tools_run.push({
     name: 'guardian-junk',
-    status: 'ok',
-    ...(partial ? { reason: `${budget.refused.length} file(s) past ${budget.describe()} were not read: unused names were not looked for` } : {}),
+    ...(unread > 0
+      ? { status: 'failed', reason: `${unread} file(s) past ${budget.describe()} / ${JUNK_MS / 1000} s were not read: unused names were not looked for` }
+      : junk.any ? { status: 'ok' } : { status: 'skipped', reason: 'no file in a language it reads' }),
   });
-  if (partial) out.missing_tools.push('guardian-junk');
 }
 
 /** Wraps a precomputed `Finding[]` as a `ScannerParser` — no parsing left to do, but this is what lets it flow through the same `parser_inputs` pipeline as every other analyser's output. */

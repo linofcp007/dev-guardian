@@ -376,18 +376,26 @@ must still refuse. The user's view: docs/ci.md, "A path rule that asks about eve
 
 ## Code nobody needs, tests that cannot fail (3.29.0)
 
-`mcp/src/quality/junk.ts`, run by `quality_check` (`qualityCheck.ts#runJunk`), whole project and scope alike: the scope
-only filters the findings, because "used nowhere" is a question about everything. Text in, findings out; it runs nothing and
-every finding is `info`. What keeps it quiet, each measured on four real projects:
+`mcp/src/quality/junk.ts` (names, comments, catches), `weakTests.ts` (tests) and `readSource.ts` (one file, read once), run by
+`quality_check` (`qualityCheck.ts#runJunk`), whole project and scope alike: the scope only filters the findings, because "used
+nowhere" is a question about everything. Text in, findings out; it runs nothing and every finding is `info`. **The rule behind
+every line of it: say nothing of what can't be seen.** Measured on four real projects and 278 open-source packages:
 
-- **A name is used when its word is anywhere**, in a string, a template or a document. `published` leaves out the exports of
-  a package that is not private; `partial` (the read budget was spent) says nothing of names at all.
-- **A test's body is its whole call, bracket to bracket**, read on the lexer's code (strings and comments blank) after
-  `withoutRegexes`: the suppressions lexer knows no regular expression, and one `\)` in a pattern ended the test early.
-- **An assertion may be a helper's**, of the same file or another test file (`helpersThatCheck`), by what the helper holds and
-  not by its name alone; a mock that checks its own calls, a `throw`, `@ts-expect-error` count too.
-- **`test-reads-source` only for a file of the test's own language that exists in the project**: a test that compares a Rust
-  list with the TypeScript one has no other way.
+- **A name is used when its word is anywhere**, in a string, a template, a document, or a file the scan leaves out (`add(file, quiet)`); or
+  begins with text a program puts names together from (`'handle_' + kind`). Nothing is said of what a library offers
+  (`Offers`), of an export of a file nothing imports or that `import * as` hands on (`Imports`), of a decorated definition, of a
+  class its folder or its ending finds. `findings(partial)` with part of the project unread: no name at all, and the run is
+  `failed`, so that no older finding is taken for resolved.
+- **Where a test ends is its indentation** (`endOfBlock`), on the lexer's code (strings and comments blank) after
+  `withoutRegexes`; where that can't be told, the test is left out.
+- **"Checks nothing" only when every call in it can be seen**: a function some file of the project defines and that checks
+  nothing itself, or one of the language's own (`PLAIN`). An unknown call, a macro of another crate, the test's own argument
+  (`t.same`), a tear-down that asserts, a type the compiler checks: silent. A new language needs its `PLAIN` and its `RE_DEFINED`.
+- **`test-reads-source` and `test-of-a-deletion` only when the path resolves** (`pathOf`) to a file of the project, in the test's
+  own language: a temporary folder, or a Rust list compared with the TypeScript one, is something else.
+- **A comment repeats the code only when it is an order** (`RE_ORDER`): "Window events" is a title over a group of lines.
+- **Its time is linear in the text**: a line past 2 000 characters is blanked before any pattern sees it, and `runJunk` lets
+  the server breathe every 100 files. A new pattern gets a line in the "made to be slow" test.
 
 It never says a test is useless: only breaking the code answers that, and nothing here runs code.
 

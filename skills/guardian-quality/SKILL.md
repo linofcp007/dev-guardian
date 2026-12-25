@@ -93,7 +93,7 @@ Apenas escreve o plano (ADR — ver `engineering:architecture` se disponível). 
 
 ### 5. Código a mais e testes que não servem
 
-`quality_check { categories: ["junk", "weak-test"] }` aponta, sem correr nada: nomes que o projeto não usa em lado nenhum, código que só os testes usam, código em comentário, comentários que repetem a linha de baixo, `catch` que só volta a lançar o erro; e testes sem nenhuma verificação, que comparam uma constante consigo própria, que leem o código como texto ou que só confirmam que um ficheiro apagado continua apagado. São pistas (`info`), não defeitos: um nome pode ser usado por outro projeto.
+`quality_check { categories: ["junk", "weak-test"] }` mostra só estes dois grupos (os outros analisadores correm na mesma). Lê o texto de JavaScript, TypeScript, PHP, Python, Go e Rust e aponta: nomes que o projeto não usa em lado nenhum, código que só os testes usam, código em comentário, comentários que repetem a linha de baixo, `catch` que só volta a lançar o erro; e testes sem nenhuma verificação, que comparam uma constante consigo própria, que leem o código como texto ou que só confirmam que um ficheiro apagado continua apagado. São pistas (`info`), não defeitos: um nome pode ser usado por outro projeto.
 
 O que nenhuma regra vê, lê-o tu nos ficheiros apontados: erros escondidos (um `catch` vazio, um valor por omissão que tapa a falha — `bug_hunt` procura-os), guardas para casos que o tipo ou quem chama já impede, uma camada com um só uso, um mock que testa o próprio mock.
 
