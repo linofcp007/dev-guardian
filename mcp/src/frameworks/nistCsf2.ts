@@ -93,11 +93,6 @@ export const OWASP_TO_CSF: Readonly<Record<Owasp2025Id, readonly CsfReference[]>
   'A10:2025': [RISK_ASSESSMENT, { category: 'PR.IR', subcategories: ['PR.IR-03'] }, { category: 'PR.PS', subcategories: ['PR.PS-06'] }],
 };
 
-/** The CSF categories one OWASP category bears on, in {@link OWASP_TO_CSF}'s order. */
-export function csfCategoriesOfOwasp(id: Owasp2025Id): CsfCategoryId[] {
-  return OWASP_TO_CSF[id].map((r) => r.category);
-}
-
 /** The OWASP categories {@link OWASP_TO_CSF} files under one CSF category, and the subcategories it cites there. */
 export function owaspForCsfCategory(category: CsfCategoryId): Array<{ owasp: Owasp2025Id; subcategories: readonly string[] }> {
   const out: Array<{ owasp: Owasp2025Id; subcategories: readonly string[] }> = [];

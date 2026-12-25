@@ -20,6 +20,11 @@ version bump.
   that has not failed for a useless one: whether it goes red when the code breaks is found by breaking it, in a copy
   (dev-spec-driven's `test-review`, or mutation testing). Removing anything is the user's decision, one by one.
 
+### Removed
+
+- Seven names of its own code that only a test used, found by the new check: among them the reader of a text format the
+  .NET scans stopped using when they moved to SARIF, with its five tests. Nothing a scan reports changes.
+
 ## [3.28.3] - 2026-12-24
 
 ### Changed

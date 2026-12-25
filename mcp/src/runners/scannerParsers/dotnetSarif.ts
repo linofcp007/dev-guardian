@@ -31,8 +31,9 @@ import {
   type ParserOutput,
   type ScannerParser,
 } from './index.js';
-import { SCS_TOOL_NAME } from './securityCodeScan.js';
 
+/** Findings from the security-code-scan analyzers (`SCS####`). */
+const SCS_TOOL_NAME = 'security-code-scan';
 /** Findings from the .NET SDK's built-in analyzers (`CA####`). */
 export const DOTNET_ANALYZERS_TOOL_NAME = 'dotnet-analyzers';
 

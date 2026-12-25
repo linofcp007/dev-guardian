@@ -83,9 +83,6 @@ export const YAML_CONFIG_LIMITS: YamlLimits = { maxBytes: 1024 * 1024, maxNodes:
 /** An API specification (map_attack_surface imports one per call; its read cap is 5 MiB). */
 export const YAML_SPEC_LIMITS: YamlLimits = { maxBytes: 5 * 1024 * 1024, maxNodes: 100_000, maxDepth: 64, maxExpanded: 1_000_000, maxAliases: 1_000 };
 
-/** Kept for callers that name the bound: the configuration's indicator bound. */
-export const YAML_CONFIG_MAX_NODES = YAML_CONFIG_LIMITS.maxNodes;
-
 /** Every character that can open, separate or decorate a YAML node (see the module doc). */
 const YAML_INDICATORS: ReadonlySet<number> = new Set([...'\n-?:,[]{}&*!|>\'"%@`#'].map((c) => c.charCodeAt(0)));
 

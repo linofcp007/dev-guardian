@@ -8,7 +8,7 @@
  * `${CLAUDE_PLUGIN_ROOT}` placeholder, so we emit an ABSOLUTE path.
  */
 
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { DetectedOs } from '../platform/osDetect.js';
 import type { HostName, McpScope } from './hostSpecs.js';
 
@@ -21,12 +21,6 @@ interface ServerEntry {
   command: string;
   args: string[];
   env: Record<string, string>;
-}
-
-/** Absolute path to the built MCP entrypoint, derived from scriptsDir. */
-export function resolveServerJsPath(scriptsDir: string): string {
-  // scriptsDir = <plugin>/scripts. The built server sits at <plugin>/mcp/dist/server.js.
-  return resolve(scriptsDir, '..', 'mcp', 'dist', 'server.js');
 }
 
 /** Build the server-launch entry. `withType` adds `type:"stdio"` for Copilot. */

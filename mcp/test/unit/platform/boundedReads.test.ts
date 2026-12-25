@@ -28,7 +28,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { JSON_MAX_NODES, parseJsonBounded } from '../../../src/platform/boundedJson.js';
-import { parseYamlBounded, YAML_CONFIG_MAX_NODES } from '../../../src/platform/boundedParse.js';
+import { parseYamlBounded, YAML_CONFIG_LIMITS } from '../../../src/platform/boundedParse.js';
 import { describeReadRefusal, ReadBudget } from '../../../src/platform/projectFs.js';
 import { textLines } from '../../../src/platform/textLines.js';
 import { assessManifestCoverage } from '../../../src/runners/scannerParsers/trivy.js';
@@ -82,7 +82,7 @@ describe('parseYamlBounded', () => {
   });
 
   it('a flow sequence past the node bound is too complex', () => {
-    expect(parseYamlBounded(`[${'1,'.repeat(YAML_CONFIG_MAX_NODES)}1]`)).toMatchObject({ ok: false, reason: 'too-complex' });
+    expect(parseYamlBounded(`[${'1,'.repeat(YAML_CONFIG_LIMITS.maxNodes)}1]`)).toMatchObject({ ok: false, reason: 'too-complex' });
   });
 });
 
